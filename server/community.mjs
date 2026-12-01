@@ -21,6 +21,7 @@ import { createAgentBindings, serverPiRuntime } from './agent-bindings.mjs';
 import { agentRunState, agentCapabilities } from '../shared/agent-runtime.mjs';
 import { createSuperAgent } from './superagent.mjs';
 import { createSubagentDispatcher } from './subagent-dispatcher.mjs';
+import { createSuperAgentPi } from './superagent-pi.mjs';
 import {
   createAssistanceContext,
   assistanceSourceSchema,
@@ -34,6 +35,7 @@ const username = z
 const password = z.string().min(10, '密码至少 10 个字符').max(128);
 const displayName = z.string().trim().min(1).max(40);
 const uuid = z.string().uuid();
+import { personalAppTools, personalScheduledTools } from './personal-app-tools.mjs';
 const diagnosticSchema = z
   .object({
     code: z.string().regex(/^[a-z_]{1,64}$/),
@@ -81,6 +83,11 @@ export function createCommunity(store, { token, body, options = {} }) {
   const piReady = !!(pi.url && pi.token);
   const superagent = createSuperAgent(store.db, { now: options.now });
   const subagentDispatcher = createSubagentDispatcher({ ledger: superagent, adapters: options.subagentAdapters });
+  const runtimes = ['DPH', 'Pi', 'Remote'].filter((runtime) =>
+    typeof options.subagentAdapters?.[runtime]?.start === 'function' || (runtime === 'Pi' && piReady),
+  );
+  const defaultPi = piReady && typeof options.subagentAdapters?.Pi?.start !== 'function';
+  let piSubagents;
   const assistanceContext = createAssistanceContext(store.db, {
     now: options.now,
     serverProject: (owner, id) => projectFor(accounts.profile(owner), id, 'read'),
@@ -443,6 +450,7 @@ export function createCommunity(store, { token, body, options = {} }) {
         store.db
           .prepare('UPDATE pi_assistance_lifetimes SET last_active=? WHERE owner=? AND id=?')
           .run(now(), owner, task.conversationId);
+      piSubagents?.onEvent(owner, task, event);
       options.notifications?.task(owner, task, event);
     },
     maxConcurrent: concurrency,
@@ -523,16 +531,23 @@ export function createCommunity(store, { token, body, options = {} }) {
       if (cleaningHelpers.has(`${owner}:${p.conversationId}`))
         throw fail(409, '临时对话正在清理，请重新打开后发送。');
       activePi.add(`${owner}:${p.conversationId}`);
-      const goalAccess = !p.assistance ? options.goals?.grant(owner, p) : null;
-      const sandboxAccess = !p.assistance ? options.sandboxNetwork?.scope(owner, p) : null;
-      const appAccess = !p.assistance ? options.appFunctions?.scope(owner, p) : null;
+      const subagent = p.subagent || (p.resumeQuestion && piSubagents?.owns(owner, p.conversationId));
+      const fullChat = !p.assistance && !subagent;
+      const cycleContext = subagent ? options.cycleContext?.(owner, p.conversationId) : null;
+      const goalAccess = fullChat ? options.goals?.grant(owner, p) : null;
+      const sandboxAccess = fullChat ? options.sandboxNetwork?.scope(owner, p) : null;
+      const appAccess = p.assistance
+        ? null
+        : options.appFunctions?.scope(owner, p, subagent ? { allowlist: cycleContext ? personalScheduledTools : personalAppTools } : undefined);
+      const toolAllowlist =
+        subagent && appAccess ? [...(p.toolAllowlist ?? []), 'app_functions'] : p.toolAllowlist;
       const mailAccess =
-        !p.assistance || p.assistance === 'mail-manage'
+        fullChat || p.assistance === 'mail-manage'
           ? options.mailAgent?.scope(owner, p, (e) => tasks.approvalEvent(owner, p.id, e))
           : null;
       try {
         const actor = accounts.profile(owner);
-        const canManage = !p.assistance && actor.role === 'owner';
+        const canManage = fullChat && actor.role === 'owner';
         const hostAccess = canManage
           ? options.terminals?.scope(owner, p, (e) => tasks.approvalEvent(owner, p.id, e))
           : undefined;
@@ -543,6 +558,11 @@ export function createCommunity(store, { token, body, options = {} }) {
           ? await assistanceContext.read(owner, p.assistanceSource)
           : null;
         const attachments = chatFiles.selected(owner, p.conversationId, p.attachments);
+        const files = chatFiles.modelFiles(owner, p.conversationId, p.attachments);
+        let previous = [];
+        if (subagent) previous = cycleContext ? [] : piSubagents.history(owner, p.conversationId);
+        else if (fullChat)
+          previous = (await options.unified?.()?.handoff(owner, { origin: 'server', nativeId: p.conversationId })) || [];
         const result = await streamBridge(
           {
             canManageSkills: canManage,
@@ -560,18 +580,11 @@ export function createCommunity(store, { token, body, options = {} }) {
             requestId: p.id,
             input: assistancePrompt(p.input, parentContext),
             ...(p.resumeQuestion ? { resumeQuestion: p.resumeQuestion } : {}),
-            history: [
-              ...(!p.assistance
-                ? (await options
-                    .unified?.()
-                    ?.handoff(owner, { origin: 'server', nativeId: p.conversationId })) || []
-                : []),
-              ...accounts.piTranscript(owner, p.conversationId),
-            ],
+            history: [...previous, ...accounts.piTranscript(owner, p.conversationId)],
             thinkingLevel: p.thinkingLevel,
-            files: chatFiles.modelFiles(owner, p.conversationId, p.attachments),
+            files: subagent ? files.filter((file) => p.attachments.includes(file.id)) : files,
             attachmentIds: p.attachments,
-            ...(p.toolAllowlist ? { toolAllowlist: p.toolAllowlist } : {}),
+            ...(toolAllowlist ? { toolAllowlist } : {}),
             ...(p.projectId ? { projectId: p.projectId, access: p.access } : {}),
           },
           null,
@@ -618,7 +631,7 @@ export function createCommunity(store, { token, body, options = {} }) {
         sessionContext.task(owner, p.conversationId, result.context);
         if (!p.assistance) {
           conversationMetadata.create(owner, p.conversationId, p);
-          titles.consider(owner, p, output);
+          if (!subagent) titles.consider(owner, p, output);
         }
         return {
           output,
@@ -639,6 +652,17 @@ export function createCommunity(store, { token, body, options = {} }) {
       }
     },
   });
+  piSubagents = createSuperAgentPi(store.db, {
+    ledger: superagent,
+    tasks,
+    storedOutput: (owner, id) => accounts.piTurn(owner, id)?.output,
+    knownRequest: (owner, id) => accounts.piTurn(owner, id) || accounts.piJob(owner, id),
+    saveConversation: (owner, task) => {
+      conversationMetadata.create(owner, task.id, { projectId: task.projectId, access: 'read' });
+      conversationMetadata.seedTitle(owner, task.id, task.title.slice(0, 80));
+    },
+  });
+  piSubagents.syncExisting();
   store.db.exec(
     `CREATE TABLE IF NOT EXISTS pi_assistance_conversations(owner TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(owner,id));
      CREATE TABLE IF NOT EXISTS pi_assistance_sources(owner TEXT NOT NULL,id TEXT NOT NULL,source TEXT NOT NULL,PRIMARY KEY(owner,id));
@@ -1370,6 +1394,12 @@ export function createCommunity(store, { token, body, options = {} }) {
         };
       });
   return {
+    subagentTasks: superagent,
+    syncSubagents: () => piSubagents.syncExisting(),
+    stopSubagent: async (owner,id,revision) => {
+      const task=superagent.get(owner,id);if(!task||task.revision!==revision)throw fail(409,'委派状态已更新。');
+      return piSubagents.owns(owner,id) ? piSubagents.stop(owner,id,revision) : subagentDispatcher.stop(owner,id);
+    },
     unified: {
       list: (actor) => unifiedList(actor.id),
       projects: projectsFor,
@@ -1410,7 +1440,8 @@ export function createCommunity(store, { token, body, options = {} }) {
         task.id !== ctx.task ||
         task.conversationId !== ctx.conversation ||
         task.status !== 'running' ||
-        task.assistance
+        task.assistance ||
+        task.subagent
       )
         throw fail(403, '定时任务必须由当前运行中的主对话创建或管理。');
       const context = {
@@ -1486,7 +1517,18 @@ export function createCommunity(store, { token, body, options = {} }) {
         return false;
       requireUser(actor);
       if (path === '/api/superagent/tasks' && method === 'GET') {
-        json(200, superagent.snapshot(actor.id));
+        const computer = options.superagentComputer?.();
+        const computers = computer?.snapshot(actor.id);
+        await options.superagentDph?.()?.refresh(actor.id);
+        const snapshot = superagent.snapshot(actor.id);
+        json(200, {
+          ...snapshot,
+          tasks: snapshot.tasks.map(task => ({ ...task, ...computer?.describe(actor.id, task.id), ...options.superagentDph?.()?.describe(actor.id,task.id) })),
+          runtimes: [...new Set([...runtimes, ...(computers?.targets.length ? ['Remote'] : [])])],
+          computers: computers?.targets ?? [],
+          runtimeAvailability: { DPH: options.ownedDphAdapter ? options.superagentDph?.()?.status(actor.id) : {available:true,configured:true,guide:''} },
+          attachmentRuntimes: defaultPi ? ['Pi'] : [],
+        });
         return true;
       }
       if (path === '/api/superagent/tasks' && method === 'POST') {
@@ -1498,19 +1540,59 @@ export function createCommunity(store, { token, body, options = {} }) {
           runtime: z.enum(['Pi', 'DPH', 'Remote']).default('DPH'),
           conversationId: z.string().max(200).nullable().optional(),
           projectId: z.string().max(100).nullable().optional(),
+          attachments: z.array(uuid).max(8).default([]),
         }).strict().parse(await body(req));
-        const task = superagent.create(actor.id, p);
-        void subagentDispatcher.dispatch(actor.id, task.id);
+        const existingDelegation = superagent.get(actor.id,p.id);
+        if(p.runtime==='DPH' && options.ownedDphAdapter && !existingDelegation) await options.superagentDph().admit(actor,p);
+        const linkedPi = piSubagents.owns(actor.id, p.id);
+        if (options.superagentComputer?.()?.owns(actor.id, p.id))
+          throw fail(409, '此任务已绑定电脑执行器，请查询原任务记录。');
+        if (p.runtime === 'Pi' && (defaultPi || linkedPi)) {
+          p.projectId = projectIdSchema.nullable().parse(p.projectId ?? null);
+          if (new Set(p.attachments).size !== p.attachments.length) throw fail(400, '附件不能重复。');
+          if (p.projectId && !linkedPi) await projectFor(actor, p.projectId, 'read');
+          const task = piSubagents.create(actor.id, p, (next, id, attachments) => {
+            if (runtimeBindings.get(actor.id, 'server', p.id) || branches.pending(actor.id, p.id))
+              throw fail(409, '委派对话编号已被使用，请另建任务。');
+            options.unified?.()?.assertWritable(actor.id, { origin: 'server', nativeId: p.id });
+            options.unified?.()?.assertProjectSelectable?.(actor, { origin: 'server', projectId: next.projectId });
+            return {
+              ...messageSchema.parse({ id, conversationId: next.id, input: next.input, projectId: next.projectId, attachments }),
+              attachmentFiles: chatFiles.selected(actor.id, next.id, attachments),
+              subagent: true,
+              toolAllowlist: [
+                'read', 'ask_user', 'chat_files', 'chat_read', 'web_search', 'fetch_content', 'get_search_content',
+                ...(next.projectId ? ['project_list', 'project_read', 'project_search'] : []),
+              ],
+            };
+          });
+          json(202, { task });
+          return true;
+        }
+        const { attachments, ...request } = p;
+        if (attachments.length) throw fail(400, '此执行器暂不支持委派附件。');
+        if (runtimes.length && !runtimes.includes(p.runtime) && !superagent.get(actor.id, p.id))
+          throw fail(503, '此执行器尚未连接。');
+        const task = superagent.create(actor.id, request);
+        if(!existingDelegation) void subagentDispatcher.dispatch(actor.id, task.id);
         json(202, { task });
         return true;
       }
       const superagentTaskRoute = path.match(/^\/api\/superagent\/tasks\/([^/]+)$/);
       if (superagentTaskRoute && method === 'GET') {
-        json(200, { task: superagent.get(actor.id, uuid.parse(superagentTaskRoute[1])) });
+        const id = uuid.parse(superagentTaskRoute[1]);
+        options.superagentComputer?.()?.snapshot(actor.id);
+        await options.superagentDph?.()?.refresh(actor.id);
+        const task = superagent.get(actor.id, id);
+        json(200, { task: task ? { ...task, ...options.superagentComputer?.()?.describe(actor.id, id), ...options.superagentDph?.()?.describe(actor.id,id) } : null });
         return true;
       }
       if (superagentTaskRoute && method === 'PATCH') {
         limit(`superagent-report:${actor.id}`, 60);
+        const id = uuid.parse(superagentTaskRoute[1]);
+        if (options.superagentDph?.()?.owns(actor.id,id)) throw fail(409,'此委派的状态由实际 DPH 执行器更新。');
+        if (piSubagents.owns(actor.id, id)) throw fail(409, '此委派的状态由实际 Pi 执行器更新。');
+        if (options.superagentComputer?.()?.owns(actor.id, id)) throw fail(409, '此委派的状态由实际电脑执行器更新。');
         const p = z.object({
           status: z.enum(['queued', 'running', 'waiting_user', 'succeeded', 'failed', 'unknown', 'cancelled']),
           revision: z.number().int().positive(),
@@ -1518,12 +1600,20 @@ export function createCommunity(store, { token, body, options = {} }) {
           report: z.string().max(12000).optional(),
           attention: z.string().max(12000).optional(),
         }).strict().parse(await body(req));
-        json(200, { task: superagent.report(actor.id, uuid.parse(superagentTaskRoute[1]), p) });
+        json(200, { task: superagent.report(actor.id, id, p) });
         return true;
       }
       if (superagentTaskRoute && method === 'DELETE') {
         const p = z.object({ revision: z.number().int().positive() }).strict().parse(await body(req));
-        json(200, { task: superagent.stop(actor.id, uuid.parse(superagentTaskRoute[1]), p.revision) });
+        const id = uuid.parse(superagentTaskRoute[1]);
+        if (options.superagentDph?.()?.owns(actor.id,id) && superagent.get(actor.id,id)?.revision !== p.revision) throw fail(409,'委派状态已更新，请刷新后重试。');
+        const computer = options.superagentComputer?.();
+        const task = computer?.owns(actor.id, id)
+          ? computer.stop(actor.id, id, p.revision)
+          : piSubagents.owns(actor.id, id)
+          ? await piSubagents.stop(actor.id, id, p.revision)
+          : options.superagentDph?.()?.owns(actor.id,id) ? await subagentDispatcher.stop(actor.id,id) : superagent.stop(actor.id,id,p.revision);
+        json(200, { task });
         return true;
       }
       if (path === '/api/pi/assist/cleanup' && method === 'POST') {

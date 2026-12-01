@@ -94,6 +94,8 @@ export function createRelayWorkspace(
     onlinePackages,
     appFunctions,
     unified,
+    authorizeJob,
+    jobAuthorization,
   },
 ) {
   const labels = createProjectLabels(db);
@@ -171,6 +173,8 @@ export function createRelayWorkspace(
     chatFiles,
     appFunctions,
     unified,
+    authorizeJob,
+    jobAuthorization,
   });
   const terminals = createRelayTerminals(db, { body, now, limit, ownedDevice, project });
   return {

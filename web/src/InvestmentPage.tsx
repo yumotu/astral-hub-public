@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
-import { BarChart3, BookOpen, ChevronRight, Database, ExternalLink, LineChart, LoaderCircle, MessageSquareText, Plus, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BarChart3, BookOpen, ChevronRight, ExternalLink, FileText, LineChart, LoaderCircle, MessageSquareText, Plus, Radar, RefreshCw, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { analyzeInvestmentMarketArea } from '../../shared/investment-market-analysis.mjs';
 import { api } from './data';
 import type { Settings } from './types';
 import { investmentDemoDashboard, investmentDemoHoldings, isInvestmentDemo, isInvestmentMobileDemo } from './investment-demo';
+import { InvestmentDphSearch, useInvestmentDphResearch } from './InvestmentDphSearch';
+import type { InvestmentResearchFinding } from './InvestmentDphSearch';
 
 type RiskProfile = 'conservative' | 'balanced' | 'growth';
 type AssetType =
@@ -30,14 +34,17 @@ type ResearchMetric = {
   tone?: 'positive' | 'negative' | 'neutral';
 };
 type AssetResearch = {
+  name?: string | null;
   as_of?: string | null;
+  sources?: string[];
+  missing?: string[];
   history?: HistorySeries[];
   valuation?: {
     status?: string | null;
     percentile?: number | null;
     metrics?: ResearchMetric[];
     note?: string | null;
-  };
+  } | null;
   risk?: {
     level?: string | null;
     volatility_1y?: number | null;
@@ -47,7 +54,7 @@ type AssetResearch = {
     liquidity?: string | null;
     metrics?: ResearchMetric[];
     note?: string | null;
-  };
+  } | null;
   dividends?: {
     yield_1y?: number | null;
     frequency?: string | null;
@@ -57,7 +64,7 @@ type AssetResearch = {
     trailing_3y?: number | null;
     metrics?: ResearchMetric[];
     note?: string | null;
-  };
+  } | null;
 };
 type Holding = {
   id: string;
@@ -112,9 +119,10 @@ type MarketArea = {
   id: string;
   title: string;
   market: Market;
-  quote?: { value?: number | null; unit?: string; change_1d?: number | null } | null;
+  quote?: { value?: number | null; unit?: string; change_1d?: number | null; as_of?: string | null } | null;
   source?: string | null;
   status?: string;
+  analysis?: ReturnType<typeof analyzeInvestmentMarketArea>;
 };
 type Dashboard = {
   generated_at: string;
@@ -148,8 +156,15 @@ const views = [
   ['funds', '基金筛选'],
   ['market', '市场态势'],
   ['stocks', '长期股票'],
-  ['international', '国际市场'],
 ] as const;
+
+function selectedDemoAsset(link: string | null): Extract<AssetSelection, { kind: RankingKind }> | null {
+  const [kind, code] = link?.split(':') ?? [];
+  if (kind !== 'fund' && kind !== 'stock') return null;
+  const candidates = kind === 'fund' ? investmentDemoDashboard.funds.rankings : investmentDemoDashboard.stocks.rankings;
+  const item = candidates.find((candidate) => candidate.code === code);
+  return item ? { kind, item } : null;
+}
 
 const regimeLabel: Record<string, string> = {
   risk_on: '风险偏好',
@@ -166,6 +181,18 @@ function percent(value: unknown) {
 function score(value: unknown) {
   return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(1) : '—';
 }
+
+const periodLabels: Record<string, string> = { '1M': '近1月', '3M': '近3月', '1Y': '近1年', '3Y': '近3年' };
+const missingAfterReadError = ['每日走势', '估值及口径', '分红公告'];
+const noMissingFields: string[] = [];
+const updatedTime = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: 'numeric', day: 'numeric',
+  hour: '2-digit', minute: '2-digit', hour12: false,
+});
+const findingLabels: Record<InvestmentResearchFinding['field'], string> = {
+  history: '日线资料', valuation: '估值资料', risk: '风险资料', dividends: '分红资料', profile: '基本资料',
+  evaluation: 'Agent 评价', watch: '观察建议',
+};
 
 function metric(metrics: Record<string, unknown> | undefined, key: string) {
   return metrics && typeof metrics[key] === 'number' ? metrics[key] : null;
@@ -188,15 +215,33 @@ function holdingGainPercent(holding: Holding) {
 }
 
 function holdingDayGain(holding: Holding) {
-  if (typeof holding.day_gain === 'number') return holding.day_gain;
+  if (holding.previous_close === 0) return null;
+  if (typeof holding.day_gain === 'number' && Number.isFinite(holding.day_gain)) return holding.day_gain;
   if (holding.current_price === null || typeof holding.previous_close !== 'number') return null;
   return Number(((holding.current_price - holding.previous_close) * holding.quantity).toFixed(2));
 }
 
 function holdingDayGainPercent(holding: Holding) {
-  if (typeof holding.day_gain_percent === 'number') return holding.day_gain_percent;
+  if (holding.previous_close === 0) return null;
+  if (typeof holding.day_gain_percent === 'number' && Number.isFinite(holding.day_gain_percent)) return holding.day_gain_percent;
   if (holding.current_price === null || typeof holding.previous_close !== 'number' || holding.previous_close <= 0) return null;
   return Number(((holding.current_price / holding.previous_close - 1) * 100).toFixed(2));
+}
+
+function observedDayGain(holdings: Holding[]) {
+  const known = holdings.map(holdingDayGain).filter((value): value is number => value !== null);
+  return {
+    value: known.length ? known.reduce((sum, value) => sum + value, 0) : null,
+    label: known.length && known.length < holdings.length ? `已覆盖 ${known.length}/${holdings.length} 项` : '较上一交易日',
+  };
+}
+
+function signedMoney(value: number | null) {
+  return value === null ? '—' : `${value > 0 ? '+' : ''}${money(value)}`;
+}
+
+function gainTone(value: number | null) {
+  return value ? (value > 0 ? 'investment-gain-positive' : 'investment-gain-negative') : undefined;
 }
 
 function assetResearchUrl(kind: AssetSelection['kind'], name: string, symbol: string, assetType?: AssetType) {
@@ -212,6 +257,7 @@ function assetResearchUrl(kind: AssetSelection['kind'], name: string, symbol: st
 
 function dateLabel(value: unknown) {
   if (typeof value !== 'string' || !value) return '—';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('zh-CN');
 }
@@ -221,7 +267,52 @@ function DetailMetricGrid({ metrics }: { metrics: ResearchMetric[] }) {
   return <div className="investment-research-metrics">{metrics.map((item) => <div key={`${item.label}-${item.value}`}><small>{item.label}</small><strong className={item.tone ? `investment-metric-${item.tone}` : undefined}>{item.value}</strong>{item.detail && <span>{item.detail}</span>}</div>)}</div>;
 }
 
+function sourceLink(value: string) {
+  try {
+    const url = new URL(value);
+    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch { /* The backend validates sources before they are stored. */ }
+  return null;
+}
+
+function ResearchFindings({ entries, demo, showLabel = true }: { entries: InvestmentResearchFinding[]; demo: boolean; showLabel?: boolean }) {
+  return <ul className="investment-research-findings" aria-label="DPH 补充资料">{entries.map((item) => {
+    const url = sourceLink(item.sourceUrl);
+    const updated = new Date(item.updatedAt);
+    return <li key={JSON.stringify([item.field, item.label, item.sourceUrl, item.value])}>
+      {(showLabel || item.stale) && <div className="investment-finding-heading">
+        {showLabel && <strong>{item.label || findingLabels[item.field]}</strong>}
+        {item.stale ? <span>待刷新</span> : showLabel && <span>{demo ? '演示补充' : 'DPH 补充'}</span>}
+      </div>}
+      <p>{item.value}</p>
+      {url ? <a href={url} target="_blank" rel="noopener noreferrer">{item.sourceTitle} <ExternalLink size={12} aria-hidden="true" /></a> : <span>{item.sourceTitle}</span>}
+      <div className="investment-finding-dates">
+        <span>资料日期 {item.asOf ? <time dateTime={item.asOf}>{dateLabel(item.asOf)}</time> : '未披露'}</span>
+        {Number.isFinite(updated.getTime()) && <span>更新于 <time dateTime={item.updatedAt}>{updatedTime.format(updated)}</time></span>}
+      </div>
+    </li>;
+  })}</ul>;
+}
+
+function ResearchBrief({ title, icon: Icon, entries, pending, empty, demo, wide = false }: {
+  title: string;
+  icon: LucideIcon;
+  entries: InvestmentResearchFinding[];
+  pending: boolean;
+  empty: string;
+  demo: boolean;
+  wide?: boolean;
+}) {
+  return <section className={`investment-detail-window investment-research-brief${wide ? ' investment-detail-window-wide' : ''}`} aria-label={title}>
+    <h3><Icon size={17} aria-hidden="true" />{title}</h3>
+    {entries.length > 0
+      ? <ResearchFindings entries={entries} demo={demo} showLabel={entries.length > 1} />
+      : <p className="investment-detail-note">{pending ? '正在查证公开资料…' : empty}</p>}
+  </section>;
+}
+
 function TrendChart({ name, series }: { name: string; series: HistorySeries | null }) {
+  const [cursor, setCursor] = useState<number | null>(null);
   if (!series || series.points.length < 2) return <div className="investment-detail-empty">暂无历史走势，刷新数据源后显示。</div>;
   const points = series.points.filter((point) => Number.isFinite(point));
   if (points.length < 2) return <div className="investment-detail-empty">暂无历史走势，刷新数据源后显示。</div>;
@@ -242,19 +333,32 @@ function TrendChart({ name, series }: { name: string; series: HistorySeries | nu
   const last = coordinates.at(-1) as (typeof coordinates)[number];
   const areaPath = `${linePath} L ${last.x.toFixed(2)} ${(height - padding).toFixed(2)} L ${first.x.toFixed(2)} ${(height - padding).toFixed(2)} Z`;
   const labels = series.labels || [];
+  const hasDailyDates = labels.length === points.length;
+  const activePoint = cursor === null ? last : coordinates[cursor] ?? last;
+  const value = points[cursor ?? points.length - 1];
   const change = series.change_percent;
   return (
     <div className="investment-trend-wrap">
       <div className="investment-trend-meta"><span>{series.unit || '指数化走势'} · {series.granularity === 'day' ? '每日' : series.period}</span><strong className={typeof change === 'number' && change < 0 ? 'investment-metric-negative' : 'investment-metric-positive'}>{typeof change === 'number' ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '区间涨跌 —'}</strong></div>
-      <svg className="investment-trend-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${name} ${series.period}历史走势`} preserveAspectRatio="none">
+      <svg className="investment-trend-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${name} ${series.period}历史走势`} preserveAspectRatio="none"
+        onPointerMove={(event) => {
+          if (!hasDailyDates) return;
+          const bounds = event.currentTarget.getBoundingClientRect();
+          const x = (event.clientX - bounds.left) / bounds.width * width;
+          setCursor(Math.max(0, Math.min(points.length - 1, Math.round((x - padding) / (width - 2 * padding) * (points.length - 1)))));
+        }}
+        onPointerLeave={() => setCursor(null)}
+      >
         <line className="investment-trend-gridline" x1={padding} x2={width - padding} y1={height * 0.25} y2={height * 0.25} />
         <line className="investment-trend-gridline" x1={padding} x2={width - padding} y1={height * 0.5} y2={height * 0.5} />
         <line className="investment-trend-gridline" x1={padding} x2={width - padding} y1={height * 0.75} y2={height * 0.75} />
         <path className="investment-trend-area" d={areaPath} />
         <path className="investment-trend-line" d={linePath} />
-        <circle className="investment-trend-point" cx={last.x} cy={last.y} r="4" />
+        {cursor !== null && <line className="investment-trend-gridline" x1={activePoint.x} x2={activePoint.x} y1={padding} y2={height - padding} />}
+        <circle className="investment-trend-point" cx={activePoint.x} cy={activePoint.y} r="4" />
       </svg>
       <div className="investment-trend-axis"><span>{labels[0] || series.period}</span><span>{labels[Math.floor(labels.length / 2)] || ''}</span><span>{labels.at(-1) || '最新'}</span></div>
+      {hasDailyDates && <p className="investment-trend-reading">{labels[cursor ?? points.length - 1]} · {series.unit} {value.toLocaleString('zh-CN', { maximumFractionDigits: 4 })}</p>}
     </div>
   );
 }
@@ -289,7 +393,7 @@ function PortfolioOverview({
   const categories = Object.entries(assetTypeLabels)
     .map(([type, label]) => ({ type: type as AssetType, label, value: buckets[type] || 0 }))
     .filter((item) => item.value > 0);
-  const dayGain = holdings.reduce((total, holding) => total + (holdingDayGain(holding) || 0), 0);
+  const dayGain = observedDayGain(holdings);
   const allocationTotal = categories.reduce((total, item) => total + item.value, 0);
   const donutRadius = 58;
   const donutCircumference = 2 * Math.PI * donutRadius;
@@ -311,7 +415,7 @@ function PortfolioOverview({
         <div className="investment-overview-hero-stats">
           <div><small>现金及固收</small><b>{money(cash)}</b></div>
           <div><small>风险资产</small><b>{money(risk)}</b></div>
-          <div><small>今日相对昨日</small><b className={dayGain >= 0 ? 'investment-gain-positive' : 'investment-gain-negative'}>{dayGain >= 0 ? '+' : ''}{money(dayGain)} 元</b></div>
+          <div><small>{dayGain.label}</small><b className={gainTone(dayGain.value)}>{signedMoney(dayGain.value)}{dayGain.value !== null ? ' 元' : ''}</b></div>
         </div>
       </div>
       <div className="investment-allocation">
@@ -337,29 +441,72 @@ function PortfolioOverview({
 function CategoryDetail({ assetType, holdings, onClose, onSelectHolding }: { assetType: AssetType; holdings: Holding[]; onClose: () => void; onSelectHolding: (holding: Holding) => void }) {
   const matching = holdings.filter((holding) => holding.asset_type === assetType);
   const total = matching.reduce((sum, holding) => sum + (holding.value || 0), 0);
-  const dayGain = matching.reduce((sum, holding) => sum + (holdingDayGain(holding) || 0), 0);
+  const dayGain = observedDayGain(matching);
   return (
     <section className="investment-card investment-category-detail" aria-label={`${assetTypeLabels[assetType]}详情`}>
       <div className="investment-card-heading">
         <div><span className="investment-eyebrow">分类详情</span><h2>{assetTypeLabels[assetType]}</h2></div>
         <button className="icon-button" type="button" aria-label="关闭分类详情" onClick={onClose}><X size={17} /></button>
       </div>
-      <div className="investment-category-summary"><span>合计市值 <b>{money(total)} 元</b></span><span className={dayGain >= 0 ? 'investment-gain-positive' : 'investment-gain-negative'}>今日相对昨日 <b>{dayGain >= 0 ? '+' : ''}{money(dayGain)} 元</b></span></div>
+      <div className="investment-category-summary"><span>合计市值 <b>{money(total)} 元</b></span><span className={gainTone(dayGain.value)}>{dayGain.label} <b>{signedMoney(dayGain.value)}{dayGain.value !== null ? ' 元' : ''}</b></span></div>
       <div className="investment-holding-list">
-        {matching.map((holding) => <button className="investment-holding-row investment-holding-row-button" type="button" key={holding.id} onClick={() => onSelectHolding(holding)}><div className="investment-holding-main"><strong>{holding.name}</strong><small>{holding.symbol || '无代码'} · 份额 {holding.quantity}</small><small>成本 {money(holding.cost_basis)} · 现价 {money(holding.current_price)} · 来源 {holding.source}</small></div><div className="investment-holding-value"><strong>{money(holding.value)} {holding.currency}</strong><small className={(holdingDayGain(holding) || 0) >= 0 ? 'investment-gain-positive' : 'investment-gain-negative'}>昨日比较 {(holdingDayGain(holding) || 0) >= 0 ? '+' : ''}{money(holdingDayGain(holding))} ({holdingDayGainPercent(holding) ?? '—'}%)</small></div><ChevronRight size={16} aria-hidden="true" /></button>)}
+        {matching.map((holding) => {
+          const gain = holdingDayGain(holding);
+          const ratio = holdingDayGainPercent(holding);
+          return <button className="investment-holding-row investment-holding-row-button" type="button" key={holding.id} onClick={() => onSelectHolding(holding)}><div className="investment-holding-main"><strong>{holding.name}</strong><small>{holding.symbol || '无代码'} · 份额 {holding.quantity}</small><small>成本 {money(holding.cost_basis)} · 现价 {money(holding.current_price)} · 来源 {holding.source}</small></div><div className="investment-holding-value"><strong>{money(holding.value)} {holding.currency}</strong><small className={gainTone(gain)}>较上一交易日 {signedMoney(gain)}{ratio === null ? '' : ` (${percent(ratio)})`}</small></div><ChevronRight size={16} aria-hidden="true" /></button>;
+        })}
       </div>
     </section>
   );
 }
 
-function AssetDetailPanel({ selection, holdings, onClose }: { selection: AssetSelection; holdings: Holding[]; onClose: () => void }) {
+function AssetDetailPanel({ selection, holdings, settings, demo, onOpenResearch, onClose }: {
+  selection: AssetSelection;
+  holdings: Holding[];
+  settings: Settings;
+  demo: boolean;
+  onOpenResearch?: (id: string) => void;
+  onClose: () => void;
+}) {
   const isHolding = selection.kind === 'holding';
-  const holding = isHolding ? selection.item : null;
+  const selectedHolding = isHolding ? selection.item : null;
+  const holding = selectedHolding ? holdings.find((item) => item.id === selectedHolding.id) ?? selectedHolding : null;
   const ranking = isHolding ? null : selection.item;
-  const name = holding?.name || ranking?.name || ranking?.code || '未命名标的';
+  const selectionName = holding?.name || ranking?.name || ranking?.code || '未命名标的';
   const symbol = holding?.symbol || ranking?.code || '';
   const assetType = holding?.asset_type || (selection.kind === 'fund' ? 'fund' : 'domestic_equity');
-  const research = holding?.research || ranking?.research || {};
+  const researchKind = assetType === 'fund' || assetType === 'cash_management' ? 'fund' : 'stock';
+  const marketCode = researchKind === 'fund' ? /^\d{6}$/ : /^(?:\d{6}(?:\.(?:sh|sz))?|(?:sh|sz)\d{6}|hk\d{5}|us[A-Z][A-Z.]{0,9})$/i;
+  const canResearch = marketCode.test(symbol) && ['fund', 'cash_management', 'domestic_equity', 'international_equity', 'gold', 'bond'].includes(assetType);
+  const [live, setLive] = useState<AssetResearch | null>(null);
+  const [lookupError, setLookupError] = useState('');
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => { panel.current?.scrollIntoView({ block: 'start' }); }, []);
+  useEffect(() => {
+    if (demo || !canResearch) return;
+    const stop = new AbortController();
+    const path = '/investment/asset-research?' + new URLSearchParams({ kind: researchKind, code: symbol });
+    api<AssetResearch>(settings, path, undefined, 'GET', false, { signal: stop.signal, fresh: true })
+      .then((value) => { if (!stop.signal.aborted) setLive(value); })
+      .catch((error) => { if (!stop.signal.aborted) setLookupError((error as Error).message); });
+    return () => stop.abort();
+  }, [canResearch, demo, researchKind, settings, symbol]);
+  const research = live ?? holding?.research ?? ranking?.research ?? {};
+  const name = holding?.name || research.name || selectionName;
+  const waitingForResearch = canResearch && !demo && !live && !lookupError;
+  const missingFields = research.missing ?? (lookupError ? missingAfterReadError : noMissingFields);
+  const dph = useInvestmentDphResearch({
+    settings, demo, kind: researchKind, code: symbol, enabled: canResearch,
+    allowAutomatic: !waitingForResearch && !lookupError, fields: missingFields,
+  });
+  const historyFindings = dph.record.findings.filter((item) => item.field === 'history');
+  const valuationFindings = dph.record.findings.filter((item) => item.field === 'valuation');
+  const riskFindings = dph.record.findings.filter((item) => item.field === 'risk');
+  const dividendFindings = dph.record.findings.filter((item) => item.field === 'dividends');
+  const profileFindings = dph.record.findings.filter((item) => item.field === 'profile');
+  const evaluationFindings = dph.record.findings.filter((item) => item.field === 'evaluation');
+  const watchFindings = dph.record.findings.filter((item) => item.field === 'watch');
+  const waitingForDph = !dph.ready || dph.pending || dph.submitting;
   const history = research.history || [];
   const defaultHistoryPeriod = history.find((item) => item.period === '1Y')?.period || history[0]?.period || '1Y';
   const [historyPeriod, setHistoryPeriod] = useState(defaultHistoryPeriod);
@@ -383,7 +530,7 @@ function AssetDetailPanel({ selection, holdings, onClose }: { selection: AssetSe
   if (typeof dividends?.yield_1y === 'number') dividendMetrics.push({ label: '近 1 年分红率', value: percent(dividends.yield_1y), tone: dividends.yield_1y > 0 ? 'positive' : 'neutral' });
   if (dividends?.frequency) dividendMetrics.push({ label: '分配频率', value: dividends.frequency });
   if (typeof dividends?.last_amount === 'number') dividendMetrics.push({ label: '最近每份分配', value: money(dividends.last_amount) });
-  if (dividends?.last_date) dividendMetrics.push({ label: '最近登记日', value: dateLabel(dividends.last_date) });
+  if (dividends?.last_date) dividendMetrics.push({ label: '最近分配日期', value: dateLabel(dividends.last_date) });
   if (dividends?.next_date) dividendMetrics.push({ label: '下次观察日', value: dateLabel(dividends.next_date) });
   if (typeof dividends?.trailing_3y === 'number') dividendMetrics.push({ label: '近 3 年累计分配', value: money(dividends.trailing_3y) });
   dividendMetrics.push(...(dividends?.metrics || []));
@@ -393,55 +540,73 @@ function AssetDetailPanel({ selection, holdings, onClose }: { selection: AssetSe
   const totalGain = holding ? holdingGain(holding) : null;
   const totalGainPercent = holding ? holdingGainPercent(holding) : null;
   const total = holdings.reduce((sum, item) => sum + (item.value || 0), 0);
-  const source = holding?.source || '当前研究快照';
-  const asOf = holding?.price_as_of || research.as_of || null;
+  const source = research.sources?.join(' · ') || (demo ? '演示快照' : holding?.source || '待查证');
+  const asOf = research.as_of || holding?.price_as_of || null;
   const url = assetResearchUrl(selection.kind, name, symbol, holding?.asset_type);
   const details = holding
     ? [
         ['市值', value === null ? '待补价格' : `${money(value)} ${holding.currency}`],
-        ['今日相对昨日', dayGain === null ? '待补充' : `${dayGain >= 0 ? '+' : ''}${money(dayGain)} (${dayGainPercent ?? '—'}%)`],
+        ['较上一交易日', dayGain === null ? '待补充' : `${signedMoney(dayGain)}${dayGainPercent === null ? '' : ` (${percent(dayGainPercent)})`}`],
         ['累计盈亏', totalGain === null ? '待补充' : `${totalGain >= 0 ? '+' : ''}${money(totalGain)} (${totalGainPercent ?? '—'}%)`],
         ['组合占比', total > 0 && value !== null ? `${((value / total) * 100).toFixed(1)}%` : '—'],
         ['数量', String(holding.quantity)],
         ['成本价 / 现价', `${money(holding.cost_basis)} / ${money(holding.current_price)}`],
       ]
-    : [
+    : ranking?.band === '行情观察' ? [
+        ['现价', money(metric(ranking.metrics, 'price'))],
+        ['相对前收盘', percent(metric(ranking.metrics, 'change_1d'))],
+        ['行情日期', String(ranking.metrics?.data_as_of || '—')],
+      ] : [
         ['研究评分', score(ranking?.score)],
         ['近 3 年年化', percent(metric(ranking?.metrics, 'annualized_return_3y'))],
         ['近 3 年最大回撤', percent(metric(ranking?.metrics, 'max_drawdown_3y'))],
         ['研究区间', ranking?.band || '—'],
-        ['置信度', ranking?.confidence === undefined ? '—' : percent((ranking.confidence || 0) * 100)],
+        ['置信度', percent(ranking?.confidence)],
         ['标的类型', assetTypeLabels[assetType] || '股票'],
       ];
   return (
-    <section className="investment-card investment-asset-detail" aria-label={`${name}详情`}>
+    <section ref={panel} className="investment-card investment-asset-detail" aria-label={`${name}详情`} aria-busy={waitingForResearch}>
       <div className="investment-card-heading">
         <div><span className="investment-eyebrow">{isHolding ? '持仓详情' : '研究详情'}</span><h2>{name}</h2><p className="investment-detail-symbol">{assetTypeLabels[assetType] || '股票'} · {symbol || '无代码'}</p></div>
         <button className="icon-button" type="button" aria-label="关闭资产详情" onClick={onClose}><X size={17} /></button>
       </div>
       <div className="investment-detail-grid">{details.map(([label, content]) => <div key={label}><small>{label}</small><strong>{content}</strong></div>)}</div>
-      <div className="investment-research-windows">
+      {canResearch && !waitingForResearch && <InvestmentDphSearch control={dph} demo={demo} onOpen={onOpenResearch} />}
+      {waitingForResearch ? <div className="investment-loading" role="status"><LoaderCircle className="spin" />正在读取标的日线和公开资料…</div> : <div className="investment-research-windows">
+        {canResearch && <>
+          <ResearchBrief title="标的背景" icon={FileText} entries={profileFindings} pending={waitingForDph} demo={demo} wide
+            empty={researchKind === 'fund' ? '查证后显示基金策略、主要投向和管理资料。' : '查证后显示公司主营业务、收入来源和行业背景。'} />
+          <ResearchBrief title="Agent 评价" icon={Sparkles} entries={evaluationFindings} pending={waitingForDph} demo={demo}
+            empty="暂无带来源的评价。查证后会说明主要优势、风险和判断依据。" />
+          <ResearchBrief title="观察建议" icon={Radar} entries={watchFindings} pending={waitingForDph} demo={demo}
+            empty="暂无带来源的观察建议。查证后会列出值得跟踪的指标和披露事件。" />
+        </>}
         <section className="investment-detail-window investment-detail-window-wide" aria-label="历史走势">
-          <div className="investment-detail-window-heading"><div><span className="investment-eyebrow">历史走势</span><h3>{historySeries ? `${historySeries.period}走势` : '历史走势'}</h3></div>{history.length > 0 && <div className="investment-period-tabs" role="tablist" aria-label="历史走势区间">{history.map((item) => <button type="button" role="tab" aria-selected={item.period === historyPeriod} className={item.period === historyPeriod ? 'active' : ''} key={item.period} onClick={() => setHistoryPeriod(item.period)}>{item.period}</button>)}</div>}</div>
-          <TrendChart name={name} series={historySeries} />
+          <div className="investment-detail-window-heading"><div><span className="investment-eyebrow">历史走势</span><h3>{historySeries ? `${periodLabels[historySeries.period] ?? historySeries.period}走势` : '历史走势'}</h3></div>{history.length > 0 && <div className="investment-period-tabs" role="tablist" aria-label="历史走势区间">{history.map((item) => <button type="button" role="tab" aria-selected={item.period === historySeries?.period} className={item.period === historySeries?.period ? 'active' : ''} key={item.period} onClick={() => setHistoryPeriod(item.period)}>{periodLabels[item.period] ?? item.period}</button>)}</div>}</div>
+          <TrendChart key={historySeries?.period ?? 'empty'} name={name} series={historySeries} />
+          {historyFindings.length > 0 && <ResearchFindings entries={historyFindings} demo={demo} />}
         </section>
         <section className="investment-detail-window" aria-label="估值信息">
-          <div className="investment-detail-window-heading"><div><span className="investment-eyebrow">估值</span><h3>估值水平</h3></div><span className="investment-detail-status">{valuation?.status || '待同步'}</span></div>
-          <DetailMetricGrid metrics={valuationMetrics} />
+          <div className="investment-detail-window-heading"><div><span className="investment-eyebrow">估值</span><h3>估值水平</h3></div><span className="investment-detail-status">{valuation?.status || (valuationFindings.length ? '资料已补充' : '待同步')}</span></div>
+          {(valuationMetrics.length > 0 || !valuationFindings.length) && <DetailMetricGrid metrics={valuationMetrics} />}
           {valuation?.note && <p className="investment-detail-note">{valuation.note}</p>}
+          {valuationFindings.length > 0 && <ResearchFindings entries={valuationFindings} demo={demo} />}
         </section>
         <section className="investment-detail-window" aria-label="风险信息">
-          <div className="investment-detail-window-heading"><div><span className="investment-eyebrow">风险</span><h3>风险画像</h3></div><span className="investment-detail-status">{risk?.level || '待同步'}</span></div>
-          <DetailMetricGrid metrics={riskMetrics} />
+          <div className="investment-detail-window-heading"><div><span className="investment-eyebrow">风险</span><h3>风险画像</h3></div><span className="investment-detail-status">{risk?.level || (riskMetrics.length ? '日线计算' : riskFindings.length ? '资料已补充' : '待同步')}</span></div>
+          {(riskMetrics.length > 0 || !riskFindings.length) && <DetailMetricGrid metrics={riskMetrics} />}
           {risk?.note && <p className="investment-detail-note">{risk.note}</p>}
+          {riskFindings.length > 0 && <ResearchFindings entries={riskFindings} demo={demo} />}
         </section>
         <section className="investment-detail-window" aria-label="分红信息">
-          <div className="investment-detail-window-heading"><div><span className="investment-eyebrow">分红</span><h3>分红与收益分配</h3></div><span className="investment-detail-status">{dividends?.frequency || '待同步'}</span></div>
-          <DetailMetricGrid metrics={dividendMetrics} />
+          <div className="investment-detail-window-heading"><div><span className="investment-eyebrow">分红</span><h3>分红与收益分配</h3></div><span className="investment-detail-status">{dividends?.frequency || (dividendMetrics.length ? '已披露' : dividendFindings.length ? '资料已补充' : '待查证')}</span></div>
+          {(dividendMetrics.length > 0 || !dividendFindings.length) && <DetailMetricGrid metrics={dividendMetrics} />}
           {dividends?.note && <p className="investment-detail-note">{dividends.note}</p>}
+          {dividendFindings.length > 0 && <ResearchFindings entries={dividendFindings} demo={demo} />}
         </section>
-      </div>
-      <div className="investment-detail-footer"><span>数据来源：{source}{asOf ? ` · ${new Date(asOf).toLocaleString('zh-CN')}` : ''}</span>{url && <a className="secondary investment-detail-link" href={url} target="_blank" rel="noreferrer"><ExternalLink size={14} />查看公开资料</a>}</div>
+      </div>}
+      {lookupError && <p className="investment-muted" role="status">公开资料读取失败。{lookupError}</p>}
+      <div className="investment-detail-footer"><span>{source}{asOf ? ` · ${dateLabel(asOf)}` : ''}</span>{url && <a className="secondary investment-detail-link" href={url} target="_blank" rel="noreferrer"><ExternalLink size={14} />查看公开资料</a>}</div>
       <p className="investment-muted">走势、估值、风险和分红信息用于研究参考，公开网页用于补充资料，净值和成交状态以对应官方披露或交易所数据为准。</p>
     </section>
   );
@@ -499,44 +664,65 @@ function TransactionAssistant({ settings, onChanged, demo = false }: { settings:
   );
 }
 
-function MarketCard({ title, market }: { title: string; market: Market }) {
-  return (
-    <article className="investment-card investment-market-card">
-      <div className="investment-card-heading">
-        <div>
-          <span className="investment-eyebrow">市场态势</span>
-          <h2>{title}</h2>
-        </div>
-        <span className="investment-regime">{regimeLabel[market.regime || ''] || '待分析'}</span>
-      </div>
-      <div className="investment-stat-grid">
-        <div><small>综合分数</small><strong>{score(market.score)}</strong></div>
-        <div><small>置信度</small><strong>{percent(typeof market.confidence === 'number' ? market.confidence * 100 : null)}</strong></div>
-        <div><small>基准数量</small><strong>{market.observations?.benchmark_count ?? '—'}</strong></div>
-        <div><small>数据日期</small><strong>{market.as_of || '—'}</strong></div>
-      </div>
-      {!!market.missing?.length && <p className="investment-muted">缺少字段：{market.missing.join('、')}</p>}
-    </article>
-  );
-}
-
-function MarketAreaCard({ area }: { area: MarketArea }) {
-  const ready = area.status === 'ready';
+function MarketAreaCard({ area, overseasIndices }: { area: MarketArea; overseasIndices?: Dashboard['international']['indices'] }) {
+  const status = area.status === 'quote_only' ? '仅参考报价' : regimeLabel[area.market.regime || ''] || '待数据';
+  const analysis = area.analysis ?? analyzeInvestmentMarketArea(area);
   return (
     <article className="investment-card investment-market-area-card">
       <div className="investment-card-heading">
         <div><span className="investment-eyebrow">领域态势</span><h2>{area.title}</h2></div>
-        <span className="investment-regime">{regimeLabel[area.market.regime || ''] || (ready ? '已更新' : '待数据')}</span>
+        <span className="investment-regime">{status}</span>
       </div>
       <div className="investment-stat-grid">
         <div><small>综合分数</small><strong>{score(area.market.score)}</strong></div>
-        <div><small>置信度</small><strong>{percent(typeof area.market.confidence === 'number' ? area.market.confidence * 100 : null)}</strong></div>
-        <div><small>领域报价</small><strong>{area.quote?.value === null || area.quote?.value === undefined ? '—' : `${money(area.quote.value)}${area.quote.unit ? ` ${area.quote.unit}` : ''}`}</strong></div>
+        <div><small>置信度</small><strong>{percent(area.market.score == null ? null : area.market.confidence)}</strong></div>
+        <div><small>领域报价</small><strong>{area.quote?.value == null ? '—' : area.quote.unit === 'USD/CNY' ? `${area.quote.value.toFixed(4)} USD/CNY` : `${money(area.quote.value)} ${area.quote.unit || ''}`}</strong></div>
         <div><small>数据日期</small><strong>{area.market.as_of || '—'}</strong></div>
       </div>
-      <p className="investment-market-area-foot">{area.quote?.change_1d === null || area.quote?.change_1d === undefined ? '相对昨日暂无报价变化' : `相对昨日 ${area.quote.change_1d >= 0 ? '+' : ''}${area.quote.change_1d.toFixed(2)}%`} · {area.source || (ready ? '公开市场数据' : '等待数据源')}</p>
+      <p className="investment-market-area-foot">{area.quote?.change_1d == null ? '暂无同口径前值' : `较${area.id === 'fx' ? '前次报价' : '前收盘'} ${area.quote.change_1d >= 0 ? '+' : ''}${area.quote.change_1d.toFixed(2)}%`} · {area.source || '等待数据源'}</p>
+      <section className="investment-market-analysis" aria-label={`${area.title}分析`}>
+        <h3><BarChart3 size={15} aria-hidden="true" />市场分析</h3>
+        <p className="investment-market-analysis-summary">{analysis.summary}</p>
+        <p className="investment-market-analysis-watch"><strong>观察重点</strong> {analysis.watch}</p>
+      </section>
+      <details className="investment-market-details">
+        <summary>查看分析详情</summary>
+        <div className="investment-market-details-body">
+          <div>
+            <h4>分析依据</h4>
+            {analysis.evidence.length ? <ul>{analysis.evidence.map((item) => <li key={item}>{item}</li>)}</ul> :
+              <p className="investment-muted">暂无可列出的分析依据。</p>}
+          </div>
+          <div>
+            <h4>数据边界</h4>
+            <p className="investment-muted">{analysis.limitation}</p>
+          </div>
+          {overseasIndices && <div>
+            <h4>海外指数</h4>
+            {overseasIndices.length ? <div className="investment-index-grid">
+              {overseasIndices.map((item, index) => <div key={`${String(item.code || item.symbol || 'index')}-${index}`}>
+                <strong>{String(item.name || item.code || '指数')}</strong>
+                <span>{typeof item.change_1d === 'number' && item.change_1d > 0 ? '+' : ''}{percent(item.change_1d)}</span>
+                <small>{[item.region || item.currency, item.data_as_of].filter(Boolean).map(String).join(' · ')}</small>
+              </div>)}
+            </div> : <p className="investment-muted">当前数据源尚未返回海外指数。</p>}
+          </div>}
+        </div>
+      </details>
     </article>
   );
+}
+
+function MarketOverview({ dashboard }: { dashboard: Dashboard }) {
+  const areas = dashboard.market_areas?.length ? dashboard.market_areas : [
+    { id: 'domestic_equity', title: '国内权益', market: dashboard.market },
+    { id: 'international_equity', title: '海外权益', market: dashboard.international.market },
+    { id: 'bond', title: '债券与固收', market: {} },
+    { id: 'gold', title: '黄金与大宗', market: {} },
+    { id: 'fx', title: '汇率与现金', market: {} },
+  ];
+  return <div className="investment-market-area-grid">{areas.map((area) => <MarketAreaCard key={area.id} area={area}
+    overseasIndices={area.id === 'international_equity' ? dashboard.international.indices : undefined} />)}</div>;
 }
 
 function HoldingsPanel({
@@ -661,7 +847,7 @@ function RankingList({ items, kind, onSelectItem }: { items: Ranking[]; kind: Ra
             </div>
           </div>
           <div className="investment-ranking-metrics">
-            <span>评分 <b>{score(item.score)}</b></span>
+            {item.band === '行情观察' ? <span>现价 <b>{money(metric(item.metrics, 'price'))}</b></span> : <span>评分 <b>{score(item.score)}</b></span>}
             {kind === 'fund' && <span>近3年 <b>{percent(metric(item.metrics, 'annualized_return_3y'))}</b></span>}
             {kind === 'fund' && <span>回撤 <b>{percent(metric(item.metrics, 'max_drawdown_3y'))}</b></span>}
             {kind === 'stock' && <span>{item.band || '研究区间'}</span>}
@@ -672,18 +858,50 @@ function RankingList({ items, kind, onSelectItem }: { items: Ranking[]; kind: Ra
   );
 }
 
-export function InvestmentPage({ settings }: { settings: Settings }) {
-  const demoMode = isInvestmentDemo();
-  const mobileDemoMode = isInvestmentMobileDemo();
-  const [view, setView] = useState<(typeof views)[number][0]>('portfolio');
+function AssetLookup({ kind, candidates, demo, onSelect }: { kind: RankingKind; candidates: Ranking[]; demo: boolean; onSelect: (item: Ranking) => void }) {
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  return <form className="investment-lookup" onSubmit={(event) => {
+    event.preventDefault();
+    const value = code.trim().toUpperCase();
+    const valid = kind === 'fund' ? /^\d{6}$/.test(value) : /^(?:[01356]\d{5}(?:\.(?:SH|SZ))?|(?:SH|SZ)\d{6}|HK\d{5}|US[A-Z][A-Z.]{0,9})$/.test(value);
+    if (!valid) { setError(kind === 'fund' ? '请输入 6 位基金代码。' : '请输入股票代码，如 600519 或 usAAPL。'); return; }
+    const found = candidates.find((item) => item.code?.toUpperCase() === value);
+    if (demo && !found) { setError(`演示可查询 ${candidates.map((item) => item.code).join('、')}。`); return; }
+    setError('');
+    onSelect(found ?? { code: value, name: value, band: '代码查询' });
+  }}>
+    <label htmlFor={`investment-lookup-${kind}`}>{kind === 'fund' ? '基金代码' : '股票代码'}</label>
+    <input id={`investment-lookup-${kind}`} value={code} maxLength={16} onChange={(event) => { setCode(event.target.value); setError(''); }} placeholder={kind === 'fund' ? '例如 016790' : '例如 600519'} />
+    <button className="secondary" type="submit">查看资料</button>
+    {error && <small role="alert">{error}</small>}
+  </form>;
+}
+
+export function InvestmentPage({ settings, scope = 'demo', onOpenResearch, previewDevice, previewAsset }: {
+  settings: Settings;
+  scope?: string;
+  onOpenResearch?: (id: string) => void;
+  previewDevice?: 'desktop' | 'mobile';
+  previewAsset?: string | null;
+}) {
+  const demoMode = !!previewDevice || isInvestmentDemo();
+  const mobileDemoMode = previewDevice ? previewDevice === 'mobile' : isInvestmentMobileDemo();
+  const [initialDemoAsset] = useState(() => demoMode ? selectedDemoAsset(previewAsset ?? null) : null);
+  const [view, setView] = useState<(typeof views)[number][0]>(() => {
+    if (initialDemoAsset) return initialDemoAsset.kind === 'fund' ? 'funds' : 'stocks';
+    return demoMode && previewAsset === 'market' ? 'market' : 'portfolio';
+  });
   const [selectedAssetType, setSelectedAssetType] = useState<AssetType | null>(null);
-  const [selectedAsset, setSelectedAsset] = useState<AssetSelection | null>(null);
+  const [selectedAsset, setSelectedAsset] = useState<AssetSelection | null>(initialDemoAsset);
   const [riskProfile, setRiskProfile] = useState<RiskProfile>('balanced');
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const request = useRef(0);
   const load = useCallback(async () => {
+    const generation = ++request.current;
     setBusy(true);
     setError('');
     if (demoMode) {
@@ -697,15 +915,20 @@ export function InvestmentPage({ settings }: { settings: Settings }) {
         api<Dashboard>(settings, `/investment/dashboard?risk_profile=${riskProfile}`),
         api<{ holdings: Holding[] }>(settings, '/investment/holdings'),
       ]);
+      if (generation !== request.current) return;
       setDashboard(result);
       setHoldings(account.holdings);
     } catch (e) {
-      setError((e as Error).message);
+      if (generation === request.current) setError((e as Error).message);
     } finally {
-      setBusy(false);
+      if (generation === request.current) setBusy(false);
     }
   }, [demoMode, riskProfile, settings]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    const timer = demoMode ? undefined : window.setInterval(() => { if (!document.hidden) void load(); }, 30 * 60_000);
+    return () => { request.current++; window.clearInterval(timer); };
+  }, [demoMode, load]);
   return (
     <section className={`investment-page${mobileDemoMode ? ' investment-demo-mobile' : ''}`} aria-label="投资研究">
       <header className="investment-heading">
@@ -719,21 +942,48 @@ export function InvestmentPage({ settings }: { settings: Settings }) {
         </div>
       </header>
       <nav className="investment-tabs" aria-label="投资研究视图">
-        {views.map(([id, label]) => <button key={id} className={view === id ? 'active' : ''} onClick={() => { setView(id); setSelectedAsset(null); setSelectedAssetType(null); }}>{label}</button>)}
+        {views.map(([id, label]) => <button type="button" aria-pressed={view === id} key={id} className={view === id ? 'active' : ''} onClick={() => { setView(id); setSelectedAsset(null); setSelectedAssetType(null); }}>{label}</button>)}
       </nav>
-      {demoMode && <div className="investment-demo-banner" role="status"><strong>演示数据</strong><span>完整合成持仓与行情，仅用于展示，不会读取或写入真实账号。</span><code>?demo=investment</code></div>}
+      {demoMode && <div className="investment-demo-banner" role="status"><strong>演示数据</strong><span>合成持仓、行情与查证资料，不会读取或写入真实账号。</span></div>}
       {error && <p className="error investment-error" role="alert">{error}</p>}
       {busy && !dashboard ? <div className="investment-loading"><LoaderCircle className="spin" /><span>正在读取公开市场数据…</span></div> : dashboard && (
         <div className="investment-content">
-          {selectedAsset && <AssetDetailPanel selection={selectedAsset} holdings={holdings} onClose={() => setSelectedAsset(null)} />}
-          {view === 'funds' && <><div className="investment-summary-grid"><div className="investment-summary"><small>候选基金</small><strong>{dashboard.funds.count}</strong></div><div className="investment-summary"><small>数据源</small><strong>{dashboard.source === 'live:tencent+eastmoney' ? '实时公开' : dashboard.source}</strong></div><div className="investment-summary"><small>生成时间</small><strong>{new Date(dashboard.generated_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</strong></div></div><section className="investment-card"><div className="investment-card-heading"><div><span className="investment-eyebrow">研究排序</span><h2>基金筛选</h2></div><BarChart3 size={20} /></div><RankingList items={dashboard.funds.rankings} kind="fund" onSelectItem={(item) => setSelectedAsset({ kind: 'fund', item })} /></section></>}
-          {view === 'market' && <div className="investment-market-grid investment-market-area-grid">{(dashboard.market_areas || [{ id: 'domestic_equity', title: '国内权益', market: dashboard.market }, { id: 'international_equity', title: '海外权益', market: dashboard.international.market }]).map((area) => <MarketAreaCard key={area.id} area={area} />)}</div>}
+          {(view === 'funds' || view === 'stocks') && <AssetLookup key={view} kind={view === 'funds' ? 'fund' : 'stock'} candidates={view === 'funds' ? dashboard.funds.rankings : dashboard.stocks.rankings} demo={demoMode} onSelect={(item) => setSelectedAsset({ kind: view === 'funds' ? 'fund' : 'stock', item })} />}
+          {selectedAsset && <AssetDetailPanel key={`${scope}:${selectedAsset.kind}:${selectedAsset.kind === 'holding' ? selectedAsset.item.id : selectedAsset.item.code}`} selection={selectedAsset} holdings={holdings} settings={settings} demo={demoMode} onOpenResearch={onOpenResearch} onClose={() => setSelectedAsset(null)} />}
+          {view === 'funds' && <><div className="investment-summary-grid"><div className="investment-summary"><small>候选基金</small><strong>{dashboard.funds.count}</strong></div><div className="investment-summary"><small>数据源</small><strong>{dashboard.source.startsWith('live:') ? '公开行情' : demoMode ? '演示行情' : dashboard.source}</strong></div><div className="investment-summary"><small>生成时间</small><strong>{new Date(dashboard.generated_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</strong></div></div><section className="investment-card"><div className="investment-card-heading"><div><span className="investment-eyebrow">研究排序</span><h2>基金筛选</h2></div><BarChart3 size={20} /></div><RankingList items={dashboard.funds.rankings} kind="fund" onSelectItem={(item) => setSelectedAsset({ kind: 'fund', item })} /></section></>}
+          {view === 'market' && <MarketOverview dashboard={dashboard} />}
           {view === 'stocks' && <section className="investment-card"><div className="investment-card-heading"><div><span className="investment-eyebrow">长期研究</span><h2>股票候选</h2></div><ShieldCheck size={20} /></div><RankingList items={dashboard.stocks.rankings} kind="stock" onSelectItem={(item) => setSelectedAsset({ kind: 'stock', item })} /></section>}
-          {view === 'international' && <><MarketCard title="国际市场" market={dashboard.international.market} /><section className="investment-card"><div className="investment-card-heading"><div><span className="investment-eyebrow">指数观察</span><h2>国际指数</h2></div><Database size={20} /></div><div className="investment-index-grid">{dashboard.international.indices.map((item, index) => <div key={`${String(item.code || item.symbol || 'index')}-${index}`}><strong>{String(item.name || item.code || '指数')}</strong><span>{percent(item.change_1d)}</span><small>{String(item.region || item.currency || '')}</small></div>)}</div></section></>}
           {view === 'portfolio' && <><PortfolioOverview summary={dashboard.portfolio.summary} holdings={holdings} dataAsOf={dashboard.portfolio.data_as_of} onCategorySelect={setSelectedAssetType} />{selectedAssetType && <CategoryDetail assetType={selectedAssetType} holdings={holdings} onClose={() => setSelectedAssetType(null)} onSelectHolding={(holding) => setSelectedAsset({ kind: 'holding', item: holding })} />}<TransactionAssistant settings={settings} demo={demoMode} onChanged={() => void load()} /><HoldingsPanel settings={settings} demo={demoMode} holdings={holdings} onChanged={() => void load()} onSelectHolding={(holding) => setSelectedAsset({ kind: 'holding', item: holding })} />{dashboard.daily_actions?.actions?.length ? <section className="investment-card investment-actions-card"><div className="investment-card-heading"><div><span className="investment-eyebrow">AI 建议</span><h2>研究建议</h2></div><ShieldCheck size={20} /></div><div className="investment-action-list">{dashboard.daily_actions.actions.map((item, index) => <article key={`${item.title || item.operation}-${index}`}><strong>{item.title || item.operation || '研究动作'}</strong><p>{item.reason || item.detail || '请查看依据后决定是否执行。'}</p></article>)}</div></section> : null}</>}
           <footer className="investment-footer"><span>数据日期：中国 {dashboard.market.as_of || '—'} · 国际 {dashboard.international.market.as_of || '—'}</span><span>{dashboard.data_sources.length} 个来源</span></footer>
+          {dashboard.data_missing.length > 0 && <p className="investment-muted">待补数据 · {dashboard.data_missing.join('、')}</p>}
         </div>
       )}
     </section>
   );
+}
+
+const demoSettings: Settings = {
+  url: '', token: '', autoSync: false, remember: false, apiKey: '', model: '', rememberKey: false, aiMode: 'server',
+};
+
+export function InvestmentDemoPreview() {
+  const [mobile, setMobile] = useState(isInvestmentMobileDemo);
+  const [sample, setSample] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('view') === 'market' ? 'market' : params.get('asset');
+  });
+  return <main className={`investment-preview${mobile ? ' investment-preview-mobile' : ''}`}>
+    <nav className="investment-preview-nav" aria-label="投资演示选项">
+      <div role="group" aria-label="演示场景">
+        <button className="secondary" type="button" aria-pressed={sample === 'fund:016790'} onClick={() => setSample('fund:016790')}>基金查证</button>
+        <button className="secondary" type="button" aria-pressed={sample === 'stock:600519'} onClick={() => setSample('stock:600519')}>股票查证</button>
+        <button className="secondary" type="button" aria-pressed={sample === 'market'} onClick={() => setSample('market')}>市场分析演示</button>
+      </div>
+      <div role="group" aria-label="演示设备">
+        <button className="secondary" type="button" aria-pressed={!mobile} onClick={() => setMobile(false)}>桌面预览</button>
+        <button className="secondary" type="button" aria-pressed={mobile} onClick={() => setMobile(true)}>手机预览</button>
+      </div>
+    </nav>
+    <InvestmentPage key={sample ?? 'overview'} settings={demoSettings} previewDevice={mobile ? 'mobile' : 'desktop'} previewAsset={sample} />
+  </main>;
 }

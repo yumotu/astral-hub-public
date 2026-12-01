@@ -1101,7 +1101,8 @@ test('broken Pi streams never save a fabricated completed reply and release requ
   const piConfig = {
     url: 'http://pi:8790',
     token: 'bridge-stream-error-test',
-    fetch: async () => {
+    fetch: async (url) => {
+      if (new URL(url).pathname === '/schedules/pending') return Response.json({ runs: [] });
       count++;
       if (count === 1)
         return new Response(JSON.stringify({ type: 'text_delta', delta: '未完成' }) + '\n', {

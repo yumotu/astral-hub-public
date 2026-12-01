@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { personalAppTools, personalScheduledTools } from './personal-app-tools.mjs';
 import { fail } from './accounts.mjs';
 import { createRelayArtifacts } from './relay-artifacts.mjs';
 import { longGoalControl } from '../deploy/pi/long-goal-command.mjs';
@@ -133,6 +134,8 @@ export function createRelayComputer(
     chatFiles,
     appFunctions,
     unified,
+    authorizeJob,
+    jobAuthorization,
   },
 ) {
   const columns = new Set(
@@ -191,7 +194,8 @@ export function createRelayComputer(
       input: j.input,
       access: j.access,
       thinkingLevel: j.thinking_level || 'off',
-      canSchedule: db.prepare('SELECT role FROM users WHERE id=?').get(j.owner)?.role === 'owner',
+      canSchedule: !jobAuthorization?.(j) && db.prepare('SELECT role FROM users WHERE id=?').get(j.owner)?.role === 'owner',
+      ...(jobAuthorization?.(j) ? { subagent: true } : {}),
       ...(j.resumed ? { resumeQuestion: JSON.parse(j.resumed) } : {}),
       ...(j.scheduled
         ? {
@@ -202,6 +206,7 @@ export function createRelayComputer(
       attachments:
         chatFiles?.selected(j.owner, j.conversation_id, JSON.parse(j.attachments || '[]')) || [],
       execute: !!j.execute,
+      ...(jobAuthorization?.(j) ? { authorization: jobAuthorization(j) } : {}),
       status: j.status,
       runtime: runtimeFor(j.owner, j.device_id, j.project_id, j.conversation_id),
       runState: agentRunState({
@@ -246,6 +251,7 @@ export function createRelayComputer(
     );
   function allowed(j) {
     if (!j.project_id) return;
+    authorizeJob?.(j);
     runtimeFor(j.owner, j.device_id, j.project_id, j.conversation_id);
     const p = project(j.device_id, j.project_id);
     if (j.access === 'edit' && !p.allow_write) throw fail(403, '本机已撤销文件修改权限。');
@@ -477,7 +483,8 @@ export function createRelayComputer(
         json(
           200,
           await appFunctions(
-            { owner: j.owner, task: j.id, conversation: j.conversation_id, origin: 'computer' },
+            { owner: j.owner, task: j.id, conversation: j.conversation_id, origin: 'computer',
+              ...(jobAuthorization?.(j) ? { allowlist: new Set(jobAuthorization(j).backgroundPlanId ? personalScheduledTools : personalAppTools) } : {}), },
             await body(req),
           ),
         );

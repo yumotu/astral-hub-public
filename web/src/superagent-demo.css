@@ -1,0 +1,74 @@
+.sa-demo-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.sa-demo-controls > span {
+  margin-right: auto;
+  padding-left: 7px;
+  border-left: 2px solid var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.sa-demo-controls button {
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.sa-demo-relay {
+  width: min(600px, 100%);
+  box-sizing: border-box;
+  padding: 24px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.8;
+}
+.superagent-demo-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  box-sizing: border-box;
+}
+.superagent-demo-shell .superagent-caretaker.is-page {
+  flex: 1;
+  min-height: 0;
+}
+.superagent-demo-shell .superagent-caretaker.is-page .is-page-panel {
+  height: calc(100dvh - 95px);
+}
+@media (max-width: 600px) {
+  .sa-demo-controls {
+    gap: 5px;
+    padding: 8px 10px;
+    font-size: 11px;
+  }
+  .sa-demo-controls button {
+    padding: 6px 8px;
+  }
+  .superagent-demo-shell .superagent-caretaker.is-page .is-page-panel {
+    height: calc(100dvh - 50px);
+  }
+}
+.superagent-demo-shell > .sa-demo-controls {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  min-width: 0;
+  flex-shrink: 0;
+}
+.superagent-demo-shell > .sa-demo-controls button {
+  width: auto;
+  flex: 0 0 auto;
+  justify-content: center;
+  white-space: nowrap;
+}

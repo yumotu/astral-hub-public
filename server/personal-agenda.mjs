@@ -1,0 +1,195 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { fail } from './accounts.mjs';
+
+const idSchema = z.string().uuid();
+const dateSchema = z.iso.date().refine((date) => date >= '0001-01-01', '日期格式不正确。');
+const timeSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, '时间应为 HH:MM。');
+const titleSchema = z.string().trim().min(1).max(160);
+const notesSchema = z.string().trim().max(2000);
+const revisionSchema = z.number().int().positive();
+const dayMs = 86_400_000;
+const maxActiveItems = 500;
+const briefGroupLimit = 10;
+
+export const agendaListSchema = z
+  .object({ from: dateSchema.optional(), to: dateSchema.optional() })
+  .strict()
+  .refine(({ from, to }) => (!from && !to) || (
+    !!from && !!to && from <= to && (Date.parse(to) - Date.parse(from)) / dayMs < 93
+  ), '请提供有效的起止日期，范围最多 93 天。');
+
+export const agendaCreateSchema = z
+  .object({
+    id: idSchema,
+    kind: z.enum(['event', 'todo']),
+    title: titleSchema,
+    date: dateSchema.nullable().default(null),
+    time: timeSchema.nullable().default(null),
+    notes: notesSchema.default(''),
+  })
+  .strict()
+  .refine(({ kind, date }) => kind !== 'event' || date !== null, '日程必须指定日期。')
+  .refine(({ date, time }) => time === null || date !== null, '设置时间前请先选择日期。');
+
+export const agendaUpdateSchema = z
+  .object({
+    revision: revisionSchema,
+    title: titleSchema.optional(),
+    date: dateSchema.nullable().optional(),
+    time: timeSchema.nullable().optional(),
+    notes: notesSchema.optional(),
+    done: z.boolean().optional(),
+  })
+  .strict()
+  .refine(({ revision, ...fields }) => Object.keys(fields).length > 0, '请至少修改一个事项字段。');
+
+export const agendaArchiveSchema = z.object({ revision: revisionSchema }).strict();
+
+function publicItem(row) {
+  return {
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    date: row.date,
+    time: row.time,
+    notes: row.notes,
+    done: Boolean(row.done),
+    revision: row.revision,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function createPersonalAgenda(db, { now = Date.now } = {}) {
+  db.exec(`CREATE TABLE IF NOT EXISTS superagent_agenda_items (
+    owner TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,
+    date TEXT,time TEXT,notes TEXT NOT NULL,done INTEGER NOT NULL DEFAULT 0,
+    revision INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
+    archived_at TEXT,creation_digest TEXT NOT NULL,PRIMARY KEY(owner,id),
+    CHECK(kind IN ('event','todo')),CHECK(done IN (0,1)),
+    CHECK(kind = 'todo' OR (date IS NOT NULL AND done = 0)),
+    CHECK(time IS NULL OR date IS NOT NULL)
+  );
+  CREATE INDEX IF NOT EXISTS superagent_agenda_active_date
+    ON superagent_agenda_items(owner,date,time,id) WHERE archived_at IS NULL;
+  CREATE INDEX IF NOT EXISTS superagent_agenda_pending_kind_date
+    ON superagent_agenda_items(owner,kind,date,time,id) WHERE archived_at IS NULL AND done=0;`);
+
+  const active = 'archived_at IS NULL';
+  const pending = `${active} AND done=0`;
+  const order = 'ORDER BY date IS NULL,date,time,created_at,id';
+  const base = 'SELECT * FROM superagent_agenda_items WHERE owner=?';
+  const byId = db.prepare(`${base} AND id=?`);
+  const entries = db.prepare(`${base} AND ${active} ${order}`);
+  const inRange = db.prepare(`${base} AND ${active} AND (date IS NULL OR date BETWEEN ? AND ?) ${order}`);
+  const datedForBrief = db.prepare(`${base} AND ${pending} AND kind=? AND date BETWEEN ? AND ? ${order} LIMIT ?`);
+  const overdueForBrief = db.prepare(`${base} AND ${pending} AND kind='todo' AND date<? ORDER BY date DESC,time,created_at,id LIMIT ?`);
+  const undatedForBrief = db.prepare(`${base} AND ${pending} AND kind='todo' AND date IS NULL ORDER BY created_at,id LIMIT ?`);
+  const insert = db.prepare(`INSERT INTO superagent_agenda_items
+    (owner,id,kind,title,date,time,notes,created_at,updated_at,creation_digest)
+    SELECT ?,?,?,?,?,?,?,?,?,? WHERE (
+      SELECT count(*) FROM superagent_agenda_items WHERE owner=? AND ${active}
+    ) < ? ON CONFLICT(owner,id) DO NOTHING`);
+  const patch = db.prepare(`UPDATE superagent_agenda_items SET title=?,date=?,time=?,notes=?,done=?,
+    updated_at=?,revision=revision+1 WHERE owner=? AND id=? AND revision=? AND ${active}`);
+  const markArchived = db.prepare(`UPDATE superagent_agenda_items SET archived_at=?,updated_at=?,
+    revision=revision+1 WHERE owner=? AND id=? AND revision=? AND ${active}`);
+
+  function get(owner, id) {
+    const row = byId.get(owner, id);
+    if (!row) throw fail(404, '事项不存在。');
+    return row;
+  }
+
+  function assertRevision(row, revision) {
+    if (row.revision !== revision) throw fail(409, '事项已更新，请刷新后重试。');
+  }
+
+  function list(owner, input = {}) {
+    const { from, to } = agendaListSchema.parse(input);
+    return (from ? inRange.all(owner, from, to) : entries.all(owner)).map(publicItem);
+  }
+
+  function create(owner, input) {
+    const { id, kind, title, date, time, notes } = agendaCreateSchema.parse(input);
+    const digest = createHash('sha256').update(JSON.stringify([kind, title, date, time, notes])).digest('hex');
+    const at = new Date(now()).toISOString();
+    insert.run(owner, id, kind, title, date, time, notes, at, at, digest, owner, maxActiveItems);
+    const row = byId.get(owner, id);
+    if (!row) throw fail(409, `每个账号最多保留 ${maxActiveItems} 条未归档事项。`);
+    if (row.archived_at) throw fail(409, '事项编号已归档，请使用新编号。');
+    if (row.creation_digest !== digest) throw fail(409, '事项编号已用于其他内容。');
+    return publicItem(row);
+  }
+
+  function update(owner, rawId, input) {
+    const id = idSchema.parse(rawId);
+    const change = agendaUpdateSchema.parse(input);
+    const row = get(owner, id);
+    if (row.archived_at) throw fail(404, '事项不存在。');
+    assertRevision(row, change.revision);
+
+    const title = change.title ?? row.title;
+    const date = change.date === undefined ? row.date : change.date;
+    const time = change.time === undefined ? (date === null ? null : row.time) : change.time;
+    const notes = change.notes ?? row.notes;
+    const done = Number(change.done ?? Boolean(row.done));
+    if (row.kind === 'event' && date === null) throw fail(400, '日程必须指定日期。');
+    if (row.kind === 'event' && done) throw fail(400, '只有待办事项可以标记为完成。');
+    if (date === null && time !== null) throw fail(400, '设置时间前请先选择日期。');
+    if (title === row.title && date === row.date && time === row.time && notes === row.notes && done === row.done)
+      return publicItem(row);
+
+    const at = new Date(now()).toISOString();
+    const written = patch.run(title, date, time, notes, done, at, owner, id, change.revision);
+    if (!written.changes) throw fail(409, '事项已更新，请刷新后重试。');
+    return publicItem({ ...row, title, date, time, notes, done, updated_at: at, revision: row.revision + 1 });
+  }
+
+  function archive(owner, rawId, input) {
+    const id = idSchema.parse(rawId);
+    const { revision } = agendaArchiveSchema.parse(input);
+    const row = get(owner, id);
+    if (row.archived_at && revision === row.revision - 1) return publicItem(row);
+    if (row.archived_at) throw fail(404, '事项不存在。');
+    assertRevision(row, revision);
+    const at = new Date(now()).toISOString();
+    const written = markArchived.run(at, at, owner, id, revision);
+    if (!written.changes) throw fail(409, '事项已更新，请刷新后重试。');
+    return publicItem({ ...row, updated_at: at, revision: row.revision + 1 });
+  }
+
+  function briefItems(owner, from, to) {
+    agendaListSchema.parse({ from, to });
+    if (!from || !to) throw fail(400, '请提供简报日期范围。');
+    return [
+      ...datedForBrief.all(owner, 'event', from, to, briefGroupLimit),
+      ...datedForBrief.all(owner, 'todo', from, to, briefGroupLimit),
+      ...overdueForBrief.all(owner, from, briefGroupLimit),
+      ...undatedForBrief.all(owner, briefGroupLimit),
+    ].map(publicItem).sort((a, b) => (a.date ?? '9999-99-99').localeCompare(b.date ?? '9999-99-99') || (
+      a.time ?? ''
+    ).localeCompare(b.time ?? ''));
+  }
+
+  async function handle(req, url, json, actor, body) {
+    const path = '/api/superagent/agenda';
+    if (url.pathname !== path && !url.pathname.startsWith(path + '/')) return false;
+    if (!actor?.id) throw fail(401, '请登录独立账号后使用日历和待办。');
+    const owner = actor.id;
+    const read = () => body(req, { maxBytes: 12_000 });
+    if (url.pathname === path && req.method === 'GET')
+      json(200, { items: list(owner, Object.fromEntries(url.searchParams)) });
+    else if (url.pathname === path && req.method === 'POST') json(201, { item: create(owner, await read()) });
+    else {
+      const route = url.pathname.match(/^\/api\/superagent\/agenda\/([^/]+)$/);
+      if (route && req.method === 'PATCH') json(200, { item: update(owner, route[1], await read()) });
+      else if (route && req.method === 'DELETE') json(200, { item: archive(owner, route[1], await read()) });
+      else throw fail(404, '日历或待办接口不存在。');
+    }
+    return true;
+  }
+
+  return { list, create, update, archive, briefItems, handle };
+}

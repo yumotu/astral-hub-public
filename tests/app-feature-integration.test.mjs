@@ -112,6 +112,34 @@ async function fixture(t) {
     tool({ action: 'invoke', name, input, callId: 'test-' + ++n });
   return { ...app, req, owner, other, tool, invoke, sent, task, conversation, release, payload };
 }
+
+test('SuperAgent attention rules created through app functions share the signed-in account feed', async (t) => {
+  const f = await fixture(t);
+  assert.equal((await f.req('/focus-radar')).status, 401);
+  const id = randomUUID();
+  const created = await f.invoke('focus_radar.create_rule', {
+    id, title: '项目进展', keywords: ['项目'], source: 'assistant',
+  });
+  assert.equal(created.state, 'done');
+  assert.equal(created.result.rule.id, id);
+
+  const insert = f.store.db.prepare('INSERT INTO app_notifications(owner,id,dedupe,payload,created_at) VALUES(?,?,?,?,?)');
+  const noticeId = randomUUID();
+  const payload = JSON.stringify({ kind: 'completed', title: '项目已完成', body: '可以查看结果', conversationId: f.conversation });
+  insert.run(f.owner.user.id, noticeId, noticeId, payload, new Date().toISOString());
+  insert.run(f.other.user.id, noticeId, noticeId, payload, new Date().toISOString());
+  const scan = await f.req('/focus-radar/scan', {}, f.owner.token);
+  assert.equal(scan.status, 200);
+  assert.deepEqual(scan.items.map((item) => item.target), [{ type: 'assistant', conversationId: f.conversation }]);
+  assert.deepEqual((await f.req('/focus-radar/scan', {}, f.other.token)).items, []);
+
+  const marked = await f.req('/focus-radar/items/' + scan.items[0].id, { read: true, saved: true }, f.owner.token, 'PATCH');
+  assert.equal(marked.status, 200);
+  assert.equal((await f.req('/focus-radar/unread', undefined, f.owner.token)).unreadCount, 0);
+  assert.deepEqual((await f.invoke('focus_radar.list')).result.items, [marked.item]);
+  assert.equal((await f.req('/focus-radar/items/' + marked.item.id, { read: false }, f.other.token, 'PATCH')).status, 404);
+});
+
 test('memory APIs and both chat-tool scopes share corrected data without leaking accounts or stale snapshots', async (t) => {
   const f = await fixture(t);
   assert.equal((await f.req('/memory')).status, 401);
@@ -330,6 +358,7 @@ test('Pi app functions expose the same investment workflow as DSH and keep write
   for (const name of [
     'investment.methodology',
     'investment.dashboard',
+    'investment.asset_research',
     'investment.query_data',
     'investment.screen_funds',
     'investment.analyze_bond_risk',

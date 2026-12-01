@@ -21,14 +21,14 @@ function emptyMarket() {
 }
 
 function marketArea(id, title, input, extra = {}) {
-  const market = input ? analyzeMarketRegime(input) : emptyMarket();
+  const market = input ? analyzeMarketRegime(input) : { ...emptyMarket(), as_of: extra.as_of ?? null };
   return {
     id,
     title,
     market,
     quote: extra.quote ?? null,
     source: extra.source ?? null,
-    status: input || extra.quote ? 'ready' : 'pending',
+    status: Number.isFinite(market.score) ? 'ready' : extra.quote ? 'quote_only' : 'pending',
   };
 }
 
@@ -57,18 +57,19 @@ export async function buildDashboardModel(provider, { riskProfile = "balanced" }
     },
     market,
     market_areas: [
-      marketArea('domestic_equity', '国内权益', seed.market),
-      marketArea('international_equity', '海外权益', internationalSeed.market),
+      marketArea('domestic_equity', '国内权益', seed.market, seed.market_reference ?? undefined),
+      marketArea('international_equity', '海外权益', internationalSeed.market, internationalSeed.reference ?? undefined),
       marketArea('bond', '债券与固收', assetMarkets.bond, assetMarkets.bond_meta),
       marketArea('gold', '黄金与大宗', assetMarkets.gold, assetMarkets.gold_meta),
       marketArea('fx', '汇率与现金', assetMarkets.fx, assetMarkets.fx_meta),
     ],
     stocks: {
-      count: stocks.length,
-      rankings: stocks.map((candidate) => ({
+      count: stocks.length || seed.stock_watch?.length || 0,
+      rankings: stocks.length ? stocks.map((candidate) => ({
         ...scoreLongTermStock(candidate),
         metrics: candidate,
-      })).sort((left, right) => (right.score ?? -1) - (left.score ?? -1)),
+      })).sort((left, right) => (right.score ?? -1) - (left.score ?? -1)) :
+        (seed.stock_watch ?? []).map((item) => ({ code: item.code, name: item.name, score: null, band: '行情观察', metrics: item })),
     },
     international: {
       market: internationalMarket,

@@ -7,6 +7,7 @@ import { localEnvironment, terminateTree } from './process-tree.mjs';
 import { checkGrant } from './workspace.mjs';
 import { activityDeadline } from './assets/activity-deadline.mjs';
 import { validQuestionContinuation } from './assets/question-continuation.mjs';
+import { hasComputerPermission } from './config.mjs';
 export async function createComputerTasks({
   config: configuration,
   configPath,
@@ -15,6 +16,7 @@ export async function createComputerTasks({
   ledgerFile,
   request,
   spawnWorker = fork,
+  onLifecycle = () => {},
 }) {
   await mkdir(dirname(ledgerFile), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(ledgerFile);
@@ -25,9 +27,10 @@ export async function createComputerTasks({
   const active = new Map();
   let closed = false,
     closing;
-  function stop(record) {
+  function stop(record, reason = 'shutdown') {
     if (record.stopped) return;
     record.stopped = true;
+    onLifecycle({ type: 'stop', jobId: record.job.id, reason, at: new Date().toISOString() });
     record.child.send({ type: 'cancel' }, () => {});
     record.killTimer = setTimeout(() => terminateTree(record.child, true), 1500);
   }
@@ -75,6 +78,11 @@ export async function createComputerTasks({
     const grant = await checkGrant(config.projects.find((p) => p.id === job.projectId));
     if ((job.execute && !grant.allowExecute) || (job.access === 'edit' && !grant.allowWrite))
       throw Error('本机授权已变化。');
+    if (job.authorization?.backgroundPlanId && !hasComputerPermission(grant, 'computer.background'))
+      throw Error('本机未开启项目后台任务权限。');
+    const authorizationExpires = job.authorization?.expiresAt == null ? null : Date.parse(job.authorization.expiresAt);
+    if (authorizationExpires !== null && (!Number.isFinite(authorizationExpires) || authorizationExpires <= Date.now()))
+      throw Error('任务授权已到期，请重新授权。');
     db.prepare("INSERT INTO jobs VALUES(?,?,'started',NULL)").run(job.id, input);
     const child = spawnWorker(fileURLToPath(new URL('./task-worker.mjs', import.meta.url)), [], {
       cwd: grant.root,
@@ -119,6 +127,7 @@ export async function createComputerTasks({
       if (beating || record.result) return;
       beating = true;
       try {
+        if (authorizationExpires !== null && Date.now() >= authorizationExpires) throw Error('任务授权已到期。');
         const c = configuration(),
           current = await checkGrant(c.projects.find((p) => p.id === job.projectId));
         if (current.root !== grant.root || current.ino !== grant.ino || current.dev !== grant.dev)
@@ -126,20 +135,24 @@ export async function createComputerTasks({
         if (
           (job.execute && !current.allowExecute) ||
           (job.access === 'edit' && !current.allowWrite)
+          || job.authorization?.backgroundPlanId && !hasComputerPermission(current, 'computer.background')
         )
           throw Error('本机已撤销权限');
         const r = await request(c, '/device/heartbeat', { jobId: job.id });
-        if (r.cancelled) stop(record);
+        if (r.cancelled) stop(record, 'server-heartbeat');
         else
           for (const control of r.controls || [])
             child.send({ type: 'steer', ...control }, () => {});
       } catch {
-        stop(record);
+        stop(record, 'local-heartbeat-permission');
       } finally {
         beating = false;
       }
     }
     const heartbeat = setInterval(() => void beat(), 2000);
+    const authorizationDelay = authorizationExpires === null ? null : authorizationExpires - Date.now();
+    const authorizationTimer = authorizationDelay !== null && authorizationDelay <= 2_147_483_647
+      ? setTimeout(() => stop(record, 'authorizationTimer'), Math.max(0, authorizationDelay)) : null;
     const timeout = activityDeadline(920000, () => stop(record));
     const waiting = new Set();
     child.on('message', (message) => {
@@ -179,6 +192,7 @@ export async function createComputerTasks({
       record.closed = true;
       clearInterval(progressTimer);
       clearInterval(heartbeat);
+      clearTimeout(authorizationTimer);
       timeout.close();
       clearTimeout(record.killTimer);
       if (!record.result) {
@@ -234,6 +248,7 @@ export async function createComputerTasks({
           p.dev !== r.grant.dev ||
           (r.job.access === 'edit' && !p.allowWrite) ||
           (r.job.execute && !p.allowExecute)
+          || r.job.authorization?.backgroundPlanId && !hasComputerPermission(p, 'computer.background')
         )
           stop(r);
       }

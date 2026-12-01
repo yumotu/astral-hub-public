@@ -125,11 +125,13 @@ export function createAppFunctions(
     const parameters = z.toJSONSchema(spec.schema, { io: 'input' });
     functions.set(spec.name, { ...spec, parameters });
   }
+  const permits = (ctx, name) => !ctx.allowlist || ctx.allowlist.has(name);
   async function execute(raw, input) {
     const ctx = context(raw);
     limited(ctx);
     const p = command.parse(input);
     if (p.action === 'memory') {
+      if (ctx.allowlist) throw fail(403, '此任务没有账号记忆权限。');
       const result = readMemory ? await readMemory(ctx, p.query) : { enabled: false, items: [] };
       context(ctx);
       return result;
@@ -137,7 +139,7 @@ export function createAppFunctions(
     if (p.action === 'catalog')
       return {
         functions: [...functions.values()]
-          .filter((s) => !s.available || s.available(ctx))
+          .filter((s) => permits(ctx, s.name) && (!s.available || s.available(ctx)))
           .map((s) => ({
             name: s.name,
             description: s.description,
@@ -155,13 +157,14 @@ export function createAppFunctions(
         !r ||
         r.origin !== ctx.origin ||
         r.task !== ctx.task ||
-        r.conversation !== ctx.conversation
+        r.conversation !== ctx.conversation ||
+        !permits(ctx, r.name)
       )
         throw fail(404, '此任务的功能调用不存在。');
       return view(r);
     }
     const spec = functions.get(p.name);
-    if (!spec || (spec.available && !spec.available(ctx)))
+    if (!spec || !permits(ctx, p.name) || (spec.available && !spec.available(ctx)))
       throw fail(404, '功能不存在或当前账号尚未配置。');
     const data = spec.schema.parse(p.input);
     const id = identifier(JSON.stringify([ctx.owner, ctx.origin, ctx.task, p.callId])),
@@ -291,7 +294,7 @@ export function createAppFunctions(
     execute,
     respond,
     pending,
-    scope(owner, p) {
+    scope(owner, p, { allowlist } = {}) {
       const secret = randomBytes(32).toString('hex'),
         digest = hash(secret);
       scopes.set(digest, {
@@ -299,6 +302,7 @@ export function createAppFunctions(
         task: p.id,
         conversation: p.conversationId,
         origin: 'pi',
+        ...(allowlist ? { allowlist: new Set(allowlist) } : {}),
         expires: now() + 16 * 60000,
       });
       return { url: internalUrl, token: secret, revoke: () => scopes.delete(digest) };
@@ -309,9 +313,12 @@ export function createAppFunctions(
     async before(req, url, json) {
       if (url.pathname !== '/api/pi/app-access') return false;
       if (req.method !== 'POST') throw fail(405, '软件工具仅接受POST。');
-      const s = scopes.get(hash(String(req.headers.authorization || '').replace(/^Bearer /, '')));
+      const digest = hash(String(req.headers.authorization || '').replace(/^Bearer /, ''));
+      const s = scopes.get(digest);
       if (!s || s.expires <= now()) throw fail(403, '软件工具的任务授权已失效。');
-      json(200, await execute(s, await body(req)));
+      const input = await body(req);
+      if (scopes.get(digest) !== s || s.expires <= now()) throw fail(403, '软件工具的任务授权已失效。');
+      json(200, await execute(s, input));
       return true;
     },
     async after(req, url, json, actor) {

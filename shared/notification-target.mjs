@@ -11,4 +11,6 @@ export const notificationTargetSchema = z.discriminatedUnion('type', [
     .strict(),
   z.object({ type: z.literal('contact'), contactId: z.string().uuid() }).strict(),
   z.object({ type: z.literal('contacts') }).strict(),
+  z.object({ type: z.literal('superagent-briefing'), runId: z.string().uuid() }).strict(),
+  z.object({ type: z.literal('superagent-cycle'), runId: z.string().uuid() }).strict(),
 ]);

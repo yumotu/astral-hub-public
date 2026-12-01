@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from './data';
+import { localAgendaDate, type AgendaItem } from './SuperAgentAgenda';
 import type { Settings } from './types';
 
 type TaskStatus = '待确认' | '未开始' | '进行中' | '已完成' | '已逾期' | '失败' | '待核对';
@@ -57,7 +58,8 @@ type ConversationRun = {
   id: string;
   title: string;
   project: string;
-  engine: 'Pi' | 'DPH';
+  engine: 'Pi' | 'DPH' | 'Remote';
+  origin?: 'server' | 'computer' | 'remote' | 'dph';
   status: '执行中' | '等待回复' | '已完成' | '失败' | '待核对';
   progress: number;
   round: number;
@@ -90,7 +92,9 @@ type ScheduledTask = {
   action: string;
   conversationId: string | null;
   conversationTitle: string;
+  source?: 'personal';
 };
+type BriefingPlan = { enabled: boolean; cadence: 'daily' | 'weekly'; time: string; timezone: string; nextRunAt: string | null };
 
 function dateAt(dayOffset: number, hour: number, minute = 0) {
   const value = new Date();
@@ -129,7 +133,7 @@ function money(value: number) {
   return value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function ConversationPanel({ runs: allRuns, detailed, onNotice, onOpenConversation }: { runs: ConversationRun[]; detailed?: boolean; onNotice: (value: string) => void; onOpenConversation: (id: string, title: string) => void }) {
+function ConversationPanel({ runs: allRuns, detailed, onNotice, onOpenConversation }: { runs: ConversationRun[]; detailed?: boolean; onNotice: (value: string) => void; onOpenConversation: (id: string, title: string, origin?: ConversationRun['origin']) => void }) {
   const runs = detailed ? allRuns : allRuns.filter((run) => run.status !== '已完成');
   return (
     <section className="mail-schedule-panel workbench-execution-panel">
@@ -142,7 +146,7 @@ function ConversationPanel({ runs: allRuns, detailed, onNotice, onOpenConversati
       </div>
       <div className="workbench-conversation-list">
         {runs.map((run) => (
-          <button key={run.id} className="workbench-conversation-row" onClick={() => run.conversationId && onOpenConversation(run.conversationId, run.conversationTitle)}>
+          <button key={run.id} className="workbench-conversation-row" onClick={() => run.conversationId && onOpenConversation(run.conversationId, run.conversationTitle, run.origin)}>
             <span className={`workbench-engine-mark ${run.engine.toLowerCase()}`}>{run.engine}</span>
             <span className="workbench-conversation-main">
               <strong>{run.title}</strong>
@@ -192,7 +196,9 @@ function LongTasksPanel({ tasks: allTasks, detailed }: { tasks: LongTask[]; deta
   );
 }
 
-function SchedulesPanel({ schedules, detailed }: { schedules: ScheduledTask[]; detailed?: boolean }) {
+function SchedulesPanel({ schedules, detailed, briefing, openBriefing }: {
+  schedules: ScheduledTask[]; detailed?: boolean; briefing?: BriefingPlan | null; openBriefing?: () => void;
+}) {
   const items = detailed ? schedules : schedules.slice(0, 2);
   return (
     <section className="mail-schedule-panel workbench-schedule-panel">
@@ -203,16 +209,27 @@ function SchedulesPanel({ schedules, detailed }: { schedules: ScheduledTask[]; d
         </div>
         <Repeat2 size={15} />
       </div>
-      <p className="workbench-panel-description">每个计划都绑定目标、执行引擎、项目和权限。运行失败只记录结果，不会自动重复执行已完成的操作。</p>
+      <p className="workbench-panel-description">查看计划状态、下次运行时间和执行位置。</p>
       <div className="workbench-schedule-list">
+        {briefing && <article className="workbench-schedule-row">
+          <span className={`workbench-schedule-icon ${briefing.enabled ? 'active' : ''}`}><Repeat2 size={16} /></span>
+          <div className="workbench-schedule-main"><strong>日程与待办简报</strong>
+            <small>{briefing.cadence === 'weekly' ? '每周' : '每天'} {briefing.time} · {briefing.timezone}</small>
+            <span>下次 {briefing.nextRunAt ? new Date(briefing.nextRunAt).toLocaleString('zh-CN', { timeZone: briefing.timezone }) : '已暂停'}</span>
+          </div>
+          {openBriefing && <button type="button" className="text-link" onClick={openBriefing}>查看<ChevronRight size={14} /></button>}
+        </article>}
         {items.map((schedule) => (
           <article className="workbench-schedule-row" key={schedule.id}>
             <span className={`workbench-schedule-icon ${schedule.status === '启用' ? 'active' : ''}`}><Repeat2 size={16} /></span>
             <div className="workbench-schedule-main"><strong>{schedule.title}</strong><small>{schedule.target} · {schedule.action}</small><span><b>{schedule.cadence}</b> · 下次 {schedule.nextRun} · 上次 {schedule.lastRun}</span></div>
             <span className={`workbench-schedule-toggle ${schedule.status === '启用' ? 'on' : ''}`}>{schedule.status}</span>
+            {schedule.source === 'personal' && openBriefing && <button type="button" className="text-link" onClick={openBriefing}>管理<ChevronRight size={14} /></button>}
           </article>
         ))}
+        {!items.length && !briefing && <p className="mail-schedule-empty">暂无周期计划。</p>}
       </div>
+      {!briefing && openBriefing && <button type="button" className="text-link" onClick={openBriefing}>设置周期简报<ArrowRight size={14} /></button>}
     </section>
   );
 }
@@ -310,6 +327,7 @@ function realWorkbenchData(payload: {
       title: realText(task.title || task.input, '未命名委派'),
       project: realText(task.projectId, 'SuperAgent'),
       engine: runtime,
+      origin: ['computer', 'remote', 'server', 'dph'].includes(task.origin) ? task.origin : 'server',
       status: status === '待确认' ? '等待回复' : status === '失败' ? '失败' : status === '待核对' ? '待核对' : status === '已完成' ? '已完成' : '执行中',
       progress: realProgress(task.progress, status),
       round: 0,
@@ -392,13 +410,21 @@ function realWorkbenchData(payload: {
   };
 }
 
-export function MailSchedulePage({ settings, openMail, openConversation }: { settings: Settings; openMail: () => void; openConversation?: (id: string, title: string) => void }) {
+export function MailSchedulePage({ settings, openMail, openConversation, openPersonal }: {
+  settings: Settings;
+  openMail: () => void;
+  openConversation?: (id: string, title: string, origin?: ConversationRun['origin']) => void;
+  openPersonal?: (tab: 'agenda' | 'briefings', agendaItemId?: string) => void;
+}) {
   const [view, setView] = useState<'overview' | 'tasks' | 'inbox' | 'conversations' | 'long' | 'schedules' | 'finance'>('overview');
   const [tasks, setTasks] = useState<ScheduleTask[]>([]);
   const [conversationRuns, setConversationRuns] = useState<ConversationRun[]>([]);
   const [longTasks, setLongTasks] = useState<LongTask[]>([]);
   const [schedules, setSchedules] = useState<ScheduledTask[]>([]);
   const [mails, setMails] = useState<ScheduleMail[]>([]);
+  const [personalAgenda, setPersonalAgenda] = useState<AgendaItem[]>([]);
+  const [briefingSchedule, setBriefingSchedule] = useState<BriefingPlan | null>(null);
+  const [busyAgenda, setBusyAgenda] = useState<string | null>(null);
   const [holdings, setHoldings] = useState<any[]>([]);
   const [investmentSummary, setInvestmentSummary] = useState<Record<string, unknown>>({});
   const [marketAreas, setMarketAreas] = useState<any[]>([]);
@@ -425,14 +451,18 @@ export function MailSchedulePage({ settings, openMail, openConversation }: { set
       get<any>('/investment/dashboard?risk_profile=balanced'),
       get<{ schedules?: any[] }>('/investment/schedules'),
       get<{ account?: unknown }>('/mail/account'),
+      settings.sessionToken ? get<{ items: AgendaItem[] }>('/superagent/agenda') : Promise.resolve({ items: [] }),
+      settings.sessionToken ? get<{ schedule: BriefingPlan | null }>('/superagent/briefing') : Promise.resolve({ schedule: null }),
+      settings.sessionToken ? get<{ plans: import('./SuperAgentCycles').CyclePlan[] }>('/superagent/cycles') : Promise.resolve({ plans: [] }),
     ]).then(async (results) => {
       if (!active) return;
-      const [pi, conversations, superagent, goals, investment, dashboard, scheduleResult, account] = results;
+      const [pi, conversations, superagent, goals, investment, dashboard, scheduleResult, account, agenda, briefing, cycles] = results;
       let mailResult: { messages?: any[] } = {};
       if (account.status === 'fulfilled' && account.value.account) {
         const mail = await Promise.allSettled([get<{ messages?: any[] }>('/mail/messages?mailbox=INBOX&limit=8')]);
         if (mail[0].status === 'fulfilled') mailResult = mail[0].value;
       }
+      if (!active) return;
       const mapped = realWorkbenchData({
         pi: { tasks: pi.status === 'fulfilled' ? pi.value.tasks : [], conversations: conversations.status === 'fulfilled' ? conversations.value.conversations : [] },
         superagent: superagent.status === 'fulfilled' ? superagent.value : {},
@@ -442,9 +472,19 @@ export function MailSchedulePage({ settings, openMail, openConversation }: { set
       });
       setTasks(mapped.tasks);
       setMails(mapped.mails);
+      setPersonalAgenda(agenda.status === 'fulfilled' ? agenda.value.items : []);
+      setBriefingSchedule(briefing.status === 'fulfilled' ? briefing.value.schedule : null);
       setConversationRuns(mapped.conversationRuns);
       setLongTasks(mapped.longTasks);
-      setSchedules(mapped.schedules);
+      const cyclePlans: ScheduledTask[] = cycles.status === 'fulfilled' ? cycles.value.plans.map(plan => ({
+        id: plan.id, title: plan.name, target: plan.target.kind === 'computer' ? '固定电脑项目' : plan.target.runtime==='DPH' ? 'DPH' : 'Pi（兼容）',
+        cadence: (plan.cadence === 'once' ? '一次性' : plan.cadence === 'weekly' ? '每周' : '每天') + ' ' + plan.time,
+        nextRun: plan.nextRunAt ? new Date(plan.nextRunAt).toLocaleString('zh-CN', { timeZone: plan.timezone }) : '—',
+        lastRun: plan.activeRunId ? '本期进行中' : '查看报告', status: plan.enabled ? '启用' : '已暂停',
+        action: plan.authorization?.active ? '后台授权有效' : plan.target.kind === 'computer' && plan.target.access === 'edit' ? '执行前核对后台授权' : '每期独立 subagent',
+        conversationId: plan.conversationId, conversationTitle: plan.name, source: 'personal',
+      })) : [];
+      setSchedules([...cyclePlans, ...mapped.schedules]);
       setHoldings(mapped.holdings);
       setInvestmentSummary(mapped.summary);
       setMarketAreas(mapped.marketAreas);
@@ -468,12 +508,48 @@ export function MailSchedulePage({ settings, openMail, openConversation }: { set
     [query, tasks],
   );
   const todayTasks = tasks.filter((task) => task.dueAt.toDateString() === new Date().toDateString());
-  const pendingCount = tasks.filter((task) => !['已完成'].includes(task.status)).length;
+  const todayAgenda = personalAgenda.filter((item) => item.date === localAgendaDate());
+  const timeline = [
+    ...todayTasks.map((task) => ({ id: 'task-' + task.id, time: formatTime(task.dueAt), title: task.title,
+      type: task.type, done: task.status === '已完成', open: () => setSelectedTask(task) })),
+    ...todayAgenda.map((item) => ({ id: 'agenda-' + item.id, time: item.time || '全天', title: item.title,
+      type: item.kind === 'event' ? '个人日程' : '个人待办', done: item.done,
+      open: openPersonal && (() => openPersonal('agenda', item.id)) })),
+  ].sort((a, b) => (a.time === '全天' ? '' : a.time).localeCompare(b.time === '全天' ? '' : b.time));
+  const today = localAgendaDate();
+  const weekEnd = new Date();
+  weekEnd.setDate(weekEnd.getDate() + 6);
+  const upcoming = [
+    ...tasks.filter(task => task.status !== '已完成').map(task => ({ id: 'task-' + task.id, title: task.title,
+      date: localAgendaDate(task.dueAt), time: formatTime(task.dueAt), source: task.type, open: () => setSelectedTask(task) })),
+    ...personalAgenda.filter(item => !item.done && item.date).map(item => ({ id: 'agenda-' + item.id,
+      title: item.title, date: item.date!, time: item.time || '全天', source: item.kind === 'todo' ? '个人待办' : '个人日程',
+      open: () => openPersonal?.('agenda', item.id) })),
+  ].filter(item => item.date >= today && item.date <= localAgendaDate(weekEnd))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
+  const personalTodos = personalAgenda.filter(item => item.kind === 'todo' &&
+    (item.title + item.notes + '个人待办').toLowerCase().includes(query.trim().toLowerCase()));
   const replyCount = tasks.filter((task) => task.reply && task.status !== '已完成').length;
-  const overdueCount = tasks.filter((task) => task.status === '已逾期').length;
+  const overdueCount = tasks.filter((task) => task.status === '已逾期').length +
+    personalAgenda.filter(item => item.kind === 'todo' && !item.done && item.date && item.date < today).length;
   const activeConversationCount = conversationRuns.filter((run) => run.status !== '已完成').length;
   const activeLongTaskCount = longTasks.filter((task) => task.status === '执行中').length;
-  const enabledScheduleCount = schedules.filter((schedule) => schedule.status === '启用').length;
+  const enabledScheduleCount = schedules.filter((schedule) => schedule.status === '启用').length + Number(!!briefingSchedule?.enabled);
+  const pausedScheduleCount = schedules.filter((schedule) => schedule.status === '已暂停').length + Number(briefingSchedule?.enabled === false);
+  const openBriefing = openPersonal && (() => openPersonal('briefings'));
+
+  async function togglePersonalTodo(item: AgendaItem) {
+    if (busyAgenda) return;
+    setBusyAgenda(item.id);
+    try {
+      const { item: next } = await api<{ item: AgendaItem }>(settings, '/superagent/agenda/' + item.id,
+        { revision: item.revision, done: !item.done }, 'PATCH');
+      setPersonalAgenda(current => current.map(value => value.id === next.id ? next : value));
+      setNotice(next.done ? '已完成待办，日历和简报会同步更新。' : '已恢复待办。');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '待办更新失败，请刷新后重试。');
+    } finally { setBusyAgenda(null); }
+  }
 
   function completeTask(id: string) {
     setTasks((current) =>
@@ -483,8 +559,8 @@ export function MailSchedulePage({ settings, openMail, openConversation }: { set
     setNotice('已在当前工作台标记完成；原始任务状态仍由对应插件管理。');
   }
 
-  function openTargetConversation(id: string, title: string) {
-    if (openConversation) openConversation(id, title);
+  function openTargetConversation(id: string, title: string, origin?: ConversationRun['origin']) {
+    if (openConversation) openConversation(id, title, origin);
     else setNotice(`已选择「${title}」作为目标对话。`);
   }
 
@@ -545,7 +621,7 @@ export function MailSchedulePage({ settings, openMail, openConversation }: { set
           <section className="mail-schedule-metrics workbench-metrics" aria-label="工作台摘要">
             <article>
               <span>今天待处理</span>
-              <strong>{todayTasks.length + 1}</strong>
+              <strong>{timeline.filter((item) => !item.done).length}</strong>
               <small>按截止时间排序</small>
             </article>
             <article>
@@ -556,17 +632,17 @@ export function MailSchedulePage({ settings, openMail, openConversation }: { set
             <article>
               <span>长期目标</span>
               <strong>{activeLongTaskCount}</strong>
-              <small>另有 1 项待验收</small>
+              <small>{longTasks.filter(task => task.status === '待验收').length} 项待验收</small>
             </article>
             <article>
               <span>定时计划</span>
               <strong>{enabledScheduleCount}</strong>
-              <small>1 项已暂停</small>
+              <small>{pausedScheduleCount} 项已暂停</small>
             </article>
             <article>
               <span>未来 7 天</span>
-              <strong>{pendingCount}</strong>
-              <small>邮件与对话合并</small>
+              <strong>{upcoming.length}</strong>
+              <small>日程与任务合并</small>
             </article>
             <article className={overdueCount ? 'is-danger' : ''}>
               <span>需要回复</span>
@@ -587,33 +663,24 @@ export function MailSchedulePage({ settings, openMail, openConversation }: { set
                 </span>
               </div>
               <div className="mail-schedule-timeline">
-                {[
-                  { time: '09:30', label: '整理收件箱', type: '系统建议', done: true },
-                  ...todayTasks.map((task) => ({
-                    time: formatTime(task.dueAt),
-                    label: task.title,
-                    type: task.type,
-                    task,
-                  })),
-                  { time: '21:00', label: '预留检查时间', type: '建议安排', done: false },
-                ].map((item, index) => (
-                  <div className="mail-schedule-timeline-row" key={`${item.time}-${item.label}`}>
+                {!timeline.length && <p className="mail-schedule-empty">今天暂无安排。</p>}
+                {timeline.map((item) => (
+                  <div className="mail-schedule-timeline-row" key={item.id}>
                     <time>{item.time}</time>
-                    <span className={`mail-schedule-timeline-marker ${'done' in item && item.done ? 'done' : ''}`}>
-                      {'done' in item && item.done ? <Check size={12} /> : <span />}
+                    <span className={`mail-schedule-timeline-marker ${item.done ? 'done' : ''}`}>
+                      {item.done ? <Check size={12} /> : <span />}
                     </span>
-                    <button
-                      className="mail-schedule-timeline-event"
-                      onClick={() => 'task' in item && setSelectedTask(item.task)}
-                      disabled={!('task' in item)}
-                    >
-                      <strong>{item.label}</strong>
+                    <button className="mail-schedule-timeline-event" onClick={item.open} disabled={!item.open}>
+                      <strong>{item.title}</strong>
                       <small>{item.type}</small>
                     </button>
-                    {index === 2 && <span className="mail-schedule-current-line" />}
                   </div>
                 ))}
               </div>
+              {openPersonal && <div className="mail-schedule-heading-actions">
+                <button className="secondary" onClick={() => openPersonal('agenda')}><CalendarDays size={15} />日程与待办</button>
+                <button className="secondary" onClick={() => openPersonal('briefings')}><Repeat2 size={15} />周期简报</button>
+              </div>}
             </section>
 
             <section className="mail-schedule-panel mail-schedule-risk-panel">
@@ -643,7 +710,7 @@ export function MailSchedulePage({ settings, openMail, openConversation }: { set
               </div>
               <div className="mail-schedule-confidence">
                 <Sparkles size={16} />
-                <span>AI 已从最近 30 天邮件中识别 8 项事项</span>
+                <span>当前账号共有 {tasks.length} 项对话任务和 {personalAgenda.filter(item => item.kind === 'todo' && !item.done).length} 项未完成待办</span>
               </div>
             </section>
           </div>
@@ -659,23 +726,20 @@ export function MailSchedulePage({ settings, openMail, openConversation }: { set
               </button>
             </div>
             <div className="mail-schedule-upcoming-list">
-              {tasks
-                .filter((task) => task.status !== '已完成')
-                .slice(0, 5)
-                .map((task) => (
-                  <button key={task.id} className="mail-schedule-upcoming-row" onClick={() => setSelectedTask(task)}>
+              {upcoming.slice(0, 5).map((item) => (
+                  <button key={item.id} className="mail-schedule-upcoming-row" onClick={item.open}>
                     <span className="mail-schedule-upcoming-date">
-                      <b>{formatDay(task.dueAt)}</b>
-                      <small>{formatTime(task.dueAt)}</small>
+                      <b>{item.date.slice(5)}</b>
+                      <small>{item.time}</small>
                     </span>
                     <span className="mail-schedule-upcoming-main">
-                      <strong>{task.title}</strong>
-                      <small>{task.sender} · {task.duration} 分钟</small>
+                      <strong>{item.title}</strong>
+                      <small>{item.source}</small>
                     </span>
-                    <span className={`status-badge ${statusClass[task.status]}`}>{task.status}</span>
                     <ChevronRight size={16} />
                   </button>
                 ))}
+              {!upcoming.length && <p className="mail-schedule-empty">未来 7 天暂无安排。</p>}
             </div>
           </section>
 
@@ -710,7 +774,7 @@ export function MailSchedulePage({ settings, openMail, openConversation }: { set
             <LongTasksPanel tasks={longTasks} />
           </div>
           <div className="workbench-overview-grid">
-            <SchedulesPanel schedules={schedules} />
+            <SchedulesPanel schedules={schedules} briefing={briefingSchedule} openBriefing={openBriefing} />
             <FinancePanel holdings={holdings} summary={investmentSummary} marketAreas={marketAreas} onNotice={setNotice} />
           </div>
         </>
@@ -719,7 +783,7 @@ export function MailSchedulePage({ settings, openMail, openConversation }: { set
       ) : view === 'long' ? (
         <LongTasksPanel tasks={longTasks} detailed />
       ) : view === 'schedules' ? (
-        <SchedulesPanel schedules={schedules} detailed />
+        <SchedulesPanel schedules={schedules} detailed briefing={briefingSchedule} openBriefing={openBriefing} />
       ) : view === 'finance' ? (
         <FinancePanel detailed holdings={holdings} summary={investmentSummary} marketAreas={marketAreas} onNotice={setNotice} />
       ) : view === 'tasks' ? (
@@ -735,6 +799,17 @@ export function MailSchedulePage({ settings, openMail, openConversation }: { set
             </label>
           </div>
           <div className="mail-schedule-task-list">
+            {personalTodos.map(item => <div className="mail-schedule-task-row" key={'agenda-' + item.id}>
+              <button type="button" className={`mail-schedule-task-check ${item.done ? 'checked' : ''}`}
+                aria-label={(item.done ? '恢复待办 ' : '完成待办 ') + item.title} disabled={!!busyAgenda}
+                onClick={() => void togglePersonalTodo(item)}>{item.done && <Check size={14} />}</button>
+              <button type="button" className="mail-schedule-task-main" onClick={() => openPersonal?.('agenda', item.id)} disabled={!openPersonal}>
+                <strong>{item.title}</strong><small>个人待办{item.notes ? ' · ' + item.notes : ''}</small>
+              </button>
+              <span className="mail-schedule-task-due"><b>{item.date || '未排期'}</b><small>{item.time || ''}</small></span>
+              <span className="status-badge">{item.done ? '已完成' : item.date && item.date < today ? '已逾期' : '未开始'}</span>
+              <ChevronRight size={16} />
+            </div>)}
             {filteredTasks.map((task) => (
               <div className="mail-schedule-task-row" key={task.id}>
                 <button
@@ -753,7 +828,7 @@ export function MailSchedulePage({ settings, openMail, openConversation }: { set
                 <ChevronRight size={16} />
               </div>
             ))}
-            {!filteredTasks.length && <div className="mail-schedule-empty">没有匹配的当前账号任务。</div>}
+            {!filteredTasks.length && !personalTodos.length && <div className="mail-schedule-empty">没有匹配的当前账号任务。</div>}
           </div>
         </section>
       ) : (

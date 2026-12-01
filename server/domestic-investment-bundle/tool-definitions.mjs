@@ -26,6 +26,8 @@ export async function createDomesticInvestmentService(config = {}) {
   });
   return {
     provider,
+    async quoteHoldings(holdings) { return provider.quoteHoldings(holdings); },
+    async assetResearch(kind, code) { return provider.assetResearch(kind, code); },
     async dashboard({ risk_profile = "balanced" } = {}) { return buildDashboardModel(provider, { riskProfile: risk_profile }); },
     methodology() { return { instructions: SERVER_INSTRUCTIONS, methodology: METHODOLOGY, source_hierarchy: SOURCE_HIERARCHY }; },
     async query({ dataset, params = {}, fields } = {}) { return provider.query(dataset, params, fields); },
@@ -68,7 +70,6 @@ export async function createDomesticInvestmentService(config = {}) {
       };
     },
     async refreshQuotes({ holdings = [] } = {}) {
-      if (typeof provider.quoteHoldings !== "function") return { status: "unavailable", updated: 0, quotes: [] };
       const quotes = await provider.quoteHoldings(Array.isArray(holdings) ? holdings : []);
       return { status: "preview", updated: quotes.length, quotes };
     },

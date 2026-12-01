@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { fail } from './accounts.mjs';
+import { personalScheduledTools } from './personal-app-tools.mjs';
 
 const uuid = z.string().uuid();
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -33,11 +34,12 @@ export function dshAppEndpoint(value) {
 // never bearer credentials. Restart cannot re-grant an external native session.
 export function createDshAppTools(
   db,
-  { body, endpoint = '', engine, sessionActive, targetActive, now = Date.now, fileBridge },
+  { body, endpoint = '', engine, sessionActive, targetActive, backgroundActive = () => false, now = Date.now, fileBridge },
 ) {
   endpoint = dshAppEndpoint(endpoint);
   const grants = new Map();
   let closed = false;
+  const backgroundAuthority = Symbol('server-issued-background-run');
   db.exec(`CREATE TABLE IF NOT EXISTS dsh_app_tasks(
     owner TEXT NOT NULL,id TEXT NOT NULL,conversation_id TEXT NOT NULL,connection_id TEXT NOT NULL,
     session_id TEXT NOT NULL,session_hash TEXT NOT NULL,request_id TEXT NOT NULL,input TEXT NOT NULL,
@@ -45,16 +47,18 @@ export function createDshAppTools(
     PRIMARY KEY(owner,id));
     CREATE INDEX IF NOT EXISTS dsh_app_conversation ON dsh_app_tasks(owner,conversation_id,state);
     UPDATE dsh_app_tasks SET state='revoked' WHERE state IN ('binding','ready','running');`);
+  for (const [name,type] of [['allowlist','TEXT'],['run_id','TEXT'],['background','INTEGER NOT NULL DEFAULT 0'],['authority_expires','INTEGER']])
+    if(!db.prepare('PRAGMA table_info(dsh_app_tasks)').all().some(c=>c.name===name)) db.exec(`ALTER TABLE dsh_app_tasks ADD COLUMN ${name} ${type}`);
   const row = (owner, id) =>
     db.prepare('SELECT * FROM dsh_app_tasks WHERE owner=? AND id=?').get(owner, id);
+  const authorityActive = r => !!r && (r.background ? r.authority_expires > now() && backgroundActive(r) : sessionActive(r.owner,r.session_hash)) && targetActive(r.owner,r.conversation_id,r.connection_id,r.session_id);
   function active(r) {
     return (
       !closed &&
       !!r &&
       ['ready', 'running'].includes(r.state) &&
       r.expires > now() &&
-      sessionActive(r.owner, r.session_hash) &&
-      targetActive(r.owner, r.conversation_id, r.connection_id, r.session_id)
+      authorityActive(r)
     );
   }
   function revokeTask(owner, id, state = 'revoked') {
@@ -79,10 +83,11 @@ export function createDshAppTools(
       revokeTask(owner, r.id);
   }
   function context(r) {
-    return { owner: r.owner, task: r.id, conversation: r.conversation_id, origin: 'dsh' };
+    return { owner: r.owner, task: r.id, conversation: r.conversation_id, origin: 'dsh', ...(r.allowlist ? { allowlist:new Set(JSON.parse(r.allowlist)) } : {}) };
   }
   return {
     enabled: !!endpoint,
+    accepts(req) { return grants.has(hash(String(req.headers.authorization || '').replace(/^Bearer /,''))); },
     active(ctx) {
       const r = row(ctx.owner, ctx.task);
       return !!r && r.conversation_id === ctx.conversation && active(r);
@@ -105,10 +110,12 @@ export function createDshAppTools(
     pending(owner, conversationId) {
       return this.tasks(owner, conversationId).flatMap((t) => engine()?.pending(owner, t.id) || []);
     },
-    async prepare(actor, conversation, request, chat) {
+    async prepare(actor, conversation, request, chat, policy = {}) {
       if (!endpoint || !engine()) throw fail(503, '服务器尚未配置DSH软件工具入口。');
-      if (!actor.sessionHash || !sessionActive(actor.id, actor.sessionHash))
+      const background = policy.authority === backgroundAuthority;
+      if (!background && (!actor.sessionHash || !sessionActive(actor.id, actor.sessionHash)))
         throw fail(403, '当前登录授权已失效。');
+      if (background && (!policy.runId || !backgroundActive({owner:actor.id,id:request.id,conversation_id:conversation.id,session_id:conversation.session_id,run_id:policy.runId}))) throw fail(403,'后台期次授权已失效。');
       for (const grant of grants.values()) {
         const r = row(grant.owner, grant.id);
         if (!r || r.expires <= now()) revokeTask(grant.owner, grant.id);
@@ -125,20 +132,24 @@ export function createDshAppTools(
       const token = randomBytes(32).toString('hex'),
         nonce = randomBytes(24).toString('hex'),
         digest = hash(token),
-        expires = now() + lease;
+        expires = background ? Math.min(now()+5*60000,policy.expiresAt) : now()+lease;
+      if(!Number.isFinite(expires)||expires<=now())throw fail(403,'后台期次租约已到期。');
       db.prepare('INSERT INTO dsh_app_tasks(owner,id,conversation_id,connection_id,session_id,session_hash,request_id,input,state,turn,expires,created) VALUES(?,?,?,?,?,?,?,?,?,NULL,?,?)').run(
         actor.id,
         request.id,
         conversation.id,
         conversation.connection_id,
         conversation.session_id,
-        actor.sessionHash,
+        actor.sessionHash || '',
         request.id,
         request.text,
         'binding',
         expires,
         now(),
       );
+      db.prepare('UPDATE dsh_app_tasks SET allowlist=?,run_id=?,background=?,authority_expires=? WHERE owner=? AND id=?').run(
+        background ? JSON.stringify(personalScheduledTools) : policy.allowlist ? JSON.stringify(policy.allowlist) : null,
+        background ? policy.runId : null, Number(background), background ? expires : null,actor.id,request.id);
       grants.set(digest, { owner: actor.id, id: request.id, nonce, claimed: false, controller: new AbortController() });
       try {
         const result = await chat.bindAppTools(conversation.session_id, {
@@ -161,7 +172,7 @@ export function createDshAppTools(
           result.sessionId !== conversation.session_id ||
           result.nonce !== nonce ||
           current.state !== 'binding' ||
-          !sessionActive(actor.id, actor.sessionHash) ||
+          !authorityActive(current) ||
           !targetActive(
             actor.id,
             conversation.id,
@@ -185,6 +196,9 @@ export function createDshAppTools(
           { localRejected: true },
         );
       }
+    },
+    prepareBackground({owner,conversation,request,chat,runId,expiresAt}) {
+      return this.prepare({id:owner},conversation,request,chat,{authority:backgroundAuthority,runId,expiresAt});
     },
     observe(owner, conversationId, state) {
       for (const r of db
@@ -241,16 +255,14 @@ export function createDshAppTools(
       if (
         !r ||
         r.expires <= now() ||
-        !sessionActive(r.owner, r.session_hash) ||
-        !targetActive(r.owner, r.conversation_id, r.connection_id, r.session_id)
+        !authorityActive(r)
       )
         throw fail(403, 'DSH软件工具授权已失效。');
       const p = envelope.parse(binary ? {
         taskId: req.headers['x-astral-task-id'], sessionId: req.headers['x-astral-session-id'],
         requestId: req.headers['x-astral-request-id'], command: {},
       } : await body(req));
-      if (grant.controller.signal.aborted || r.expires <= now() || !sessionActive(r.owner, r.session_hash) ||
-          !targetActive(r.owner, r.conversation_id, r.connection_id, r.session_id))
+      if (grant.controller.signal.aborted || r.expires <= now() || !authorityActive(r))
         throw fail(403, 'DSH软件工具授权已撤销。');
       if (p.taskId !== r.id || p.requestId !== r.request_id || p.sessionId !== r.session_id)
         throw fail(403, 'DSH软件工具的任务或会话不符。');
@@ -269,7 +281,7 @@ export function createDshAppTools(
         // Only a live task can renew its idle lease; this does not revive a
         // cancelled task, logged-out session or disconnected connection.
         db.prepare('UPDATE dsh_app_tasks SET expires=? WHERE owner=? AND id=?').run(
-          now() + lease,
+          r.background ? Math.min(now()+lease,r.authority_expires) : now()+lease,
           r.owner,
           r.id,
         );

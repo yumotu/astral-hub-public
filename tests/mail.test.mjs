@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -676,6 +677,29 @@ test('async IMAP client factory connects for account verification and mailbox re
   assert.equal(boxes.body.mailboxes[0].path, 'INBOX');
   assert.deepEqual(calls, ['qq', 'qq']);
 });
+
+test('late IMAP socket errors are contained without crashing the app process', async (t) => {
+  const clients = [];
+  const { request } = await fixture(t, {
+    mail: {
+      imapFactory: async () => {
+        const client = new EventEmitter();
+        client.connect = async () => {};
+        client.logout = async () => {};
+        client.list = async () => [{ path: 'INBOX', name: 'INBOX', flags: new Set() }];
+        clients.push(client);
+        return client;
+      },
+    },
+  });
+  await request('/mail/account', { address: 'me@gmail.com', appPassword: 'app-password-1234' });
+  assert.equal((await request('/mail/mailboxes')).status, 200);
+  assert.equal(clients.length, 2);
+  assert.ok(clients.every((client) => client.listenerCount('error') > 0));
+  for (const client of clients)
+    client.emit('error', Object.assign(new Error('Socket timeout'), { code: 'ETIMEOUT' }));
+});
+
 const newMail = () => ({
   id: randomUUID(),
   to: ['colleague@example.com'],

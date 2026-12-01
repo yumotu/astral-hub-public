@@ -126,6 +126,8 @@ export function createRelay(db, { body, config, options = {} }) {
     onlinePackages: options.onlinePackages,
     appFunctions: options.appFunctions,
     unified: options.unified,
+    authorizeJob: options.authorizeJob,
+    jobAuthorization: options.jobAuthorization,
   });
   const leaseTimer = setInterval(() => {
     sweep();
@@ -141,6 +143,11 @@ export function createRelay(db, { body, config, options = {} }) {
   }
   return {
     unified: workspace.computer.unified,
+    cancelJob(owner, id) {
+      const job = db.prepare('SELECT owner FROM relay_jobs WHERE id=?').get(id);
+      if (!job || job.owner !== owner) throw fail(404, '电脑任务不存在。');
+      cancel(id);
+    },
     schedule: (run) => workspace.computer.schedule(run),
     async before(req, url, res, json) {
       const path = url.pathname;
