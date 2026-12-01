@@ -113,6 +113,7 @@ jobs:
   android:
     needs: web-and-tests
     runs-on: ubuntu-latest
+    environment: release-signing
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -130,10 +131,26 @@ jobs:
         with:
           path: ${{ env.ASTRAL_ANDROID_KEYSTORE }}
           key: astral-android-debug-signing-v2
+      - name: Restore the retained signing key from protected secrets on cache miss
+        if: steps.android-signing.outputs.cache-hit != 'true' && secrets.ANDROID_KEYSTORE_BASE64 != ''
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          mkdir -p "$(dirname "$ASTRAL_ANDROID_KEYSTORE")"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ASTRAL_ANDROID_KEYSTORE"
+          chmod 600 "$ASTRAL_ANDROID_KEYSTORE"
+          keytool -list -keystore "$ASTRAL_ANDROID_KEYSTORE" -storepass "$ANDROID_STORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          echo 'The retained Android signing key was restored from protected secrets.'
       - name: Prepare the explicit Android signing key
         env:
           DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
           BOOTSTRAP_SIGNING: ${{ inputs.bootstrap_android_signing }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: bash scripts/android-debug-signing.sh prepare
       - uses: actions/cache/save@v4
         if: steps.android-signing.outputs.cache-hit != 'true'
@@ -145,7 +162,14 @@ jobs:
       - run: chmod +x android/gradlew
       - run: ./gradlew --no-daemon assembleDebug
         working-directory: android
+        env:
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       - name: Verify the APK uses the retained signing key
+        env:
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: bash scripts/android-debug-signing.sh verify android/app/build/outputs/apk/debug/app-debug.apk
       - name: Generate Android release provenance
         env:
@@ -171,6 +195,10 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Verify Android 15 system-bar insets
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         with:
           api-level: 35
           arch: x86_64

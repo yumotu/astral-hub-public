@@ -2,6 +2,8 @@
 set -euo pipefail
 
 key=${ASTRAL_ANDROID_KEYSTORE:?Set the explicit debug keystore path}
+storepass=${ANDROID_STORE_PASSWORD:-android}
+keyalias=${ANDROID_KEY_ALIAS:-androiddebugkey}
 case "${1:-}" in
   prepare)
     if [ ! -f "$key" ]; then
@@ -15,13 +17,13 @@ case "${1:-}" in
         -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
         -dname 'CN=Astral Debug, O=Astral Hub, C=CN'
     fi
-    keytool -list -keystore "$key" -storepass android -alias androiddebugkey >/dev/null
+    keytool -list -keystore "$key" -storepass "$storepass" -alias "$keyalias" >/dev/null
     echo 'The explicit Android signing key is present and readable.'
     ;;
   verify)
     apk=${2:?APK path is required}
     signer="${ANDROID_HOME:?ANDROID_HOME is required}/build-tools/35.0.0/apksigner"
-    expected=$(keytool -exportcert -keystore "$key" -storepass android -alias androiddebugkey | sha256sum | cut -d ' ' -f 1)
+    expected=$(keytool -exportcert -keystore "$key" -storepass "$storepass" -alias "$keyalias" | sha256sum | cut -d ' ' -f 1)
     actual=$("$signer" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
     if [ "$expected" != "$actual" ]; then
       echo '::error::APK signer does not match the retained Android signing key.'
