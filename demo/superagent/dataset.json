@@ -1,0 +1,647 @@
+{
+  "schema": 1,
+  "seed": "astral-personal-20261130-v1",
+  "generatedAt": "2026-11-30T01:00:00.000Z",
+  "label": "演示数据",
+  "account": {
+    "id": "fb5c43b8-4c17-472a-8f27-3012426d6728",
+    "username": "democaretaker",
+    "displayName": "演示访客"
+  },
+  "computer": {
+    "deviceId": "8b0c1eff-e165-46d7-86c9-ae52892c0851",
+    "projectId": "dd93fe9a-5f56-43a9-8f1a-166071777e2f",
+    "deviceName": "演示 Mac",
+    "projectName": "演示工作项目",
+    "online": true,
+    "allowWrite": true,
+    "allowExecute": true,
+    "allowBackground": true
+  },
+  "dph": {
+    "available": true,
+    "configured": true,
+    "guide": "",
+    "projectId": "a200c971-2dd2-44c7-8bd9-93f79b7d1fc4",
+    "projectName": "演示 DPH 工作区"
+  },
+  "agenda": [
+    {
+      "kind": "todo",
+      "title": "核对项目材料",
+      "date": "2026-11-30",
+      "time": "11:00",
+      "notes": "核对公开说明、会议纪要与待确认事项。",
+      "id": "fc9ad297-06a3-4283-8275-5bb6b0ab5f04",
+      "done": false,
+      "revision": 1,
+      "createdAt": "2026-11-30T01:00:00.000Z",
+      "updatedAt": "2026-11-30T01:00:00.000Z"
+    },
+    {
+      "kind": "event",
+      "title": "项目同步会",
+      "date": "2026-11-30",
+      "time": "14:00",
+      "notes": "会议链接未配置。",
+      "id": "f2456e92-b3dd-42dc-8354-5c3a75ce35f9",
+      "done": false,
+      "revision": 1,
+      "createdAt": "2026-11-30T01:00:00.000Z",
+      "updatedAt": "2026-11-30T01:00:00.000Z"
+    },
+    {
+      "kind": "todo",
+      "title": "补齐研究引用",
+      "date": null,
+      "time": null,
+      "notes": "还有三处证据缺口。",
+      "id": "965a17e3-13a9-4c92-85fd-424bdd5febe2",
+      "done": false,
+      "revision": 1,
+      "createdAt": "2026-11-30T01:00:00.000Z",
+      "updatedAt": "2026-11-30T01:00:00.000Z"
+    }
+  ],
+  "goals": [
+    {
+      "id": "ca7e2e23-42df-43f0-822a-eb2ae6f4885b",
+      "title": "完成研究材料",
+      "description": "收集公开资料，核对依据并整理一页总结。",
+      "status": "active",
+      "revision": 1,
+      "createdAt": "2026-11-30T01:00:00.000Z",
+      "updatedAt": "2026-11-30T01:00:00.000Z",
+      "steps": [
+        {
+          "id": "ccf0f245-be7b-41f7-84ad-aa5d23475a69",
+          "title": "收集公开资料",
+          "status": "done"
+        },
+        {
+          "id": "182957c1-2b54-4fe4-8583-2b513dc052b5",
+          "title": "核对三个证据缺口",
+          "status": "active"
+        },
+        {
+          "id": "c92a5d03-eb19-4930-8eff-14d4582814b9",
+          "title": "形成一页总结",
+          "status": "pending"
+        }
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "id": "agenda",
+      "name": "日程与待办",
+      "prompt": "读取演示日程、未完成待办与目标，整理今天三件重点和截止风险。只报告。",
+      "cadence": "daily",
+      "time": "08:30"
+    },
+    {
+      "id": "workspace",
+      "name": "工作区变更",
+      "prompt": "只读检查专用演示工作区的文件与变更记录，给出有依据的变更清单，不修改、不执行命令。",
+      "cadence": "daily",
+      "time": "18:00"
+    },
+    {
+      "id": "review",
+      "name": "研究与目标复盘",
+      "prompt": "结合有界历史摘要，复盘演示研究目标的进度与证据缺口，列出下周优先级。",
+      "cadence": "weekly",
+      "time": "18:00"
+    }
+  ],
+  "plans": [
+    {
+      "date": null,
+      "weekday": 1,
+      "timezone": "Asia/Shanghai",
+      "dstPolicy": "shift-forward-first",
+      "goalId": "ca7e2e23-42df-43f0-822a-eb2ae6f4885b",
+      "conversationId": null,
+      "enabled": true,
+      "historyCount": 3,
+      "revision": 1,
+      "pendingAt": null,
+      "backgroundLeaseId": null,
+      "authorization": null,
+      "activeRunId": null,
+      "source": null,
+      "id": "cdb688c1-f296-422d-8451-cdb8a0db253a",
+      "name": "每日重点整理",
+      "prompt": "读取演示日程、未完成待办与目标，整理今天三件重点和截止风险。只报告。",
+      "cadence": "daily",
+      "time": "08:30",
+      "template": "agenda",
+      "target": {
+        "kind": "server",
+        "runtime": "DPH",
+        "projectId": "a200c971-2dd2-44c7-8bd9-93f79b7d1fc4"
+      },
+      "nextRunAt": "2026-12-01T00:30:00.000Z"
+    },
+    {
+      "date": null,
+      "weekday": 1,
+      "timezone": "Asia/Shanghai",
+      "dstPolicy": "shift-forward-first",
+      "goalId": "ca7e2e23-42df-43f0-822a-eb2ae6f4885b",
+      "conversationId": null,
+      "enabled": true,
+      "historyCount": 3,
+      "revision": 1,
+      "pendingAt": null,
+      "backgroundLeaseId": null,
+      "authorization": null,
+      "activeRunId": null,
+      "source": null,
+      "id": "5ea42d74-ceb2-4b9a-8e75-14d2b0dcd0f2",
+      "name": "每日工作区变更清单",
+      "template": "workspace",
+      "prompt": "只读检查专用演示工作区的文件与变更记录，给出有依据的变更清单，不修改、不执行命令。",
+      "cadence": "daily",
+      "time": "18:00",
+      "target": {
+        "kind": "server",
+        "runtime": "DPH",
+        "projectId": "a200c971-2dd2-44c7-8bd9-93f79b7d1fc4"
+      },
+      "nextRunAt": "2026-11-30T10:00:00.000Z"
+    },
+    {
+      "date": null,
+      "weekday": 1,
+      "timezone": "Asia/Shanghai",
+      "dstPolicy": "shift-forward-first",
+      "goalId": "ca7e2e23-42df-43f0-822a-eb2ae6f4885b",
+      "conversationId": null,
+      "enabled": true,
+      "historyCount": 3,
+      "revision": 1,
+      "pendingAt": null,
+      "backgroundLeaseId": null,
+      "authorization": null,
+      "activeRunId": null,
+      "source": null,
+      "id": "34122f7f-9439-497b-8f6d-a0f069e7f560",
+      "name": "电脑只读巡检",
+      "template": "workspace",
+      "prompt": "只读检查工作项目的材料与变更，不修改文件、不执行命令。",
+      "cadence": "daily",
+      "time": "17:30",
+      "target": {
+        "kind": "computer",
+        "deviceId": "8b0c1eff-e165-46d7-86c9-ae52892c0851",
+        "projectId": "dd93fe9a-5f56-43a9-8f1a-166071777e2f",
+        "access": "read",
+        "execute": false
+      },
+      "nextRunAt": "2026-11-30T09:30:00.000Z"
+    },
+    {
+      "date": null,
+      "weekday": 1,
+      "timezone": "Asia/Shanghai",
+      "dstPolicy": "shift-forward-first",
+      "goalId": "ca7e2e23-42df-43f0-822a-eb2ae6f4885b",
+      "conversationId": null,
+      "enabled": true,
+      "historyCount": 3,
+      "revision": 1,
+      "pendingAt": null,
+      "backgroundLeaseId": null,
+      "authorization": null,
+      "activeRunId": null,
+      "source": null,
+      "id": "1c20069d-0c90-41d0-8b1d-47a107a07359",
+      "name": "整理演示项目文档",
+      "template": "custom",
+      "prompt": "整理文档并更新项目说明。每期必须检查独立后台授权。",
+      "cadence": "daily",
+      "time": "19:00",
+      "target": {
+        "kind": "computer",
+        "deviceId": "8b0c1eff-e165-46d7-86c9-ae52892c0851",
+        "projectId": "dd93fe9a-5f56-43a9-8f1a-166071777e2f",
+        "access": "edit",
+        "execute": false
+      },
+      "nextRunAt": "2026-11-30T11:00:00.000Z"
+    },
+    {
+      "date": null,
+      "weekday": 1,
+      "timezone": "Asia/Shanghai",
+      "dstPolicy": "shift-forward-first",
+      "goalId": "ca7e2e23-42df-43f0-822a-eb2ae6f4885b",
+      "conversationId": null,
+      "enabled": true,
+      "historyCount": 3,
+      "revision": 1,
+      "pendingAt": null,
+      "backgroundLeaseId": "bdaaaf26-e5ef-4945-850c-7317f17bfa1f",
+      "authorization": {
+        "active": true,
+        "grantId": "bdaaaf26-e5ef-4945-850c-7317f17bfa1f",
+        "scope": "timed",
+        "expiresAt": "2026-11-30T13:00:00.000Z",
+        "revoked": false
+      },
+      "activeRunId": null,
+      "source": null,
+      "id": "3aca743c-c009-4781-8d25-cd9c82fe5188",
+      "name": "每周研究归档",
+      "template": "review",
+      "prompt": "生成研究摘要并在演示项目内归档。",
+      "cadence": "weekly",
+      "time": "18:30",
+      "target": {
+        "kind": "computer",
+        "deviceId": "8b0c1eff-e165-46d7-86c9-ae52892c0851",
+        "projectId": "dd93fe9a-5f56-43a9-8f1a-166071777e2f",
+        "access": "edit",
+        "execute": true
+      },
+      "nextRunAt": "2026-11-30T10:30:00.000Z"
+    }
+  ],
+  "runs": [
+    {
+      "id": "b43f7305-df40-47c8-85bb-79fa161a158c",
+      "planId": "cdb688c1-f296-422d-8451-cdb8a0db253a",
+      "title": "每日重点整理",
+      "taskId": "c52da852-226d-4630-8e40-6da5b45668a3",
+      "conversationId": "c52da852-226d-4630-8e40-6da5b45668a3",
+      "origin": "dph",
+      "status": "succeeded",
+      "summary": "今天先核对材料，14:00 参加同步会；研究引用仍有三处需复核。",
+      "attention": "",
+      "scheduledAt": "2026-11-30T01:00:00.000Z",
+      "usage": {
+        "turns": 1,
+        "inputTokens": 800,
+        "outputTokens": 100
+      },
+      "authorizationRequired": false
+    },
+    {
+      "id": "90aac573-6ccf-4e59-81ef-7f5749005f78",
+      "planId": "5ea42d74-ceb2-4b9a-8e75-14d2b0dcd0f2",
+      "title": "每日工作区变更清单",
+      "taskId": "d9124670-d668-46f5-8504-47fcbc96bc99",
+      "conversationId": "d9124670-d668-46f5-8504-47fcbc96bc99",
+      "origin": "dph",
+      "status": "succeeded",
+      "summary": "4 个文件，changes.csv 记录两次变更；会议材料尚待核对。",
+      "attention": "",
+      "scheduledAt": "2026-11-30T00:00:00.000Z",
+      "usage": {
+        "turns": 1,
+        "inputTokens": 810,
+        "outputTokens": 105
+      },
+      "authorizationRequired": false
+    },
+    {
+      "id": "342903b3-1451-4251-8e4a-4a1df866cda3",
+      "planId": "34122f7f-9439-497b-8f6d-a0f069e7f560",
+      "title": "电脑只读巡检",
+      "taskId": "cd5d013e-8b87-4b23-8516-8cbc799c9641",
+      "conversationId": "cd5d013e-8b87-4b23-8516-8cbc799c9641",
+      "origin": "computer",
+      "status": "succeeded",
+      "summary": "电脑只读检查完成，未修改任何文件。",
+      "attention": "",
+      "scheduledAt": "2026-11-29T23:00:00.000Z",
+      "usage": {
+        "turns": 1,
+        "inputTokens": 820,
+        "outputTokens": 110
+      },
+      "authorizationRequired": false
+    },
+    {
+      "id": "c2ff9858-3047-4f2a-89ee-e1aeb4871e84",
+      "planId": "1c20069d-0c90-41d0-8b1d-47a107a07359",
+      "title": "整理演示项目文档",
+      "taskId": "edb4c47d-b1fb-4a79-8698-cd75c405c42a",
+      "conversationId": "edb4c47d-b1fb-4a79-8698-cd75c405c42a",
+      "origin": "computer",
+      "status": "waiting_user",
+      "summary": "本期需要独立后台授权，尚未执行。",
+      "attention": "这条周期计划需要修改文件，请批准独立后台权限。",
+      "scheduledAt": "2026-11-29T22:00:00.000Z",
+      "usage": {},
+      "authorizationRequired": true
+    },
+    {
+      "id": "effb1635-44a3-40f8-8e96-7a3c65c3e508",
+      "planId": "3aca743c-c009-4781-8d25-cd9c82fe5188",
+      "title": "每周研究归档",
+      "taskId": "0705cd7b-ac65-4faa-8f8d-aa65a5725f17",
+      "conversationId": "0705cd7b-ac65-4faa-8f8d-aa65a5725f17",
+      "origin": "computer",
+      "status": "succeeded",
+      "summary": "研究摘要已归档，限时后台租约仍有效。",
+      "attention": "",
+      "scheduledAt": "2026-11-29T21:00:00.000Z",
+      "usage": {
+        "turns": 1,
+        "inputTokens": 840,
+        "outputTokens": 120
+      },
+      "authorizationRequired": false
+    }
+  ],
+  "tasks": [
+    {
+      "id": "c64e392c-435c-41d9-876d-a61ed302e1ef",
+      "title": "只读检查演示材料",
+      "input": "只读检查README.md与changes.csv，回报文件清单及公开演示标记。",
+      "origin": "dph",
+      "runtime": "DPH",
+      "conversationId": "c64e392c-435c-41d9-876d-a61ed302e1ef",
+      "status": "succeeded",
+      "report": "已读取 README.md 和 changes.csv。标记 CORAL-42；本周有两次资料更新，需要核对会议材料。",
+      "revision": 3,
+      "progress": 100,
+      "createdAt": "2026-11-30T01:00:00.000Z",
+      "updatedAt": "2026-11-30T01:00:00.000Z"
+    },
+    {
+      "id": "c52da852-226d-4630-8e40-6da5b45668a3",
+      "title": "每日重点整理",
+      "input": "读取演示日程、未完成待办与目标，整理今天三件重点和截止风险。只报告。",
+      "origin": "dph",
+      "runtime": "DPH",
+      "conversationId": "c52da852-226d-4630-8e40-6da5b45668a3",
+      "status": "succeeded",
+      "report": "今天先核对材料，14:00 参加同步会；研究引用仍有三处需复核。",
+      "attention": "",
+      "revision": 2,
+      "progress": 100,
+      "createdAt": "2026-11-30T01:00:00.000Z",
+      "updatedAt": "2026-11-30T01:00:00.000Z"
+    },
+    {
+      "id": "d9124670-d668-46f5-8504-47fcbc96bc99",
+      "title": "每日工作区变更清单",
+      "input": "只读检查专用演示工作区的文件与变更记录，给出有依据的变更清单，不修改、不执行命令。",
+      "origin": "dph",
+      "runtime": "DPH",
+      "conversationId": "d9124670-d668-46f5-8504-47fcbc96bc99",
+      "status": "succeeded",
+      "report": "4 个文件，changes.csv 记录两次变更；会议材料尚待核对。",
+      "attention": "",
+      "revision": 2,
+      "progress": 100,
+      "createdAt": "2026-11-30T00:00:00.000Z",
+      "updatedAt": "2026-11-30T00:00:00.000Z"
+    },
+    {
+      "id": "cd5d013e-8b87-4b23-8516-8cbc799c9641",
+      "title": "电脑只读巡检",
+      "input": "只读检查工作项目的材料与变更，不修改文件、不执行命令。",
+      "origin": "computer",
+      "runtime": "Remote",
+      "conversationId": "cd5d013e-8b87-4b23-8516-8cbc799c9641",
+      "status": "succeeded",
+      "report": "电脑只读检查完成，未修改任何文件。",
+      "attention": "",
+      "revision": 2,
+      "progress": 100,
+      "createdAt": "2026-11-29T23:00:00.000Z",
+      "updatedAt": "2026-11-29T23:00:00.000Z",
+      "deviceId": "8b0c1eff-e165-46d7-86c9-ae52892c0851",
+      "projectId": "dd93fe9a-5f56-43a9-8f1a-166071777e2f"
+    },
+    {
+      "id": "edb4c47d-b1fb-4a79-8698-cd75c405c42a",
+      "title": "整理演示项目文档",
+      "input": "整理文档并更新项目说明。每期必须检查独立后台授权。",
+      "origin": "computer",
+      "runtime": "Remote",
+      "conversationId": "edb4c47d-b1fb-4a79-8698-cd75c405c42a",
+      "status": "waiting_user",
+      "report": "本期需要独立后台授权，尚未执行。",
+      "attention": "这条周期计划需要修改文件，请批准独立后台权限。",
+      "revision": 2,
+      "progress": 0,
+      "createdAt": "2026-11-29T22:00:00.000Z",
+      "updatedAt": "2026-11-29T22:00:00.000Z",
+      "deviceId": "8b0c1eff-e165-46d7-86c9-ae52892c0851",
+      "projectId": "dd93fe9a-5f56-43a9-8f1a-166071777e2f",
+      "authorizationRequest": {
+        "taskId": "edb4c47d-b1fb-4a79-8698-cd75c405c42a",
+        "access": "edit",
+        "execute": false,
+        "deviceId": "8b0c1eff-e165-46d7-86c9-ae52892c0851",
+        "projectId": "dd93fe9a-5f56-43a9-8f1a-166071777e2f",
+        "backgroundPlanId": "1c20069d-0c90-41d0-8b1d-47a107a07359",
+        "reason": "整理文档需要更新项目说明，授权仅用于这条计划。"
+      }
+    },
+    {
+      "id": "0705cd7b-ac65-4faa-8f8d-aa65a5725f17",
+      "title": "每周研究归档",
+      "input": "生成研究摘要并在演示项目内归档。",
+      "origin": "computer",
+      "runtime": "Remote",
+      "conversationId": "0705cd7b-ac65-4faa-8f8d-aa65a5725f17",
+      "status": "succeeded",
+      "report": "研究摘要已归档，限时后台租约仍有效。",
+      "attention": "",
+      "revision": 2,
+      "progress": 100,
+      "createdAt": "2026-11-29T21:00:00.000Z",
+      "updatedAt": "2026-11-29T21:00:00.000Z",
+      "deviceId": "8b0c1eff-e165-46d7-86c9-ae52892c0851",
+      "projectId": "dd93fe9a-5f56-43a9-8f1a-166071777e2f"
+    }
+  ],
+  "executions": {
+    "c64e392c-435c-41d9-876d-a61ed302e1ef": {
+      "task": {
+        "id": "c64e392c-435c-41d9-876d-a61ed302e1ef",
+        "title": "只读检查演示材料",
+        "input": "只读检查README.md与changes.csv，回报文件清单及公开演示标记。",
+        "origin": "dph",
+        "runtime": "DPH",
+        "conversationId": "c64e392c-435c-41d9-876d-a61ed302e1ef",
+        "status": "succeeded",
+        "report": "已读取 README.md 和 changes.csv。标记 CORAL-42；本周有两次资料更新，需要核对会议材料。",
+        "revision": 3,
+        "progress": 100,
+        "createdAt": "2026-11-30T01:00:00.000Z",
+        "updatedAt": "2026-11-30T01:00:00.000Z"
+      },
+      "execution": {
+        "sessionId": "0540051d-2052-4552-8926-c137cf913904",
+        "readonly": true,
+        "usage": {
+          "turns": 1,
+          "inputTokens": 910,
+          "outputTokens": 140
+        },
+        "messages": [
+          {
+            "id": "1",
+            "role": "user",
+            "text": "只读检查README.md与changes.csv，回报文件清单及公开演示标记。"
+          },
+          {
+            "id": "5",
+            "role": "assistant",
+            "text": "已读取 README.md 和 changes.csv。标记 CORAL-42；本周有两次资料更新，需要核对会议材料。"
+          }
+        ],
+        "tools": [
+          {
+            "id": "tool-1",
+            "name": "personal_workspace",
+            "status": "completed",
+            "output": "{\"path\":\"README.md\",\"readOnly\":true,\"text\":\"# 星屿专用演示工作区\\n\\n全部为演示数据。任务：整理本周的材料清单。\\n公开演示标记：CORAL-42。不要访问本目录以外的文件。\\n\"}"
+          }
+        ]
+      }
+    },
+    "c52da852-226d-4630-8e40-6da5b45668a3": {
+      "task": {
+        "id": "c52da852-226d-4630-8e40-6da5b45668a3",
+        "title": "每日重点整理",
+        "input": "读取演示日程、未完成待办与目标，整理今天三件重点和截止风险。只报告。",
+        "origin": "dph",
+        "runtime": "DPH",
+        "conversationId": "c52da852-226d-4630-8e40-6da5b45668a3",
+        "status": "succeeded",
+        "report": "今天先核对材料，14:00 参加同步会；研究引用仍有三处需复核。",
+        "attention": "",
+        "revision": 2,
+        "progress": 100,
+        "createdAt": "2026-11-30T01:00:00.000Z",
+        "updatedAt": "2026-11-30T01:00:00.000Z"
+      },
+      "execution": {
+        "sessionId": "4ab39ba4-8da8-4bae-86b0-eb442fc4f962",
+        "readonly": true,
+        "usage": {
+          "turns": 1,
+          "inputTokens": 910,
+          "outputTokens": 140
+        },
+        "messages": [
+          {
+            "id": "1",
+            "role": "user",
+            "text": "读取演示日程、未完成待办与目标，整理今天三件重点和截止风险。只报告。"
+          },
+          {
+            "id": "5",
+            "role": "assistant",
+            "text": "今天先核对材料，14:00 参加同步会；研究引用仍有三处需复核。"
+          }
+        ],
+        "tools": [
+          {
+            "id": "tool-1",
+            "name": "personal_workspace",
+            "status": "completed",
+            "output": "{\"path\":\"README.md\",\"readOnly\":true,\"text\":\"# 星屿专用演示工作区\\n\\n全部为演示数据。任务：整理本周的材料清单。\\n公开演示标记：CORAL-42。不要访问本目录以外的文件。\\n\"}"
+          }
+        ]
+      }
+    },
+    "d9124670-d668-46f5-8504-47fcbc96bc99": {
+      "task": {
+        "id": "d9124670-d668-46f5-8504-47fcbc96bc99",
+        "title": "每日工作区变更清单",
+        "input": "只读检查专用演示工作区的文件与变更记录，给出有依据的变更清单，不修改、不执行命令。",
+        "origin": "dph",
+        "runtime": "DPH",
+        "conversationId": "d9124670-d668-46f5-8504-47fcbc96bc99",
+        "status": "succeeded",
+        "report": "4 个文件，changes.csv 记录两次变更；会议材料尚待核对。",
+        "attention": "",
+        "revision": 2,
+        "progress": 100,
+        "createdAt": "2026-11-30T00:00:00.000Z",
+        "updatedAt": "2026-11-30T00:00:00.000Z"
+      },
+      "execution": {
+        "sessionId": "b5da1fdf-6fdd-4a8f-86b5-f70c565a7152",
+        "readonly": true,
+        "usage": {
+          "turns": 1,
+          "inputTokens": 910,
+          "outputTokens": 140
+        },
+        "messages": [
+          {
+            "id": "1",
+            "role": "user",
+            "text": "只读检查专用演示工作区的文件与变更记录，给出有依据的变更清单，不修改、不执行命令。"
+          },
+          {
+            "id": "5",
+            "role": "assistant",
+            "text": "4 个文件，changes.csv 记录两次变更；会议材料尚待核对。"
+          }
+        ],
+        "tools": [
+          {
+            "id": "tool-1",
+            "name": "personal_workspace",
+            "status": "completed",
+            "output": "{\"path\":\"README.md\",\"readOnly\":true,\"text\":\"# 星屿专用演示工作区\\n\\n全部为演示数据。任务：整理本周的材料清单。\\n公开演示标记：CORAL-42。不要访问本目录以外的文件。\\n\"}"
+          }
+        ]
+      }
+    }
+  },
+  "workspaceFiles": {
+    "README.md": "# 星屿专用演示工作区\n\n全部为演示数据。任务：整理本周的材料清单。\n公开演示标记：CORAL-42。不要访问本目录以外的文件。\n",
+    "changes.csv": "日期,文件,变更,状态\n2026-11-29,notes/meeting.md,补充三项会议准备,待核对\n2026-11-30,todos.md,新增两项待办,已记录\n",
+    "todos.md": "# 演示数据 · 待办\n- 11:00 前核对项目材料\n- 14:00 项目同步会\n- 本周补齐研究引用与证据\n",
+    "notes/meeting.md": "# 演示数据 · 同步会\n需要准备：会议纪要、公开项目说明、待确认事项。\n材料不得包含真实个人信息或凭据。\n"
+  },
+  "chatMessages": [
+    {
+      "id": "e925fdad-efcb-459f-8487-c0a6b89e9cce",
+      "role": "user",
+      "text": "帮我检查一下材料和工作区变更，告诉我下一步该做什么。",
+      "createdAt": "2026-11-30T00:56:00.000Z"
+    },
+    {
+      "id": "c7384da7-f779-47e0-852a-b8c82a648468",
+      "role": "assistant",
+      "text": "好，我会安排助手查阅材料和变更记录，整理后回来告诉你。",
+      "state": "delegated",
+      "createdAt": "2026-11-30T00:56:30.000Z"
+    },
+    {
+      "id": "3115de10-a44f-47d5-826c-6fd172be89e3",
+      "role": "assistant",
+      "text": "已读取 README.md 和 changes.csv。标记 CORAL-42；本周有两次资料更新，需要核对会议材料。",
+      "taskId": "c64e392c-435c-41d9-876d-a61ed302e1ef",
+      "state": "report",
+      "createdAt": "2026-11-30T00:57:00.000Z"
+    },
+    {
+      "id": "457430b2-1e59-40ac-88d9-8276f9242673",
+      "role": "user",
+      "text": "每天帮我整理项目文档，需要修改文件时先问我。",
+      "createdAt": "2026-11-30T00:58:00.000Z"
+    },
+    {
+      "id": "4c261740-97d6-49d3-80fc-78a905c15021",
+      "role": "assistant",
+      "text": "计划已准备好。更新项目说明需要你的授权，你也可以稍后再处理。",
+      "taskId": "edb4c47d-b1fb-4a79-8698-cd75c405c42a",
+      "state": "report",
+      "createdAt": "2026-11-30T00:59:00.000Z"
+    }
+  ]
+}
