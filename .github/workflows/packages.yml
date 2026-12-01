@@ -132,13 +132,17 @@ jobs:
           path: ${{ env.ASTRAL_ANDROID_KEYSTORE }}
           key: astral-android-debug-signing-v2
       - name: Restore the retained signing key from protected secrets on cache miss
-        if: steps.android-signing.outputs.cache-hit != 'true' && secrets.ANDROID_KEYSTORE_BASE64 != ''
+        if: steps.android-signing.outputs.cache-hit != 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo 'No retained keystore secret; leaving preparation to the explicit bootstrap gate.'
+            exit 0
+          fi
           umask 077
           mkdir -p "$(dirname "$ASTRAL_ANDROID_KEYSTORE")"
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ASTRAL_ANDROID_KEYSTORE"
