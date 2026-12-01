@@ -47,6 +47,8 @@ import {
   GripVertical,
   ChevronUp,
   ChevronDown,
+  Fish,
+  Radar,
 } from 'lucide-react';
 import {
   deck,
@@ -85,11 +87,17 @@ import { AccountPage } from './AccountPage';
 import { SocialPage } from './SocialPage';
 import { PiPage } from './PiPage';
 import { MailPage } from './MailPage';
-import { InvestmentPage } from './InvestmentPage';
+import { InvestmentPage, InvestmentDemoPreview } from './InvestmentPage';
+import { isInvestmentDemo } from './investment-demo';
+import { saveUnifiedSelection, unifiedSelectionKey } from '../../shared/unified-selection.mjs';
 import { MailSchedulePage } from './MailSchedulePage';
-import { SuperAgentCaretaker } from './SuperAgentCaretaker';
+import { SuperAgentDphExecution } from './SuperAgentDphExecution';
+import { SuperAgentCaretaker, SuperAgentCaretakerDemo } from './SuperAgentCaretaker';
+import type { SuperAgentFollowRequest } from './SuperAgentPersonalPanel';
+import type { FocusRadarItem } from './FocusRadarPage';
 import { LearningPage } from './LearningPage';
-import { PetPage } from './PetPage';
+import { PetOverlay, PetPage } from './PetPage';
+import { YushePage } from './YushePage';
 import { interpretReading, runAIPlugin, tarotQuestions } from './ai';
 import { SettingsPage } from './SettingsPage';
 import { Gallery } from './Gallery';
@@ -116,6 +124,7 @@ import './pet.css';
 import './investment.css';
 import './mail-schedule.css';
 import './superagent-caretaker.css';
+import './yushe.css';
 
 type SidebarPlugin = {
   id: string;
@@ -131,8 +140,10 @@ const builtinSidebarPlugins: SidebarPlugin[] = [
   { id: 'tarot', name: '塔罗', description: '抽牌、图鉴与手记', page: 'tarot', builtin: true, icon: Layers },
   { id: 'mail', name: '邮件', description: '收件箱与邮件助手', page: 'mail', builtin: true, icon: Mail },
   { id: 'investment', name: '投资研究', description: '基金、股票与组合', page: 'investment', builtin: true, icon: LineChart },
+  { id: 'builtin:focus-radar', name: '关注雷达', description: '在 SuperAgent 中查看跟进动态', page: 'focus-radar', builtin: true, icon: Radar },
   { id: 'learning', name: '学习', description: '讲解、练习与错题本', page: 'learning', builtin: true, icon: BookOpen },
   { id: 'pet', name: '桌宠', description: '陪伴、心情与对话', page: 'pet', builtin: true, icon: PawPrint },
+  { id: 'yushe', name: '鱼社', description: 'QQ、B站与桌宠管家', page: 'yushe', builtin: true, icon: Fish },
 ];
 
 function CardBack({ small = false }: { small?: boolean }) {
@@ -218,6 +229,7 @@ function Workspace({
   changeSession: (s: AuthSession | null) => void;
   saveConnection: (s: Settings) => void;
 }) {
+  const [dphExecutionId,setDphExecutionId] = useState<string|null>(null);
   const [startupPage, setStartupPage] = useState(() => loadStartupPage(scope));
   const [page, setPage] = useState<Page>(() =>
     (() => {
@@ -225,10 +237,14 @@ function Workspace({
       if (demo === 'mail-schedule') return 'workspace';
       if (demo === 'superagent') return 'superagent';
       if (demo === 'investment') return 'investment';
+      if (demo === 'yushe') return 'yushe';
       return loadStartupPage(scope) === 'workspace' ? 'workspace' : 'pi';
     })(),
   );
   const mobilePreview = new URLSearchParams(location.search).get('mobile') === '1';
+  const [followRequest, setFollowRequest] = useState<SuperAgentFollowRequest>();
+  const isConversationPage = page === 'pi' || page === 'superagent' || page === 'focus-radar';
+  const investmentScope = JSON.stringify([serverIdentity(settings), session?.user.id || 'guest']);
   const pageHistory = useRef<Page[]>([]);
   const unread = useUnread(settings, !!session);
   const [mailNotice, setMailNotice] = useState<{
@@ -247,6 +263,10 @@ function Workspace({
     taskId?: string | null;
     target?: import('./notifications').AppNotification['target'];
   }) => {
+    if (notification.target?.type === 'superagent-briefing' || notification.target?.type === 'superagent-cycle') {
+      openPersonal({ tab: 'briefings', reportId: notification.target.runId, legacyReport: notification.target.type === 'superagent-briefing' });
+      return;
+    }
     if (notification.target?.type === 'mail') {
       setMailNotice({ id: notification.id || crypto.randomUUID(), ...notification.target });
       setPage('mail');
@@ -421,14 +441,44 @@ function Workspace({
   function navigate(p: Page) {
     if (p === 'mail') setMailNotice(null);
     if (p === 'social') setContactNotice(null);
+    if (p === 'superagent') setFollowRequest(undefined);
     if (p !== page) pageHistory.current = [...pageHistory.current.slice(-19), page];
     setPage(p);
     setMobileNav(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+  function openPersonal(request: SuperAgentFollowRequest) {
+    navigate('superagent');
+    setFollowRequest(request);
+  }
   function openPlugin(id: string) {
     setActivePluginId(id);
     navigate('plugins');
+  }
+  function openFocusRadarSource(item: FocusRadarItem) {
+    if (!item.target) return;
+    pageHistory.current = [...pageHistory.current.slice(-19), page];
+    setMobileNav(false);
+    if (item.target.type === 'mail' || item.target.type === 'superagent-briefing' || item.target.type === 'superagent-cycle') {
+      openNotification({ id: item.noticeId, target: item.target });
+    } else {
+      openNotification({ id: item.noticeId, conversationId: item.target.conversationId, taskId: item.target.taskId });
+    }
+  }
+  function openSubagentConversation(conversationId: string, origin: 'server' | 'computer' | 'remote' | 'dph' = 'server') {
+    if(origin==='dph'){setDphExecutionId(conversationId);return;}
+    pageHistory.current = [...pageHistory.current.slice(-19), page];
+    setMobileNav(false);
+    if (session) {
+      const key = unifiedSelectionKey(serverIdentity(settings), session.user.id);
+      if (!saveUnifiedSelection(localStorage, key, { origin, nativeId: conversationId })) {
+        setNotice('对话位置未能保存，请从项目列表打开。');
+        return;
+      }
+      localStorage.removeItem(key + ':preparation-selection');
+    }
+    if (origin !== 'server') { setPage('pi'); return; }
+    openNotification({ conversationId });
   }
   const sidebarPlugins: SidebarPlugin[] = [
     ...builtinSidebarPlugins.map((plugin) => plugin.id === 'mail' ? { ...plugin, badge: unread.mail?.count ?? 0 } : plugin),
@@ -466,8 +516,10 @@ function Workspace({
             workspace: '工作台',
             mail: '邮件',
             investment: '投资研究',
+            'focus-radar': '关注雷达',
             learning: '学习',
             pet: '智能桌宠',
+            yushe: '鱼社管家',
             social: '联系人',
             plugins: '插件管理',
             account: '我的账号',
@@ -514,7 +566,7 @@ function Workspace({
           >
             <X size={19} />
           </button>
-          <SuperAgentCaretaker connected={!!status} scope={scope} settings={settings} onNavigate={navigate} onNotice={setNotice} />
+          <SuperAgentCaretaker connected={!!status} key={scope} scope={scope} settings={settings} onNavigate={navigate} onNotice={setNotice} />
           <a
             href="#"
             className="brand"
@@ -605,7 +657,7 @@ function Workspace({
           onClick={() => setMobileNav(false)}
         />
         <div
-          className={`workspace ${page === 'pi' || page === 'superagent' ? 'assistant-workspace' : ''} ${page === 'mail' ? 'mail-workspace' : ''} ${page === 'workspace' ? 'mail-schedule-workspace' : ''} ${page === 'investment' ? 'investment-workspace' : ''} ${page === 'plugins' || page === 'mail' || page === 'workspace' || page === 'investment' || page === 'pet' ? 'plugin-workspace' : ''} ${page === 'pet' ? 'pet-workspace' : ''}`}
+        className={`workspace ${isConversationPage ? 'assistant-workspace' : ''} ${page === 'mail' ? 'mail-workspace' : ''} ${page === 'workspace' ? 'mail-schedule-workspace' : ''} ${page === 'investment' ? 'investment-workspace' : ''} ${page === 'plugins' || page === 'mail' || page === 'workspace' || page === 'investment' || page === 'pet' || page === 'yushe' ? 'plugin-workspace' : ''} ${page === 'pet' ? 'pet-workspace' : ''} ${page === 'yushe' ? 'yushe-workspace' : ''}`}
         >
           {page !== 'pi' && (
             <header className="topbar">
@@ -625,8 +677,8 @@ function Workspace({
             </header>
           )}
           <main
-            className={page === 'pi' || page === 'superagent' ? 'assistant-main' : page === 'mail' ? 'mail-main' : page === 'workspace' ? 'mail-schedule-main' : page === 'investment' ? 'investment-main' : ''}
-            data-panel-swipe={page !== 'pi' && page !== 'superagent' ? '' : undefined}
+            className={isConversationPage ? 'assistant-main' : page === 'mail' ? 'mail-main' : page === 'workspace' ? 'mail-schedule-main' : page === 'investment' ? 'investment-main' : page === 'yushe' ? 'yushe-main' : ''}
+            data-panel-swipe={!isConversationPage ? '' : undefined}
             key={page === 'plugins' ? `${page}:${activePluginId}` : page}
           >
             {tarotActive && (
@@ -723,20 +775,31 @@ function Workspace({
                 shellActions={shellActions}
                 openNavigation={() => setMobileNav(true)}
               />
-            ) : page === 'superagent' ? (
+            ) : page === 'superagent' || page === 'focus-radar' ? (
               <SuperAgentCaretaker
+                key={`${page}:${scope}`}
                 fullPage
+                initialFollowOpen={page === 'focus-radar'}
+                followRequest={page === 'superagent' ? followRequest : undefined}
                 connected={!!status}
                 scope={scope}
                 settings={settings}
                 onNavigate={navigate}
                 onNotice={setNotice}
+                onOpenSource={openFocusRadarSource}
+                onOpenTask={openSubagentConversation}
+                onOpenNavigation={() => setMobileNav(true)}
               />
             ) : page === 'workspace' ? (
               <MailSchedulePage
                 settings={settings}
                 openMail={() => navigate('mail')}
-                openConversation={(conversationId, title) => {
+                openPersonal={(tab, agendaItemId) => openPersonal({ tab, agendaItemId })}
+                openConversation={(conversationId, title, origin) => {
+                  if (origin === 'computer' || origin === 'remote' || origin === 'dph') {
+                    openSubagentConversation(conversationId, origin);
+                    return;
+                  }
                   navigate('pi');
                   if (/^[a-f0-9-]{36}$/.test(conversationId)) {
                     localStorage.setItem(
@@ -765,7 +828,21 @@ function Workspace({
                 login={() => navigate('account')}
               />
             ) : page === 'investment' ? (
-              <InvestmentPage settings={settings} />
+              <InvestmentPage
+                key={investmentScope}
+                settings={settings}
+                scope={investmentScope}
+                onOpenResearch={session ? (nativeId) => {
+                  const key = unifiedSelectionKey(serverIdentity(settings), session.user.id);
+                  if (!saveUnifiedSelection(localStorage, key, { origin: 'remote', nativeId })) {
+                    setNotice('无法切换到此 DPH 对话，请从对话列表打开。');
+                    return;
+                  }
+                  // Deselect any preparation overlay while retaining its draft journal.
+                  localStorage.removeItem(key + ':preparation-selection');
+                  navigate('pi');
+                } : undefined}
+              />
             ) : page === 'pet' ? (
               <PetPage
                 key={`${scope}:pet`}
@@ -774,6 +851,8 @@ function Workspace({
                 scope={scope}
                 openSettings={() => navigate('settings')}
               />
+            ) : page === 'yushe' ? (
+              <YushePage settings={settings} aiConfigured={aiConfigured} scope={scope} openSettings={() => navigate('settings')} />
             ) : (
               <SettingsPage
                 admin={session?.user.role === 'owner'}
@@ -795,7 +874,7 @@ function Workspace({
                 }}
               />
             )}
-            {page !== 'pi' && page !== 'superagent' && (
+            {!isConversationPage && (
               <footer>
                 <span>
                   <Sparkle size={12} aria-hidden="true" /> 星屿 · 你的智能工作空间
@@ -814,6 +893,8 @@ function Workspace({
             </button>
           </div>
         )}
+        {dphExecutionId && <SuperAgentDphExecution settings={settings} taskId={dphExecutionId} onClose={()=>setDphExecutionId(null)} />}
+        {page !== 'pet' && <PetOverlay scope={scope} page={page} onOpen={() => navigate('pet')} />}
       </div>
     </DeckThemeContext.Provider>
   );
@@ -2166,6 +2247,14 @@ function Plugins({
   );
 }
 async function mountApp() {
+  if (new URLSearchParams(location.search).get('demo') === 'personal-agent') {
+    createRoot(document.getElementById('root')!).render(<ThemeProvider><SuperAgentCaretakerDemo /></ThemeProvider>);
+    return;
+  }
+  if (isInvestmentDemo()) {
+    createRoot(document.getElementById('root')!).render(<ThemeProvider><InvestmentDemoPreview /></ThemeProvider>);
+    return;
+  }
   // Hydrate local display data before the first component state initializer
   // reads it. This performs no network request and restores no authorization.
   const settings = loadSettings();

@@ -6,6 +6,8 @@ import {
   DEFAULT_PET,
   normalizePet,
   PET_ACTIONS,
+  PET_PERSONA,
+  PET_SPRITE,
   petMood,
 } from '../shared/pet.mjs';
 
@@ -63,4 +65,13 @@ test('pet prompt includes bounded recent context and injection guard', () => {
       .filter((line) => line === '我：测试').length,
     6,
   );
+  assert.match(buildPetPrompt(DEFAULT_PET), /蓝色鲸鱼娘大肥鱼/);
+});
+
+test('pet keeps the qq-yushe whale identity and animation manifest', () => {
+  assert.equal(DEFAULT_PET.name, '大肥鱼');
+  assert.match(PET_PERSONA, /token.*鱼粮/);
+  assert.equal(PET_SPRITE.atlasUrl, '/pet/whale-girl/spritesheet.webp');
+  assert.equal(PET_SPRITE.tracks.idle.frames, 6);
+  assert.equal(PET_SPRITE.tracks.jumping.frames, 5);
 });

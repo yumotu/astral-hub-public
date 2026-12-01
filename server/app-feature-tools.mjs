@@ -9,6 +9,10 @@ import { questionEditSchema } from './learning.mjs';
 import { dshReadSchema } from './dsh-files.mjs';
 import { dshExtensionChatChange } from '../shared/dsh-extensions.mjs';
 import { assistanceSourceSchema } from './assistance-context.mjs';
+import { focusRadarCreateRuleSchema, focusRadarUpdateRuleSchema, focusRadarUpdateItemSchema } from './focus-radar.mjs';
+import { agendaArchiveSchema, agendaCreateSchema, agendaListSchema, agendaUpdateSchema } from './personal-agenda.mjs';
+import { personalBriefingRunSchema, personalBriefingScheduleSchema } from './personal-briefings.mjs';
+import { cycleCreateSchema, cycleUpdateSchema, cycleRunSchema, cycleRevisionSchema } from './personal-schedules.mjs';
 import {
   projectManagementRenameSchema,
   projectManagementChangeSchema,
@@ -50,9 +54,163 @@ export function registerAppFeatures(
     unified,
     projectManagement,
     domesticInvestment,
+    focusRadar,
+    personalAgenda,
+    personalBriefings,
+    personalSchedules,
+    yushe,
   },
 ) {
   if (projectManagement) registerProjectManagementFeatures(engine, projectManagement);
+  if (personalSchedules) {
+    engine.register({ name: 'cycles.list', description: '读取当前账号全部周期计划、模板、下一期时间、独立后台授权和最近报告。先查询再修改。', schema: empty,
+      execute: ctx => personalSchedules.snapshot(ctx.owner) });
+    engine.register({ name: 'cycles.create', description: '仅在用户明确要求定时跟进时创建一条计划。必须指定固定服务器 Pi 项目或已配对电脑项目。每期创建独立 subagent 对话。电脑写/执行需要用户另行授予后台租约，工具不能授权。', schema: cycleCreateSchema,
+      execute: (ctx,input) => ({plan:personalSchedules.create(ctx.owner,{...input,conversationId:input.conversationId??ctx.conversation})}) });
+    engine.register({ name: 'cycles.update', description: '按用户要求修改、暂停或恢复当前账号的一条周期计划。先读取编号与 revision。暂停会停止本期运行。更换目标会清空原后台租约。', schema: z.object({id:uuid,patch:cycleUpdateSchema}).strict(),
+      execute: async (ctx,{id,patch}) => ({plan:await personalSchedules.update(ctx.owner,id,patch)}) });
+    engine.register({ name: 'cycles.run', description: '按用户明确要求立即运行一条周期计划。传入新的请求 id；重复请求沿用原 id，已有运行时合并触发。不能代用户授予后台权限。', schema:z.object({planId:uuid,request:cycleRunSchema}).strict(),
+      execute:async(ctx,{planId,request})=>({run:await personalSchedules.runNow(ctx.owner,planId,request)}) });
+    engine.register({ name: 'cycles.archive', description:'根据用户要求删除一条周期计划，停止本期任务并保留历史报告。先查 revision。',schema:z.object({id:uuid,patch:cycleRevisionSchema}).strict(),
+      execute:(ctx,{id,patch})=>personalSchedules.archive(ctx.owner,id,patch) });
+  }
+  if (personalAgenda) {
+    engine.register({
+      name: 'agenda.list',
+      description: '读取当前账号 SuperAgent 日程和待办。可指定首尾日期，返回最多 50 项与总数，包含未排期待办。',
+      schema: agendaListSchema,
+      execute: (ctx, input) => {
+        const items = personalAgenda.list(ctx.owner, input);
+        return { items: items.slice(0, 50), total: items.length };
+      },
+    });
+    engine.register({
+      name: 'agenda.create',
+      description: '为当前账号添加日程或待办。日程必须指定日期，带日期的待办也出现在日历上。',
+      schema: agendaCreateSchema,
+      execute: (ctx, input) => ({ item: personalAgenda.create(ctx.owner, input) }),
+    });
+    engine.register({
+      name: 'agenda.update',
+      description: '修改、重新安排或完成待办，也可编辑日程。先查询编号和修订号。',
+      schema: z.object({ id: uuid, patch: agendaUpdateSchema }).strict(),
+      execute: (ctx, input) => ({ item: personalAgenda.update(ctx.owner, input.id, input.patch) }),
+    });
+    engine.register({
+      name: 'agenda.archive',
+      description: '预览并在用户确认后归档当前账号的一项日程或待办。',
+      schema: z.object({ id: uuid, patch: agendaArchiveSchema }).strict(),
+      prepare: (ctx, input) => {
+        const item = personalAgenda.list(ctx.owner).find(({ id }) => id === input.id);
+        if (!item) throw fail(404, '事项不存在。');
+        if (item.revision !== input.patch.revision) throw fail(409, '事项已更新，请重新读取。');
+        return { preview: { title: '归档事项', item: item.title, date: item.date, time: item.time }, private: input };
+      },
+      commit: (ctx, { id, patch }) => ({ item: personalAgenda.archive(ctx.owner, id, patch) }),
+    });
+  }
+  if (personalBriefings) {
+    engine.register({
+      name: 'briefing.read',
+      description: '查看当前账号的周期简报设置、最近运行状态，或读取指定运行的完整报告。',
+      schema: z.object({ id: uuid.optional() }).strict(),
+      execute: (ctx, { id }) => {
+        const { schedule, runs } = personalBriefings.snapshot(ctx.owner, id);
+        return {
+          schedule,
+          ...(id ? { run: runs.find((run) => run.id === id) ?? null } :
+            { runs: runs.slice(0, 10).map(({ report, ...run }) => run) }),
+        };
+      },
+    });
+    engine.register({
+      name: 'briefing.configure',
+      description: '根据用户明确要求创建、修改或暂停当前账号的每日或每周站内简报计划。先读取修订号，首次为 0。',
+      schema: personalBriefingScheduleSchema,
+      execute: (ctx, input) => ({ schedule: personalBriefings.save(ctx.owner, input).schedule }),
+    });
+    engine.register({
+      name: 'briefing.generate',
+      description: '立即生成当前账号的日程和待办简报，保存结果，手动生成不发送通知。',
+      schema: personalBriefingRunSchema,
+      execute: (ctx, input) => ({ run: personalBriefings.runNow(ctx.owner, input).runs.find(({ id }) => id === input.id) }),
+    });
+  }
+  if (focusRadar) {
+    engine.register({
+      name: 'focus_radar.list',
+      description: '读取当前账号 SuperAgent 的关注规则和已命中的动态。',
+      schema: empty,
+      execute: (ctx) => focusRadar.snapshot(ctx.owner),
+    });
+    engine.register({
+      name: 'focus_radar.create_rule',
+      description: '根据用户指定的关键词新建关注规则，匹配新到达的星屿邮件或助手通知。',
+      schema: focusRadarCreateRuleSchema,
+      execute: (ctx, input) => ({ rule: focusRadar.createRule(ctx.owner, input) }),
+    });
+    engine.register({
+      name: 'focus_radar.update_rule',
+      description: '修改、暂停或恢复当前账号的关注规则。先读取当前修订号。',
+      schema: z.object({ id: uuid, patch: focusRadarUpdateRuleSchema }).strict(),
+      execute: (ctx, input) => ({ rule: focusRadar.updateRule(ctx.owner, input.id, input.patch) }),
+    });
+    engine.register({
+      name: 'focus_radar.update_item',
+      description: '修改当前账号关注动态的已读或收藏状态。',
+      schema: z.object({ id: uuid, patch: focusRadarUpdateItemSchema }).strict(),
+      execute: (ctx, input) => ({ item: focusRadar.updateItem(ctx.owner, input.id, input.patch) }),
+    });
+  }
+  if (yushe) {
+    engine.register({
+      name: 'yushe.status',
+      description: '读取当前账号的鱼社接入状态、模式和可用能力。不会返回桥接令牌、QQ号、B站凭证或记忆正文。',
+      schema: empty,
+      execute: (ctx) => yushe.view(ctx.owner),
+    });
+    engine.register({
+      name: 'yushe.health',
+      description: '检查当前账号绑定的鱼社桥接、桌宠、QQ、图片和动作通知状态，只返回脱敏状态摘要。',
+      schema: empty,
+      execute: (ctx) => yushe.health(ctx.owner),
+    });
+    engine.register({
+      name: 'yushe.memory',
+      description: '读取当前账号鱼社共享记忆的脱敏摘要或关键词结果，不返回凭证、路径和聊天原文。',
+      schema: z.object({ query: z.string().trim().max(80).optional() }).strict(),
+      execute: (ctx, p) => yushe.memory(ctx.owner, p.query || ''),
+    });
+    engine.register({
+      name: 'yushe.pet',
+      description: '读取当前账号大肥鱼桌宠的同步状态、亲密度和在线摘要。',
+      schema: empty,
+      execute: (ctx) => yushe.pet(ctx.owner),
+    });
+    engine.register({
+      name: 'yushe.chat',
+      description: '与当前账号鱼社进行持续对话。需要执行QQ或B站外部动作时，必须明确传入confirm=true，结果由鱼社返回并标注来源。',
+      schema: z.object({ text: z.string().trim().min(1).max(4000), confirm: z.boolean().default(false) }).strict(),
+      execute: (ctx, p) => yushe.chat(ctx.owner, p.text, p.confirm),
+    });
+    engine.register({
+      name: 'yushe.sync_control',
+      description: '暂停或恢复当前账号的QQ与鱼社互通。先展示冻结预览，用户确认后才写入桥接状态。',
+      schema: z.object({ action: z.enum(['pause', 'resume']) }).strict(),
+      prepare: (ctx, p) => ({
+        preview: { title: `${p.action === 'pause' ? '暂停' : '恢复'}鱼社互通`, text: `仅修改当前账号的鱼社互通开关：${p.action === 'pause' ? '暂停接收和发送新消息' : '恢复处理新消息'}。` },
+        private: { action: p.action },
+      }),
+      commit: (ctx, p) => yushe.sync(ctx.owner, p.action),
+    });
+    engine.register({
+      name: 'yushe.qq_send_text',
+      description: '通过当前账号鱼社桥接主动给主人发送一条QQ文字。仅在用户明确要求主动发信时使用，必须先由用户确认。',
+      schema: z.object({ text: z.string().trim().min(1).max(2000) }).strict(),
+      prepare: (ctx, p) => yushe.prepareSend(ctx.owner, p.text),
+      commit: (ctx, p) => yushe.sendQq(ctx.owner, p.text),
+    });
+  }
   engine.register({
     name: 'assistant.temporary_preferences',
     description:
@@ -480,13 +638,19 @@ export function registerAppFeatures(
     });
     engine.register({
       name: 'investment.dashboard',
-      description: '获取基金、市场、股票和账号持仓的统一研究面板。只读，使用当前配置的数据源。',
+      description: '获取基金、股票、持仓以及各领域市场态势。包含当前信号的依据、数据边界和观察重点。只读。',
       schema: z.object({ riskProfile: risk }).strict(),
       execute: async (ctx, p) => {
         const dashboard = await domesticInvestment.service.dashboard({ risk_profile: p.riskProfile });
         const portfolio = await investment(ctx, '/api/investment/holdings');
         return { ...dashboard, portfolio: portfolio.portfolio, portfolioSummary: portfolio.summary };
       },
+    });
+    engine.register({
+      name: 'investment.asset_research',
+      description: '读取指定基金或股票的日线、估值、风险和分红，以及当前账号已保存的标的背景、Agent 评价、观察建议、原始来源与更新时间。只读。',
+      schema: z.object({ kind: z.enum(['fund', 'stock']), code: z.string().trim().min(1).max(16) }).strict(),
+      execute: (ctx, p) => investment(ctx, '/api/investment/asset-research?' + new URLSearchParams(p)),
     });
     engine.register({
       name: 'investment.query_data',

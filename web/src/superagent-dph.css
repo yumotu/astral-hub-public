@@ -1,0 +1,282 @@
+.sa-dph-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  background: #0007;
+  backdrop-filter: blur(3px);
+  display: grid;
+  place-items: center;
+  padding: 22px;
+  box-sizing: border-box;
+}
+.sa-dph-execution {
+  --sa-success: #16794f;
+  --sa-success-bg: color-mix(in srgb, #16794f 12%, var(--surface));
+  --sa-warning: #a86408;
+  --sa-warning-bg: color-mix(in srgb, #d97706 12%, var(--surface));
+  --sa-danger: #c43b43;
+  --sa-danger-bg: color-mix(in srgb, #c43b43 12%, var(--surface));
+  width: min(680px, 100%);
+  height: auto;
+  max-height: 84vh;
+  max-height: 84dvh;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 22px 64px #0004;
+}
+:root[data-theme='dark'] .sa-dph-execution {
+  --sa-success: #4ade80;
+  --sa-success-bg: color-mix(in srgb, #4ade80 14%, var(--surface));
+  --sa-warning: #fbbf24;
+  --sa-warning-bg: color-mix(in srgb, #fbbf24 14%, var(--surface));
+  --sa-danger: #fb7185;
+  --sa-danger-bg: color-mix(in srgb, #fb7185 15%, var(--surface));
+}
+.sa-dph-execution header {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 12px;
+  align-items: center;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.sa-dph-execution header > svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.sa-dph-execution header > div {
+  flex: 1;
+  min-width: 0;
+}
+.sa-dph-execution header strong,
+.sa-dph-execution header small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.sa-dph-execution header strong {
+  font-size: 15px;
+  line-height: 1.45;
+}
+.sa-dph-execution small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.sa-dph-execution button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  flex-shrink: 0;
+}
+.sa-dph-execution header > button {
+  width: 30px;
+}
+.sa-dph-state {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-active);
+  color: var(--muted);
+}
+.sa-dph-state[data-status='succeeded'] {
+  color: var(--sa-success);
+  background: var(--sa-success-bg);
+}
+.sa-dph-state[data-status='waiting_user'] {
+  color: var(--sa-warning);
+  background: var(--sa-warning-bg);
+}
+.sa-dph-state[data-status='failed'],
+.sa-dph-state[data-status='cancelled'] {
+  color: var(--sa-danger);
+  background: var(--sa-danger-bg);
+}
+.sa-dph-transcript {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: clip;
+  min-height: 0;
+  min-width: 0;
+  padding: 18px 20px 16px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.sa-dph-transcript p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sa-dph-boundary {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0 0 14px;
+}
+.sa-dph-boundary svg {
+  flex-shrink: 0;
+  color: var(--sa-success);
+}
+.sa-dph-message {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+.sa-dph-message-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sa-dph-copy-conclusion {
+  min-height: 24px !important;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.sa-dph-copy-notice {
+  margin: 4px 0 8px;
+  color: var(--sa-success);
+  font-size: 12px;
+}
+.sa-dph-message p {
+  margin: 5px 0 0;
+}
+.sa-dph-message.assistant {
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+.sa-dph-message.assistant .sa-dph-message-head small {
+  color: var(--accent);
+  font-weight: 600;
+}
+.sa-dph-message.user {
+  background: var(--surface-soft);
+}
+.sa-dph-operations {
+  position: relative;
+  padding: 0 0 0 18px;
+  margin: 16px 0 12px;
+  list-style: none;
+  border-left: 2px solid var(--border);
+}
+.sa-dph-operations li {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  font-size: 12px;
+}
+.sa-dph-operations li::before {
+  content: '';
+  position: absolute;
+  left: -23px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  background: var(--sa-success);
+  box-shadow: 0 0 0 3px var(--surface);
+}
+.sa-dph-tool-state {
+  color: var(--sa-success);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.sa-dph-usage {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 8px 0;
+}
+.sa-dph-technical {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.sa-dph-technical summary {
+  cursor: pointer;
+}
+.sa-dph-technical dl {
+  margin: 10px 0;
+  display: grid;
+  gap: 5px;
+}
+.sa-dph-technical dd {
+  margin: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.sa-dph-technical code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sa-dph-technical button {
+  width: 28px;
+}
+.sa-dph-receipts pre {
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.sa-dph-execution footer {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 600px) {
+  .sa-dph-backdrop {
+    padding: 12px 10px;
+  }
+  .sa-dph-execution header {
+    padding: 12px;
+    gap: 8px;
+  }
+  .sa-dph-transcript {
+    padding: 12px;
+  }
+  .sa-dph-execution footer {
+    padding: 10px 12px;
+  }
+  .sa-dph-execution button {
+    font-size: 12px;
+  }
+  .sa-dph-state {
+    font-size: 12px;
+    padding: 3px 8px;
+  }
+  .sa-dph-execution header strong {
+    font-size: 14px;
+  }
+}

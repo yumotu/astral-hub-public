@@ -35,9 +35,9 @@ const reportSchema = z
   .strict();
 
 const transitions = new Map([
-  ['queued', new Set(['running', 'cancelled', 'unknown'])],
+  ['queued', new Set(['running', 'waiting_user', 'cancelled', 'unknown'])],
   ['running', new Set(['running', 'waiting_user', 'succeeded', 'failed', 'unknown', 'cancelled'])],
-  ['waiting_user', new Set(['running', 'cancelled', 'unknown'])],
+  ['waiting_user', new Set(['queued', 'running', 'cancelled', 'unknown'])],
   ['succeeded', new Set()],
   ['failed', new Set()],
   ['unknown', new Set()],

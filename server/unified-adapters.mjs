@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
 import { fail } from './accounts.mjs';
 import { createAgentBindings } from './agent-bindings.mjs';
 import { createProjectLabels } from './project-labels.mjs';
@@ -251,6 +252,31 @@ export function unifiedAdapters(db, { community, relay, dshRemote, now = Date.no
         })
       ).conversation;
     },
+    async submitInvestmentResearch(actor, target, id, promptId, title, text) {
+      const path = `/api/agent/remote/conversations/${id}`;
+      const { conversation } = await request(actor, '/api/agent/remote/conversations', {
+        id,
+        connectionId: target.connectionId,
+        workspaceId: target.projectId,
+      });
+      if (conversation.runtime?.location !== 'computer')
+        throw fail(409, '投资查证需要本机电脑上的 DPH 工作区。');
+      if (conversation.appTools.enabled) await request(actor, path + '/tools', { enabled: false });
+      const { controls } = await request(actor, path + '/controls');
+      if (controls.permissions?.currentValue !== 'read-only') {
+        const selected = await request(actor, path + '/controls', {
+          id: randomUUID(), kind: 'permission', value: 'read-only',
+        });
+        if (selected.controls.permissions?.currentValue !== 'read-only')
+          throw fail(409, 'DPH 尚未确认查证对话的只读权限。');
+      }
+      await request(actor, path, { title }, 'PATCH');
+      return (await request(actor, path + '/prompt', {
+        id: promptId, text, mode: 'queue', attachments: [],
+      })).operation;
+    },
+    refreshInvestmentResearch: (actor, id) =>
+      request(actor, `/api/agent/remote/conversations/${id}`),
     async state(actor, ref) {
       if (ref.origin === 'server') return community.unified.state(actor, ref.nativeId);
       if (ref.origin === 'computer') return relay.unified.state(actor, ref.nativeId);

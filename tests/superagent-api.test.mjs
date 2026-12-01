@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createApp } from '../server/index.mjs';
+import { createSuperAgent } from '../server/superagent.mjs';
 
-test('SuperAgent API persists Leader tasks for subagent reporting', async (t) => {
+test('SuperAgent API preserves pre-existing unbound DPH tasks for legacy reporting', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'astral-superagent-api-'));
   const adminToken = 'superagent-api-admin-token-12345678901234567890';
   const app = await createApp({ token: adminToken, dataDir: dir, notifications: { start: false } });
@@ -35,6 +36,8 @@ test('SuperAgent API persists Leader tasks for subagent reporting', async (t) =>
   });
   assert.equal(owner.status, 201);
   const taskId = randomUUID();
+  // Seed a pre-adapter record: existing history is never migrated or dispatched.
+  createSuperAgent(app.store.db).create(owner.body.user.id, {id:taskId,title:'整理测试任务',input:'请把测试任务委派给 subagent',runtime:'DPH'});
   const created = await request('/superagent/tasks', owner.body.token, 'POST', {
     id: taskId,
     title: '整理测试任务',

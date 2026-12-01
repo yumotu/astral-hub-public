@@ -3,6 +3,13 @@ import { createAppToolsPlugin } from './core.mjs';
 
 export const name = 'astral-app-tools';
 export const inject = ['commands', 'tools'];
+const TOOL_TIMEOUTS = Object.freeze({
+  chat_files: 60000,
+  chat_read: 180000,
+  chat_download: 120000,
+  chat_export: 120000,
+  app_functions: 300000,
+});
 export function apply(ctx, config) {
   const plugin = createAppToolsPlugin({ endpoint: config.endpoint, workspaceRoot: config.workspaceRoot || process.env.ASTRAL_DSH_WORKSPACE });
   ctx.commands.register({
@@ -22,7 +29,7 @@ export function apply(ctx, config) {
     }],
     ['chat_download', '把当前任务附件原件下载至此主机授权工作区的独立暂存目录。校验摘要；最多20 MiB。无需原件时用chat_read。', { id: { type: 'string', required: true } }],
     ['chat_export', '将工作区中真实生成的图片或文件交付到星屿对话，显示可下载文件卡片。最多10 MiB/文件，每任务8个/20 MiB。只有成功回执才可称已发送；不传私有配置、符号链接或工作区外文件。', { path: { type: 'string', required: true }, name: { type: 'string' } }],
-  ]) ctx.tools.register(defineTool({ name: tool, description, parameters, output, execute: (args, exec) => plugin.file(tool, args, exec) }));
+  ]) ctx.tools.register(defineTool({ name: tool, description, parameters, output, timeoutMs: TOOL_TIMEOUTS[tool], execute: (args, exec) => plugin.file(tool, args, exec) }));
   ctx.tools.register(
     defineTool({
       name: 'app_functions',
@@ -40,6 +47,7 @@ export function apply(ctx, config) {
         schema: { type: 'json' },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
       },
+      timeoutMs: TOOL_TIMEOUTS.app_functions,
       execute: (args, exec) => plugin.execute(args, exec),
     }),
   );

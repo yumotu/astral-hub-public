@@ -8,11 +8,13 @@ export type Page =
   | 'social'
   | 'pi'
   | 'superagent'
+  | 'focus-radar'
   | 'workspace'
   | 'mail'
   | 'investment'
   | 'learning'
-  | 'pet';
+  | 'pet'
+  | 'yushe';
 export type StartupPage = 'conversation' | 'workspace';
 export type Spread = 'single' | 'three';
 export type Card = { id: string; reversed: boolean; position: string };

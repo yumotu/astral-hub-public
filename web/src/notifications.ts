@@ -27,7 +27,9 @@ export type AppNotification = {
   target?:
     | { type: 'mail'; mailbox: string; uid: number; revision: string; uidValidity: string }
     | { type: 'contact'; contactId: string }
-    | { type: 'contacts' };
+    | { type: 'contacts' }
+    | { type: 'superagent-briefing'; runId: string }
+    | { type: 'superagent-cycle'; runId: string };
 };
 type Navigation = Pick<AppNotification, 'conversationId' | 'taskId' | 'target'> & { id?: string };
 type Prefs = { enabled: boolean; preview: boolean; onlyBackground: boolean; deviceId: string };

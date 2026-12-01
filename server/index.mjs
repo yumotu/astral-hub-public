@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { lstat, mkdir, readFile, stat } from 'node:fs/promises';
 import { resolve, extname, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
@@ -24,6 +24,11 @@ import { createMailAgent } from './mail-agent.mjs';
 import { createAppFunctions } from './app-functions.mjs';
 import { registerAppFeatures } from './app-feature-tools.mjs';
 import { createNotifications } from './notifications.mjs';
+import { createFocusRadar } from './focus-radar.mjs';
+import { createSuperAgentComputer } from './superagent-computer.mjs';
+import { createPersonalAgenda } from './personal-agenda.mjs';
+import { createPersonalBriefings } from './personal-briefings.mjs';
+import { createPersonalSchedules, cyclePiDispatch } from './personal-schedules.mjs';
 import { createTerminals } from './terminals.mjs';
 import { createGoals } from './goals.mjs';
 import { createSandboxNetwork } from './sandbox-network.mjs';
@@ -33,8 +38,19 @@ import { createAppUpdates } from './app-updates.mjs';
 import { parseComputerPlugin, computerPluginTools } from '../shared/computer-plugin.mjs';
 import { createComputerPackageCatalog } from './computer-package-catalog.mjs';
 import { createDomesticInvestment } from './domestic-investment.mjs';
+import { createInvestmentResearch } from './investment-research.mjs';
+import { createInvestmentLocalDph } from './investment-local-dph.mjs';
+import { readLocalDphConfig } from './local-dph-client.mjs';
+import { createPersonalDphTransport } from './personal-dph-transport.mjs';
+import { createSuperAgentDph } from './superagent-dph.mjs';
+import { createYushe } from './yushe.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fail = (status, message) => Object.assign(new Error(message), { status });
+
+async function loadInvestmentLocalDph(path) {
+  const config = await readLocalDphConfig(path);
+  return config ? createInvestmentLocalDph(config) : undefined;
+}
 const entrySchema = z
   .object({ id: z.string().uuid(), deleted: z.boolean(), data: readingSchema.nullable() })
   .strict()
@@ -80,7 +96,14 @@ export async function createApp(options = {}) {
     db: store.db,
     startScheduler: options.startInvestmentScheduler ?? true,
   });
-  let mailAgent, appFunctions, relay, community, unified;
+  const yushe = createYushe(store.db, {
+    token,
+    fetch: options.yushe?.fetch,
+    now: options.now,
+  });
+  let mailAgent, appFunctions, relay, community, unified, superagentComputer, superagentDph;
+  const personalDphConfig = await readLocalDphConfig(process.env.SUPERAGENT_LOCAL_DPH_CONFIG);
+  const personalDphTransport = options.superagentDphTransport ?? (personalDphConfig ? createPersonalDphTransport(personalDphConfig) : undefined);
   const dshRemote = createDshRemote(store.db, {
     token,
     body,
@@ -123,6 +146,17 @@ export async function createApp(options = {}) {
   const notifications = await createNotifications(store.db, {
     root: resolve(dataDir, 'private'),
     ...options.notifications,
+  });
+  const focusRadar = createFocusRadar(store.db, { now: options.now, start: options.startFocusRadar ?? true });
+  const personalAgenda = createPersonalAgenda(store.db, { now: options.now });
+  let personalSchedules;
+  const personalBriefings = createPersonalBriefings(store.db, {
+    now: options.now,
+    start: options.startBriefings ?? true,
+    intervalMs: options.briefingIntervalMs,
+    agenda: personalAgenda,
+    goals,
+    notifications,
   });
   const terminals = createTerminals(store.db, {
     body,
@@ -167,6 +201,11 @@ export async function createApp(options = {}) {
       unified: () => unified,
       notifications,
       terminals,
+      superagentComputer: () => superagentComputer,
+      superagentDph: () => superagentDph,
+      ownedDphAdapter: !options.subagentAdapters?.DPH,
+      subagentAdapters: { ...options.subagentAdapters, DPH: options.subagentAdapters?.DPH ?? { start: args => superagentDph.start(args), stop: args => superagentDph.stop(args) } },
+      cycleContext: (owner, id) => personalSchedules?.context(owner, id),
       goals,
       sandboxNetwork,
       appFunctions: {
@@ -256,6 +295,8 @@ export async function createApp(options = {}) {
       draftComputerPlugin,
       onlinePackages,
       appFunctions: (...a) => appFunctions.execute(...a),
+      authorizeJob: (job) => superagentComputer?.allowedJob(job),
+      jobAuthorization: (job) => superagentComputer?.scopeFor(job),
     },
   });
   const adapters = unifiedAdapters(store.db, { community, relay, dshRemote, now: options.now });
@@ -281,6 +322,54 @@ export async function createApp(options = {}) {
   });
   unified.assertProjectSelectable = (actor, target) =>
     projectManagement.assertSelectable(actor, target);
+  superagentComputer = createSuperAgentComputer(store.db, {
+    ledger: community.subagentTasks, relay, now: options.now,
+    actorFor: (owner) => community.accounts.profile(owner),
+    onBackgroundGrant: (owner, planId, grantId) => personalSchedules.bindLease(owner, planId, grantId),
+  });
+  superagentDph = createSuperAgentDph(store.db, {
+    ledger: community.subagentTasks, transport: personalDphTransport, body, engine: () => appFunctions,
+    sessionActive: (owner, hash) => !!store.db.prepare('SELECT 1 FROM sessions WHERE user_id=? AND hash=? AND expires>?').get(owner, hash, (options.now || Date.now)()),
+    actorFor: owner => community.accounts.profile(owner), now: options.now,
+    endpoint: options.superagentDphEndpoint || process.env.SUPERAGENT_DPH_APP_TOOLS_URL || process.env.DSH_APP_TOOLS_URL || '',
+    start: options.startSuperagentDph ?? true,
+  });
+  personalSchedules = createPersonalSchedules(store.db, {
+    ledger: community.subagentTasks, computer: superagentComputer, goals, notifications,
+    actorFor: owner => community.accounts.profile(owner), now: options.now,
+    start: options.startPersonalSchedules ?? true, intervalMs: options.personalScheduleIntervalMs,
+    dispatchPi: (owner, input) => cyclePiDispatch(community, owner, input),
+    dispatchDph: (owner, input) => cyclePiDispatch(community, owner, input),
+    stopDph: (owner,id,revision) => community.stopSubagent(owner,id,revision),
+    refreshDph: () => superagentDph.refresh(),
+    dph: superagentDph,
+    stopPi: (owner, id, revision) => community.stopSubagent(owner, id, revision),
+    refreshPi: () => community.syncSubagents(),
+  });
+  const investmentResearch = createInvestmentResearch(store.db, {
+    service: domesticInvestment.service,
+    now: options.now,
+    local: await loadInvestmentLocalDph(process.env.INVESTMENT_LOCAL_DPH_CONFIG),
+    sessionActive: (actor) => !!store.db
+      .prepare('SELECT 1 FROM sessions WHERE user_id=? AND hash=? AND expires>?')
+      .get(actor.id, actor.sessionHash, (options.now || Date.now)()),
+    remote: {
+      assertLocal(actor, target) {
+        const connection = dshRemote.managementConnections(actor.id)
+          .find(({ id }) => id === target.connectionId);
+        if (!connection || connection.revoked || connection.host?.location !== 'computer')
+          throw fail(403, '请选择当前账号已信任的本机 DPH 工作区。');
+        projectManagement.assertSelectable(actor, { ...target, origin: 'remote' });
+      },
+      actor: adapters.actor,
+      available: adapters.available,
+      targets: async (actor) => (await managedTargets(actor, adapters.targets))
+        .filter((item) => item.origin === 'remote' && item.location === 'computer' && item.online !== false),
+      submit: adapters.submitInvestmentResearch,
+      refresh: adapters.refreshInvestmentResearch,
+    },
+  });
+  domesticInvestment.attachResearch(investmentResearch);
   const unifiedRate = new Map();
   async function unifiedHandle(req, url, json, actor) {
     if (!url.pathname.startsWith('/api/assistant/')) return false;
@@ -529,15 +618,15 @@ export async function createApp(options = {}) {
       space: store.db.prepare('SELECT space FROM users WHERE id=?').get(id)?.space,
     }),
     isActive: (ctx) => {
-      if (ctx.origin === 'dsh') return dshRemote.appActive(ctx);
+      if (ctx.origin === 'dsh') return dshRemote.appActive(ctx) || superagentDph?.appActive(ctx);
       if (ctx.origin === 'pi') {
         const row = store.db
           .prepare('SELECT state FROM pi_tasks WHERE owner=? AND id=?')
           .get(ctx.owner, ctx.task);
         return !!row && JSON.parse(row.state).status === 'running';
       }
-      if (ctx.origin === 'computer')
-        return !!store.db
+      if (ctx.origin === 'computer') {
+        const job = store.db
           .prepare(
             `SELECT j.id FROM relay_jobs j
         JOIN relay_devices d ON d.id=j.device_id AND d.owner=j.owner AND d.revoked=0 AND d.expires>?
@@ -552,6 +641,9 @@ export async function createApp(options = {}) {
             ctx.conversation,
             (options.now || Date.now)(),
           );
+        if (!job) return false;
+        try { superagentComputer?.allowedJob(job); return true; } catch { return false; }
+      }
       return false;
     },
   });
@@ -567,6 +659,11 @@ export async function createApp(options = {}) {
     unified,
     projectManagement,
     domesticInvestment,
+    focusRadar,
+    personalAgenda,
+    personalBriefings,
+    personalSchedules,
+    yushe,
   });
   const origins = new Set(
     (
@@ -629,6 +726,7 @@ export async function createApp(options = {}) {
           if (await goals.before(req, url, json, body)) return;
           if (await mailAgent.before(req, url, json)) return;
           if (await appFunctions.before(req, url, json)) return;
+          if (await superagentDph?.before(req, url, json, res)) return;
           if (await dshRemote.before(req, url, json, res)) return;
           if (await sandboxNetwork.before(req, url, json)) return;
           if (await terminals.before(req, url, json)) return;
@@ -654,13 +752,21 @@ export async function createApp(options = {}) {
           if (await memories.handle(req, url, json, actor, body)) return;
           if (await sandboxNetwork.handle(req, url, json, actor, body)) return;
           if (await notifications.handle(req, url, json, actor, body, res)) return;
+          if (await focusRadar.handle(req, url, json, actor, body)) return;
+          if (await personalAgenda.handle(req, url, json, actor, body)) return;
+          if (await personalBriefings.handle(req, url, json, actor, body)) return;
+          if (await personalSchedules.handle(req, url, json, actor, body)) return;
           if (await terminals.handle(req, url, json, actor)) return;
           if (await appFunctions.after(req, url, json, actor)) return;
+          if (await superagentComputer.handle(req, url, json, actor, body)) return;
+          if (await superagentDph.handle(req,url,json,actor,body)) return;
           if (await community.after(req, url, json, actor, res)) return;
           if (await relay.after(req, url, json, actor)) return;
           if (await mail.handle(req, url, json, owner, body, actor)) return;
           if (await learning.handle(req, url, json, actor, body)) return;
+          if (await investmentResearch.handle(req, url, json, actor, body)) return;
           if (await domesticInvestment.handle(req, url, json, actor, body)) return;
+          if (await yushe.handle(req, url, json, actor, () => body(req))) return;
           if (url.pathname === '/api/status' && req.method === 'GET') {
             json(200, {
               syncReady: true,
@@ -839,10 +945,16 @@ export async function createApp(options = {}) {
     }),
   );
   server.on('close', () => {
+    superagentComputer.close();
+    superagentDph.close();
+    void personalSchedules.close();
+    investmentResearch.close();
     void dshRemote.close();
     learning.close();
     mailAgent.close();
     appFunctions.close();
+    focusRadar.close();
+    personalBriefings.close();
     notifications.close();
     goals.close();
     sandboxNetwork.close();
@@ -851,9 +963,10 @@ export async function createApp(options = {}) {
     community.close();
     relay.close();
     domesticInvestment.close();
+    yushe.close();
     store.close();
   });
-  return { server, store };
+  return { server, store, personalSchedules, superagentDph };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const { server } = await createApp();

@@ -1214,7 +1214,12 @@ function DshChat({
     try {
       await perform('stop', { id: crypto.randomUUID() });
     } catch {
-      if (alive.current) setError('停止结果待主机确认，请恢复连接后查看。');
+      if (alive.current)
+        setError(
+          c.connection === 'connected'
+            ? '停止结果待主机确认，请恢复连接后查看。'
+            : 'DSH主机连接已中断，停止请求尚未提交。恢复连接后重试。',
+        );
     } finally {
       lock.current = false;
       if (alive.current) setBusy(false);

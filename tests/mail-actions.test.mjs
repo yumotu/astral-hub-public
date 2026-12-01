@@ -441,7 +441,10 @@ test('mail Agent marks read without an approval popup, deduplicates the tool cal
     mailbox: 'INBOX',
     uids: [101],
   };
-  assert.equal((await f.request('/mail/manage/assist', data, owner.token)).status, 202);
+  const response = await f.request('/mail/manage/assist', data, owner.token);
+  assert.equal(response.status, 202);
+  assert.equal(response.body.task.id, data.id);
+  assert.equal(response.body.task.conversationId, data.conversationId);
   for (let i = 0; i < 120 && !prepared && !failed; i++) await new Promise((r) => setTimeout(r, 10));
   if (failed) throw failed;
   assert.ok(prepared);
@@ -551,7 +554,10 @@ for (const decision of ['approve', 'deny', 'cancel', 'change-account', 'organize
       uids: [101],
     };
     assert.equal((await f.request('/mail/manage/assist', data)).status, 401);
-    assert.equal((await f.request('/mail/manage/assist', data, owner.token)).status, 202);
+    const response = await f.request('/mail/manage/assist', data, owner.token);
+    assert.equal(response.status, 202);
+    assert.equal(response.body.task.id, data.id);
+    assert.equal(response.body.task.conversationId, data.conversationId);
     for (let i = 0; i < 120 && !prepared && !failed; i++)
       await new Promise((r) => setTimeout(r, 10));
     if (failed) throw failed;

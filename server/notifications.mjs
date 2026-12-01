@@ -17,7 +17,7 @@ const safeText = (max) =>
     .transform((s) => s.replace(/[\u0000-\u001f\u007f]/g, ' '));
 export const noticeSchema = z
   .object({
-    kind: z.enum(['completed', 'error', 'input', 'plugin', 'test', 'mail', 'contact', 'friend']),
+    kind: z.enum(['completed', 'error', 'input', 'plugin', 'test', 'mail', 'contact', 'friend', 'briefing']),
     title: safeText(120).pipe(z.string().min(1)),
     body: safeText(1200),
     conversationId: uuid.nullable().optional(),

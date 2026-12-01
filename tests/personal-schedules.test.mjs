@@ -1,0 +1,638 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from '../server/index.mjs';
+import { cycleOccurrence } from '../shared/cycle-timing.mjs';
+import { cycleSummary } from '../server/personal-schedules.mjs';
+const day = 86400000;
+const heldControllers = new Set();
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+async function fixture(t, { bridge } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'astral-cycles-'));
+  let at = Date.parse('2026-11-30T00:00:00Z');
+  let app, base;
+  const admin = 'isolated-cycle-admin-fixture-token-long';
+  const options = {
+    token: admin,
+    dataDir: root,
+    now: () => at,
+    startBriefings: false,
+    startPersonalSchedules: false,
+    notifications: { start: false },
+    piConfig: bridge
+      ? {
+          url: 'http://cycle-pi-fixture',
+          token: 'fixture',
+          fetch: async (url, options) => {
+            const route = new URL(url).pathname;
+            if (route === '/schedules/pending') return Response.json({ runs: [] });
+            if (route === '/projects')
+              return Response.json({ projects: [{ id: 'workspace', readOnly: false }] });
+            if (route === '/cancel') return Response.json({ ok: true });
+            if (route === '/run/stream') return bridge(JSON.parse(options.body));
+            throw Error('Unexpected ' + route);
+          },
+        }
+      : { url: '', token: '' },
+  };
+  async function start() {
+    app = await createApp(options);
+    await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+    base = 'http://127.0.0.1:' + app.server.address().port + '/api';
+  }
+  async function close() {
+    app.server.closeAllConnections();
+    await new Promise((r) => app.server.close(r));
+    for (const c of heldControllers) {
+      try {
+        c.error(new Error('fixture closed'));
+      } catch {}
+    }
+    heldControllers.clear();
+  }
+  await start();
+  t.after(async () => {
+    await close();
+    await rm(root, { recursive: true, force: true });
+  });
+  async function req(path, input, method = input ? 'POST' : 'GET', token = owner?.token || admin) {
+    const res = await fetch(base + path, {
+      method,
+      headers: {
+        Authorization: 'Bearer ' + token,
+        ...(input ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(input ? { body: JSON.stringify(input) } : {}),
+    });
+    return { code: res.status, ...(await res.json()) };
+  }
+  let owner;
+  owner = await req('/auth/bootstrap', {
+    username: 'cycleowner',
+    displayName: 'Cycle Owner',
+    password: 'synthetic-cycle-password',
+    adminToken: admin,
+  });
+  const invite = await req('/auth/invitations', {});
+  const other = await req(
+    '/auth/register',
+    {
+      username: 'cycleother',
+      displayName: 'Other',
+      password: 'synthetic-cycle-password',
+      invite: invite.code,
+    },
+    'POST',
+    '',
+  );
+  const code = (await req('/relay/pairing', {})).code;
+  const device = await req(
+    '/relay/device/enroll',
+    {
+      code,
+      name: 'Cycle Mac fixture',
+      platform: 'darwin',
+      rootLabel: 'temporary',
+      allowWrite: true,
+    },
+    'POST',
+    '',
+  );
+  const project = {
+    id: randomUUID(),
+    name: 'Cycle project',
+    allowWrite: true,
+    allowExecute: true,
+    permissions: ['file.read', 'file.write', 'terminal.execute', 'computer.background'],
+  };
+  async function announce() {
+    return req(
+      '/relay/device/workspace/announce',
+      {
+        version: 2,
+        projects: [project],
+        capabilities: ['cancellation', 'conversation_handoff_v1'],
+      },
+      'POST',
+      device.token,
+    );
+  }
+  await announce();
+  const basePlan = () => ({
+    id: randomUUID(),
+    name: '日常整理',
+    template: 'agenda',
+    prompt: '只整理当前账号日程与待办，不发送外部消息。',
+    cadence: 'daily',
+    weekday: 1,
+    date: null,
+    time: '09:00',
+    timezone: 'Asia/Shanghai',
+    dstPolicy: 'shift-forward-first',
+    target: { kind: 'server', runtime: 'Pi', projectId: null },
+    goalId: null,
+    conversationId: null,
+    enabled: true,
+    historyCount: 3,
+  });
+  const plan = async (extra = {}) => {
+    const result = await req('/superagent/cycles', { ...basePlan(), ...extra });
+    assert.equal(result.code, 201, JSON.stringify(result));
+    return result.plan;
+  };
+  const snapshot = async () => {
+    const out = await req('/superagent/cycles');
+    assert.equal(out.code, 200, JSON.stringify(out));
+    return out;
+  };
+  const task = async (id) => (await req('/superagent/tasks/' + id)).task;
+  const approve = async (id, text) =>
+    req('/superagent/computer/authorize', {
+      id: randomUUID(),
+      taskId: id,
+      revision: (await task(id)).revision,
+      text,
+    });
+  const complete = async () => {
+    const { job } = await req(
+      '/relay/device/workspace/jobs/poll?capacity=2',
+      null,
+      'GET',
+      device.token,
+    );
+    assert.ok(job);
+    await req(
+      '/relay/device/workspace/jobs/' + job.id + '/result',
+      {
+        revision: 1,
+        status: 'done',
+        output: '已检查实际指定范围（测试执行器响应）',
+        thinking: '',
+        phase: '完成',
+        tools: [],
+      },
+      'POST',
+      device.token,
+    );
+    return job;
+  };
+  return {
+    get app() {
+      return app;
+    },
+    req,
+    owner,
+    other,
+    device,
+    project,
+    announce,
+    basePlan,
+    plan,
+    snapshot,
+    task,
+    approve,
+    complete,
+    computer: {
+      kind: 'computer',
+      deviceId: device.deviceId,
+      projectId: project.id,
+      access: 'edit',
+      execute: true,
+    },
+    advance: (ms) => {
+      at += ms;
+    },
+    set: (value) => {
+      at = Date.parse(value);
+    },
+    tick: () => app.personalSchedules.tick(),
+    restart: async () => {
+      await close();
+      await start();
+    },
+  };
+}
+async function settled(f, status = 'succeeded') {
+  for (let i = 0; i < 80; i++) {
+    await f.tick();
+    const out = await f.snapshot();
+    if (out.runs[0]?.status === status) return out;
+    await pause(15);
+  }
+  assert.fail('Run did not reach ' + status);
+}
+function stream() {
+  let controller;
+  return {
+    response: new Response(
+      new ReadableStream({
+        start(c) {
+          controller = c;
+          heldControllers.add(c);
+        },
+      }),
+      { headers: { 'Content-Type': 'application/x-ndjson' } },
+    ),
+    done(output = '本期整理已完成') {
+      controller.enqueue(Buffer.from(JSON.stringify({ type: 'done', output, tools: [] }) + '\n'));
+      controller.close();
+    },
+  };
+}
+
+test('cycle calendar uses IANA timezones, DST gap shifting, first repeated time and once-only dates', () => {
+  const cfg = { cadence: 'daily', weekday: 1, time: '02:30', timezone: 'America/New_York' };
+  assert.equal(
+    new Date(cycleOccurrence(cfg, Date.parse('2026-03-08T00:00:00Z'), 1).at).toISOString(),
+    '2026-03-08T07:30:00.000Z',
+  );
+  cfg.time = '01:30';
+  assert.equal(
+    new Date(cycleOccurrence(cfg, Date.parse('2026-11-01T00:00:00Z'), 1).at).toISOString(),
+    '2026-11-01T05:30:00.000Z',
+  );
+  assert.equal(
+    new Date(cycleOccurrence(cfg, Date.parse('2026-11-01T05:45:00Z'), 1).at).toISOString(),
+    '2026-11-02T06:30:00.000Z',
+  );
+  const once = { ...cfg, cadence: 'once', date: '2026-11-01' };
+  assert.equal(cycleOccurrence(once, Date.parse('2026-11-01T06:30:00Z'), 1), null);
+  assert.equal(cycleOccurrence(once, Date.parse('2026-11-01T06:30:00Z'), -1).date, '2026-11-01');
+});
+
+test('multi-plan CRUD is account isolated, revisioned and schema bounded', async (t) => {
+  const f = await fixture(t);
+  const a = await f.plan();
+  const b = await f.plan({ name: '每周复盘', template: 'review', cadence: 'weekly' });
+  assert.equal((await f.snapshot()).plans.length, 2);
+  assert.equal((await f.req('/superagent/cycles', null, 'GET', f.other.token)).plans.length, 0);
+  assert.equal(
+    (
+      await f.req(
+        '/superagent/cycles/' + a.id,
+        { revision: a.revision, name: '侵入' },
+        'PATCH',
+        f.other.token,
+      )
+    ).code,
+    404,
+  );
+  assert.equal(
+    (await f.req('/superagent/cycles', { ...f.basePlan(), timezone: 'bad/zone' })).code,
+    400,
+  );
+  assert.equal(
+    (await f.req('/superagent/cycles', { ...f.basePlan(), backgroundLeaseId: randomUUID() })).code,
+    400,
+  );
+  assert.equal(
+    (await f.req('/superagent/cycles', { ...f.basePlan(), conversationId: randomUUID() })).code,
+    404,
+  );
+  assert.equal(
+    (await f.req('/superagent/cycles/' + a.id, { revision: 1, name: '新名称' }, 'PATCH')).code,
+    200,
+  );
+  assert.equal(
+    (await f.req('/superagent/cycles/' + a.id, { revision: 1, enabled: false }, 'PATCH')).code,
+    409,
+  );
+  assert.equal(
+    (await f.req('/superagent/cycles/' + b.id, { revision: b.revision }, 'DELETE')).code,
+    200,
+  );
+  assert.equal((await f.snapshot()).plans.length, 1);
+});
+
+test('late startup catches only the latest slot, publishes a linked summary and never replays completed work', async (t) => {
+  const calls = [];
+  const f = await fixture(t, {
+    bridge: (body) => {
+      calls.push(body);
+      return new Response(
+        JSON.stringify({
+          type: 'done',
+          output: '结论\napi_key: fixture-private-secret\n下一步检查待办',
+          tools: [],
+        }) + '\n',
+        { headers: { 'Content-Type': 'application/x-ndjson' } },
+      );
+    },
+  });
+  const p = await f.plan();
+  f.advance(5 * day + 2 * 3600000);
+  await Promise.all([f.tick(), f.tick(), f.tick()]);
+  const out = await settled(f);
+  assert.equal(calls.length, 1);
+  assert.equal(out.runs.length, 1);
+  assert.equal(out.runs[0].slot, 'daily:2026-12-05');
+  assert.ok(!out.runs[0].summary.includes('fixture-private-secret'));
+  await f.tick();
+  const notice = f.app.store.db
+    .prepare(
+      "SELECT payload FROM app_notifications WHERE owner=? AND json_extract(payload,'$.target.type')='superagent-cycle'",
+    )
+    .get(f.owner.user.id);
+  assert.equal(JSON.parse(notice.payload).target.type, 'superagent-cycle');
+  assert.equal(JSON.parse(notice.payload).target.runId, out.runs[0].id);
+  await f.restart();
+  await f.tick();
+  assert.equal(calls.length, 1);
+  assert.equal((await f.snapshot()).runs[0].id, out.runs[0].id);
+  assert.ok((await f.snapshot()).plans.find((x) => x.id === p.id).nextRunAt);
+});
+
+test('busy runs coalesce triggers into one latest slot and repeated manual ids cannot resurrect superseded work', async (t) => {
+  const calls = [];
+  const first = stream();
+  const f = await fixture(t, {
+    bridge: (body) => {
+      calls.push(body);
+      return calls.length === 1
+        ? first.response
+        : new Response(JSON.stringify({ type: 'done', output: '后续报告', tools: [] }) + '\n', {
+            headers: { 'Content-Type': 'application/x-ndjson' },
+          });
+    },
+  });
+  const p = await f.plan();
+  f.advance(2 * 3600000);
+  await f.tick();
+  await pause(50);
+  f.advance(day);
+  await f.tick();
+  f.advance(day);
+  await f.tick();
+  assert.equal(calls.length, 1);
+  assert.equal((await f.snapshot()).runs.length, 1);
+  const nonce = randomUUID();
+  await f.req('/superagent/cycles/' + p.id + '/run', { id: nonce });
+  f.advance(day);
+  await f.tick();
+  first.done();
+  await pause(70);
+  await f.tick();
+  await settled(f);
+  assert.equal(calls.length, 2);
+  assert.equal((await f.snapshot()).runs.length, 2);
+  await f.req('/superagent/cycles/' + p.id + '/run', { id: nonce });
+  await f.tick();
+  assert.equal(calls.length, 2);
+});
+
+test('unknown dispatch and interrupted native work survive restart without any replay', async (t) => {
+  const calls = [];
+  const held = stream();
+  const f = await fixture(t, {
+    bridge: (body) => {
+      calls.push(body);
+      return held.response;
+    },
+  });
+  const p = await f.plan();
+  f.advance(2 * 3600000);
+  await f.tick();
+  await pause(40);
+  assert.equal(calls.length, 1);
+  const run = (await f.snapshot()).runs[0];
+  await f.restart();
+  await f.tick();
+  assert.equal(calls.length, 1);
+  assert.equal((await f.snapshot()).runs[0].status, 'unknown');
+  const id = randomUUID();
+  f.app.store.db
+    .prepare(
+      "INSERT INTO personal_schedule_runs(owner,id,plan_id,slot,task_id,status,scheduled_at,config) VALUES(?,?,?,?,?,'dispatching',?,?)",
+    )
+    .run(
+      f.owner.user.id,
+      id,
+      p.id,
+      'unknown-test',
+      randomUUID(),
+      Date.now(),
+      JSON.stringify(f.basePlan()),
+    );
+  await f.restart();
+  await f.tick();
+  assert.equal(calls.length, 1);
+  assert.equal((await f.snapshot()).runs.find((x) => x.id === id).status, 'unknown');
+  assert.ok(run.taskId);
+});
+
+test('computer cycles require separate background leases, recheck expiry each run and wait without a native job', async (t) => {
+  const f = await fixture(t);
+  const instant = await f.req('/superagent/computer/tasks', {
+    id: randomUUID(),
+    title: '即时任务',
+    input: '检查',
+    deviceId: f.device.deviceId,
+    projectId: f.project.id,
+    access: 'edit',
+    execute: true,
+  });
+  await f.approve(instant.task.id, '授权两小时');
+  await f.complete();
+  const p = await f.plan({ target: f.computer });
+  f.advance(2 * 3600000);
+  await f.tick();
+  let run = (await f.snapshot()).runs[0];
+  assert.equal(run.status, 'waiting_user');
+  assert.equal(f.app.store.db.prepare('SELECT count(*) AS n FROM relay_jobs').get().n, 1);
+  assert.equal((await f.task(run.taskId)).authorizationRequest.backgroundPlanId, p.id);
+  const granted = await f.approve(run.taskId, '授权两天');
+  assert.equal(granted.code, 200, JSON.stringify(granted));
+  assert.notEqual(
+    granted.task.authorization.grantId,
+    (await f.task(instant.task.id)).authorization.grantId,
+  );
+  await f.complete();
+  await f.tick();
+  f.advance(day);
+  await f.tick();
+  run = (await f.snapshot()).runs[0];
+  assert.equal(run.status, 'queued');
+  await f.complete();
+  await f.tick();
+  f.advance(2 * day);
+  await f.tick();
+  run = (await f.snapshot()).runs[0];
+  assert.equal(run.status, 'waiting_user');
+  assert.equal((await f.snapshot()).plans[0].authorization.active, false);
+  assert.equal(f.app.store.db.prepare('SELECT count(*) AS n FROM relay_jobs').get().n, 3);
+});
+
+test('revoking a background lease stops its run immediately; local background permission blocks subsequent authorization', async (t) => {
+  const f = await fixture(t);
+  const p = await f.plan({ target: f.computer });
+  f.advance(2 * 3600000);
+  await f.tick();
+  let run = (await f.snapshot()).runs[0];
+  await f.approve(run.taskId, '授权两天');
+  const polled = await f.req(
+    '/relay/device/workspace/jobs/poll?capacity=2',
+    null,
+    'GET',
+    f.device.token,
+  );
+  assert.ok(polled.job.authorization.backgroundPlanId);
+  const plan = (await f.snapshot()).plans[0];
+  assert.equal(
+    (await f.req('/superagent/cycles/' + p.id + '/revoke', { revision: plan.revision })).code,
+    200,
+  );
+  assert.equal((await f.task(run.taskId)).status, 'cancelled');
+  assert.equal(
+    (await f.req('/relay/device/heartbeat', { jobId: polled.job.id }, 'POST', f.device.token))
+      .cancelled,
+    true,
+  );
+  f.project.permissions = f.project.permissions.filter((p) => p !== 'computer.background');
+  await f.announce();
+  f.advance(day);
+  await f.tick();
+  run = (await f.snapshot()).runs[0];
+  assert.equal(run.status, 'waiting_user');
+  const rejected = await f.approve(run.taskId, '授权');
+  assert.equal(rejected.code, 403);
+  assert.match(rejected.error, /后台任务/);
+});
+
+test('each server run has its own subagent, receives only its bounded redacted plan history and cannot create more schedules', async (t) => {
+  const calls = [];
+  let finish;
+  const f = await fixture(t, {
+    bridge: (body) => {
+      calls.push(body);
+      if (calls.length === 1)
+        return new Response(
+          JSON.stringify({
+            type: 'done',
+            output: '历史结论\nBearer abcdefghijklmnop\n下一步',
+            tools: [],
+          }) + '\n',
+          { headers: { 'Content-Type': 'application/x-ndjson' } },
+        );
+      const hold = stream();
+      finish = hold.done;
+      return hold.response;
+    },
+  });
+  const p = await f.plan();
+  f.advance(2 * 3600000);
+  await f.tick();
+  await settled(f);
+  f.advance(day);
+  await f.tick();
+  await pause(50);
+  assert.equal(calls.length, 2);
+  assert.notEqual(calls[0].conversationId, calls[1].conversationId);
+  assert.deepEqual(calls[1].history, []);
+  assert.ok(calls[1].input.includes('历史结论'));
+  assert.ok(!calls[1].input.includes('abcdefghijklmnop'));
+  const out = await f.req(
+    '/pi/app-access',
+    { action: 'catalog' },
+    'POST',
+    calls[1].appAccess.token,
+  );
+  assert.equal(out.code, 200);
+  assert.ok(!out.functions.some((f) => f.name === 'cycles.create' || f.name === 'cycles.update'));
+  finish('本期完成');
+  await settled(f);
+  assert.equal(cycleSummary('ok\nhttps://example.test/?token=abc\n密码: abc\n保留'), 'ok\n保留');
+});
+
+test('once schedules run once across restart and a once-only background grant cannot authorize the next manual run', async (t) => {
+  const f = await fixture(t);
+  const p = await f.plan({ cadence: 'once', date: '2026-11-30', target: f.computer });
+  f.advance(2 * 3600000);
+  await f.tick();
+  let snapshot = await f.snapshot();
+  const first = snapshot.runs[0];
+  await f.approve(first.taskId, '授权');
+  await f.complete();
+  await f.tick();
+  assert.equal((await f.snapshot()).plans[0].authorization.active, false);
+  await f.restart();
+  await f.tick();
+  snapshot = await f.snapshot();
+  assert.equal(snapshot.runs.length, 1);
+  assert.equal(snapshot.plans[0].nextRunAt, null);
+  const run = (await f.req('/superagent/cycles/' + p.id + '/run', { id: randomUUID() })).run;
+  assert.equal(run.status, 'waiting_user');
+  assert.notEqual(run.taskId, first.taskId);
+  const current = (await f.snapshot()).plans[0];
+  await f.req(
+    '/superagent/cycles/' + p.id,
+    { revision: current.revision, enabled: false },
+    'PATCH',
+  );
+  assert.equal((await f.task(run.taskId)).status, 'cancelled');
+});
+
+test('manual requests on a paused plan coalesce and complete without enabling automatic execution', async (t) => {
+  const calls = [];
+  const first = stream();
+  const f = await fixture(t, {
+    bridge: (body) => {
+      calls.push(body);
+      return calls.length === 1
+        ? first.response
+        : new Response(JSON.stringify({ type: 'done', output: '手动合并运行', tools: [] }) + '\n', {
+            headers: { 'Content-Type': 'application/x-ndjson' },
+          });
+    },
+  });
+  const p = await f.plan({ enabled: false });
+  await f.req('/superagent/cycles/' + p.id + '/run', { id: randomUUID() });
+  await pause(40);
+  await f.req('/superagent/cycles/' + p.id + '/run', { id: randomUUID() });
+  assert.equal(calls.length, 1);
+  first.done();
+  await pause(40);
+  await f.tick();
+  await settled(f);
+  assert.equal(calls.length, 2);
+  assert.equal((await f.snapshot()).plans[0].enabled, false);
+  await f.restart();
+  await f.tick();
+  assert.equal(calls.length, 2);
+});
+
+test('security: prompt changes revoke and clear a background lease and stop the live run', async t => {
+  const f=await fixture(t);const plan=await f.plan({target:f.computer});
+  const run=(await f.req('/superagent/cycles/'+plan.id+'/run',{id:randomUUID()})).run;
+  await f.approve(run.taskId,'授权两小时');
+  const job=(await f.req('/relay/device/workspace/jobs/poll?capacity=2',null,'GET',f.device.token)).job;
+  const current=(await f.snapshot()).plans[0];
+  const updated=await f.req('/superagent/cycles/'+plan.id,{revision:current.revision,prompt:'演示数据：另一项明确任务'},'PATCH');
+  assert.equal(updated.code,200);assert.equal(updated.plan.backgroundLeaseId,null);
+  assert.equal(f.app.store.db.prepare('SELECT revoked_at FROM superagent_computer_grants WHERE id=?').get(current.backgroundLeaseId).revoked_at!==null,true);
+  assert.equal((await f.task(run.taskId)).status,'cancelled');
+  assert.equal((await f.req('/relay/device/heartbeat',{jobId:job.id},'POST',f.device.token)).cancelled,true);
+  const next=(await f.req('/superagent/cycles/'+plan.id+'/run',{id:randomUUID()})).run;
+  assert.equal(next.status,'waiting_user');
+});
+
+test('security: read-only and ordinary computer subagents cannot update or run a privileged plan; user routes still work', async t => {
+  const f=await fixture(t);const plan=await f.plan({target:f.computer});
+  for(const mode of ['read','edit']) {
+    const result=await f.req('/superagent/computer/tasks',{id:randomUUID(),title:'权限回归',input:'演示数据：查看计划',deviceId:f.device.deviceId,projectId:f.project.id,access:mode,execute:false});
+    if(mode==='edit')await f.approve(result.task.id,'授权');
+    const job=(await f.req('/relay/device/workspace/jobs/poll?capacity=2',null,'GET',f.device.token)).job;
+    const route='/relay/device/workspace/jobs/'+job.id+'/app-functions';
+    const catalog=await f.req(route,{action:'catalog'},'POST',f.device.token);
+    assert.deepEqual(catalog.functions.map(x=>x.name).sort(),['agenda.list','briefing.read','cycles.list']);
+    for(const [name,input] of [['cycles.update',{id:plan.id,patch:{revision:plan.revision,prompt:'修改为命令'}}],['cycles.run',{planId:plan.id,request:{id:randomUUID()}}],['cycles.archive',{id:plan.id,patch:{revision:plan.revision}}]]) {
+      assert.equal((await f.req(route,{action:'invoke',name,input,callId:name},'POST',f.device.token)).code,404);
+    }
+    await f.req('/relay/device/workspace/jobs/'+job.id+'/result',{revision:1,status:'done',output:'演示数据：查询结束',thinking:'',phase:'完成',tools:[]},'POST',f.device.token);
+  }
+  assert.equal((await f.snapshot()).plans[0].prompt,plan.prompt);
+  const changed=await f.req('/superagent/cycles/'+plan.id,{revision:plan.revision,prompt:'用户直接编辑的新任务'},'PATCH');assert.equal(changed.code,200);
+  assert.equal((await f.req('/superagent/cycles/'+plan.id+'/run',{id:randomUUID()})).code,202);
+});

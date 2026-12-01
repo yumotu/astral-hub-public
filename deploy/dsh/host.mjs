@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { createRemoteServer } from './vendor/remote-server.mjs';
 import { pnpmEnvironment } from './pnpm-environment.mjs';
+import { createAppHealthWatchdog } from './app-health-watchdog.mjs';
 import {
   HostPluginRuntime,
   IdentityStore,
@@ -119,12 +120,14 @@ let runtime,
   host,
   relay,
   health,
+  appWatchdog,
   stopping = false;
 let ready = false;
 async function close() {
   if (stopping) return;
   stopping = true;
   ready = false;
+  appWatchdog?.stop();
   await new Promise((r) => health?.close(r) || r());
   await host?.close().catch(() => {});
   await relay?.close().catch(() => {});
@@ -220,6 +223,15 @@ try {
     res.end(JSON.stringify({ ok: online, ...proof }));
   });
   await new Promise((r) => health.listen(8972, '127.0.0.1', r));
+  appWatchdog = createAppHealthWatchdog({
+    url: process.env.DSH_APP_HEALTH_URL || 'http://127.0.0.1:8787/api/health',
+    onFailure: async (_error, failures) => {
+      console.error(`Astral DSH application health failed ${failures} times; restarting sidecar.`);
+      await close();
+      process.exitCode = 75;
+    },
+  });
+  appWatchdog.start();
   console.log('Astral DSH runtime ready (loopback relay, pinned native session protocol).');
 } catch (error) {
   // Startup diagnostics omit credentials and entire provider request bodies.

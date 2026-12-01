@@ -63,6 +63,7 @@ const instrumentCandidates = [
   { keywords: ['纳斯达克', '美股'], name: '纳斯达克100ETF', symbol: '159941', asset_type: 'international_equity' },
 ];
 const fail = (status, message) => Object.assign(new Error(message), { status });
+const validQuotePrice = (price) => Number.isFinite(price) && price > 0;
 
 /**
  * The independent research window uses the same maintained service as the
@@ -71,6 +72,7 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
  */
 export async function createDomesticInvestment(options = {}) {
   const db = options.db;
+  let research;
   if (db) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS investment_holdings(
@@ -147,6 +149,20 @@ export async function createDomesticInvestment(options = {}) {
       ...(options.dataFile ? { dataFile: options.dataFile } : {}),
       ...(options.bondEvidenceFile ? { bondEvidenceFile: options.bondEvidenceFile } : {}),
     }));
+  const assetLookups = new Map();
+  function limitAssetLookup(owner) {
+    const now = Date.now();
+    if (assetLookups.size > 2000)
+      for (const [id, bucket] of assetLookups) if (bucket.until <= now) assetLookups.delete(id);
+    const bucket = assetLookups.get(owner);
+    if (bucket && bucket.until > now) {
+      if (bucket.count >= 30) throw fail(429, '标的查询过于频繁，请稍后再试。');
+      bucket.count++;
+    } else {
+      if (assetLookups.size >= 4000) throw fail(429, '标的查询过于频繁，请稍后再试。');
+      assetLookups.set(owner, { count: 1, until: now + 60_000 });
+    }
+  }
 
   function readHoldings(owner) {
     if (!db) return [];
@@ -161,7 +177,7 @@ export async function createDomesticInvestment(options = {}) {
         quantity: holding.quantity,
         cost_basis: holding.cost_basis,
         current_price: holding.current_price,
-        previous_close: holding.previous_close,
+        previous_close: validQuotePrice(holding.previous_close) ? holding.previous_close : null,
         currency: holding.currency,
         price_as_of: holding.price_as_of,
         source: holding.source,
@@ -170,11 +186,11 @@ export async function createDomesticInvestment(options = {}) {
         cost_value:
           holding.cost_basis === null ? null : Number((holding.quantity * holding.cost_basis).toFixed(4)),
         day_gain:
-          holding.current_price === null || holding.previous_close === null
+          holding.current_price === null || !validQuotePrice(holding.previous_close)
             ? null
             : Number((holding.quantity * (holding.current_price - holding.previous_close)).toFixed(4)),
         day_gain_percent:
-          holding.current_price === null || holding.previous_close === null || holding.previous_close <= 0
+          holding.current_price === null || !validQuotePrice(holding.previous_close)
             ? null
             : Number(((holding.current_price / holding.previous_close - 1) * 100).toFixed(4)),
         created_at: holding.created_at,
@@ -441,14 +457,14 @@ export async function createDomesticInvestment(options = {}) {
   async function refreshHoldings(owner) {
     if (!db || typeof service.quoteHoldings !== 'function') return { updated: 0, holdings: readHoldings(owner) };
     const current = readHoldings(owner);
-    const quotes = await service.quoteHoldings(current);
+    const quotes = (await service.quoteHoldings(current)).filter((quote) => validQuotePrice(quote.current_price));
     const now = new Date().toISOString();
     db.exec('BEGIN IMMEDIATE');
     try {
       for (const quote of quotes) {
         db.prepare('UPDATE investment_holdings SET current_price=?,previous_close=?,price_as_of=?,source=?,updated_at=? WHERE owner=? AND id=?').run(
           quote.current_price,
-          quote.previous_close ?? null,
+          validQuotePrice(quote.previous_close) ? quote.previous_close : null,
           quote.price_as_of,
           quote.source,
           now,
@@ -467,6 +483,17 @@ export async function createDomesticInvestment(options = {}) {
   async function handle(req, url, json, actor, readBody) {
     if (!url.pathname.startsWith('/api/investment/')) return false;
     if (!actor?.id) throw fail(401, '请先登录账号查看投资研究。');
+    if (url.pathname === '/api/investment/asset-research') {
+      if (req.method !== 'GET') throw fail(405, '标的资料只提供读取操作。');
+      const kind = z.enum(['fund', 'stock']).parse(url.searchParams.get('kind'));
+      const code = z.string().trim().min(1).max(16).parse(url.searchParams.get('code'));
+      if (!service.assetResearch) throw fail(503, '标的资料服务暂不可用。');
+      limitAssetLookup(actor.id);
+      const data = await service.assetResearch(kind, code);
+      const extra = await research?.read(actor.id, kind, code, data.missing ?? []);
+      json(200, extra?.findings.length ? { ...data, dph_research: extra } : data);
+      return true;
+    }
     if (url.pathname === '/api/investment/dashboard') {
       if (req.method !== 'GET') throw fail(405, '投资研究面板只提供读取操作。');
       const profile = riskProfile.parse(url.searchParams.get('risk_profile') || 'balanced');
@@ -556,6 +583,7 @@ export async function createDomesticInvestment(options = {}) {
   return {
     service,
     handle,
+    attachResearch: (value) => { research = value; },
     close: () => {
       if (schedulerTimer) clearInterval(schedulerTimer);
     },

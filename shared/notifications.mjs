@@ -7,6 +7,7 @@ export const notificationLabels = {
   mail: '收到新邮件',
   contact: '收到联系人消息',
   friend: '收到联系人申请',
+  briefing: 'SuperAgent 简报已更新',
 };
 export function notificationPayload(notice, owner, preview = false) {
   return {
