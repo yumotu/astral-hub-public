@@ -128,6 +128,30 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+@media (max-width: 600px) {
+  /* Keep adjacent attachments together in the latest turn on short phone
+     viewports. Stacking the file row can put the first thumbnail entirely
+     above the scrollport before its lazy observer sees it. */
+  .assistant-computer-view .computer-messages .chat-files {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .assistant-computer-view .computer-messages .chat-file {
+    min-width: 0;
+    padding: 6px;
+  }
+  .assistant-computer-view .computer-messages .chat-file:only-child {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .assistant-computer-view .computer-messages .chat-file-preview {
+    gap: 6px;
+  }
+  .assistant-computer-view .computer-messages .chat-file-thumbnail {
+    width: 48px;
+    height: 44px;
+  }
+}
 @media (max-width: 700px) {
   .project-tree summary .project-row-more {
     display: none;
