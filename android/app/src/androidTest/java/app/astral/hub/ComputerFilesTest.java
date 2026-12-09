@@ -39,7 +39,7 @@ public class ComputerFilesTest {
         bitmap.compress(Bitmap.CompressFormat.PNG,100,out);bitmap.recycle();
         byte[] png=out.toByteArray();
         String sha=hex(MessageDigest.getInstance("SHA-256").digest(png));
-        AtomicInteger downloads=new AtomicInteger();
+        AtomicInteger downloads=new AtomicInteger(), fileRequests=new AtomicInteger(), historyRequests=new AtomicInteger();
         try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)) {
             await(scenario,"!!document.querySelector('.assistant-workspace')");
             js(scenario,"window.__qaReloadPending=true;localStorage.setItem('astral.settings',JSON.stringify({url:'',autoSync:false}));"
@@ -51,10 +51,12 @@ public class ComputerFilesTest {
                         String path=request.getUrl().getPath();
                         if(path==null||!path.startsWith("/api/"))return super.shouldInterceptRequest(web,request);
                         if(path.equals("/api/pi/conversations/"+CHAT+"/files/"+FILE)) {
+                            fileRequests.incrementAndGet();
                             if(!request.getRequestHeaders().entrySet().stream().anyMatch(e->e.getKey().equalsIgnoreCase("Authorization")&&e.getValue().equals("Bearer "+TOKEN)))
                                 return response(404,"application/json","{\"error\":\"not found\"}".getBytes(StandardCharsets.UTF_8));
                             downloads.incrementAndGet();return response(200,"application/octet-stream",png);
                         }
+                        if(path.equals("/api/relay/conversations/"+CHAT))historyRequests.incrementAndGet();
                         // Fail closed for APIs this fixture does not implement. A
                         // successful empty object violates the real notification
                         // contract and crashes the app before this test can run.
@@ -81,6 +83,24 @@ public class ComputerFilesTest {
                 assertTrue("File did not use authenticated binary fetch",downloads.get()>=2);
                 assertTrue("Credential leaked to image URL","true".equals(js(scenario,"![...document.images].some(i=>i.src.includes('"+TOKEN+"'))")));
                 System.out.println("Astral bundled computer artifacts: authenticated history -> actual PNG thumbnail -> full preview -> native back; distinct document icon");
+            } catch (AssertionError error) {
+                // Count requests only. Never print URLs, headers, attachment contents, or user text.
+                System.out.println("ASTRAL_FILE_QA requests: history="+historyRequests.get()+", file="+fileRequests.get()+", authenticated="+downloads.get());
+                try {
+                    System.out.println("ASTRAL_FILE_QA DOM: "+js(scenario,"""
+                      JSON.stringify({secure:isSecureContext,subtle:!!crypto.subtle,reloaded:!window.__qaReloadPending,native:!!window.Capacitor,
+                        elements:[...document.querySelectorAll('.assistant-computer-view,.computer-chat,.computer-chat .chat-history,.chat-file-thumbnail,.chat-file-thumbnail img,.chat-file-type')].slice(0,12).map(e=>{
+                          const r=e.getBoundingClientRect(), s=getComputedStyle(e);
+                          return {className:typeof e.className==='string'?e.className:e.tagName,top:r.top,bottom:r.bottom,width:r.width,height:r.height,
+                            display:s.display,visibility:s.visibility,overflow:s.overflow,scrollTop:e.scrollTop,scrollHeight:e.scrollHeight,
+                            imageReady:e.tagName==='IMG'?e.naturalWidth:null,failed:!!e.querySelector('[aria-label="图片缩略图不可用"]'),
+                            waiting:!!e.querySelector('[aria-label="正在加载图片预览"]')};
+                        })})
+                      """));
+                } catch (Exception | AssertionError diagnosticError) {
+                    System.out.println("ASTRAL_FILE_QA diagnostics unavailable");
+                }
+                throw error;
             } finally {
                 js(scenario,"sessionStorage.removeItem('astral.account');localStorage.removeItem('astral.settings');sessionStorage.removeItem('astral.assistant.target:'+JSON.stringify([location.origin,'085-file-fixture']));true");
             }
