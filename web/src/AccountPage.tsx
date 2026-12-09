@@ -8,6 +8,7 @@ import {
   Copy,
   LoaderCircle,
   ArrowRight,
+  Info,
 } from 'lucide-react';
 import { api, validateSettings } from './data';
 import { serverIdentity, endSession } from './session';
@@ -18,12 +19,15 @@ export function AccountPage({
   changeSession,
   saveSettings,
   notify,
+  loginHint,
 }: {
   settings: Settings;
   session: AuthSession | null;
   changeSession: (s: AuthSession | null) => void;
   saveSettings: (s: Settings) => void;
   notify: (s: string) => void;
+  /** Says what is waiting to be done once the account is signed in. */
+  loginHint?: string;
 }) {
   const requiresServer = Capacitor.isNativePlatform() || Boolean(window.astralDesktop);
   const [mode, setMode] = useState<'login' | 'register' | 'bootstrap'>('login');
@@ -42,7 +46,7 @@ export function AccountPage({
     [password, setPassword] = useState(''),
     [invite, setInvite] = useState('');
   const [remember, setRemember] = useState(false),
-    [busy, setBusy] = useState(false),
+    [busy, setBusy] = useState<string | null>(null),
     [error, setError] = useState(''),
     [inviteCode, setInviteCode] = useState('');
   const [bio, setBio] = useState(session?.user.bio || ''),
@@ -72,20 +76,21 @@ export function AccountPage({
       alive = false;
     };
   }, [url, requiresServer]);
-  async function task(fn: () => Promise<void>) {
+  // 进行中的操作按名字记下，每个按钮只在自己忙碌时禁用。
+  async function task(name: string, fn: () => Promise<void>) {
     setError('');
-    setBusy(true);
+    setBusy(name);
     try {
       await fn();
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setBusy(false);
+      setBusy((current) => (current === name ? null : current));
     }
   }
   async function authenticate(e: React.FormEvent) {
     e.preventDefault();
-    await task(async () => {
+    await task('auth', async () => {
       if (requiresServer && !url.trim())
         throw new Error('请先填写星屿服务器的 HTTPS 地址，安装版应用不能留空连接本站。');
       const connection = { ...settings, url: url.trim() };
@@ -112,7 +117,7 @@ export function AccountPage({
   }
   return (
     <>
-      <div className="page-heading compact">
+      <div className="page-heading compact account-page-heading">
         <div className="eyebrow">YOUR OWN SPACE</div>
         <h1>
           相遇之前，<em>先认识你。</em>
@@ -136,6 +141,12 @@ export function AccountPage({
                   : '登录星屿'}
             </h2>
           </div>
+          {loginHint && (
+            <p className="field-help account-login-hint" role="status">
+              <Info size={15} className="composer-notice-icon" aria-hidden="true" />
+              <span>{loginHint}</span>
+            </p>
+          )}
           <label className="field-label" htmlFor="account-server">
             服务器地址
           </label>
@@ -252,8 +263,12 @@ export function AccountPage({
                 在这台设备保持登录<small>仅在自己的设备开启；密码不会保存。</small>
               </span>
             </label>
-            <button className="primary" disabled={busy}>
-              {busy ? <LoaderCircle className="spin" size={17} /> : <ArrowRight size={17} />}{' '}
+            <button className="primary" disabled={busy === 'auth'}>
+              {busy === 'auth' ? (
+                <LoaderCircle className="spin" size={17} />
+              ) : (
+                <ArrowRight size={17} />
+              )}{' '}
               {mode === 'login' ? '登录' : mode === 'bootstrap' ? '建立管理员账号' : '注册并登录'}
             </button>
           </form>
@@ -270,7 +285,7 @@ export function AccountPage({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void task(async () => {
+                void task('profile', async () => {
                   const r = await api<{ user: User }>(settings, '/auth/profile', {
                     displayName,
                     bio,
@@ -318,7 +333,7 @@ export function AccountPage({
               <p className="field-help">
                 个人介绍和城市仅向已接受的联系人展示；城市不会自动开启位置分享。
               </p>
-              <button className="primary" disabled={busy}>
+              <button className="primary" disabled={busy === 'profile'}>
                 保存资料
               </button>
             </form>
@@ -333,9 +348,9 @@ export function AccountPage({
                 <p className="field-help">生成一次性邀请码，让朋友建立独立账号。</p>
                 <button
                   className="secondary"
-                  disabled={busy}
+                  disabled={busy === 'invite'}
                   onClick={() =>
-                    void task(async () => {
+                    void task('invite', async () => {
                       const r = await api<{ code: string }>(settings, '/auth/invitations', {});
                       setInviteCode(r.code);
                     })
@@ -350,7 +365,7 @@ export function AccountPage({
                       className="icon-btn"
                       aria-label="复制邀请码"
                       onClick={() =>
-                        void task(async () => {
+                        void task('copy', async () => {
                           await navigator.clipboard.writeText(inviteCode);
                           notify('邀请码已复制。');
                         })
@@ -373,7 +388,7 @@ export function AccountPage({
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    void task(async () => {
+                    void task('password', async () => {
                       const result = await api<{ token: string; user: User; expiresAt: string }>(
                         settings,
                         '/auth/password',
@@ -412,7 +427,7 @@ export function AccountPage({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
-                  <button className="secondary" disabled={busy}>
+                  <button className="secondary" disabled={busy === 'password'}>
                     修改密码
                   </button>
                 </form>
@@ -420,9 +435,9 @@ export function AccountPage({
               <p className="field-help">退出后此设备不再显示账号的缓存手记。再次登录可继续使用。</p>
               <button
                 className="secondary"
-                disabled={busy}
+                disabled={busy === 'logout'}
                 onClick={() =>
-                  void task(async () => {
+                  void task('logout', async () => {
                     const revoked = await endSession(
                       () => api(settings, '/auth/logout', {}),
                       () => changeSession(null),

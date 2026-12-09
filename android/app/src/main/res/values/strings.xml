@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">星屿</string>
     <string name="title_activity_main">星屿</string>
+    <string name="ask_butler">问管家</string>
     <string name="package_name">app.astral.hub</string>
     <string name="custom_url_scheme">app.astral.hub</string>
 </resources>

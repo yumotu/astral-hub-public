@@ -15,13 +15,8 @@ export function Gallery({
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<(typeof deck)[number] | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const tabs = [
-    ['major', '大阿卡纳', '22'],
-    ['wands', '权杖', '14'],
-    ['cups', '圣杯', '14'],
-    ['swords', '宝剑', '14'],
-    ['pentacles', '星币', '14'],
-  ];
+  // 打开详情的那张牌：关闭详情后把焦点还给它。
+  const openerRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (!selected) return;
     closeRef.current?.focus();
@@ -31,26 +26,24 @@ export function Gallery({
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
   }, [selected]);
+  useEffect(() => {
+    if (selected || !openerRef.current) return;
+    openerRef.current.focus();
+    openerRef.current = null;
+  }, [selected]);
+  const tabs = [
+    ['major', '大阿卡纳', '22'],
+    ['wands', '权杖', '14'],
+    ['cups', '圣杯', '14'],
+    ['swords', '宝剑', '14'],
+    ['pentacles', '星币', '14'],
+  ];
   const cards = deck.filter((c) =>
     query ? `${c.name} ${c.en}`.toLowerCase().includes(query.toLowerCase()) : c.suit === suit,
   );
+  // 页头与分段标签由塔罗三个分页共用的页头提供，这里从卡面风格选择开始。
   return (
-    <>
-      <div className="page-heading compact">
-        <div className="eyebrow">
-          {theme === 'classic'
-            ? 'RIDER · WAITE · SMITH · CLASSIC TAROT'
-            : 'THE INNER CONSTELLATION · ORIGINAL TAROT'}
-        </div>
-        <h1>
-          一副牌，<em>七十八种看见。</em>
-        </h1>
-        <p>
-          {theme === 'classic'
-            ? '人物、旅途与古老象征。用经典韦特的七十八幅场景，重新看见此刻。'
-            : '星屿 · 内在星图。以星轨、自然与古老符号，描绘属于此刻的内心风景。'}
-        </p>
-      </div>
+    <div className="tarot-gallery">
       <div className="deck-theme-picker" role="group" aria-label="选择卡面风格">
         <button
           aria-pressed={theme === 'classic'}
@@ -107,9 +100,11 @@ export function Gallery({
             </button>
           ))}
         </div>
-        <div className="search-box">
-          <Search size={16} />
+        <div className="tarot-search">
+          <Search size={16} aria-hidden="true" />
           <input
+            type="text"
+            inputMode="search"
             aria-label="搜索牌面"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -122,7 +117,10 @@ export function Gallery({
           <button
             className="gallery-card"
             key={c.id}
-            onClick={() => setSelected(c)}
+            onClick={(e) => {
+              openerRef.current = e.currentTarget;
+              setSelected(c);
+            }}
             aria-label={`查看${c.name}牌面`}
           >
             <CardVisual id={c.id} lazy />
@@ -133,7 +131,20 @@ export function Gallery({
           </button>
         ))}
       </div>
-      {!cards.length && <div className="empty-state">没有找到这张牌，试试中文或英文牌名。</div>}
+      {!cards.length && (
+        <div className="page-card">
+          <div className="page-empty">
+            <span className="page-empty-icon" aria-hidden="true">
+              <Search />
+            </span>
+            <strong>没有找到这张牌</strong>
+            <p>试试中文或英文牌名，或者换一个牌组。</p>
+            <button type="button" className="secondary" onClick={() => setQuery('')}>
+              清除搜索
+            </button>
+          </div>
+        </div>
+      )}
       <p className="gallery-caption">
         {theme === 'classic' ? (
           <>
@@ -210,6 +221,6 @@ export function Gallery({
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

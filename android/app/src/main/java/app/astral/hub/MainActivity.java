@@ -1,6 +1,7 @@
 package app.astral.hub;
 
 import com.getcapacitor.BridgeActivity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.Build;
 import android.content.res.Configuration;
@@ -17,10 +18,15 @@ import androidx.core.graphics.Insets;
 
 public class MainActivity extends BridgeActivity {
     @Override public void onCreate(Bundle savedInstanceState) {
+        // A recreated activity is handed its launch intent again; that entry was already delivered.
+        if (savedInstanceState != null && getIntent() != null)
+            setIntent(new Intent(getIntent()).putExtra(AppEntryPlugin.CONSUMED, true));
         registerPlugin(AppUpdatesPlugin.class);
         registerPlugin(AppAppearancePlugin.class);
         registerPlugin(MailLinksPlugin.class);
         registerPlugin(SpeechInputPlugin.class);
+        registerPlugin(AppEntryPlugin.class);
+        registerPlugin(AgendaCalendarPlugin.class);
         super.onCreate(savedInstanceState);
         restoreAppearance();
         configureKeyboardInsets();

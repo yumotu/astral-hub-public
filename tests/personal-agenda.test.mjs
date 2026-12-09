@@ -133,3 +133,74 @@ test('HTTP route requires an independent account and persisted items remain isol
   assert.equal((await req(`${base}/${id}`, 'DELETE', { revision: 2 })).status, 200);
   assert.deepEqual((await req(base)).items, []);
 });
+
+test('calendar sync settings stay with their account and a repeated or stale change is refused', (t) => {
+  const { agenda, owner, other } = fixture(t);
+  const at = '2026-11-30T01:00:00.000Z';
+  const defaults = { enabled: false, includeNotes: false, reminderMinutes: null, revision: 0, updatedAt: null };
+  assert.deepEqual(agenda.calendarSync(owner), { settings: defaults, lastSync: null });
+  const turnedOn = agenda.configureCalendarSync(owner, { revision: 0, enabled: true, reminderMinutes: 10 });
+  assert.deepEqual(turnedOn, { enabled: true, includeNotes: false, reminderMinutes: 10, revision: 1, updatedAt: at });
+  assert.throws(() => agenda.configureCalendarSync(owner, { revision: 0, enabled: true, reminderMinutes: 10 }), { status: 409 });
+  assert.throws(() => agenda.configureCalendarSync(owner, { revision: 2, enabled: false }), { status: 409 });
+  assert.deepEqual(agenda.calendarSync(other).settings, defaults, 'the other account never sees or inherits this setting');
+  assert.throws(() => agenda.configureCalendarSync(other, { revision: 1, enabled: false }), { status: 409 });
+
+  const turnedOff = agenda.configureCalendarSync(owner, { revision: 1, enabled: false });
+  assert.equal(turnedOff.enabled, false);
+  assert.equal(turnedOff.reminderMinutes, 10, 'turning sync off keeps the other choices');
+  assert.equal(agenda.configureCalendarSync(owner, { revision: 2, includeNotes: true }).includeNotes, true);
+  assert.equal(agenda.configureCalendarSync(owner, { revision: 3, reminderMinutes: null }).reminderMinutes, null);
+  assert.equal(agenda.configureCalendarSync(owner, { revision: 4, enabled: true }).enabled, true);
+
+  for (const input of [{ revision: 5 }, { revision: 5, reminderMinutes: 0 }, { revision: 5, calendarId: 'chosen-by-model' }, { revision: -1, enabled: true }])
+    assert.throws(() => agenda.configureCalendarSync(owner, input), ZodError);
+
+  assert.deepEqual(agenda.reportCalendarSync(other, { status: 'synced', count: 3 }), null, 'nothing to report before sync is turned on');
+  assert.deepEqual(agenda.reportCalendarSync(owner, { status: 'synced', count: 8 }), { status: 'synced', count: 8, at });
+  assert.deepEqual(agenda.reportCalendarSync(owner, { status: 'denied' }), { status: 'denied', count: null, at });
+  assert.deepEqual(agenda.reportCalendarSync(owner, { status: 'denied' }), { status: 'denied', count: null, at }, 'a repeated report changes nothing');
+  assert.deepEqual(agenda.calendarSync(owner).lastSync, { status: 'denied', count: null, at });
+  assert.equal(agenda.calendarSync(other).lastSync, null);
+  for (const input of [{ status: 'synced' }, { status: 'synced', count: 8, title: 'leaked event' }, { status: 'ok', count: 1 }, { status: 'failed', count: -1 }])
+    assert.throws(() => agenda.reportCalendarSync(owner, input), ZodError);
+});
+
+test('calendar sync routes need the account, survive reopen and are not mistaken for an item id', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'astral-personal-agenda-calendar-'));
+  const path = join(dir, 'agenda.sqlite');
+  let db = new DatabaseSync(path);
+  let agenda = createPersonalAgenda(db, { now: () => Date.parse('2026-12-07T01:00:00.000Z') });
+  t.after(async () => { db.close(); await rm(dir, { recursive: true, force: true }); });
+  const actor = { id: randomUUID() };
+  const other = { id: randomUUID() };
+  const route = '/api/superagent/agenda/calendar-sync';
+  async function req(pathname, method = 'GET', input, active = actor) {
+    let response;
+    const handled = await agenda.handle({ method }, new URL('http://example.test' + pathname),
+      (status, output) => { response = { status, ...output }; }, active,
+      (_request, limits) => { assert.equal(limits.maxBytes, 12_000); return input; });
+    return handled ? response : null;
+  }
+  await assert.rejects(req(route, 'GET', undefined, null), { status: 401 });
+  await assert.rejects(req(route, 'PATCH', { revision: 0, enabled: true }, null), { status: 401 });
+  assert.deepEqual((await req(route)).settings, { enabled: false, includeNotes: false, reminderMinutes: null, revision: 0, updatedAt: null });
+  const saved = await req(route, 'PATCH', { revision: 0, enabled: true, includeNotes: false });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.settings.enabled, true);
+  await assert.rejects(req(route, 'PATCH', { revision: 0, enabled: true }), { status: 409 });
+  assert.equal((await req(route + '/report', 'POST', { status: 'synced', count: 6 })).lastSync.count, 6);
+  await assert.rejects(req(route, 'PATCH', { revision: 1, enabled: true }, other), { status: 409 }, 'another account has its own revision');
+  assert.deepEqual((await req(route, 'GET', undefined, other)).lastSync, null);
+  await assert.rejects(req(route + '/report', 'GET'), { status: 404 });
+  // A delete on the sync route falls through to the item route, where "calendar-sync" is not a valid item id.
+  await assert.rejects(req(route, 'DELETE'), ZodError);
+  await assert.rejects(req(route, 'PATCH', { revision: 1, owner: other.id, enabled: false }), ZodError);
+
+  db.close();
+  db = new DatabaseSync(path);
+  agenda = createPersonalAgenda(db);
+  assert.deepEqual((await req(route)).settings, { enabled: true, includeNotes: false, reminderMinutes: null, revision: 1, updatedAt: '2026-12-07T01:00:00.000Z' });
+  assert.deepEqual((await req(route)).lastSync, { status: 'synced', count: 6, at: '2026-12-07T01:00:00.000Z' });
+  assert.deepEqual((await req('/api/superagent/agenda')).items, []);
+});

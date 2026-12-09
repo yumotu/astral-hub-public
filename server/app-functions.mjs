@@ -125,6 +125,13 @@ export function createAppFunctions(
     const parameters = z.toJSONSchema(spec.schema, { io: 'input' });
     functions.set(spec.name, { ...spec, parameters });
   }
+  function unregister(name) {
+    functions.delete(name);
+  }
+  function describe(name) {
+    const spec = functions.get(name);
+    return spec ? { description: spec.description, confirmation: !!spec.prepare } : null;
+  }
   const permits = (ctx, name) => !ctx.allowlist || ctx.allowlist.has(name);
   async function execute(raw, input) {
     const ctx = context(raw);
@@ -291,6 +298,8 @@ export function createAppFunctions(
   }
   return {
     register,
+    unregister,
+    describe,
     execute,
     respond,
     pending,

@@ -1,20 +1,23 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   Bot,
   CalendarDays,
+  ChartLine,
   Check,
   CheckCircle2,
   ChevronRight,
   Clock3,
+  Flag,
   Gauge,
   Inbox,
+  LayoutGrid,
   ListChecks,
+  ListTodo,
   Mail,
   MessageSquareText,
-  Pause,
-  Play,
   Repeat2,
   RefreshCw,
   Search,
@@ -25,8 +28,22 @@ import {
   X,
 } from 'lucide-react';
 import { api } from './data';
+import { useBackLayer } from './back-navigation';
 import { localAgendaDate, type AgendaItem } from './SuperAgentAgenda';
+import { PageSectionPanel } from './PageSectionPanel';
 import type { Settings } from './types';
+
+// 工作台的栏目。手机上从右侧的栏目面板里切换，不再在页面顶部占一行。
+const VIEWS = [
+  { id: 'overview', label: '今日概览', short: '概览', description: '今日重点、统计与时间轴', icon: LayoutGrid },
+  { id: 'conversations', label: '对话任务', short: '对话', description: 'Pi / DPH 的会话与运行状态', icon: MessageSquareText },
+  { id: 'long', label: '长期任务', short: '长期', description: '多阶段目标与待验收项', icon: Flag },
+  { id: 'schedules', label: '定时任务', short: '定时', description: '周期计划与下次触发时间', icon: Clock3 },
+  { id: 'finance', label: '资产提醒', short: '资产', description: '持仓、行情与组合提醒', icon: ChartLine },
+  { id: 'tasks', label: '所有任务', short: '任务', description: '各来源的待办与状态', icon: ListTodo },
+  { id: 'inbox', label: '邮件事项', short: '邮件', description: '待回复邮件与审批提醒', icon: Mail },
+] as const;
+type View = (typeof VIEWS)[number]['id'];
 
 type TaskStatus = '待确认' | '未开始' | '进行中' | '已完成' | '已逾期' | '失败' | '待核对';
 type TaskPriority = '高' | '中' | '低';
@@ -96,14 +113,6 @@ type ScheduledTask = {
 };
 type BriefingPlan = { enabled: boolean; cadence: 'daily' | 'weekly'; time: string; timezone: string; nextRunAt: string | null };
 
-function dateAt(dayOffset: number, hour: number, minute = 0) {
-  const value = new Date();
-  value.setHours(0, 0, 0, 0);
-  value.setDate(value.getDate() + dayOffset);
-  value.setHours(hour, minute, 0, 0);
-  return value;
-}
-
 function formatTime(value: Date) {
   return value.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
 }
@@ -119,47 +128,139 @@ function formatDay(value: Date) {
   return target.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
 }
 
-const statusClass: Record<TaskStatus, string> = {
-  待确认: 'pending',
-  未开始: 'todo',
-  进行中: 'progress',
-  已完成: 'done',
-  已逾期: 'overdue',
-  失败: 'overdue',
-  待核对: 'pending',
+/* 统一语义胶囊：颜色只走 info / neutral / success / warning / danger 令牌。 */
+const PILL_TONE: Record<string, string> = {
+  待办: 'neutral',
+  未开始: 'neutral',
+  已暂停: 'neutral',
+  已读: 'neutral',
+  未读: 'neutral',
+  进行中: 'info',
+  执行中: 'info',
+  已完成: 'success',
+  启用: 'success',
+  需要确认: 'warning',
+  待确认: 'warning',
+  待验收: 'warning',
+  待核对: 'warning',
+  待回复: 'warning',
+  等待回复: 'warning',
+  待处理: 'warning',
+  已逾期: 'danger',
+  失败: 'danger',
 };
+
+function StatusPill({ label }: { label: string }) {
+  return <span className="status-pill" data-tone={PILL_TONE[label] || 'neutral'}>{label}</span>;
+}
+
+function EnginePill({ engine }: { engine: ConversationRun['engine'] }) {
+  return <span className="status-pill" data-tone={engine === 'Pi' ? 'info' : engine === 'Remote' ? 'warning' : 'neutral'}>{engine}</span>;
+}
+
+function taskTone(status: TaskStatus) {
+  return PILL_TONE[status] || 'neutral';
+}
+
+function gainClass(value: number | null | undefined) {
+  return value == null || value === 0 ? '' : value > 0 ? 'gain' : 'loss';
+}
 
 function money(value: number) {
   return value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function ConversationPanel({ runs: allRuns, detailed, onNotice, onOpenConversation }: { runs: ConversationRun[]; detailed?: boolean; onNotice: (value: string) => void; onOpenConversation: (id: string, title: string, origin?: ConversationRun['origin']) => void }) {
-  const runs = detailed ? allRuns : allRuns.filter((run) => run.status !== '已完成');
+function formatUpdated(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+// 发件人「名称 <地址>」只显示名称；没有名称时保留原样。
+function senderName(from: string) {
+  return /^"?([^"<]*?)"?\s*<[^>]*>\s*$/.exec(from)?.[1]?.trim() || from;
+}
+
+function PanelHeading({ kicker, title, aside }: { kicker: string; title: string; aside?: ReactNode }) {
+  return (
+    <div className="mail-schedule-panel-heading">
+      <div className="mail-schedule-panel-title">
+        <div className="mail-schedule-section-kicker">{kicker}</div>
+        <h2>{title}</h2>
+      </div>
+      {aside && <div className="mail-schedule-panel-aside">{aside}</div>}
+    </div>
+  );
+}
+
+// 统计卡片的说明：手机上一行放三张卡片，说明用短一些的写法才不折行。
+function MetricNote({ desktop, mobile }: { desktop: string; mobile: string }) {
+  return (
+    <small>
+      <span className="mail-schedule-label-desktop">{desktop}</span>
+      <span className="mail-schedule-label-mobile">{mobile}</span>
+    </small>
+  );
+}
+
+function ConversationPanel({ runs: allRuns, detailed, onOpenConversation, onViewAll }: { runs: ConversationRun[]; detailed?: boolean; onOpenConversation: (id: string, title: string, origin?: ConversationRun['origin']) => void; onViewAll?: () => void }) {
+  const open = (run: ConversationRun) => run.conversationId && onOpenConversation(run.conversationId, run.conversationTitle, run.origin);
+  if (!detailed) {
+    const runs = allRuns.slice(0, 3);
+    return (
+      <section className="mail-schedule-panel workbench-execution-panel">
+        <PanelHeading
+          kicker="LIVE CONVERSATIONS"
+          title="SuperAgent 动态"
+          aside={onViewAll && <button className="text-link" onClick={onViewAll}>全部 <ArrowRight size={14} /></button>}
+        />
+        <div className="mail-schedule-panel-body">
+          <div className="workbench-agent-list">
+            {runs.map((run) => (
+              <article className="workbench-agent-card" key={run.id}>
+                <div className="workbench-agent-head">
+                  <EnginePill engine={run.engine} />
+                  <button type="button" className="workbench-agent-title" onClick={() => open(run)} disabled={!run.conversationId}>{run.title}</button>
+                  <StatusPill label={run.status} />
+                </div>
+                <div className="workbench-agent-body">
+                  <small>{run.project} · {formatUpdated(run.updated)}</small>
+                  <span className="workbench-progress-track"><i style={{ width: `${run.progress}%` }} /></span>
+                </div>
+                <div className="workbench-agent-foot">
+                  {/* 状态已由右上角的胶囊表达，这里只在有轮次数据时补充进度说明。 */}
+                  <small>{run.round || run.tools ? `第 ${run.round} 轮 · ${run.tools} 次工具调用` : null}</small>
+                  {run.conversationId && <button className="text-link" onClick={() => open(run)}>打开对话<ChevronRight size={14} /></button>}
+                </div>
+              </article>
+            ))}
+          </div>
+          {!runs.length && <div className="mail-schedule-empty"><Bot size={20} /><strong>管家还没有动态</strong><small>委派任务后，进行中、待确认与已完成的动态会出现在这里。</small></div>}
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="mail-schedule-panel workbench-execution-panel">
-      <div className="mail-schedule-panel-heading">
-        <div>
-          <div className="mail-schedule-section-kicker">LIVE CONVERSATIONS</div>
-          <h2>对话中的任务</h2>
+      <PanelHeading kicker="LIVE CONVERSATIONS" title="对话中的任务" aside={<Bot size={18} />} />
+      <div className="mail-schedule-panel-body">
+        <div className="workbench-conversation-list">
+          {allRuns.map((run) => (
+            <button key={run.id} className="workbench-conversation-row" onClick={() => open(run)}>
+              <EnginePill engine={run.engine} />
+              <span className="workbench-conversation-main">
+                <strong>{run.title}</strong>
+                <small>{run.project} · {formatUpdated(run.updated)}</small>
+                <span className="workbench-progress-track"><i style={{ width: `${run.progress}%` }} /></span>
+                <small>{run.status} · 第 {run.round} 轮 · {run.tools} 次工具调用</small>
+              </span>
+              <StatusPill label={run.status} />
+              <ChevronRight size={16} />
+            </button>
+          ))}
         </div>
-        <Bot size={19} />
+        {!allRuns.length && <div className="mail-schedule-empty"><Bot size={20} /><strong>没有对话任务</strong><small>在智能助手或 SuperAgent 发起任务后，这里会统一管理。</small></div>}
       </div>
-      <div className="workbench-conversation-list">
-        {runs.map((run) => (
-          <button key={run.id} className="workbench-conversation-row" onClick={() => run.conversationId && onOpenConversation(run.conversationId, run.conversationTitle, run.origin)}>
-            <span className={`workbench-engine-mark ${run.engine.toLowerCase()}`}>{run.engine}</span>
-            <span className="workbench-conversation-main">
-              <strong>{run.title}</strong>
-              <small>{run.project} · {run.updated}</small>
-              <span className="workbench-progress-track"><i style={{ width: `${run.progress}%` }} /></span>
-              <small>{run.status} · 第 {run.round} 轮 · {run.tools} 次工具调用</small>
-            </span>
-            <span className={`workbench-run-status ${run.status === '已完成' ? 'done' : run.status === '等待回复' ? 'waiting' : 'running'}`}>{run.status}</span>
-            <ChevronRight size={15} />
-          </button>
-        ))}
-      </div>
-      {!detailed && <button className="text-link workbench-panel-link" onClick={() => onNotice('请从工作台视图切换到“对话任务”查看全部。')}><ListChecks size={14} />查看全部对话任务</button>}
     </section>
   );
 }
@@ -168,29 +269,25 @@ function LongTasksPanel({ tasks: allTasks, detailed }: { tasks: LongTask[]; deta
   const tasks = detailed ? allTasks : allTasks.slice(0, 2);
   return (
     <section className="mail-schedule-panel workbench-long-panel">
-      <div className="mail-schedule-panel-heading">
-        <div>
-          <div className="mail-schedule-section-kicker">LONG HORIZON</div>
-          <h2>长期任务</h2>
+      <PanelHeading kicker="LONG HORIZON" title="长期任务" aside={<Gauge size={18} />} />
+      <div className="mail-schedule-panel-body">
+        <div className="workbench-long-list">
+          {tasks.map((task) => (
+            <article className="workbench-long-card" key={task.id}>
+              <div className="workbench-long-card-heading">
+                <EnginePill engine={task.engine} />
+                <div><strong>{task.title}</strong><small>{task.goal}</small></div>
+                <StatusPill label={task.status} />
+              </div>
+              <div className="workbench-long-progress"><span className="workbench-progress-track"><i style={{ width: `${task.progress}%` }} /></span><b>{task.progress}%</b></div>
+              <div className="workbench-long-meta"><span><ListChecks size={14} />{task.step}</span><span><Clock3 size={14} />下次检查 {task.nextCheck}</span></div>
+              <div className="workbench-long-steps" aria-label="长期任务步骤">
+                {task.steps.map((step, index) => <span className={index < Math.round(task.progress / 20) ? 'done' : index === Math.round(task.progress / 20) ? 'current' : ''} key={step}>{index + 1}. {step}</span>)}
+              </div>
+            </article>
+          ))}
         </div>
-        <Gauge size={19} />
-      </div>
-      <div className="workbench-long-list">
-        {tasks.map((task) => (
-          <article className="workbench-long-card" key={task.id}>
-            <div className="workbench-long-card-heading">
-              <span className={`workbench-engine-mark ${task.engine.toLowerCase()}`}>{task.engine}</span>
-              <div><strong>{task.title}</strong><small>{task.goal}</small></div>
-              <span className={`workbench-run-status ${task.status === '执行中' ? 'running' : task.status === '待验收' ? 'waiting' : 'paused'}`}>{task.status}</span>
-            </div>
-            <div className="workbench-long-progress"><span><i style={{ width: `${task.progress}%` }} /></span><b>{task.progress}%</b></div>
-            <div className="workbench-long-meta"><span><ListChecks size={14} />{task.step}</span><span><Clock3 size={14} />下次检查 {task.nextCheck}</span></div>
-            <div className="workbench-long-steps" aria-label="长期任务步骤">
-              {task.steps.map((step, index) => <span className={index < Math.round(task.progress / 20) ? 'done' : index === Math.round(task.progress / 20) ? 'current' : ''} key={step}>{index + 1}. {step}</span>)}
-            </div>
-            <div className="workbench-card-actions"><span className="workbench-panel-description">目标数据来自当前账号</span></div>
-          </article>
-        ))}
+        {!tasks.length && <div className="mail-schedule-empty"><Gauge size={20} /><strong>还没有长期目标</strong><small>设定一个长期目标，管家会拆解步骤并持续跟进。</small></div>}
       </div>
     </section>
   );
@@ -202,34 +299,29 @@ function SchedulesPanel({ schedules, detailed, briefing, openBriefing }: {
   const items = detailed ? schedules : schedules.slice(0, 2);
   return (
     <section className="mail-schedule-panel workbench-schedule-panel">
-      <div className="mail-schedule-panel-heading">
-        <div>
-          <div className="mail-schedule-section-kicker">AUTOMATIONS</div>
-          <h2>定时任务</h2>
+      <PanelHeading kicker="AUTOMATIONS" title="定时任务" aside={<Repeat2 size={18} />} />
+      <div className="mail-schedule-panel-body">
+        <div className="workbench-schedule-list">
+          {briefing && <article className="workbench-schedule-row">
+            <span className={`workbench-schedule-icon ${briefing.enabled ? 'active' : ''}`}><Repeat2 size={16} /></span>
+            <div className="workbench-schedule-main"><strong>日程与待办简报</strong>
+              <small>{briefing.cadence === 'weekly' ? '每周' : '每天'} {briefing.time} · {briefing.timezone}</small>
+              <span>下次 {briefing.nextRunAt ? new Date(briefing.nextRunAt).toLocaleString('zh-CN', { timeZone: briefing.timezone }) : '已暂停'}</span>
+            </div>
+            {openBriefing && <button type="button" className="text-link" onClick={openBriefing}>查看<ChevronRight size={14} /></button>}
+          </article>}
+          {items.map((schedule) => (
+            <article className="workbench-schedule-row" key={schedule.id}>
+              <span className={`workbench-schedule-icon ${schedule.status === '启用' ? 'active' : ''}`}><Repeat2 size={16} /></span>
+              <div className="workbench-schedule-main"><strong>{schedule.title}</strong><small>{schedule.target} · {schedule.action}</small><span><b>{schedule.cadence}</b> · 下次 {schedule.nextRun} · 上次 {schedule.lastRun}</span></div>
+              <StatusPill label={schedule.status} />
+              {schedule.source === 'personal' && openBriefing && <button type="button" className="text-link" onClick={openBriefing}>管理<ChevronRight size={14} /></button>}
+            </article>
+          ))}
+          {!items.length && !briefing && <div className="mail-schedule-empty"><Repeat2 size={20} /><strong>暂无周期计划</strong><small>设置周期简报或定时任务后，这里会显示运行状态。</small></div>}
         </div>
-        <Repeat2 size={15} />
+        {!briefing && openBriefing && <button type="button" className="text-link workbench-panel-link" onClick={openBriefing}>设置周期简报<ArrowRight size={14} /></button>}
       </div>
-      <p className="workbench-panel-description">查看计划状态、下次运行时间和执行位置。</p>
-      <div className="workbench-schedule-list">
-        {briefing && <article className="workbench-schedule-row">
-          <span className={`workbench-schedule-icon ${briefing.enabled ? 'active' : ''}`}><Repeat2 size={16} /></span>
-          <div className="workbench-schedule-main"><strong>日程与待办简报</strong>
-            <small>{briefing.cadence === 'weekly' ? '每周' : '每天'} {briefing.time} · {briefing.timezone}</small>
-            <span>下次 {briefing.nextRunAt ? new Date(briefing.nextRunAt).toLocaleString('zh-CN', { timeZone: briefing.timezone }) : '已暂停'}</span>
-          </div>
-          {openBriefing && <button type="button" className="text-link" onClick={openBriefing}>查看<ChevronRight size={14} /></button>}
-        </article>}
-        {items.map((schedule) => (
-          <article className="workbench-schedule-row" key={schedule.id}>
-            <span className={`workbench-schedule-icon ${schedule.status === '启用' ? 'active' : ''}`}><Repeat2 size={16} /></span>
-            <div className="workbench-schedule-main"><strong>{schedule.title}</strong><small>{schedule.target} · {schedule.action}</small><span><b>{schedule.cadence}</b> · 下次 {schedule.nextRun} · 上次 {schedule.lastRun}</span></div>
-            <span className={`workbench-schedule-toggle ${schedule.status === '启用' ? 'on' : ''}`}>{schedule.status}</span>
-            {schedule.source === 'personal' && openBriefing && <button type="button" className="text-link" onClick={openBriefing}>管理<ChevronRight size={14} /></button>}
-          </article>
-        ))}
-        {!items.length && !briefing && <p className="mail-schedule-empty">暂无周期计划。</p>}
-      </div>
-      {!briefing && openBriefing && <button type="button" className="text-link" onClick={openBriefing}>设置周期简报<ArrowRight size={14} /></button>}
     </section>
   );
 }
@@ -239,23 +331,25 @@ function FinancePanel({ detailed, holdings, summary, marketAreas, onNotice }: { 
   const total = Number(summary.total_capital || holdings.reduce((sum, holding) => sum + (holding.value || 0), 0));
   return (
     <section className="mail-schedule-panel workbench-finance-panel">
-      <div className="mail-schedule-panel-heading">
-        <div>
-          <div className="mail-schedule-section-kicker">PORTFOLIO SNAPSHOT</div>
-          <h2>资产提醒</h2>
+      <PanelHeading kicker="PORTFOLIO SNAPSHOT" title="资产提醒" aside={<Wallet size={18} />} />
+      <div className="mail-schedule-panel-body">
+        <div className="workbench-finance-summary"><div><span>当前总资产</span><strong>¥ {money(total)}</strong></div><div><span>相对昨日</span><strong className={gainClass(dayGain)}>{dayGain > 0 ? '+' : ''}¥ {money(dayGain)}</strong></div></div>
+        <div className="workbench-allocation-bar" aria-label="资产配置比例">
+          {Object.entries((summary.buckets || {}) as Record<string, unknown>).map(([type, value]) => <span key={type} style={{ width: `${total ? (Number(value) / total) * 100 : 0}%` }} className={`allocation-${type}`} />)}
         </div>
-        <Wallet size={19} />
+        <div className="workbench-finance-holdings">
+          {holdings.slice(0, detailed ? holdings.length : 3).map((holding) => (
+            <button key={holding.id} onClick={() => onNotice(`已打开「${holding.name}」的持仓详情。`)}>
+              <span><strong>{holding.name}</strong><small>{holding.symbol || '现金'} · {holding.value == null ? '待补价格' : `${money(holding.value)} 元`}</small></span>
+              <b className={gainClass(holding.day_gain)}>{holding.day_gain == null ? '—' : `${holding.day_gain > 0 ? '+' : ''}${money(holding.day_gain)}`}</b>
+              <ChevronRight size={14} />
+            </button>
+          ))}
+          {!holdings.length && <div className="mail-schedule-empty"><Wallet size={20} /><strong>暂无持仓数据</strong><small>在投资研究页录入或同步持仓后，这里会显示真实账户数据。</small></div>}
+        </div>
+        <div className="workbench-market-areas">{marketAreas.slice(0, detailed ? 5 : 3).map((area) => <span key={area.id}><i className={area.market?.regime || ''} />{area.title} <b className={typeof area.quote?.change_1d === 'number' ? gainClass(area.quote.change_1d) : ''}>{typeof area.quote?.change_1d === 'number' ? `${area.quote.change_1d > 0 ? '+' : ''}${area.quote.change_1d}%` : '—'}</b></span>)}</div>
+        <button className="secondary workbench-small-action" onClick={() => onNotice('请从投资研究页查看完整持仓和行情。')}><TrendingUp size={14} />打开投资研究</button>
       </div>
-      <div className="workbench-finance-summary"><div><span>当前总资产</span><strong>¥ {money(total)}</strong></div><div><span>相对昨日</span><strong className={dayGain >= 0 ? 'positive' : 'negative'}>{dayGain >= 0 ? '+' : ''}¥ {money(dayGain)}</strong></div></div>
-      <div className="workbench-allocation-bar" aria-label="资产配置比例">
-        {Object.entries((summary.buckets || {}) as Record<string, unknown>).map(([type, value]) => <span key={type} style={{ width: `${total ? (Number(value) / total) * 100 : 0}%` }} className={`allocation-${type}`} />)}
-      </div>
-      <div className="workbench-finance-holdings">
-        {holdings.slice(0, detailed ? holdings.length : 3).map((holding) => <button key={holding.id} onClick={() => onNotice(`已打开「${holding.name}」的持仓详情。`)}><span><strong>{holding.name}</strong><small>{holding.symbol || '现金'} · {money(holding.value)} 元</small></span><b className={(holding.day_gain || 0) >= 0 ? 'positive' : 'negative'}>{(holding.day_gain || 0) >= 0 ? '+' : ''}{money(holding.day_gain || 0)}</b><ChevronRight size={14} /></button>)}
-        {!holdings.length && <div className="mail-schedule-empty"><strong>暂无持仓数据</strong><small>在投资研究页录入或同步持仓后，这里会显示真实账户数据。</small></div>}
-      </div>
-      <div className="workbench-market-areas">{marketAreas.slice(0, detailed ? 5 : 3).map((area) => <span key={area.id}><i className={area.market?.regime || ''} />{area.title} <b>{typeof area.quote?.change_1d === 'number' ? `${area.quote.change_1d >= 0 ? '+' : ''}${area.quote.change_1d}%` : '—'}</b></span>)}</div>
-      <button className="secondary workbench-small-action" onClick={() => onNotice('请从投资研究页查看完整持仓和行情。')}><TrendingUp size={14} />打开投资研究</button>
     </section>
   );
 }
@@ -391,9 +485,9 @@ function realWorkbenchData(payload: {
   });
   const mails: ScheduleMail[] = (payload.mail.messages || []).map((message) => ({
     id: String(message.uid),
-    sender: realText(message.from, '未知发件人'),
+    sender: senderName(realText(message.from, '未知发件人')),
     subject: realText(message.subject, '(无主题)'),
-    receivedAt: realText(message.date, '—'),
+    receivedAt: formatUpdated(realText(message.date, '—')),
     snippet: realText(message.subject, '(无主题)'),
     type: message.seen ? '已读邮件' : '未读邮件',
     needsReply: !message.seen,
@@ -416,7 +510,7 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
   openConversation?: (id: string, title: string, origin?: ConversationRun['origin']) => void;
   openPersonal?: (tab: 'agenda' | 'briefings', agendaItemId?: string) => void;
 }) {
-  const [view, setView] = useState<'overview' | 'tasks' | 'inbox' | 'conversations' | 'long' | 'schedules' | 'finance'>('overview');
+  const [view, setView] = useState<View>('overview');
   const [tasks, setTasks] = useState<ScheduleTask[]>([]);
   const [conversationRuns, setConversationRuns] = useState<ConversationRun[]>([]);
   const [longTasks, setLongTasks] = useState<LongTask[]>([]);
@@ -431,6 +525,10 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
   const [loading, setLoading] = useState(false);
   const [dataError, setDataError] = useState('');
   const [selectedTask, setSelectedTask] = useState<ScheduleTask | null>(null);
+  const [drawerLeaving, setDrawerLeaving] = useState(false);
+  const drawer = useRef<HTMLElement>(null);
+  const drawerOpener = useRef<HTMLButtonElement>(null);
+  const drawerOpen = selectedTask !== null;
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
   useEffect(() => {
@@ -498,6 +596,54 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
     return () => { active = false; };
   }, [settings]);
 
+  /* 抽屉退场：只播 transform/opacity，结束后再卸载；reduced-motion 由全局兜底瞬时完成。 */
+  useEffect(() => {
+    if (!drawerLeaving) return;
+    const timer = window.setTimeout(() => {
+      setSelectedTask(null);
+      setDrawerLeaving(false);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [drawerLeaving]);
+
+  useBackLayer(drawerOpen, closeDrawer, 60);
+  useEffect(() => {
+    if (drawerOpen) {
+      drawer.current?.focus({ preventScroll: true });
+    } else if (drawerOpener.current) {
+      drawerOpener.current.focus({ preventScroll: true });
+      drawerOpener.current = null;
+    }
+  }, [drawerOpen]);
+
+  function openDrawer(task: ScheduleTask, opener: HTMLButtonElement) {
+    drawerOpener.current = opener;
+    setSelectedTask(task);
+  }
+
+  function closeDrawer() {
+    if (!drawerLeaving) setDrawerLeaving(true);
+  }
+
+  function handleDrawerKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeDrawer();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')]
+      .filter((button) => button.getClientRects().length > 0);
+    const first = buttons[0];
+    const last = buttons.at(-1);
+    const focused = document.activeElement;
+    if (event.shiftKey ? focused === first || focused === drawer.current : focused === last) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  }
+
   const filteredTasks = useMemo(
     () =>
       tasks.filter((task) =>
@@ -511,9 +657,10 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
   const todayAgenda = personalAgenda.filter((item) => item.date === localAgendaDate());
   const timeline = [
     ...todayTasks.map((task) => ({ id: 'task-' + task.id, time: formatTime(task.dueAt), title: task.title,
-      type: task.type, done: task.status === '已完成', open: () => setSelectedTask(task) })),
+      type: task.type, done: task.status === '已完成', statusLabel: task.status as string,
+      open: (opener: HTMLButtonElement) => openDrawer(task, opener) })),
     ...todayAgenda.map((item) => ({ id: 'agenda-' + item.id, time: item.time || '全天', title: item.title,
-      type: item.kind === 'event' ? '个人日程' : '个人待办', done: item.done,
+      type: item.kind === 'event' ? '个人日程' : '个人待办', done: item.done, statusLabel: item.done ? '已完成' : '待办',
       open: openPersonal && (() => openPersonal('agenda', item.id)) })),
   ].sort((a, b) => (a.time === '全天' ? '' : a.time).localeCompare(b.time === '全天' ? '' : b.time));
   const today = localAgendaDate();
@@ -521,7 +668,8 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
   weekEnd.setDate(weekEnd.getDate() + 6);
   const upcoming = [
     ...tasks.filter(task => task.status !== '已完成').map(task => ({ id: 'task-' + task.id, title: task.title,
-      date: localAgendaDate(task.dueAt), time: formatTime(task.dueAt), source: task.type, open: () => setSelectedTask(task) })),
+      date: localAgendaDate(task.dueAt), time: formatTime(task.dueAt), source: task.type,
+      open: (opener: HTMLButtonElement) => openDrawer(task, opener) })),
     ...personalAgenda.filter(item => !item.done && item.date).map(item => ({ id: 'agenda-' + item.id,
       title: item.title, date: item.date!, time: item.time || '全天', source: item.kind === 'todo' ? '个人待办' : '个人日程',
       open: () => openPersonal?.('agenda', item.id) })),
@@ -537,6 +685,15 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
   const enabledScheduleCount = schedules.filter((schedule) => schedule.status === '启用').length + Number(!!briefingSchedule?.enabled);
   const pausedScheduleCount = schedules.filter((schedule) => schedule.status === '已暂停').length + Number(briefingSchedule?.enabled === false);
   const openBriefing = openPersonal && (() => openPersonal('briefings'));
+  // 栏目面板里各项右侧的数量；没有明确数量的栏目不显示。
+  const sectionCounts: Partial<Record<View, number>> = {
+    overview: timeline.filter((item) => !item.done).length,
+    conversations: activeConversationCount,
+    long: activeLongTaskCount,
+    schedules: enabledScheduleCount,
+    tasks: tasks.filter((task) => task.status !== '已完成').length,
+    inbox: mails.filter((mail) => mail.needsReply || mail.type === '未读邮件').length,
+  };
 
   async function togglePersonalTodo(item: AgendaItem) {
     if (busyAgenda) return;
@@ -545,6 +702,7 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
       const { item: next } = await api<{ item: AgendaItem }>(settings, '/superagent/agenda/' + item.id,
         { revision: item.revision, done: !item.done }, 'PATCH');
       setPersonalAgenda(current => current.map(value => value.id === next.id ? next : value));
+      window.dispatchEvent(new Event('astral:agenda-changed'));
       setNotice(next.done ? '已完成待办，日历和简报会同步更新。' : '已恢复待办。');
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '待办更新失败，请刷新后重试。');
@@ -567,7 +725,7 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
   return (
     <div className="mail-schedule-page">
       <header className="mail-schedule-heading">
-        <div>
+        <div className="mail-schedule-heading-copy">
           <div className="mail-schedule-eyebrow">邮日程 · WORKSPACE</div>
           <h1>今天，先处理最重要的事。</h1>
           <p>统一汇总当前账号的对话、任务、目标、计划、邮件和持仓。</p>
@@ -575,11 +733,15 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
         <div className="mail-schedule-heading-actions">
           <button className="secondary" onClick={() => window.location.reload()} disabled={loading}>
             <RefreshCw size={16} className={loading ? 'spin' : ''} />
-            {loading ? '读取中…' : '刷新真实数据'}
+            {loading ? '读取中…' : <>
+              <span className="mail-schedule-label-desktop">刷新真实数据</span>
+              <span className="mail-schedule-label-mobile">刷新</span>
+            </>}
           </button>
           <button className="primary" onClick={() => setView('conversations')}>
             <CheckCircle2 size={16} />
-            查看运行中的任务
+            <span className="mail-schedule-label-desktop">查看运行中的任务</span>
+            <span className="mail-schedule-label-mobile">运行中的任务 {activeConversationCount}</span>
           </button>
         </div>
       </header>
@@ -594,20 +756,26 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
       </div>
       {dataError && <div className="mail-schedule-inline-notice" role="alert">{dataError}</div>}
 
+      <PageSectionPanel
+        title="工作台栏目"
+        trigger={VIEWS.find((item) => item.id === view)?.label ?? '今日概览'}
+        sections={VIEWS.map(({ id, label, description, icon: Icon }) => ({
+          id,
+          label,
+          description,
+          icon: <Icon size={19} aria-hidden="true" />,
+          ...(sectionCounts[id] === undefined ? {} : { count: sectionCounts[id] }),
+        }))}
+        active={view}
+        onSelect={(id) => setView(id as View)}
+      />
+
       <nav className="mail-schedule-tabs" aria-label="工作台视图">
-        {[
-          ['overview', '今日概览', '概览'],
-          ['conversations', '对话任务', '对话'],
-          ['long', '长期任务', '长期'],
-          ['schedules', '定时任务', '定时'],
-          ['finance', '资产提醒', '资产'],
-          ['tasks', '所有任务', '任务'],
-          ['inbox', '邮件事项', '邮件'],
-        ].map(([id, label, mobileLabel]) => (
+        {VIEWS.map(({ id, label, short: mobileLabel }) => (
           <button
             key={id}
             className={view === id ? 'active' : ''}
-            onClick={() => setView(id as typeof view)}
+            onClick={() => setView(id)}
             aria-pressed={view === id}
           >
             <span className="mail-schedule-tab-desktop">{label}</span>
@@ -622,12 +790,12 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
             <article>
               <span>今天待处理</span>
               <strong>{timeline.filter((item) => !item.done).length}</strong>
-              <small>按截止时间排序</small>
+              <MetricNote desktop="按截止时间排序" mobile="按截止时间" />
             </article>
             <article>
               <span>对话执行中</span>
               <strong>{activeConversationCount}</strong>
-              <small>Pi / DPH 统一管理</small>
+              <MetricNote desktop="Pi / DPH 统一管理" mobile="Pi / DPH" />
             </article>
             <article>
               <span>长期目标</span>
@@ -642,7 +810,7 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
             <article>
               <span>未来 7 天</span>
               <strong>{upcoming.length}</strong>
-              <small>日程与任务合并</small>
+              <MetricNote desktop="日程与任务合并" mobile="日程与任务" />
             </article>
             <article className={overdueCount ? 'is-danger' : ''}>
               <span>需要回复</span>
@@ -651,135 +819,137 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
             </article>
           </section>
 
-          <div className="mail-schedule-dashboard-grid">
+          <div className="workbench-screen-grid">
             <section className="mail-schedule-panel mail-schedule-timeline-panel">
-              <div className="mail-schedule-panel-heading">
-                <div>
-                  <div className="mail-schedule-section-kicker">TODAY</div>
-                  <h2>今日时间轴</h2>
-                </div>
-                <span className="mail-schedule-date-label">
-                  {new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })}
-                </span>
-              </div>
-              <div className="mail-schedule-timeline">
-                {!timeline.length && <p className="mail-schedule-empty">今天暂无安排。</p>}
-                {timeline.map((item) => (
-                  <div className="mail-schedule-timeline-row" key={item.id}>
-                    <time>{item.time}</time>
-                    <span className={`mail-schedule-timeline-marker ${item.done ? 'done' : ''}`}>
-                      {item.done ? <Check size={12} /> : <span />}
-                    </span>
-                    <button className="mail-schedule-timeline-event" onClick={item.open} disabled={!item.open}>
-                      <strong>{item.title}</strong>
-                      <small>{item.type}</small>
-                    </button>
-                  </div>
-                ))}
-              </div>
-              {openPersonal && <div className="mail-schedule-heading-actions">
-                <button className="secondary" onClick={() => openPersonal('agenda')}><CalendarDays size={15} />日程与待办</button>
-                <button className="secondary" onClick={() => openPersonal('briefings')}><Repeat2 size={15} />周期简报</button>
-              </div>}
-            </section>
-
-            <section className="mail-schedule-panel mail-schedule-risk-panel">
-              <div className="mail-schedule-panel-heading">
-                <div>
-                  <div className="mail-schedule-section-kicker">ATTENTION</div>
-                  <h2>需要留意</h2>
-                </div>
-                <AlertTriangle size={19} />
-              </div>
-              <div className="mail-schedule-risk-list">
-                {tasks
-                  .filter((task) => task.status === '待确认' || task.uncertain || task.status === '已逾期')
-                  .slice(0, 4)
-                  .map((task) => (
-                    <button key={task.id} onClick={() => setSelectedTask(task)}>
-                      <span className={`mail-schedule-risk-dot ${statusClass[task.status]}`} />
-                      <span>
-                        <strong>{task.title}</strong>
-                        <small>
-                          {task.status === '已逾期' ? '已逾期 · 需要处理' : task.uncertain ? '时间不明确 · 请确认' : '待回复确认'}
-                        </small>
+              <PanelHeading
+                kicker="TODAY"
+                title="今日时间轴"
+                aside={<span className="mail-schedule-date-label">{new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })}</span>}
+              />
+              <div className="mail-schedule-panel-body">
+                <div className="mail-schedule-timeline">
+                  {timeline.map((item) => (
+                    <button
+                      type="button"
+                      className={`mail-schedule-timeline-row ${item.done ? 'done' : ''}`}
+                      key={item.id}
+                      onClick={(event) => item.open?.(event.currentTarget)}
+                      disabled={!item.open}
+                    >
+                      <time>{item.time}</time>
+                      <span className="mail-schedule-timeline-marker" aria-hidden="true">
+                        {item.done ? <Check size={12} /> : <i />}
                       </span>
-                      <ChevronRight size={15} />
+                      <span className="mail-schedule-timeline-copy">
+                        <strong>{item.title}</strong>
+                        <small>{item.type}</small>
+                      </span>
+                      <StatusPill label={item.done ? '已完成' : item.statusLabel} />
                     </button>
                   ))}
+                </div>
+                {!timeline.length && <div className="mail-schedule-empty"><CalendarDays size={20} /><strong>今天暂无安排</strong><small>添加日程或待办后，这里会按时间排序展示。</small></div>}
+                {openPersonal && <div className="mail-schedule-panel-actions">
+                  <button className="secondary" onClick={() => openPersonal('agenda')}><CalendarDays size={15} />日程与待办</button>
+                  <button className="secondary" onClick={() => openPersonal('briefings')}><Repeat2 size={15} />周期简报</button>
+                </div>}
               </div>
-              <div className="mail-schedule-confidence">
-                <Sparkles size={16} />
-                <span>当前账号共有 {tasks.length} 项对话任务和 {personalAgenda.filter(item => item.kind === 'todo' && !item.done).length} 项未完成待办</span>
+            </section>
+
+            <section className="mail-schedule-panel mail-schedule-mail-panel">
+              <PanelHeading
+                kicker="IMPORTANT MAIL"
+                title="邮件待办"
+                aside={<button className="text-link" onClick={() => setView('inbox')}>查看收件箱 <ArrowRight size={14} /></button>}
+              />
+              <div className="mail-schedule-panel-body">
+                <div className="mail-schedule-mail-list">
+                  {mails.slice(0, 4).map((mail) => (
+                    <button key={mail.id} className="mail-schedule-mail-row" onClick={() => setView('inbox')}>
+                      <span className="mail-schedule-mail-icon"><Mail size={17} /></span>
+                      <span className="mail-schedule-mail-main">
+                        <strong>{mail.subject}</strong>
+                        <small><span className="mail-schedule-mail-sender">{mail.sender}</span><span className="mail-schedule-mail-time"> · {mail.receivedAt}</span></small>
+                        {/* 列表接口没有正文预览，摘要与主题相同时不再重复一行。 */}
+                        {mail.snippet !== mail.subject && <span>{mail.snippet}</span>}
+                      </span>
+                      <StatusPill label={mail.needsReply ? '待回复' : mail.type === '未读邮件' ? '未读' : '已读'} />
+                    </button>
+                  ))}
+                </div>
+                {!mails.length && <div className="mail-schedule-empty"><Mail size={20} /><strong>没有可展示的邮件事项</strong><small>配置邮箱后，工作台会读取当前账号的收件箱摘要。</small></div>}
+              </div>
+            </section>
+
+            <ConversationPanel runs={conversationRuns} onOpenConversation={openTargetConversation} onViewAll={() => setView('conversations')} />
+          </div>
+
+          <div className="workbench-overview-grid">
+            <section className="mail-schedule-panel mail-schedule-risk-panel">
+              <PanelHeading kicker="ATTENTION" title="需要留意" aside={<AlertTriangle size={18} />} />
+              <div className="mail-schedule-panel-body">
+                <div className="mail-schedule-risk-list">
+                  {tasks
+                    .filter((task) => task.status === '待确认' || task.uncertain || task.status === '已逾期')
+                    .slice(0, 4)
+                    .map((task) => (
+                      <button key={task.id} onClick={(event) => openDrawer(task, event.currentTarget)}>
+                        <span className="mail-schedule-risk-dot" data-tone={taskTone(task.status)} />
+                        <span>
+                          <strong>{task.title}</strong>
+                          <small>
+                            {task.status === '已逾期' ? '已逾期 · 需要处理' : task.uncertain ? '时间不明确 · 请确认' : '待回复确认'}
+                          </small>
+                        </span>
+                        <ChevronRight size={16} />
+                      </button>
+                    ))}
+                </div>
+                {!tasks.some((task) => task.status === '待确认' || task.uncertain || task.status === '已逾期') && (
+                  <div className="mail-schedule-empty"><CheckCircle2 size={20} /><strong>暂时没有需要留意的事</strong><small>逾期、待确认的任务会汇总到这里。</small></div>
+                )}
+                <div className="mail-schedule-confidence">
+                  <Sparkles size={15} />
+                  <span>当前账号共有 {tasks.length} 项对话任务和 {personalAgenda.filter(item => item.kind === 'todo' && !item.done).length} 项未完成待办</span>
+                </div>
+              </div>
+            </section>
+
+            <section className="mail-schedule-panel mail-schedule-upcoming-panel">
+              <PanelHeading
+                kicker="NEXT 7 DAYS"
+                title="未来 7 天"
+                aside={<button className="text-link" onClick={() => setView('tasks')}>查看全部 <ArrowRight size={14} /></button>}
+              />
+              <div className="mail-schedule-panel-body">
+                <div className="mail-schedule-upcoming-list">
+                  {upcoming.slice(0, 5).map((item) => (
+                    <button key={item.id} className="mail-schedule-upcoming-row" onClick={(event) => item.open(event.currentTarget)}>
+                      <span className="mail-schedule-upcoming-date">
+                        <b>{item.date.slice(5)}</b>
+                        <small>{item.time}</small>
+                      </span>
+                      <span className="mail-schedule-upcoming-main">
+                        <strong>{item.title}</strong>
+                        <small>{item.source}</small>
+                      </span>
+                      <ChevronRight size={16} />
+                    </button>
+                  ))}
+                </div>
+                {!upcoming.length && <div className="mail-schedule-empty"><CalendarDays size={20} /><strong>未来 7 天暂无安排</strong><small>新建日程或任务后会出现在这里。</small></div>}
               </div>
             </section>
           </div>
 
-          <section className="mail-schedule-panel mail-schedule-upcoming-panel">
-            <div className="mail-schedule-panel-heading">
-              <div>
-                <div className="mail-schedule-section-kicker">NEXT 7 DAYS</div>
-                <h2>未来 7 天</h2>
-              </div>
-              <button className="text-link" onClick={() => setView('tasks')}>
-                查看全部 <ArrowRight size={14} />
-              </button>
-            </div>
-            <div className="mail-schedule-upcoming-list">
-              {upcoming.slice(0, 5).map((item) => (
-                  <button key={item.id} className="mail-schedule-upcoming-row" onClick={item.open}>
-                    <span className="mail-schedule-upcoming-date">
-                      <b>{item.date.slice(5)}</b>
-                      <small>{item.time}</small>
-                    </span>
-                    <span className="mail-schedule-upcoming-main">
-                      <strong>{item.title}</strong>
-                      <small>{item.source}</small>
-                    </span>
-                    <ChevronRight size={16} />
-                  </button>
-                ))}
-              {!upcoming.length && <p className="mail-schedule-empty">未来 7 天暂无安排。</p>}
-            </div>
-          </section>
-
-          <section className="mail-schedule-panel mail-schedule-mail-panel">
-            <div className="mail-schedule-panel-heading">
-              <div>
-                <div className="mail-schedule-section-kicker">IMPORTANT MAIL</div>
-                <h2>最近的重要邮件</h2>
-              </div>
-              <button className="text-link" onClick={() => setView('inbox')}>
-                查看收件箱 <ArrowRight size={14} />
-              </button>
-            </div>
-            <div className="mail-schedule-mail-list">
-              {mails.map((mail) => (
-                <button key={mail.id} className="mail-schedule-mail-row" onClick={() => setView('inbox')}>
-                  <span className="mail-schedule-mail-icon"><Mail size={17} /></span>
-                  <span className="mail-schedule-mail-main">
-                    <strong>{mail.subject}</strong>
-                    <small>{mail.sender} · {mail.receivedAt}</small>
-                    <span>{mail.snippet}</span>
-                  </span>
-                  {mail.needsReply && <span className="mail-schedule-reply-badge">待回复</span>}
-                </button>
-              ))}
-              {!mails.length && <div className="mail-schedule-empty"><strong>没有可展示的邮件事项</strong><small>配置邮箱后，工作台会读取当前账号的收件箱摘要。</small></div>}
-            </div>
-          </section>
-
           <div className="workbench-overview-grid">
-            <ConversationPanel runs={conversationRuns} onNotice={setNotice} onOpenConversation={openTargetConversation} />
             <LongTasksPanel tasks={longTasks} />
-          </div>
-          <div className="workbench-overview-grid">
             <SchedulesPanel schedules={schedules} briefing={briefingSchedule} openBriefing={openBriefing} />
-            <FinancePanel holdings={holdings} summary={investmentSummary} marketAreas={marketAreas} onNotice={setNotice} />
           </div>
+          <FinancePanel holdings={holdings} summary={investmentSummary} marketAreas={marketAreas} onNotice={setNotice} />
         </>
       ) : view === 'conversations' ? (
-        <ConversationPanel runs={conversationRuns} detailed onNotice={setNotice} onOpenConversation={openTargetConversation} />
+        <ConversationPanel runs={conversationRuns} detailed onOpenConversation={openTargetConversation} />
       ) : view === 'long' ? (
         <LongTasksPanel tasks={longTasks} detailed />
       ) : view === 'schedules' ? (
@@ -788,102 +958,117 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
         <FinancePanel detailed holdings={holdings} summary={investmentSummary} marketAreas={marketAreas} onNotice={setNotice} />
       ) : view === 'tasks' ? (
         <section className="mail-schedule-panel mail-schedule-all-tasks">
-          <div className="mail-schedule-panel-heading">
-            <div>
-              <div className="mail-schedule-section-kicker">TASKS</div>
-              <h2>所有任务</h2>
-            </div>
-            <label className="mail-schedule-search">
-              <Search size={15} />
-              <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索任务、类型或来源" />
-            </label>
-          </div>
-          <div className="mail-schedule-task-list">
-            {personalTodos.map(item => <div className="mail-schedule-task-row" key={'agenda-' + item.id}>
-              <button type="button" className={`mail-schedule-task-check ${item.done ? 'checked' : ''}`}
-                aria-label={(item.done ? '恢复待办 ' : '完成待办 ') + item.title} disabled={!!busyAgenda}
-                onClick={() => void togglePersonalTodo(item)}>{item.done && <Check size={14} />}</button>
-              <button type="button" className="mail-schedule-task-main" onClick={() => openPersonal?.('agenda', item.id)} disabled={!openPersonal}>
-                <strong>{item.title}</strong><small>个人待办{item.notes ? ' · ' + item.notes : ''}</small>
-              </button>
-              <span className="mail-schedule-task-due"><b>{item.date || '未排期'}</b><small>{item.time || ''}</small></span>
-              <span className="status-badge">{item.done ? '已完成' : item.date && item.date < today ? '已逾期' : '未开始'}</span>
-              <ChevronRight size={16} />
-            </div>)}
-            {filteredTasks.map((task) => (
-              <div className="mail-schedule-task-row" key={task.id}>
-                <button
-                  className={`mail-schedule-task-check ${task.status === '已完成' ? 'checked' : ''}`}
-                  aria-label={task.status === '已完成' ? `恢复任务 ${task.title}` : `完成任务 ${task.title}`}
-                  onClick={() => completeTask(task.id)}
-                >
-                  {task.status === '已完成' && <Check size={14} />}
+          <PanelHeading
+            kicker="TASKS"
+            title="所有任务"
+            aside={(
+              <label className="mail-schedule-search">
+                <Search size={15} />
+                <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索任务、类型或来源" />
+              </label>
+            )}
+          />
+          <div className="mail-schedule-panel-body">
+            <div className="mail-schedule-task-list">
+              {personalTodos.map(item => <div className="mail-schedule-task-row" key={'agenda-' + item.id}>
+                <button type="button" className={`mail-schedule-task-check ${item.done ? 'checked' : ''}`}
+                  aria-label={(item.done ? '恢复待办 ' : '完成待办 ') + item.title} disabled={!!busyAgenda}
+                  onClick={() => void togglePersonalTodo(item)}>{item.done && <Check size={14} />}</button>
+                <button type="button" className="mail-schedule-task-main" onClick={() => openPersonal?.('agenda', item.id)} disabled={!openPersonal}>
+                  <strong>{item.title}</strong><small>个人待办{item.notes ? ' · ' + item.notes : ''}</small>
                 </button>
-                <button className="mail-schedule-task-main" onClick={() => setSelectedTask(task)}>
-                  <strong>{task.title}</strong>
-                  <small>{task.type} · {task.sender} · {task.duration} 分钟</small>
-                </button>
-                <span className="mail-schedule-task-due"><b>{formatDay(task.dueAt)}</b><small>{formatTime(task.dueAt)}</small></span>
-                <span className={`status-badge ${statusClass[task.status]}`}>{task.status}</span>
+                <span className="mail-schedule-task-due"><b>{item.date || '未排期'}</b><small>{item.time || ''}</small></span>
+                <StatusPill label={item.done ? '已完成' : item.date && item.date < today ? '已逾期' : '未开始'} />
                 <ChevronRight size={16} />
-              </div>
-            ))}
-            {!filteredTasks.length && !personalTodos.length && <div className="mail-schedule-empty">没有匹配的当前账号任务。</div>}
+              </div>)}
+              {filteredTasks.map((task) => (
+                <div className="mail-schedule-task-row" key={task.id}>
+                  <button
+                    className={`mail-schedule-task-check ${task.status === '已完成' ? 'checked' : ''}`}
+                    aria-label={task.status === '已完成' ? `恢复任务 ${task.title}` : `完成任务 ${task.title}`}
+                    onClick={() => completeTask(task.id)}
+                  >
+                    {task.status === '已完成' && <Check size={14} />}
+                  </button>
+                  <button className="mail-schedule-task-main" onClick={(event) => openDrawer(task, event.currentTarget)}>
+                    <strong>{task.title}</strong>
+                    <small>{task.type} · {task.sender} · {task.duration} 分钟</small>
+                  </button>
+                  <span className="mail-schedule-task-due"><b>{formatDay(task.dueAt)}</b><small>{formatTime(task.dueAt)}</small></span>
+                  <StatusPill label={task.status} />
+                  <ChevronRight size={16} />
+                </div>
+              ))}
+              {!filteredTasks.length && !personalTodos.length && <div className="mail-schedule-empty"><ListChecks size={20} /><strong>没有匹配的任务</strong><small>当前账号还没有任务或待办。</small></div>}
+            </div>
           </div>
         </section>
       ) : (
         <section className="mail-schedule-panel mail-schedule-inbox">
-          <div className="mail-schedule-panel-heading">
-            <div>
-              <div className="mail-schedule-section-kicker">INBOX</div>
-              <h2>邮件事项</h2>
+          <PanelHeading
+            kicker="INBOX"
+            title="邮件事项"
+            aside={<span className="mail-schedule-inbox-count"><Inbox size={15} /> {mails.length} 封邮件事项</span>}
+          />
+          <div className="mail-schedule-panel-body">
+            <div className="mail-schedule-mail-list expanded">
+              {mails.map((mail) => (
+                <button key={mail.id} className="mail-schedule-mail-row" onClick={openMail}>
+                  <span className="mail-schedule-mail-icon"><Mail size={17} /></span>
+                  <span className="mail-schedule-mail-main">
+                    <strong>{mail.subject}</strong>
+                    <small>{mail.sender} · {mail.receivedAt} · {mail.type}</small>
+                    {mail.snippet !== mail.subject && <span>{mail.snippet}</span>}
+                  </span>
+                  {mail.needsReply ? <StatusPill label="待回复" /> : <span className="mail-schedule-mail-open">查看</span>}
+                </button>
+              ))}
+              {!mails.length && <div className="mail-schedule-empty"><Mail size={20} /><strong>没有可展示的邮件事项</strong><small>配置邮箱后，工作台会读取当前账号的收件箱摘要。</small></div>}
             </div>
-            <span className="mail-schedule-inbox-count"><Inbox size={15} /> {mails.length} 封邮件事项</span>
+            <div className="mail-schedule-inbox-note"><MessageSquareText size={15} /> 这里显示当前账号邮箱摘要；打开邮件插件可查看正文和执行操作。</div>
           </div>
-          <div className="mail-schedule-mail-list expanded">
-            {mails.map((mail) => (
-              <button key={mail.id} className="mail-schedule-mail-row" onClick={openMail}>
-                <span className="mail-schedule-mail-icon"><Mail size={17} /></span>
-                <span className="mail-schedule-mail-main">
-                  <strong>{mail.subject}</strong>
-                  <small>{mail.sender} · {mail.receivedAt} · {mail.type}</small>
-                  <span>{mail.snippet}</span>
-                </span>
-                {mail.needsReply ? <span className="mail-schedule-reply-badge">待回复</span> : <span className="mail-schedule-mail-open">查看</span>}
-              </button>
-            ))}
-          </div>
-          <div className="mail-schedule-inbox-note"><MessageSquareText size={16} /> 这里显示当前账号邮箱摘要；打开邮件插件可查看正文和执行操作。</div>
         </section>
       )}
 
       {notice && <div className="mail-schedule-inline-notice" role="status">{notice}</div>}
       {selectedTask && (
-        <div className="mail-schedule-drawer-backdrop" role="presentation" onClick={() => setSelectedTask(null)}>
-          <aside className="mail-schedule-task-drawer" role="dialog" aria-modal="true" aria-label="任务详情" onClick={(event) => event.stopPropagation()}>
-            <header>
-              <div>
+        <div className={`mail-schedule-drawer-backdrop${drawerLeaving ? ' is-leaving' : ''}`} role="presentation" onClick={closeDrawer}>
+          <aside
+            ref={drawer}
+            tabIndex={-1}
+            className={`mail-schedule-task-drawer${drawerLeaving ? ' is-leaving' : ''}`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="任务详情"
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={handleDrawerKeyDown}
+          >
+            <header className="mail-schedule-drawer-head">
+              <button className="secondary mail-schedule-drawer-back" onClick={closeDrawer}><ArrowLeft size={15} />返回</button>
+              <div className="mail-schedule-drawer-title">
                 <div className="mail-schedule-section-kicker">TASK DETAIL</div>
                 <h2>{selectedTask.title}</h2>
               </div>
-              <button className="icon-btn" aria-label="关闭任务详情" onClick={() => setSelectedTask(null)}><X size={18} /></button>
+              <button className="icon-btn" aria-label="关闭任务详情" onClick={closeDrawer}><X size={18} /></button>
             </header>
-            <div className="mail-schedule-task-drawer-meta">
-              <span className={`status-badge ${statusClass[selectedTask.status]}`}>{selectedTask.status}</span>
-              <span>{selectedTask.type}</span>
-              <span>{selectedTask.priority}优先级</span>
+            <div className="mail-schedule-drawer-body">
+              <div className="mail-schedule-task-drawer-meta">
+                <StatusPill label={selectedTask.status} />
+                <span>{selectedTask.type}</span>
+                <span>{selectedTask.priority}优先级</span>
+              </div>
+              <dl>
+                <div><dt><CalendarDays size={15} />截止时间</dt><dd>{selectedTask.uncertain ? '时间不明确，等待确认' : `${formatDay(selectedTask.dueAt)} ${formatTime(selectedTask.dueAt)}`}</dd></div>
+                <div><dt><Timer size={15} />预计耗时</dt><dd>{selectedTask.duration} 分钟</dd></div>
+                <div><dt><Sparkles size={15} />AI 置信度</dt><dd>{Math.round(selectedTask.confidence * 100)}%</dd></div>
+                <div><dt><Mail size={15} />来源邮件</dt><dd>{selectedTask.subject}</dd></div>
+              </dl>
+              <div className="mail-schedule-task-drawer-source"><strong>下一步</strong><p>{selectedTask.uncertain ? '原邮件只有“本周内”这类模糊时间，先打开邮件确认后再排入时间轴。' : '建议预留准备和检查时间，完成后回到此处标记任务。'}</p></div>
             </div>
-            <dl>
-              <div><dt><CalendarDays size={15} />截止时间</dt><dd>{selectedTask.uncertain ? '时间不明确，等待确认' : `${formatDay(selectedTask.dueAt)} ${formatTime(selectedTask.dueAt)}`}</dd></div>
-              <div><dt><Timer size={15} />预计耗时</dt><dd>{selectedTask.duration} 分钟</dd></div>
-              <div><dt><Sparkles size={15} />AI 置信度</dt><dd>{Math.round(selectedTask.confidence * 100)}%</dd></div>
-              <div><dt><Mail size={15} />来源邮件</dt><dd>{selectedTask.subject}</dd></div>
-            </dl>
-            <div className="mail-schedule-task-drawer-source"><strong>下一步</strong><p>{selectedTask.uncertain ? '原邮件只有“本周内”这类模糊时间，先打开邮件确认后再排入时间轴。' : '建议预留准备和检查时间，完成后回到此处标记任务。'}</p></div>
-            <div className="mail-schedule-task-drawer-actions">
+            <footer className="mail-schedule-task-drawer-actions">
               <button className="secondary" onClick={openMail}><Mail size={15} />打开来源邮件</button>
               <button className="primary" onClick={() => completeTask(selectedTask.id)} disabled={selectedTask.status === '已完成'}><CheckCircle2 size={15} />标记完成</button>
-            </div>
+            </footer>
           </aside>
         </div>
       )}

@@ -5,6 +5,7 @@ import { LoaderCircle, ShieldCheck, X } from 'lucide-react';
 import { z } from 'zod';
 import { mailOperationSchema } from '../../shared/mail-actions.mjs';
 import { api } from './data';
+import { lockBodyScroll } from './scroll-lock';
 import type { Settings } from './types';
 
 export type MailOperation = z.infer<typeof mailOperationSchema>;
@@ -43,8 +44,7 @@ export function MailActionDialog({
     submitted = useRef(false);
   useEffect(() => {
     const old = document.activeElement as HTMLElement | null;
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlock = lockBodyScroll();
     panel.current?.focus();
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -78,7 +78,7 @@ export function MailActionDialog({
     window.addEventListener('keydown', key, true);
     return () => {
       window.removeEventListener('keydown', key, true);
-      document.body.style.overflow = overflow;
+      unlock();
       old?.focus();
     };
   }, [onClose]);

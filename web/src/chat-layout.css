@@ -27,11 +27,11 @@
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
-  border-radius: 20px;
-  box-shadow: 0 3px 12px #0002;
-  font-size: 12px;
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-xs);
   white-space: nowrap;
-  z-index: 3;
+  z-index: var(--z-base);
 }
 .pi-markdown {
   min-width: 0;
@@ -63,56 +63,562 @@ html {
 
 /* Agent replies are ordinary page content, not social-chat bubbles. Keep this
    scoped so contacts/mail/learning previews retain their own surfaces. */
-.assistant-workspace .message.assistant .pi-markdown,
-.temporary-messages .pi-markdown {
+:root .assistant-workspace .message.assistant .pi-markdown,
+:root .dsh-workspace .message.assistant .pi-markdown,
+:root .temporary-messages .pi-markdown {
   padding: 0;
   background: transparent;
   border: 0;
   border-radius: 0;
+  font-size: var(--text-md);
+  line-height: 1.65;
   color: var(--text);
+}
+:root .assistant-workspace .message.assistant .pi-markdown p,
+:root .dsh-workspace .message.assistant .pi-markdown p,
+:root .temporary-messages .pi-markdown p {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font-size: var(--text-md);
+  line-height: 1.65;
+  color: var(--text);
+}
+:root .assistant-workspace .message.assistant .pi-markdown code,
+:root .dsh-workspace .message.assistant .pi-markdown code {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-active);
+  color: var(--text);
+  font-size: var(--text-sm);
 }
 .assistant-reply {
   min-width: 0;
   max-width: 100%;
 }
-.assistant-artifact {
+
+/* Entrance animation only for newly appended assistant messages. */
+.assistant-workspace .message.assistant.is-new,
+.dsh-workspace .dsh-turn.is-new {
+  animation: ui-fade-slide-up calc(var(--dur-fast) + 10ms) var(--ease-out-expo) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .assistant-workspace .message.assistant.is-new,
+  .dsh-workspace .dsh-turn.is-new {
+    animation: none;
+  }
+}
+:root[data-motion='reduced'] .assistant-workspace .message.assistant.is-new,
+:root[data-motion='reduced'] .dsh-workspace .dsh-turn.is-new {
+  animation: none;
+}
+
+/* TTFT wait row: avatar + status pill (.ui-loop dot) + two breathing skeleton lines. */
+:root .assistant-workspace .message.assistant .pi-thinking[role='status'],
+.pi-thinking[role='status'] {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
   min-width: 0;
-  margin: 16px 0;
-  padding: 16px 20px;
+  max-width: 100%;
+  margin: 6px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  white-space: normal;
+}
+.pi-thinking[role='status'] .pi-thinking-avatar {
+  width: 28px;
+  height: 28px;
+  margin-top: 2px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.pi-thinking[role='status'] .pi-thinking-body {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.pi-thinking[role='status'] .pi-thinking-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px 12px;
   border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface-deep);
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+.pi-thinking[role='status'] .pi-thinking-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.pi-thinking[role='status'] .pi-thinking-skeleton {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  max-width: 440px;
+  padding-top: 2px;
+}
+.pi-thinking[role='status'] .pi-thinking-skel-line {
+  position: relative;
+  display: block;
+  height: 12px;
+  width: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--surface-active);
+  overflow: hidden;
+}
+.pi-thinking[role='status'] .pi-thinking-skel-line.is-short {
+  width: 66%;
+}
+.pi-thinking[role='status'] .pi-thinking-skel-shimmer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--accent) 18%, var(--surface-elevated)),
+    transparent
+  );
+}
+
+/* Shared status dot & semantic badge for output cards. */
+.output-card-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.output-card-dot[data-tone='success'] {
+  background: var(--success);
+}
+.output-card-dot[data-tone='danger'] {
+  background: var(--danger);
+}
+.output-card-dot[data-tone='warning'] {
+  background: var(--warning);
+}
+.output-card-dot[data-tone='info'] {
+  background: var(--info);
+}
+.output-card-dot[data-tone='accent'] {
+  background: var(--accent);
+}
+.output-card-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-soft);
+  font-size: var(--text-xs);
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.output-card-badge[data-tone='success'] {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success);
+}
+.output-card-badge[data-tone='danger'] {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+.output-card-badge[data-tone='warning'] {
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning);
+}
+.output-card-badge[data-tone='info'] {
+  background: var(--info-bg);
+  border-color: var(--info-border);
+  color: var(--info);
+}
+.output-card-badge[data-tone='accent'] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+  color: var(--accent);
+}
+
+/* Unified output cards: code, artifact, file-changes, tool-log. */
+.pi-code,
+:root[data-theme='dark'] .pi-code,
+.pi-terminal .pi-code {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
+  margin: 14px 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.pi-code-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-elevated);
+}
+.pi-code-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.pi-code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1;
+  cursor: pointer;
+}
+.pi-code-copy:hover {
+  background: var(--surface-active);
   color: var(--text);
+}
+:root .assistant-workspace .message.assistant .pi-code pre,
+:root .dsh-workspace .message.assistant .pi-code pre,
+.pi-code pre {
+  max-width: 100%;
+  max-height: 360px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-soft);
+  color: var(--text);
+  overflow: auto;
+  font: 400 var(--text-sm) / 1.58 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  tab-size: 2;
+}
+:root .assistant-workspace .message.assistant .pi-code pre code,
+:root .dsh-workspace .message.assistant .pi-code pre code,
+.pi-code pre code {
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+
+.assistant-artifact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
+  margin: 16px 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
 .assistant-artifact-heading {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 14px;
-  padding-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+  min-height: 40px;
+  margin: 0;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
 }
 .assistant-artifact-heading > strong {
-  flex: 1;
+  flex: 1 1 120px;
   min-width: 0;
-  font-weight: 500;
+  color: var(--text);
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .assistant-artifact-heading > svg,
 .assistant-artifact-heading > button {
   flex-shrink: 0;
 }
+:root .assistant-workspace .message.assistant .assistant-artifact .pi-markdown,
+:root .dsh-workspace .message.assistant .assistant-artifact .pi-markdown,
 .assistant-artifact .pi-markdown {
-  padding: 0;
+  padding: 14px 16px;
   background: transparent;
   border: 0;
   border-radius: 0;
 }
+
+.file-changes {
+  min-width: 0;
+  max-width: 100%;
+  margin: 14px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.file-changes-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.file-changes-heading > svg {
+  flex: none;
+  color: var(--muted);
+}
+.file-changes-heading > div {
+  flex: 1 1 140px;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.file-changes-heading strong {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+.file-changes-heading small,
+.file-changes-note {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.file-change-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 9px 12px;
+  font-size: var(--text-xs);
+  color: var(--text);
+  min-width: 0;
+}
+.file-change-row > span:first-child {
+  flex: 1 1 160px;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-change-row button,
+.file-changes-heading button,
+.file-changes .file-changes-more {
+  font-size: var(--text-xs);
+}
+.diff-add {
+  color: var(--success);
+  font-variant-numeric: tabular-nums;
+}
+.diff-remove {
+  color: var(--danger);
+  font-variant-numeric: tabular-nums;
+}
+.file-diff {
+  margin: 8px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  overflow: hidden;
+}
+.file-diff > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-xs);
+}
+:root .assistant-workspace .message.assistant .file-diff pre,
+.file-diff pre {
+  margin: 0;
+  padding: 10px 12px;
+  max-width: 100%;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font: 400 var(--text-xs) / 1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.tool-log,
+.pi-terminal .tool-log {
+  min-width: 0;
+  max-width: 100%;
+  margin: 14px 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  font-size: var(--text-sm);
+  overflow: hidden;
+}
+.tool-log > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.tool-log > summary::-webkit-details-marker {
+  display: none;
+}
+.tool-log > summary:hover {
+  background: var(--surface-soft);
+}
+.tool-log-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tool-log-body {
+  padding: 4px 12px 12px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+.tool-row {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  margin-top: 10px;
+  min-width: 0;
+}
+.tool-row > svg {
+  color: var(--muted);
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+.tool-row > span {
+  flex: 1;
+  min-width: 0;
+}
+.tool-row b {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.tool-row small {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: 1.6;
+}
+.tool-row .text-link {
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.bash-output {
+  margin-top: 8px;
+  font-size: var(--text-xs);
+  min-width: 0;
+}
+.bash-output > summary {
+  padding: 4px 0;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+:root .assistant-workspace .message.assistant .bash-output pre,
+:root .dsh-workspace .message.assistant .bash-output pre,
+.bash-output pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-width: 100%;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font: 400 var(--text-xs) / 1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 @media (max-width: 700px) {
-  .assistant-artifact {
+  :root .assistant-workspace .message.assistant .assistant-artifact .pi-markdown,
+  :root .dsh-workspace .message.assistant .assistant-artifact .pi-markdown,
+  .assistant-artifact .pi-markdown {
     padding: 12px 14px;
+  }
+  .file-change-row button {
+    font-size: var(--text-xs);
+  }
+}
+@media (max-width: 360px) {
+  :root .assistant-workspace .message.assistant .pi-thinking[role='status'],
+  .pi-thinking[role='status'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pi-thinking[role='status'] .pi-thinking-avatar {
+    display: none;
+  }
+  .pi-code-head,
+  .assistant-artifact-heading,
+  .file-changes-heading,
+  .tool-log > summary {
+    padding: 8px 10px;
+  }
+  :root .assistant-workspace .message.assistant .pi-code pre,
+  :root .dsh-workspace .message.assistant .pi-code pre,
+  .pi-code pre {
+    padding: 10px;
   }
 }

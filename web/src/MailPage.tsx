@@ -28,6 +28,8 @@ import { MailBody } from './MailBody';
 import { UnreadBadge } from './unread';
 import { MailActionDialog, type MailActionPreview, type MailOperation } from './MailActions';
 import { MailAgent } from './MailAgent';
+import { useOptionalMobilePanels } from './MobilePanels';
+import { PageSectionPanel } from './PageSectionPanel';
 import { MailCache, mailTTL } from './mail-cache';
 import { MailCacheSettings, type MailCacheInfo } from './MailCacheSettings';
 import { defaultMailCacheSettings, mergeMailHistory } from '../../shared/mail-history.mjs';
@@ -106,6 +108,7 @@ export function MailPage({
     uidValidity: string;
   } | null;
 }) {
+  const mobilePanels = useOptionalMobilePanels();
   const cache = useMemo(
     () => new MailCache(JSON.stringify([serverIdentity(settings), session?.user.id || 'guest'])),
     [settings.url, session?.user.id],
@@ -162,6 +165,21 @@ export function MailPage({
     () => cache.get<MailHistory>(listKey(firstBox, firstQuery), mailTTL.list)?.value || null,
   );
   const [selected, setSelected] = useState<number | null>(initial?.selected || null);
+  /* ≤768px 列表与详情是同格叠放的两块面板：隐藏一侧延迟 visibility:hidden，
+     并用 inert + aria-hidden 把它从焦点与无障碍树里摘掉。 */
+  const [narrowLayout, setNarrowLayout] = useState(
+    () => typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 768px)').matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(max-width: 768px)');
+    const update = () => setNarrowLayout(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  const listHidden = narrowLayout && selected != null;
+  const detailHidden = narrowLayout && selected == null;
   const [message, setMessage] = useState<MailMessage | null>(() =>
     initial?.selected
       ? cache.get<MailMessage>(bodyKey(firstBox, initial.selected), mailTTL.body)?.value || null
@@ -917,7 +935,23 @@ export function MailPage({
   }
 
   return (
-    <div className="mail-page">
+    <div className={`mail-page${mobilePanels ? ' has-phone-sections' : ''}`}>
+      {mobilePanels && (
+        <PageSectionPanel
+          title="邮箱文件夹"
+          trigger={mailbox === 'INBOX' ? '收件箱' : currentBox?.name || mailbox}
+          leading={<div className="mail-section-account">{account.address}</div>}
+          sections={mailboxes.map((box) => ({
+            id: box.path,
+            label: box.path === 'INBOX' ? '收件箱' : box.name,
+            description: box.path,
+            icon: <Inbox size={19} />,
+            count: box.unread,
+          }))}
+          active={mailbox}
+          onSelect={changeMailbox}
+        />
+      )}
       <MailAgent
         settings={settings}
         open={agentOpen}
@@ -955,14 +989,14 @@ export function MailPage({
         />
       )}
       <header className="mail-heading">
-        <div>
+        <div className={`mail-heading-identity${backTarget ? ' has-back' : ''}`}>
           <h1>
             {backTarget && (
               <button className="icon-btn" aria-label="返回邮件上一级" onClick={mailBack}>
                 <ChevronLeft size={18} />
               </button>
             )}
-            邮件 <span className="mail-account">{account.address}</span>
+            <span className="mail-heading-title">邮件 <span className="mail-account">{account.address}</span></span>
           </h1>
         </div>
         <div className="action-row">
@@ -1104,7 +1138,7 @@ export function MailPage({
       )}
 
       <div className={`mail-layout${selected ? ' has-selection' : ''}`}>
-        <label className="mail-mobile-folder">
+        <label className="mail-mobile-folder" inert={listHidden} aria-hidden={listHidden || undefined}>
           <Inbox size={16} />
           <select
             aria-label="选择邮件文件夹"
@@ -1147,7 +1181,7 @@ export function MailPage({
           </button>
         </aside>
 
-        <section className="mail-list-panel">
+        <section className="mail-list-panel" inert={listHidden} aria-hidden={listHidden || undefined}>
           <div className="mail-list-tools">
             <span
               title={
@@ -1364,7 +1398,7 @@ export function MailPage({
           </div>
         </section>
 
-        <section className="mail-detail-panel" ref={reader}>
+        <section className="mail-detail-panel" ref={reader} inert={detailHidden} aria-hidden={detailHidden || undefined}>
           {selected && !message && (
             <button className="secondary" onClick={resetSelection}>
               <ChevronLeft size={16} />

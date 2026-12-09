@@ -44,6 +44,7 @@ function Request({
   const waiting = busy || answered || request.status === 'responding';
   const hostApproval = request.id.startsWith('access:');
   const mailApproval = request.id.startsWith('mail:');
+  const tone = hostApproval || mailApproval ? 'warning' : 'info';
   async function answer(response: object) {
     setBusy(true);
     setError('');
@@ -65,7 +66,8 @@ function Request({
   if (dismissed || (answered && resuming)) return null;
   return (
     <form
-      className="plugin-request"
+      className="plugin-request ui-page-enter"
+      data-tone={tone}
       onSubmit={(e) => {
         e.preventDefault();
         void answer(

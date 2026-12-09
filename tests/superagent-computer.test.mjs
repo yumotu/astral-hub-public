@@ -232,7 +232,7 @@ test('a completed once-only lease is inactive and managed computer tools match t
   const route = '/relay/device/workspace/jobs/' + job.id + '/app-functions';
   const catalog = await f.req(route, f.device.token, { action: 'catalog' });
   assert.equal(catalog.status, 200, JSON.stringify(catalog));
-  assert.deepEqual(catalog.functions.map(tool => tool.name).sort(), ['agenda.list', 'briefing.read', 'cycles.list']);
+  assert.deepEqual(catalog.functions.map(tool => tool.name).sort(), ['agenda.list', 'agenda_calendar.read', 'briefing.read', 'cycles.list']);
   const forbidden = await f.req(route, f.device.token, { action: 'invoke', name: 'contacts.list', input: {}, callId: 'forbidden' });
   assert.equal(forbidden.status, 404);
   await f.req('/relay/device/workspace/jobs/' + job.id + '/result', f.device.token, {

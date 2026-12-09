@@ -5,6 +5,7 @@ import { api } from './data';
 import { usePiTasks, taskPending, taskLabel, type PiTask } from './pi-tasks';
 import { PiMarkdown } from './PiMarkdown';
 import { useComposerSize, useMailEditorFocus } from './mobile-viewport';
+import { lockBodyScroll } from './scroll-lock';
 import type { Settings } from './types';
 import './mail-composer.css';
 export type ReplySource = {
@@ -116,13 +117,7 @@ export function MailComposer({
       setNotice('本机无法保存草稿，请手动保存到邮箱。');
     }
   }, [key, draft, instruction, sent]);
-  useEffect(() => {
-    const old = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = old;
-    };
-  }, []);
+  useEffect(() => lockBodyScroll(), []);
   const update = (field: 'to' | 'subject' | 'text', value: string) => {
     setDraft((d) => ({ ...d, [field]: value }));
     setConfirmation(null);

@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { executionStatusLabel, taskReportBody } from '../../shared/superagent-presentation.mjs';
+import {
+  executionStatusLabel,
+  executionToolLabel,
+  taskReportBody,
+} from '../../shared/superagent-presentation.mjs';
 import {
   ArrowUp,
   ArrowUpRight,
@@ -23,6 +27,9 @@ import {
 import type { FocusRadarItem } from './FocusRadarPage';
 import { uploadChatFile } from './chat-file-transport';
 import { useBackLayer } from './back-navigation';
+import { useOptionalMobilePanels } from './MobilePanels';
+import { PageSectionPanel } from './PageSectionPanel';
+import { COMPACT_LAYOUT, useMediaQuery } from './use-media-query';
 import { attachmentMaxBytes, attachmentSizeMessage } from '../../deploy/pi/attachment-limits.mjs';
 import {
   computerAccess,
@@ -32,8 +39,15 @@ import {
 } from '../../shared/computer-authorization.mjs';
 
 import { demoAction, usePersonalDemo, superagentDemoData } from './superagent-demo';
-import { SuperAgentDphExecution, type DphExecutionData } from './SuperAgentDphExecution';
+import {
+  SuperAgentDphExecution,
+  fetchDphExecution,
+  stopSuperAgentTask,
+  type DphExecutionData,
+  type DphExecutionTool,
+} from './SuperAgentDphExecution';
 import { useTheme } from './Theme';
+import './motion.css';
 import './superagent-demo.css';
 
 type Runtime = 'Pi' | 'DPH' | 'Remote';
@@ -44,6 +58,7 @@ type Props = {
   settings: Settings;
   onNavigate: (page: Page) => void;
   onNotice: (message: string) => void;
+  onUnreadChange?: (count: number) => void;
   onOpenSource?: (item: FocusRadarItem) => void;
   onOpenTask?: (conversationId: string, origin?: 'server' | 'computer' | 'remote' | 'dph') => void;
   onOpenNavigation?: () => void;
@@ -157,12 +172,60 @@ function leaseTime(value: string, demo = false) {
   });
 }
 
+// waiting_user 期间任务仍在进行（等待授权），工作卡与停止操作需要保留。
+const ACTIVE_TASK_STATUSES = new Set(['queued', 'running', 'waiting_user']);
+const TERMINAL_TASK_STATUSES = new Set(['succeeded', 'failed', 'cancelled', 'unknown']);
+
+function isActiveTaskStatus(status?: string) {
+  return !!status && ACTIVE_TASK_STATUSES.has(status);
+}
+
+function isDphBackedTask(task: DelegatedTask) {
+  return task.origin === 'dph' || (task.origin == null && task.runtime === 'DPH');
+}
+
+function canStopDelegatedTask(task: DelegatedTask, authenticated: boolean) {
+  return (
+    authenticated &&
+    isActiveTaskStatus(task.status) &&
+    typeof task.revision === 'number' &&
+    Number.isInteger(task.revision) &&
+    task.revision > 0
+  );
+}
+
+function isRunningStepStatus(status: string) {
+  return status === 'running' || status === 'streaming';
+}
+
+function stepTone(status: string): 'accent' | 'success' | 'danger' | 'warning' | 'muted' {
+  if (isRunningStepStatus(status)) return 'accent';
+  if (status === 'succeeded' || status === 'completed' || status === 'done') return 'success';
+  if (status === 'failed' || status === 'error' || status === 'cancelled' || status === 'aborted')
+    return 'danger';
+  if (status === 'waiting_user') return 'warning';
+  return 'muted';
+}
+
+function formatElapsed(totalSeconds: number) {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const minutes = Math.floor(safe / 60);
+  const seconds = safe % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+function pickInlineSteps(steps: readonly DphExecutionTool[]) {
+  const active = steps.filter((step) => step.status !== 'pending');
+  return (active.length ? active : steps).slice(-2);
+}
+
 export function SuperAgentCaretaker({
   connected,
   scope,
   settings,
   onNavigate,
   onNotice,
+  onUnreadChange,
   onOpenSource,
   onOpenTask,
   onOpenNavigation,
@@ -172,7 +235,22 @@ export function SuperAgentCaretaker({
   demo = false,
 }: Props) {
   const demoState = usePersonalDemo();
-  const [followOpen, setFollowOpen] = useState(initialFollowOpen || !!followRequest);
+  const [inlineFollowOpen, setInlineFollowOpen] = useState(initialFollowOpen || !!followRequest);
+  // 应用里的手机布局：个人助理从右侧的栏目面板滑出，开合记在壳层里；
+  // 独立演示页没有壳层，它和宽屏沿用页内的展开方式。
+  const mobilePanels = useOptionalMobilePanels();
+  const compactLayout = useMediaQuery(COMPACT_LAYOUT);
+  const sectionDrawer = compactLayout && !!mobilePanels;
+  const setShellPanel = mobilePanels?.setPanel;
+  // 「关注雷达」是带着个人助理面板打开的管家页：手机上进入时把栏目面板打开。
+  useEffect(() => {
+    if (sectionDrawer && initialFollowOpen) setShellPanel?.('sections');
+  }, [sectionDrawer, initialFollowOpen, setShellPanel]);
+  const followOpen = sectionDrawer ? mobilePanels?.panel === 'sections' : inlineFollowOpen;
+  const setFollowOpen = (next: boolean) => {
+    if (sectionDrawer && mobilePanels) mobilePanels.setPanel(next ? 'sections' : null);
+    else setInlineFollowOpen(next);
+  };
   const [draft, setDraft] = useState('');
   const [chatState, setChatState] = useState<{ scope: string; items: CaretakerMessage[] }>(() => ({
     scope,
@@ -221,6 +299,17 @@ export function SuperAgentCaretaker({
   const [loadError, setLoadError] = useState('');
   const [sendError, setSendError] = useState('');
   const [authorizationClock, setAuthorizationClock] = useState(Date.now());
+  const [taskTimings, setTaskTimings] = useState<
+    Record<string, { startedAt: number; endedAt?: number }>
+  >({});
+  const [workClock, setWorkClock] = useState(() => Date.now());
+  const [dphToolsByTask, setDphToolsByTask] = useState<Record<string, DphExecutionTool[]>>({});
+  const [expandedWorkSteps, setExpandedWorkSteps] = useState<Record<string, boolean>>({});
+  const [stoppingTaskIds, setStoppingTaskIds] = useState<Record<string, boolean>>({});
+  const [stopErrors, setStopErrors] = useState<Record<string, string>>({});
+  const [narrowViewport, setNarrowViewport] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth <= 760,
+  );
   const scopeToken = settings.sessionToken;
   const seenReports = useRef(
     new Set<string>(
@@ -294,6 +383,183 @@ export function SuperAgentCaretaker({
   }, [tasks, demo]);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const query = window.matchMedia('(max-width: 760px)');
+    const sync = () => setNarrowViewport(query.matches);
+    sync();
+    query.addEventListener('change', sync);
+    return () => query.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    const now = Date.now();
+    setTaskTimings((previous) => {
+      let next: Record<string, { startedAt: number; endedAt?: number }> | null = null;
+      const byId = new Map(tasks.map((item) => [item.id, item]));
+      for (const item of tasks) {
+        if (isActiveTaskStatus(item.status) && !previous[item.id]) {
+          next ??= { ...previous };
+          // 优先从任务创建时刻起算，页面刷新或在别处发起的任务不会从 00:00 重计。
+          const created = Date.parse(item.createdAt ?? '');
+          next[item.id] = {
+            startedAt: Number.isFinite(created) ? Math.min(created, now) : now,
+          };
+        }
+      }
+      for (const [id, record] of Object.entries(previous)) {
+        if (record.endedAt !== undefined) continue;
+        const current = byId.get(id);
+        if (!current || TERMINAL_TASK_STATUSES.has(current.status)) {
+          next ??= { ...previous };
+          next[id] = { ...record, endedAt: now };
+        }
+      }
+      return next ?? previous;
+    });
+    // 任务结束后不再需要步骤数据，及时释放。
+    setDphToolsByTask((previous) => {
+      const active = new Set(
+        tasks.filter((item) => isActiveTaskStatus(item.status)).map((item) => item.id),
+      );
+      let changed = false;
+      const kept: Record<string, DphExecutionTool[]> = {};
+      for (const [id, tools] of Object.entries(previous)) {
+        if (active.has(id)) kept[id] = tools;
+        else changed = true;
+      }
+      return changed ? kept : previous;
+    });
+  }, [tasks]);
+
+  const hasActiveTask = tasks.some((item) => isActiveTaskStatus(item.status));
+  useEffect(() => {
+    if (!fullPage || !hasActiveTask) return;
+    setWorkClock(Date.now());
+    const timer = window.setInterval(() => setWorkClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [fullPage, hasActiveTask]);
+
+  const visibleMessages = messages.slice(-40);
+  const latestTaskMessageId = new Map<string, string>();
+  for (const item of visibleMessages) {
+    if (item.taskId) latestTaskMessageId.set(item.taskId, item.id);
+  }
+  const activeDphTaskIdsKey = tasks
+    .filter(
+      (item) =>
+        isActiveTaskStatus(item.status) &&
+        isDphBackedTask(item) &&
+        latestTaskMessageId.has(item.id),
+    )
+    .map((item) => item.id)
+    .sort()
+    .join(',');
+  const conversationVisible = fullPage && !(followOpen && narrowViewport && !sectionDrawer);
+
+  useEffect(() => {
+    if (!conversationVisible || !scopeToken || demo || !activeDphTaskIdsKey) return;
+    const ids = activeDphTaskIdsKey.split(',');
+    let disposed = false;
+    const controllers = new Map<string, AbortController>();
+    const finished = new Set<string>();
+    let interval: number | undefined;
+
+    const abortAll = () => {
+      for (const controller of controllers.values()) controller.abort();
+      controllers.clear();
+    };
+
+    const pollOne = async (taskId: string) => {
+      if (disposed || document.hidden || finished.has(taskId) || controllers.has(taskId)) return;
+      const controller = new AbortController();
+      controllers.set(taskId, controller);
+      try {
+        const result = await fetchDphExecution(settings, taskId, controller.signal);
+        if (disposed || controller.signal.aborted) return;
+        const tools = Array.isArray(result.execution?.tools) ? result.execution.tools : [];
+        setDphToolsByTask((previous) => {
+          const current = previous[taskId];
+          if (
+            current &&
+            current.length === tools.length &&
+            current.every(
+              (item, index) =>
+                item.id === tools[index].id &&
+                item.name === tools[index].name &&
+                item.status === tools[index].status &&
+                item.output === tools[index].output,
+            )
+          ) {
+            return previous;
+          }
+          return { ...previous, [taskId]: tools };
+        });
+        if (result.task) {
+          const nextTask = result.task;
+          setTasks((previous) => {
+            let changed = false;
+            const updated = previous.map((item) => {
+              if (item.id !== taskId) return item;
+              // 较早发出的请求可能晚到：不让旧响应把更新的版本或已结束的任务改回去。
+              if (
+                (typeof item.revision === 'number' &&
+                  typeof nextTask.revision === 'number' &&
+                  nextTask.revision < item.revision) ||
+                (TERMINAL_TASK_STATUSES.has(item.status) &&
+                  !TERMINAL_TASK_STATUSES.has(nextTask.status))
+              )
+                return item;
+              if (
+                item.status === nextTask.status &&
+                item.revision === nextTask.revision &&
+                item.report === nextTask.report &&
+                item.attention === nextTask.attention
+              ) {
+                return item;
+              }
+              changed = true;
+              return { ...item, ...nextTask };
+            });
+            return changed ? updated : previous;
+          });
+        }
+        if (result.task?.status && TERMINAL_TASK_STATUSES.has(result.task.status)) {
+          finished.add(taskId);
+          if (finished.size >= ids.length && interval !== undefined) {
+            window.clearInterval(interval);
+            interval = undefined;
+          }
+        }
+      } catch {
+        // Keep the existing receipt fallback when DPH execution details are not yet available.
+      } finally {
+        if (controllers.get(taskId) === controller) controllers.delete(taskId);
+      }
+    };
+
+    const pollAll = () => {
+      if (disposed || document.hidden) return;
+      for (const id of ids) void pollOne(id);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) abortAll();
+      else pollAll();
+    };
+
+    // 每次请求都会让服务端与 DPH 同步一次，间隔放宽到 5 秒以控制开销。
+    pollAll();
+    interval = window.setInterval(pollAll, 5000);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      disposed = true;
+      if (interval !== undefined) window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      abortAll();
+    };
+  }, [activeDphTaskIdsKey, conversationVisible, demo, scopeToken, settings]);
+
+  useEffect(() => {
     if (!demo) return;
     setTasks(demoState.tasks as DelegatedTask[]);
     setAuthorizationClock(demoState.now);
@@ -318,7 +584,7 @@ export function SuperAgentCaretaker({
       });
     if (reports.length) setMessages((current) => [...current, ...reports].slice(-40));
   }, [demo, demoState]);
-  useBackLayer(fullPage && followOpen, () => setFollowOpen(false), 60);
+  useBackLayer(fullPage && followOpen && !sectionDrawer, () => setFollowOpen(false), 60);
   useEffect(() => {
     if (followRequest) setFollowOpen(true);
   }, [followRequest]);
@@ -328,6 +594,11 @@ export function SuperAgentCaretaker({
     prevScope.current = scope;
     seenReports.current = new Set();
     setTasks([]);
+    setTaskTimings({});
+    setDphToolsByTask({});
+    setExpandedWorkSteps({});
+    setStoppingTaskIds({});
+    setStopErrors({});
     setDeferredApprovals({});
     setAuthorizationDurations({});
     setPendingFiles([]);
@@ -372,6 +643,11 @@ export function SuperAgentCaretaker({
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [demo, scopeToken, settings]);
+
+  // 唯一出口：把未读动态数交给壳层（移动端底部导航的「更多」角标）。
+  useEffect(() => {
+    onUnreadChange?.(unread);
+  }, [unread, onUnreadChange]);
 
   useEffect(() => {
     if (!fullPage || !scopeToken || demo) return;
@@ -422,6 +698,7 @@ export function SuperAgentCaretaker({
             ];
           });
         if (reports.length) {
+          window.dispatchEvent(new Event('astral:task-report'));
           setMessages((current) => {
             const ids = new Set(current.map((item) => item.id));
             const next = reports.filter(({ id }) => !ids.has(id));
@@ -463,6 +740,75 @@ export function SuperAgentCaretaker({
 
   function append(...entries: CaretakerMessage[]) {
     setMessages((current) => [...current, ...entries].slice(-60));
+  }
+
+  async function stopTask(task: DelegatedTask) {
+    const authenticated = demo || !!scopeToken;
+    if (!canStopDelegatedTask(task, authenticated) || stoppingTaskIds[task.id]) return;
+    const revision = task.revision!;
+    setStoppingTaskIds((prev) => ({ ...prev, [task.id]: true }));
+    setStopErrors((prev) => {
+      if (!(task.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[task.id];
+      return next;
+    });
+    try {
+      if (demo) {
+        const now = Date.now();
+        setTaskTimings((prev) =>
+          prev[task.id] && prev[task.id].endedAt === undefined
+            ? { ...prev, [task.id]: { ...prev[task.id], endedAt: now } }
+            : prev,
+        );
+        setTasks((current) =>
+          current.map((item) =>
+            item.id === task.id
+              ? {
+                  ...item,
+                  status: 'cancelled',
+                  revision: revision + 1,
+                  report: item.report || '任务已停止。',
+                  updatedAt: new Date(now).toISOString(),
+                }
+              : item,
+          ),
+        );
+      } else {
+        const response = await stopSuperAgentTask(settings, task.id, revision);
+        const stoppedTask = response?.task;
+        const nextStatus =
+          typeof stoppedTask?.status === 'string' ? stoppedTask.status : 'cancelled';
+        if (TERMINAL_TASK_STATUSES.has(nextStatus)) {
+          const now = Date.now();
+          setTaskTimings((prev) =>
+            prev[task.id] && prev[task.id].endedAt === undefined
+              ? { ...prev, [task.id]: { ...prev[task.id], endedAt: now } }
+              : prev,
+          );
+        }
+        setTasks((current) =>
+          current.map((item) =>
+            item.id === task.id
+              ? {
+                  ...item,
+                  ...(stoppedTask ?? {}),
+                  status: nextStatus,
+                }
+              : item,
+          ),
+        );
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '停止结果待核对。';
+      setStopErrors((prev) => ({ ...prev, [task.id]: message }));
+    } finally {
+      setStoppingTaskIds((prev) => {
+        const next = { ...prev };
+        delete next[task.id];
+        return next;
+      });
+    }
   }
 
   async function authorizeComputer(text: string, selected?: DelegatedTask) {
@@ -763,7 +1109,9 @@ export function SuperAgentCaretaker({
             )}
           </div>
         </header>
-        <div className={`superagent-personal-layout${followOpen ? ' has-follow-panel' : ''}`}>
+        <div
+          className={`superagent-personal-layout${followOpen && !sectionDrawer ? ' has-follow-panel' : ''}`}
+        >
           <div className="superagent-conversation">
             <div
               className="superagent-caretaker-messages"
@@ -771,9 +1119,53 @@ export function SuperAgentCaretaker({
               aria-live="polite"
               ref={stream}
             >
-              {messages.slice(-40).map((message) => {
+              {visibleMessages.map((message) => {
                 const task = message.taskId ? tasksById.get(message.taskId) : undefined;
-                const isWorkCard = !!(task && message.state === 'report');
+                const isPrimaryTaskMessage = !!(
+                  task && latestTaskMessageId.get(task.id) === message.id
+                );
+                const isActiveTask = !!(task && isActiveTaskStatus(task.status));
+                const timing = task ? taskTimings[task.id] : undefined;
+                const isTrackedTaskCard = !!(
+                  task &&
+                  isPrimaryTaskMessage &&
+                  (isActiveTask || timing !== undefined)
+                );
+                const isWorkCard = !!(task && (message.state === 'report' || isTrackedTaskCard));
+                const workSteps: DphExecutionTool[] =
+                  task && isPrimaryTaskMessage
+                    ? demo
+                      ? ((
+                          demoState.executions as Record<string, DphExecutionData | undefined>
+                        )?.[task.id]?.execution?.tools ?? [])
+                      : (dphToolsByTask[task.id] ?? [])
+                    : [];
+                const showWorkSteps = isWorkCard && isActiveTask && workSteps.length > 0;
+                const inlineSteps = showWorkSteps ? pickInlineSteps(workSteps) : [];
+                const stepsOpen = !!(showWorkSteps && task && expandedWorkSteps[task.id]);
+                const stepsRegionId = task ? `superagent-work-steps-${task.id}` : undefined;
+                const elapsedSeconds =
+                  task && isPrimaryTaskMessage && (isActiveTask || timing !== undefined)
+                    ? timing
+                      ? Math.max(
+                          0,
+                          Math.floor(((timing.endedAt ?? workClock) - timing.startedAt) / 1000),
+                        )
+                      : 0
+                    : null;
+                const showStopButton = !!(
+                  task &&
+                  isPrimaryTaskMessage &&
+                  canStopDelegatedTask(task, demo || !!scopeToken)
+                );
+                const stopping = !!(task && stoppingTaskIds[task.id]);
+                const stopError = task && isPrimaryTaskMessage ? stopErrors[task.id] : '';
+                const hasTaskActions = !!(
+                  task &&
+                  (showWorkSteps ||
+                    showStopButton ||
+                    (task.conversationId && !task.authorizationRequest && onOpenTask))
+                );
                 const bubbleClass =
                   'superagent-chat-bubble' +
                   (message.role === 'assistant'
@@ -788,12 +1180,15 @@ export function SuperAgentCaretaker({
                         <Bot size={13} />
                       </span>
                     )}
-                    <div className={bubbleClass}>
-                      {isWorkCard && (
+                    <div
+                      className={bubbleClass}
+                      data-status={isWorkCard && task ? task.status : undefined}
+                    >
+                      {isWorkCard && task && (
                         <div className="superagent-task-heading">
                           <span className="superagent-task-title-wrap">
                             <i
-                              className="superagent-task-dot"
+                              className={'superagent-task-dot' + (isActiveTask ? ' ui-loop' : '')}
                               data-status={task.status}
                               aria-hidden="true"
                             />
@@ -804,12 +1199,44 @@ export function SuperAgentCaretaker({
                           </span>
                         </div>
                       )}
-                      <p>
+                      <p className={showWorkSteps ? 'superagent-work-receipt' : undefined}>
                         {taskReportBody(message.text, {
                           demo,
                           stripStatus: message.role === 'assistant' && message.state === 'report',
                         })}
                       </p>
+                      {showWorkSteps && task && (
+                        <ul
+                          className="superagent-work-steps-inline ui-page-enter"
+                          data-work-steps-inline=""
+                          aria-label="最新处理步骤"
+                        >
+                          {inlineSteps.map((step, index) => {
+                            const tone = stepTone(step.status);
+                            return (
+                              <li
+                                className="superagent-work-step-inline"
+                                key={step.id || `${step.name}:${index}`}
+                              >
+                                <i
+                                  className={
+                                    'superagent-work-step-dot' +
+                                    (isRunningStepStatus(step.status) ? ' ui-loop' : '')
+                                  }
+                                  data-tone={tone}
+                                  aria-hidden="true"
+                                />
+                                <span className="superagent-work-step-text">
+                                  {executionToolLabel(step.name)}
+                                </span>
+                                <span className="superagent-work-step-state" data-tone={tone}>
+                                  {executionStatusLabel(step.status)}
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
                       {!!message.attachments?.length && (
                         <small className="superagent-message-attachments">
                           <Paperclip size={11} />
@@ -817,24 +1244,113 @@ export function SuperAgentCaretaker({
                         </small>
                       )}
                       {task && (
-                        <small>
-                          {message.state !== 'report' && (
-                            <>
-                              <Clock3 size={11} />
-                              {executionStatusLabel(task.status)}
-                            </>
+                        <small className={isWorkCard ? 'superagent-task-meta' : undefined}>
+                          {(message.state !== 'report' || elapsedSeconds !== null) && (
+                            <span className="superagent-task-meta-info">
+                              {message.state !== 'report' && (
+                                <span className="superagent-task-meta-status">
+                                  <Clock3 size={11} aria-hidden="true" />
+                                  {executionStatusLabel(task.status)}
+                                </span>
+                              )}
+                              {elapsedSeconds !== null && (
+                                <span
+                                  className="superagent-work-elapsed"
+                                  data-work-elapsed={task.id}
+                                  role="timer"
+                                >
+                                  {message.state === 'report' && (
+                                    <Clock3 size={11} aria-hidden="true" />
+                                  )}
+                                  已用时 {formatElapsed(elapsedSeconds)}
+                                </span>
+                              )}
+                            </span>
                           )}
-                          {task.conversationId && !task.authorizationRequest && onOpenTask && (
-                            <button
-                              type="button"
-                              className="superagent-source-button"
-                              onClick={() => onOpenTask(task.conversationId!, task.origin)}
-                            >
-                              查看执行对话
-                              <ArrowUpRight size={12} />
-                            </button>
+                          {hasTaskActions && (
+                            <span className="superagent-work-actions">
+                              {showWorkSteps && (
+                                <button
+                                  type="button"
+                                  className="superagent-work-action"
+                                  aria-expanded={stepsOpen}
+                                  aria-controls={stepsRegionId}
+                                  onClick={() =>
+                                    setExpandedWorkSteps((prev) => ({
+                                      ...prev,
+                                      [task.id]: !prev[task.id],
+                                    }))
+                                  }
+                                >
+                                  {stepsOpen ? '收起过程' : '查看完整过程'}
+                                </button>
+                              )}
+                              {showStopButton && (
+                                <button
+                                  type="button"
+                                  className="superagent-work-action superagent-work-stop"
+                                  disabled={stopping}
+                                  onClick={() => void stopTask(task)}
+                                >
+                                  {stopping ? '正在停止…' : '停止'}
+                                </button>
+                              )}
+                              {task.conversationId && !task.authorizationRequest && onOpenTask && (
+                                <button
+                                  type="button"
+                                  className="superagent-source-button"
+                                  onClick={() => onOpenTask(task.conversationId!, task.origin)}
+                                >
+                                  查看执行对话
+                                  <ArrowUpRight size={12} />
+                                </button>
+                              )}
+                            </span>
                           )}
                         </small>
+                      )}
+                      {stopError && isActiveTask && (
+                        <p className="superagent-work-stop-error" role="alert">
+                          {stopError}
+                        </p>
+                      )}
+                      {showWorkSteps && task && (
+                        <div
+                          id={stepsRegionId}
+                          className="ui-collapse-grid superagent-work-steps-collapse"
+                          data-work-steps=""
+                          data-open={stepsOpen ? 'true' : 'false'}
+                          aria-hidden={!stepsOpen}
+                        >
+                          <div className="ui-collapse-inner">
+                            <ol className="superagent-work-steps" aria-label="完整处理过程">
+                              {workSteps.map((step, index) => {
+                                const tone = stepTone(step.status);
+                                return (
+                                  <li
+                                    className="superagent-work-step"
+                                    key={`${step.id || step.name}:${index}`}
+                                  >
+                                    <i
+                                      className={
+                                        'superagent-work-step-dot' +
+                                        (isRunningStepStatus(step.status) ? ' ui-loop' : '')
+                                      }
+                                      data-tone={tone}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="superagent-work-step-text">
+                                      {executionToolLabel(step.name)}
+                                    </span>
+                                    <span className="superagent-work-step-state" data-tone={tone}>
+                                      {executionStatusLabel(step.status)}
+                                    </span>
+                                  </li>
+                                );
+                              })}
+                            </ol>
+                          </div>
+                        </div>
                       )}
                       <time>{timeLabel(message.createdAt)}</time>
                     </div>
@@ -1104,7 +1620,7 @@ export function SuperAgentCaretaker({
               )}
             </div>
           </div>
-          {followOpen && (
+          {followOpen && !sectionDrawer && (
             <div className="superagent-follow-panel" data-no-panel-swipe>
               <SuperAgentPersonalPanel
                 settings={settings}
@@ -1122,6 +1638,25 @@ export function SuperAgentCaretaker({
                 }}
               />
             </div>
+          )}
+          {sectionDrawer && (
+            <PageSectionPanel title="个人助理" trigger="个人助理" badge={unread}>
+              <SuperAgentPersonalPanel
+                settings={settings}
+                tasks={tasks}
+                onOpenSource={onOpenSource}
+                request={followRequest}
+                onOpenTask={onOpenTask}
+                onUnreadChange={setUnread}
+                onReturnChat={reviewApproval}
+                demo={demo}
+                embedded
+                onUseSuggestion={(text) => {
+                  setDraft(text);
+                  setFollowOpen(false);
+                }}
+              />
+            </PageSectionPanel>
           )}
         </div>
       </div>

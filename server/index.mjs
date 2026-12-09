@@ -23,6 +23,10 @@ import { createMemories } from './memories.mjs';
 import { createMailAgent } from './mail-agent.mjs';
 import { createAppFunctions } from './app-functions.mjs';
 import { registerAppFeatures } from './app-feature-tools.mjs';
+import { createPluginPackages } from './plugin-packages.mjs';
+import { createPluginRunner } from './plugin-runner.mjs';
+import { createPluginRuntime } from './plugin-runtime.mjs';
+import { createPluginUI } from './plugin-ui.mjs';
 import { createNotifications } from './notifications.mjs';
 import { createFocusRadar } from './focus-radar.mjs';
 import { createSuperAgentComputer } from './superagent-computer.mjs';
@@ -665,6 +669,51 @@ export async function createApp(options = {}) {
     personalSchedules,
     yushe,
   });
+  const pluginHooks = {};
+  const pluginPackages = await createPluginPackages(store.db, {
+    root: resolve(dataDir, 'private/plugin-packages'),
+    hostVersion: appPackage.version,
+    describeFunction: (name) => appFunctions.describe(name),
+    now: options.now,
+    hooks: pluginHooks,
+  });
+  await pluginPackages.refreshIntegrity();
+  const pluginRunner = createPluginRunner({
+    db: store.db,
+    engine: appFunctions,
+    canary: resolve(root, 'package.json'),
+    now: options.now,
+    ai: async ({ owner, source, prompt, input, json, maxTokens, signal }) => {
+      // completion() answers with the bare text; plugins get { output, model }.
+      const output = await runAI(
+        () =>
+          completion(
+            { ...config, timeout: 30000 },
+            [
+              { role: 'system', content: prompt },
+              { role: 'user', content: input ?? '' },
+            ],
+            json,
+            { owner, source, maxTokens, signal },
+          ),
+        { queue: true, signal },
+      );
+      return { output, model: config.model };
+    },
+  });
+  const pluginRuntime = createPluginRuntime(appFunctions, { packages: pluginPackages, runner: pluginRunner });
+  const pluginUI = createPluginUI({ packages: pluginPackages, now: options.now });
+  Object.assign(pluginHooks, {
+    changed: (id) => {
+      pluginRunner.stop(id);
+      pluginRuntime.sync();
+    },
+    removed: (id) => pluginRunner.forget(id),
+    status: (id) => pluginRunner.status(id),
+    openUI: (actor, id) => pluginUI.open(actor, id),
+    runPage: (...args) => pluginRuntime.runPage(...args),
+  });
+  pluginRuntime.sync();
   const origins = new Set(
     (
       options.origins ??
@@ -729,6 +778,7 @@ export async function createApp(options = {}) {
           if (await superagentDph?.before(req, url, json, res)) return;
           if (await dshRemote.before(req, url, json, res)) return;
           if (await sandboxNetwork.before(req, url, json)) return;
+          if (await pluginUI.serve(req, url, res)) return;
           if (await terminals.before(req, url, json)) return;
           if (await relay.before(req, url, res, json)) return;
           if (await community.before(req, url, json)) return;
@@ -767,6 +817,7 @@ export async function createApp(options = {}) {
           if (await investmentResearch.handle(req, url, json, actor, body)) return;
           if (await domesticInvestment.handle(req, url, json, actor, body)) return;
           if (await yushe.handle(req, url, json, actor, () => body(req))) return;
+          if (await pluginPackages.handle(req, url, json, actor, body)) return;
           if (url.pathname === '/api/status' && req.method === 'GET') {
             json(200, {
               syncReady: true,
@@ -964,6 +1015,9 @@ export async function createApp(options = {}) {
     relay.close();
     domesticInvestment.close();
     yushe.close();
+    pluginRunner.close();
+    pluginUI.close();
+    pluginPackages.close();
     store.close();
   });
   return { server, store, personalSchedules, superagentDph };

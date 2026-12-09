@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 test('plugin cards expose drag-and-drop ordering with keyboard fallback controls', async () => {
   const source = await readFile(new URL('../web/src/main.tsx', import.meta.url), 'utf8');
-  const css = await readFile(new URL('../web/src/style.css', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../web/src/plugins.css', import.meta.url), 'utf8');
   const assistantCss = await readFile(new URL('../web/src/assistant-deepseek.css', import.meta.url), 'utf8');
 
   assert.match(source, /draggable=\{!editor && !wishOpen\}/);

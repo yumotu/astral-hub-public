@@ -197,9 +197,11 @@ app.whenReady().then(async () => {
     const headers = new Headers(response.headers);
     if (extname(file) === '.mjs') headers.set('Content-Type', 'application/javascript');
     if (extname(file) === '.wasm') headers.set('Content-Type', 'application/wasm');
+    // Plugin pages are hosted by the user's server, which is another origin
+    // than this app page; they may be framed wherever the app may connect.
     headers.set(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+      "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; font-src 'self' data:; frame-src 'self' https: http://localhost:* http://127.0.0.1:*; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
     );
     return new Response(response.body, { status: response.status, headers });
   });

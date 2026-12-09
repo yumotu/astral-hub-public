@@ -91,7 +91,8 @@ export function FileChanges({
   return (
     <section className="file-changes" aria-label="文件修改">
       <div className="file-changes-heading">
-        <FileDiff size={18} />
+        <span className="output-card-dot" data-tone="success" aria-hidden="true" />
+        <FileDiff size={16} aria-hidden="true" />
         <div>
           <strong>已编辑 {unique} 个文件</strong>
           {allCounts && (
@@ -101,6 +102,9 @@ export function FileChanges({
             </small>
           )}
         </div>
+        <span className="output-card-badge" data-tone="success">
+          已修改
+        </span>
         <button
           className="text-link"
           onClick={() => {

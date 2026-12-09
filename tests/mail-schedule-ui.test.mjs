@@ -30,5 +30,5 @@ test('workbench reads account data instead of synthetic fixtures', async () => {
   assert.match(main, /<MailSchedulePage/);
   assert.match(main, /settings=\{settings\}/);
   assert.match(css, /\.mail-schedule-live-banner/);
-  assert.match(css, /@media \(max-width: 800px\)/);
+  assert.match(css, /@media \(max-width: 768px\)/);
 });

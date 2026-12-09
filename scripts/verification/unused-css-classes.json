@@ -1,0 +1,17 @@
+{
+  "names": [],
+  "prefixes": [
+    {
+      "prefix": "lucide",
+      "reason": "Lucide 图标库给每个图标生成的类名（lucide、lucide-图标名）"
+    },
+    {
+      "prefix": "leaflet-",
+      "reason": "Leaflet 地图库生成的类名"
+    },
+    {
+      "prefix": "katex-",
+      "reason": "KaTeX 公式排版库生成的类名"
+    }
+  ]
+}

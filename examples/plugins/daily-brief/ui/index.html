@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>今日速览</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main class="brief">
+    <h1>整理笔记</h1>
+    <p class="brief-hint">粘贴一段笔记，整理成三条以内的要点。</p>
+    <label class="brief-label" for="notes">笔记</label>
+    <textarea class="brief-input" id="notes" rows="6" placeholder="例如：周三评审新界面；周五前交季度小结；记得回复设计师。"></textarea>
+    <button class="brief-run" id="run" type="button">整理成要点</button>
+    <p class="brief-status" id="status" role="status"></p>
+    <ol class="brief-points" id="points"></ol>
+  </main>
+  <script src="./app.js"></script>
+</body>
+</html>

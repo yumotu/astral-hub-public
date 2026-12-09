@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { Check, ChevronDown, Circle, ListChecks, LoaderCircle, Minus } from 'lucide-react';
 import type { TodoItem } from './types';
 
@@ -24,7 +25,7 @@ export function TodoDropdown({ items }: { items: TodoItem[] }) {
             aria-valuemax={items.length}
             aria-valuenow={done}
           >
-            <span style={{ width: `${(done / items.length) * 100}%` }} />
+            <span style={{ '--progress': done / items.length } as CSSProperties} />
           </div>
         )}
         {items.length ? (

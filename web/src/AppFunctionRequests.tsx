@@ -91,7 +91,12 @@ export function AppFunctionRequests({
       {requests.map((r) => {
         const p = r.preview;
         return (
-          <section className="app-function-request" key={r.id} aria-label={p.title}>
+          <section
+            className="app-function-request ui-page-enter"
+            data-tone="warning"
+            key={r.id}
+            aria-label={p.title}
+          >
             <h3>
               <ShieldCheck size={18} />
               {p.title}

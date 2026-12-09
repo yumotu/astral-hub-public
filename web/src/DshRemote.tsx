@@ -1027,6 +1027,21 @@ function DshChat({
     follow = useRef(true),
     lock = useRef(false),
     alive = useRef(true);
+  const knownAssistantIdsRef = useRef<Set<string>>(
+    new Set(c.messages.filter((m) => m.role !== 'user').map((m) => m.id)),
+  );
+  const animatedAssistantIdsRef = useRef<Set<string>>(new Set());
+  const hydratedRef = useRef(c.state !== 'cached');
+  const prevCachedRef = useRef(c.state === 'cached');
+  if (prevCachedRef.current && c.state !== 'cached') {
+    prevCachedRef.current = false;
+    for (const m of c.messages) {
+      if (m.role !== 'user' && !animatedAssistantIdsRef.current.has(m.id)) {
+        knownAssistantIdsRef.current.add(m.id);
+      }
+    }
+    hydratedRef.current = true;
+  }
   const { messageMode, showThinking } = useAssistantPreferences();
   const control = useDshControls(settings, c.id, c.connection === 'connected');
   const [terminalOpen, setTerminalOpen] = useState(false),
@@ -1116,6 +1131,13 @@ function DshChat({
       remoteBase + `/conversations/${c.id}/${kind}`,
       body,
     );
+    if (kind === 'history') {
+      for (const m of r.conversation.messages) {
+        if (m.role !== 'user' && !animatedAssistantIdsRef.current.has(m.id)) {
+          knownAssistantIdsRef.current.add(m.id);
+        }
+      }
+    }
     if (alive.current) update(r.conversation);
     return r;
   }
@@ -1360,20 +1382,35 @@ function DshChat({
                   加载更早对话 · 不影响模型上下文
                 </button>
               )}
-              {c.messages.map((m) =>
-                m.role === 'user' ? (
-                  <AssistantUserMessage
-                    key={m.id}
-                    input={m.text}
-                    at={new Date(m.time).toISOString()}
-                    settings={settings}
-                    conversation={c.id}
-                    files={c.inputs?.[m.rpcId || ''] || []}
-                  />
-                ) : (
-                  <DshMessage key={m.id} message={m} showThinking={showThinking} />
-                ),
-              )}
+              {c.messages.map((m) => {
+                if (m.role === 'user') {
+                  return (
+                    <AssistantUserMessage
+                      key={m.id}
+                      input={m.text}
+                      at={new Date(m.time).toISOString()}
+                      settings={settings}
+                      conversation={c.id}
+                      files={c.inputs?.[m.rpcId || ''] || []}
+                    />
+                  );
+                }
+                if (!hydratedRef.current) knownAssistantIdsRef.current.add(m.id);
+                const hasVisibleContent = Boolean(
+                  m.text.trim() || (showThinking && m.thinking?.trim()),
+                );
+                const isNewAssistant =
+                  (hydratedRef.current &&
+                    hasVisibleContent &&
+                    !knownAssistantIdsRef.current.has(m.id)) ||
+                  animatedAssistantIdsRef.current.has(m.id);
+                if (isNewAssistant) animatedAssistantIdsRef.current.add(m.id);
+                return (
+                  <div key={m.id} className={isNewAssistant ? 'dsh-turn is-new' : 'dsh-turn'}>
+                    <DshMessage message={m} showThinking={showThinking} />
+                  </div>
+                );
+              })}
               <ToolLog
                 tools={(c.state === 'cached' ? [] : c.tools).map((t) => ({
                   ...t,
@@ -1728,9 +1765,11 @@ function DshInteraction({
       setBusy(false);
     }
   }
+  const tone = item.kind === 'approval' ? 'warning' : 'info';
   return (
     <form
-      className="plugin-request"
+      className="plugin-request ui-page-enter"
+      data-tone={tone}
       onSubmit={(e) => {
         e.preventDefault();
         if (item.kind === 'question')

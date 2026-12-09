@@ -10,10 +10,6 @@ on:
         description: '全部验收完成后发布安装包并创建版本标签；关闭时仅构建验证'
         type: boolean
         default: false
-      bootstrap_android_signing:
-        description: '首次建立 Android 调试签名基线（缓存丢失时也会产生新签名）'
-        type: boolean
-        default: false
       macos_distribution:
         description: '使用已配置的 Developer ID 与 Apple API 密钥签名、公证并检查 Gatekeeper；缺配置时失败'
         type: boolean
@@ -126,41 +122,14 @@ jobs:
           log-accepted-android-sdk-licenses: 'false'
       - name: Locate the retained Android signing key
         run: printf 'ASTRAL_ANDROID_KEYSTORE=%s/astral-android-signing/debug.keystore\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - uses: actions/cache/restore@v4
-        id: android-signing
-        with:
-          path: ${{ env.ASTRAL_ANDROID_KEYSTORE }}
-          key: astral-android-debug-signing-v2
-      - name: Restore the retained signing key from protected secrets on cache miss
-        if: steps.android-signing.outputs.cache-hit != 'true'
+      - name: Load and validate the Android signing key from protected secrets
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo 'No retained keystore secret; leaving preparation to the explicit bootstrap gate.'
-            exit 0
-          fi
-          umask 077
-          mkdir -p "$(dirname "$ASTRAL_ANDROID_KEYSTORE")"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ASTRAL_ANDROID_KEYSTORE"
-          chmod 600 "$ASTRAL_ANDROID_KEYSTORE"
-          keytool -list -keystore "$ASTRAL_ANDROID_KEYSTORE" -storepass "$ANDROID_STORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
-          echo 'The retained Android signing key was restored from protected secrets.'
-      - name: Prepare the explicit Android signing key
-        env:
-          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
-          BOOTSTRAP_SIGNING: ${{ inputs.bootstrap_android_signing }}
-          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: bash scripts/android-debug-signing.sh prepare
-      - uses: actions/cache/save@v4
-        if: steps.android-signing.outputs.cache-hit != 'true'
-        with:
-          path: ${{ env.ASTRAL_ANDROID_KEYSTORE }}
-          key: astral-android-debug-signing-v2
+          EXPECTED_ANDROID_CERT_SHA256: 33712d413f725cb42a8f4e7d35bdb3da0e2cd998b3ee0d877a57e4895ea49b05
+        run: bash scripts/android-debug-signing.sh load
       - run: npm ci
       - run: npm run android:sync
       - run: chmod +x android/gradlew
@@ -186,6 +155,7 @@ jobs:
           printf '%s\n' "$apksigner_output"
           cert=$(printf '%s\n' "$apksigner_output" | sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
           [[ "$cert" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$cert" == 33712d413f725cb42a8f4e7d35bdb3da0e2cd998b3ee0d877a57e4895ea49b05 ]]
           schemes=$(printf '%s\n' "$apksigner_output" | sed -nE 's/.*Verified using (v[1-4]) scheme.*:[[:space:]]*true/\1/p' | sort -u | paste -sd, -)
           [[ "$schemes" =~ ^v[1-4](,v[1-4])*$ ]]
           apk_sha=$(sha256sum "$apk" | awk '{print $1}')

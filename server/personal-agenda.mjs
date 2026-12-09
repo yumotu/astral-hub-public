@@ -46,6 +46,22 @@ export const agendaUpdateSchema = z
 
 export const agendaArchiveSchema = z.object({ revision: revisionSchema }).strict();
 
+export const agendaCalendarSyncStatuses = /** @type {const} */ (['synced', 'denied', 'unsupported', 'failed']);
+// Writing the phone calendar is silent by the owner's decision; the revision keeps a repeated request from applying twice.
+export const agendaCalendarSchema = z
+  .object({
+    revision: z.number().int().nonnegative(),
+    enabled: z.boolean().optional(),
+    includeNotes: z.boolean().optional(),
+    reminderMinutes: z.number().int().min(1).max(43_200).nullable().optional(),
+  })
+  .strict()
+  .refine(({ revision, ...fields }) => Object.keys(fields).length > 0, '请至少修改一个同步设置。');
+export const agendaCalendarReportSchema = z
+  .object({ status: z.enum(agendaCalendarSyncStatuses), count: z.number().int().min(0).max(maxActiveItems).optional() })
+  .strict()
+  .refine(({ status, count }) => status !== 'synced' || count !== undefined, '请带上同步的日程数量。');
+
 function publicItem(row) {
   return {
     id: row.id,
@@ -74,7 +90,15 @@ export function createPersonalAgenda(db, { now = Date.now } = {}) {
   CREATE INDEX IF NOT EXISTS superagent_agenda_active_date
     ON superagent_agenda_items(owner,date,time,id) WHERE archived_at IS NULL;
   CREATE INDEX IF NOT EXISTS superagent_agenda_pending_kind_date
-    ON superagent_agenda_items(owner,kind,date,time,id) WHERE archived_at IS NULL AND done=0;`);
+    ON superagent_agenda_items(owner,kind,date,time,id) WHERE archived_at IS NULL AND done=0;
+  CREATE TABLE IF NOT EXISTS superagent_agenda_calendar (
+    owner TEXT PRIMARY KEY,enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+    include_notes INTEGER NOT NULL DEFAULT 0 CHECK(include_notes IN (0,1)),reminder_minutes INTEGER,
+    revision INTEGER NOT NULL DEFAULT 1,updated_at TEXT NOT NULL,
+    last_status TEXT,last_count INTEGER,last_synced_at TEXT,
+    CHECK(last_status IS NULL OR last_status IN ('synced','denied','unsupported','failed')),
+    CHECK(last_status IS NULL OR last_synced_at IS NOT NULL)
+  );`);
 
   const active = 'archived_at IS NULL';
   const pending = `${active} AND done=0`;
@@ -95,6 +119,14 @@ export function createPersonalAgenda(db, { now = Date.now } = {}) {
     updated_at=?,revision=revision+1 WHERE owner=? AND id=? AND revision=? AND ${active}`);
   const markArchived = db.prepare(`UPDATE superagent_agenda_items SET archived_at=?,updated_at=?,
     revision=revision+1 WHERE owner=? AND id=? AND revision=? AND ${active}`);
+  const calendarById = db.prepare('SELECT * FROM superagent_agenda_calendar WHERE owner=?');
+  const insertCalendar = db.prepare(`INSERT INTO superagent_agenda_calendar
+    (owner,enabled,include_notes,reminder_minutes,revision,updated_at) VALUES (?,?,?,?,1,?)
+    ON CONFLICT(owner) DO NOTHING`);
+  const patchCalendar = db.prepare(`UPDATE superagent_agenda_calendar SET enabled=?,include_notes=?,
+    reminder_minutes=?,updated_at=?,revision=revision+1 WHERE owner=? AND revision=?`);
+  const reportCalendar = db.prepare(`UPDATE superagent_agenda_calendar
+    SET last_status=?,last_count=?,last_synced_at=? WHERE owner=?`);
 
   function get(owner, id) {
     const row = byId.get(owner, id);
@@ -173,13 +205,55 @@ export function createPersonalAgenda(db, { now = Date.now } = {}) {
     ).localeCompare(b.time ?? ''));
   }
 
+  function calendarSync(owner) {
+    const row = calendarById.get(owner);
+    return {
+      settings: {
+        enabled: Boolean(row?.enabled),
+        includeNotes: Boolean(row?.include_notes),
+        reminderMinutes: row?.reminder_minutes ?? null,
+        revision: row?.revision ?? 0,
+        updatedAt: row?.updated_at ?? null,
+      },
+      lastSync: row?.last_status ? { status: row.last_status, count: row.last_count, at: row.last_synced_at } : null,
+    };
+  }
+
+  function configureCalendarSync(owner, input) {
+    const change = agendaCalendarSchema.parse(input);
+    const row = calendarById.get(owner);
+    if ((row?.revision ?? 0) !== change.revision) throw fail(409, '同步设置已更新，请重新读取。');
+    const at = new Date(now()).toISOString();
+    if (row) {
+      patchCalendar.run(Number(change.enabled ?? Boolean(row.enabled)), Number(change.includeNotes ?? Boolean(row.include_notes)),
+        change.reminderMinutes === undefined ? row.reminder_minutes : change.reminderMinutes, at, owner, change.revision);
+    } else {
+      insertCalendar.run(owner, Number(!!change.enabled), Number(!!change.includeNotes), change.reminderMinutes ?? null, at);
+    }
+    return calendarSync(owner).settings;
+  }
+
+  // A phone reports only the outcome and a count, never what the calendar contains.
+  function reportCalendarSync(owner, input) {
+    const report = agendaCalendarReportSchema.parse(input);
+    if (!calendarById.get(owner)) return null;
+    reportCalendar.run(report.status, report.count ?? null, new Date(now()).toISOString(), owner);
+    return calendarSync(owner).lastSync;
+  }
+
   async function handle(req, url, json, actor, body) {
     const path = '/api/superagent/agenda';
     if (url.pathname !== path && !url.pathname.startsWith(path + '/')) return false;
     if (!actor?.id) throw fail(401, '请登录独立账号后使用日历和待办。');
     const owner = actor.id;
     const read = () => body(req, { maxBytes: 12_000 });
-    if (url.pathname === path && req.method === 'GET')
+    const calendar = path + '/calendar-sync';
+    if (url.pathname === calendar && req.method === 'GET') json(200, calendarSync(owner));
+    else if (url.pathname === calendar && req.method === 'PATCH')
+      json(200, { settings: configureCalendarSync(owner, await read()) });
+    else if (url.pathname === calendar + '/report' && req.method === 'POST')
+      json(200, { lastSync: reportCalendarSync(owner, await read()) });
+    else if (url.pathname === path && req.method === 'GET')
       json(200, { items: list(owner, Object.fromEntries(url.searchParams)) });
     else if (url.pathname === path && req.method === 'POST') json(201, { item: create(owner, await read()) });
     else {
@@ -191,5 +265,5 @@ export function createPersonalAgenda(db, { now = Date.now } = {}) {
     return true;
   }
 
-  return { list, create, update, archive, briefItems, handle };
+  return { list, create, update, archive, briefItems, calendarSync, configureCalendarSync, reportCalendarSync, handle };
 }

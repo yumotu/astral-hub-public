@@ -14,6 +14,11 @@ import {
   clearWebNotificationScope,
 } from '../../shared/web-notification-delivery.mjs';
 import type { Settings } from './types';
+import {
+  destinationFromNotificationRef,
+  type AppDestination,
+  type AppEntry,
+} from '../../shared/app-entry.mjs';
 export type AppNotification = {
   id: string;
   seq: number;
@@ -31,7 +36,7 @@ export type AppNotification = {
     | { type: 'superagent-briefing'; runId: string }
     | { type: 'superagent-cycle'; runId: string };
 };
-type Navigation = Pick<AppNotification, 'conversationId' | 'taskId' | 'target'> & { id?: string };
+type Entry = AppEntry | AppDestination;
 type Prefs = { enabled: boolean; preview: boolean; onlyBackground: boolean; deviceId: string };
 type ServerStatus = {
   scope: string;
@@ -116,7 +121,7 @@ async function permission(request = false) {
 export function useNotifications(
   settings: Settings,
   owner: string | undefined,
-  onOpen: (n: Navigation) => void,
+  onOpen: (entry: Entry) => unknown,
 ) {
   const storageKey = `astral.notifications:${settings.url}:${owner || 'guest'}`;
   const [prefs, setPrefs] = useState<Prefs>(() => readPrefs(storageKey));
@@ -132,22 +137,15 @@ export function useNotifications(
   const inboxCursor = useRef(0);
   const live = useRef({ settings, owner, onOpen, prefs });
   live.current = { settings, owner, onOpen, prefs };
-  async function navigate(n: Navigation) {
+  // A tap arrives as a payload of varying shape; only a validated reference is handed on.
+  async function navigate(input: unknown) {
+    const entry = destinationFromNotificationRef(input);
+    if (!entry) return;
     const current = live.current;
-    if (n.id && !/^[a-f0-9-]{36}$/.test(n.id)) return;
     try {
-      const value = n.id
-        ? (await api<{ notification: AppNotification }>(current.settings, '/notifications/' + n.id))
-            .notification
-        : n;
-      if (
-        live.current.owner === current.owner &&
-        live.current.settings.sessionToken === current.settings.sessionToken &&
-        live.current.settings.url === current.settings.url
-      )
-        live.current.onOpen(value);
+      await current.onOpen(entry);
     } catch (e) {
-      setError((e as Error).message);
+      if (live.current.owner === current.owner) setError((e as Error).message);
     }
   }
   const mounted = useRef(true);
@@ -193,6 +191,7 @@ export function useNotifications(
     } catch {
       setError('设备设置未能持久保存。');
     }
+    window.dispatchEvent(new CustomEvent('astral:notification-preview', { detail: { storageKey, preview: next.preview } }));
   }
   async function refresh() {
     const current = live.current;

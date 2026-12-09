@@ -1,26 +1,189 @@
 import { useBackLayer } from './back-navigation';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import {
   Users,
   MessageCircle,
   MapPin,
   UserPlus,
-  ArrowRight,
   Send,
   Check,
   X,
   LoaderCircle,
   RefreshCw,
-  Shield,
+  ShieldCheck,
   Map as MapIcon,
   ChevronLeft,
+  CircleAlert,
 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
 import { api, dateLabel } from './data';
 import { UnreadBadge } from './unread';
+import { useOptionalMobilePanels } from './MobilePanels';
+import { PageSectionPanel } from './PageSectionPanel';
 import type { AuthSession, Settings, SocialOverview, DirectMessage } from './types';
 const ContactMap = lazy(() => import('./ContactMap').then((m) => ({ default: m.ContactMap })));
+
+const TABS = ['chat', 'contacts', 'map'] as const;
+type Tab = (typeof TABS)[number];
+// 联系人的栏目。手机上从右侧栏目面板切换，不再在页面顶部占一行。
+const SOCIAL_SECTIONS = [
+  { id: 'chat', label: '聊天', description: '联系人之间的私聊会话', icon: MessageCircle },
+  { id: 'contacts', label: '联系人', description: '好友申请与位置分享状态', icon: Users },
+  { id: 'map', label: '地图', description: '谁分享了自己的位置', icon: MapPin },
+] as const;
+// 头像底色在几种全局颜色之间轮流取，同一位联系人始终是同一种。
+const TINTS = ['accent', 'success', 'warning', 'danger', 'info'] as const;
+const NARROW_LAYOUT = '(max-width: 768px)';
+type Slide = '' | 'opening' | 'closing' | 'reset';
+
+function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia(query).matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia(query);
+    const sync = () => setMatches(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, [query]);
+  return matches;
+}
+
+/** 对话区填满首屏剩下的高度：量出它到页面顶部的距离，自身不写死高度。 */
+function useFillHeight<T extends HTMLElement>() {
+  const node = useRef<T | null>(null);
+  const [offset, setOffset] = useState<number | null>(null);
+  const ref = useCallback((element: T | null) => {
+    node.current = element;
+    setOffset(null);
+    if (!element) return;
+    const measure = () => setOffset(Math.ceil(element.getBoundingClientRect().top + window.scrollY));
+    // 入场动画会平移页面容器，动画结束后再量一次。
+    const late = window.setTimeout(measure, 450);
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (let sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling)
+      observer.observe(sibling);
+    window.addEventListener('resize', measure);
+    return () => {
+      window.clearTimeout(late);
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
+  return { ref, node, offset };
+}
+
+function tintOf(id: string) {
+  let hash = 0;
+  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return TINTS[hash % TINTS.length];
+}
+const dayOf = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+const clock = (date: Date) =>
+  `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+function dayName(date: Date, today: Date) {
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (dayOf(date) === dayOf(today)) return '今天';
+  if (dayOf(date) === dayOf(yesterday)) return '昨天';
+  return date.getFullYear() === today.getFullYear()
+    ? `${date.getMonth() + 1}月${date.getDate()}日`
+    : `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+}
+/** 会话列表里的时间：今天只显示时刻，昨天显示「昨天」，更早的显示日期。 */
+function shortTime(value: string) {
+  const date = new Date(value),
+    today = new Date(),
+    yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (dayOf(date) === dayOf(today)) return clock(date);
+  if (dayOf(date) === dayOf(yesterday)) return '昨天';
+  return date.getFullYear() === today.getFullYear()
+    ? `${date.getMonth() + 1}月${date.getDate()}日`
+    : `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+function Pill({ tone, children }: { tone?: (typeof TINTS)[number]; children: string }) {
+  return (
+    <span className="page-pill" data-tone={tone}>
+      {children}
+    </span>
+  );
+}
+
+function EmptyState({
+  icon,
+  title,
+  text,
+  action,
+}: {
+  icon: ReactNode;
+  title: string;
+  text: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="page-empty">
+      <span className="page-empty-icon" aria-hidden="true">
+        {icon}
+      </span>
+      <strong>{title}</strong>
+      <p>{text}</p>
+      {action}
+    </div>
+  );
+}
+
+function Skeleton({ detail }: { detail: boolean }) {
+  const bar = (kind: string) => <span className={`page-sk ${kind}`} />;
+  const rows = Array.from({ length: 5 }, (_, index) => (
+    <span className="page-sk-row" key={index}>
+      {bar('page-sk-avatar')}
+      <span className="page-sk-lines">
+        {bar('page-sk-line')}
+        {bar('page-sk-line page-sk-short')}
+      </span>
+    </span>
+  ));
+  const bubbles = Array.from({ length: 6 }, (_, index) =>
+    bar(`social-sk-bubble${index % 3 === 2 ? ' is-mine' : ''}${index % 2 ? ' page-sk-short' : ''}`),
+  );
+  return (
+    <div className="social-chat social-skeleton" role="status" data-view="list">
+      <span className="sr-only">正在读取联系人…</span>
+      <section className="social-pane social-list" aria-hidden="true">
+        <div className="social-pane-head">{bar('page-sk-title')}</div>
+        <div className="social-sk-list">{rows}</div>
+      </section>
+      {detail && (
+        <section className="social-pane social-sk-detail" aria-hidden="true">
+          <div className="social-pane-head">{bar('page-sk-title')}</div>
+          <div className="social-sk-msgs">{bubbles}</div>
+        </section>
+      )}
+    </div>
+  );
+}
+
 export function SocialPage({
   settings,
   session,
@@ -34,9 +197,10 @@ export function SocialPage({
   notify: (s: string) => void;
   openTarget?: { id: string; contactId?: string } | null;
 }) {
-  const [tab, setTab] = useState<'chat' | 'contacts' | 'map'>('chat'),
+  const mobilePanels = useOptionalMobilePanels();
+  const [tab, setTab] = useState<Tab>('chat'),
     [overview, setOverview] = useState<SocialOverview | null>(null),
-    [error, setError] = useState(''),
+    [fail, setFail] = useState<{ scope: string; text: string } | null>(null),
     [busy, setBusy] = useState('');
   const [username, setUsername] = useState(''),
     [selected, setSelected] = useState(''),
@@ -45,9 +209,21 @@ export function SocialPage({
   const [loadMap, setLoadMap] = useState(false),
     [duration, setDuration] = useState<15 | 60>(15),
     [older, setOlder] = useState(false);
+  const [addOpen, setAddOpen] = useState<boolean | null>(null),
+    [focusAdd, setFocusAdd] = useState(false),
+    [slide, setSlide] = useState<Slide>('');
+  const narrow = useMediaQuery(NARROW_LAYOUT),
+    fill = useFillHeight<HTMLDivElement>(),
+    durationLabel = useId();
   const selectedRef = useRef(selected),
     scroll = useRef<HTMLDivElement>(null),
-    pendingId = useRef<string | null>(null);
+    pendingId = useRef<string | null>(null),
+    composer = useRef<HTMLTextAreaElement>(null),
+    addInput = useRef<HTMLInputElement>(null),
+    backButton = useRef<HTMLButtonElement>(null),
+    openedFrom = useRef(''),
+    loadedFor = useRef(''),
+    slideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   selectedRef.current = selected;
   const opened = useRef('');
   useEffect(() => {
@@ -55,18 +231,18 @@ export function SocialPage({
     opened.current = openTarget.id;
     if (openTarget.contactId && overview.contacts.some((c) => c.id === openTarget.contactId)) {
       setTab('chat');
-      setSelected(openTarget.contactId);
+      openConversation(openTarget.contactId);
     } else {
       setTab('contacts');
       setSelected('');
     }
   }, [openTarget, overview]);
-  useBackLayer(!!selected, () => setSelected(''), 40);
+  useBackLayer(!!selected, closeConversation, 40);
   useBackLayer(tab !== 'chat', () => setTab('chat'), 30);
   const refresh = useCallback(async () => {
     const next = await api<SocialOverview>(settings, '/social/overview');
     setOverview(next);
-    setError('');
+    setFail(null);
   }, [settings]);
   useEffect(() => {
     if (!session) return;
@@ -77,10 +253,10 @@ export function SocialPage({
         const next = await api<SocialOverview>(settings, '/social/overview');
         if (alive) {
           setOverview(next);
-          setError('');
+          setFail(null);
         }
       } catch (e) {
-        if (alive) setError((e as Error).message);
+        if (alive) setFail({ scope: 'page', text: (e as Error).message });
       }
     };
     void run();
@@ -114,7 +290,7 @@ export function SocialPage({
             );
           });
       } catch (e) {
-        if (alive) setError((e as Error).message);
+        if (alive) setFail({ scope: 'page', text: (e as Error).message });
       } finally {
         inFlight = false;
       }
@@ -127,8 +303,19 @@ export function SocialPage({
     };
   }, [selected, session, settings]);
   useEffect(() => {
-    if (!older) scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' });
+    const area = scroll.current;
+    if (!area) return;
+    // 刚打开一段对话时直接停在最新一条，之后新消息到达才平滑滚动。
+    const jump = loadedFor.current !== selected;
+    loadedFor.current = selected;
+    if (!older) area.scrollTo({ top: area.scrollHeight, behavior: jump ? 'auto' : 'smooth' });
   }, [messages.at(-1)?.seq, selected]);
+  useLayoutEffect(() => {
+    const area = composer.current;
+    if (!area) return;
+    area.style.height = 'auto';
+    area.style.height = Math.min(area.scrollHeight, 132) + 'px';
+  }, [draft, selected]);
   useEffect(() => {
     const through = messages.at(-1)?.seq;
     if (!session || !selected || !through || older) return;
@@ -154,7 +341,7 @@ export function SocialPage({
           );
         }
       } catch (e) {
-        if (live) setError((e as Error).message);
+        if (live) setFail({ scope: 'page', text: (e as Error).message });
       }
     };
     void mark();
@@ -169,16 +356,60 @@ export function SocialPage({
   useEffect(() => {
     if (selected && overview && !overview.contacts.some((u) => u.id === selected)) {
       setSelected('');
-      setMessages([]);
+      setSlide('');
     }
   }, [overview, selected]);
+  useEffect(() => () => clearTimeout(slideTimer.current), []);
+  // 宽窄布局切换后不再补做滑动。
+  useEffect(() => {
+    if (narrow) return;
+    clearTimeout(slideTimer.current);
+    setSlide('');
+  }, [narrow]);
+  // 开场先按「停在右侧」计算一次样式，滑动才会从右侧开始；收起结束后同样直接归位。
+  useLayoutEffect(() => {
+    if ((slide !== 'opening' && slide !== 'reset') || !fill.node.current) return;
+    void fill.node.current.offsetWidth;
+    setSlide('');
+  }, [slide, fill.node]);
+  useEffect(() => {
+    if (slide !== '' || !narrow) return;
+    if (selected) backButton.current?.focus({ preventScroll: true });
+    else if (openedFrom.current) {
+      document.getElementById('social-conv-' + openedFrom.current)?.focus({ preventScroll: true });
+      openedFrom.current = '';
+    }
+  }, [slide, narrow, selected]);
+  useEffect(() => {
+    if (!focusAdd) return;
+    setFocusAdd(false);
+    addInput.current?.focus({ preventScroll: true });
+  }, [focusAdd, tab]);
+  function openConversation(id: string) {
+    if (selected === id) return;
+    setSelected(id);
+    if (!narrow) return;
+    clearTimeout(slideTimer.current);
+    setSlide('opening');
+  }
+  function closeConversation() {
+    if (!selected) return;
+    openedFrom.current = selected;
+    setSelected('');
+    if (!narrow) return;
+    clearTimeout(slideTimer.current);
+    setSlide('closing');
+    const ms =
+      parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dur-drawer')) || 260;
+    slideTimer.current = setTimeout(() => setSlide('reset'), ms + 60);
+  }
   async function task(name: string, fn: () => Promise<void>) {
-    setError('');
+    setFail(null);
     setBusy(name);
     try {
       await fn();
     } catch (e) {
-      setError((e as Error).message);
+      setFail({ scope: name, text: (e as Error).message });
     } finally {
       setBusy('');
     }
@@ -244,465 +475,799 @@ export function SocialPage({
         </section>
       </>
     );
-  const contact = overview?.contacts.find((u) => u.id === selected),
+  const contacts = overview?.contacts || [],
+    contact = contacts.find((u) => u.id === selected),
     liveLocations = (overview?.locations || []).filter((p) => Date.parse(p.expiresAt) > Date.now()),
-    own = liveLocations.find((p) => p.userId === session.user.id);
+    own = liveLocations.find((p) => p.userId === session.user.id),
+    unreadMessages = contacts.reduce((sum, u) => sum + (u.unread || 0), 0),
+    tabIndex = Math.max(0, TABS.indexOf(tab)),
+    pageError = fail && fail.scope !== 'add' ? fail.text : '',
+    addError = fail?.scope === 'add' ? fail.text : '',
+    listHidden = narrow && !!contact,
+    detailHidden = narrow && !contact;
   const names = Object.fromEntries([
-    ...(overview?.contacts || []).map((u) => [u.id, u.displayName]),
+    ...contacts.map((u) => [u.id, u.displayName]),
     [session.user.id, '我'],
   ]);
-  return (
-    <div className="social-page">
-      <div className="page-heading compact">
-        <div className="eyebrow">A LITTLE CLOSER</div>
-        <h1>
-          把日常，<em>分享给在意的人。</em>
-        </h1>
-        <p>联系人之间的私聊，以及由你决定的位置分享。</p>
+  // 还没有任何联系人和申请时，添加表单默认展开；之后由「添加朋友」按钮控制。
+  const showAddForm =
+    addOpen ?? (!!overview && !contacts.length && !overview.incoming.length && !overview.outgoing.length);
+  const avatar = (who: { id: string; displayName: string }, small = false) => (
+    <span
+      className={`social-avatar${small ? ' social-avatar-sm' : ''}`}
+      style={{ '--tint': `var(--${tintOf(who.id)})` } as CSSProperties}
+      aria-hidden="true"
+    >
+      {who.displayName.slice(0, 1)}
+    </span>
+  );
+  const errorCard = pageError && !overview && (
+    <div className="page-card page-error" role="alert">
+      <div className="page-error-head">
+        <CircleAlert size={16} aria-hidden="true" />
+        <b>联系人加载失败</b>
       </div>
-      <div className="community-toolbar">
-        <div className="segmented social-tabs">
-          <button className={tab === 'chat' ? 'active' : ''} onClick={() => setTab('chat')}>
-            <MessageCircle size={16} />
-            聊天
-          </button>
-          <button className={tab === 'contacts' ? 'active' : ''} onClick={() => setTab('contacts')}>
-            <Users size={16} />
-            联系人 <UnreadBadge count={overview?.incoming.length} label="个联系人申请" />
-          </button>
-          <button className={tab === 'map' ? 'active' : ''} onClick={() => setTab('map')}>
-            <MapPin size={16} />
-            地图
-          </button>
-        </div>
+      <p>{pageError}</p>
+      <div>
         <button
-          className="icon-btn"
-          aria-label="刷新联系人"
+          type="button"
+          className="secondary"
           disabled={!!busy}
           onClick={() => void task('refresh', refresh)}
         >
-          <RefreshCw size={18} />
+          <RefreshCw size={15} aria-hidden="true" /> 重试
         </button>
       </div>
-      {error && (
-        <div className="error" role="alert">
-          {error}
+    </div>
+  );
+  function switchTab(next: Tab, focus = false) {
+    setTab(next);
+    if (focus) document.getElementById('social-tab-' + next)?.focus();
+  }
+  function toggleAdd() {
+    if (tab === 'contacts' && showAddForm) {
+      setAddOpen(false);
+      return;
+    }
+    setAddOpen(true);
+    setTab('contacts');
+    setFocusAdd(true);
+  }
+  function tabKeys(event: KeyboardEvent<HTMLButtonElement>) {
+    const current = TABS.indexOf(tab);
+    let next = current;
+    if (event.key === 'ArrowRight') next = (current + 1) % TABS.length;
+    else if (event.key === 'ArrowLeft') next = (current + TABS.length - 1) % TABS.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = TABS.length - 1;
+    else return;
+    event.preventDefault();
+    switchTab(TABS[next], true);
+  }
+  const sectionCounts: Partial<Record<Tab, number>> = overview
+    ? {
+        chat: unreadMessages,
+        contacts: overview.incoming.length,
+        map: liveLocations.length,
+      }
+    : {};
+  return (
+    <div className="social-page page-kit">
+      {mobilePanels && (
+        <PageSectionPanel
+          title="联系人栏目"
+          trigger={SOCIAL_SECTIONS.find((item) => item.id === tab)?.label ?? '聊天'}
+          badge={unreadMessages + (overview?.incoming.length || 0)}
+          sections={SOCIAL_SECTIONS.map(({ id, label, description, icon: Icon }) => ({
+            id,
+            label,
+            description,
+            icon: <Icon size={19} aria-hidden="true" />,
+            ...(sectionCounts[id] === undefined ? {} : { count: sectionCounts[id] }),
+          }))}
+          active={tab}
+          onSelect={(id) => switchTab(id as Tab)}
+        />
+      )}
+      <header className="social-head">
+        <div className="social-head-copy">
+          <div className="eyebrow">A LITTLE CLOSER</div>
+          <h1 className="social-title">
+            <span>把日常，</span>
+            <em>分享给在意的人。</em>
+          </h1>
+          <p>联系人之间的私聊，以及由你决定的位置分享。</p>
+        </div>
+        <div className="social-head-actions">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="刷新联系人"
+            disabled={!!busy}
+            onClick={() => void task('refresh', refresh)}
+          >
+            <RefreshCw size={18} aria-hidden="true" />
+          </button>
+          {(tab === 'contacts' || (tab === 'chat' && !!overview && !contacts.length)) && (
+            <button type="button" className="primary" onClick={toggleAdd}>
+              <UserPlus size={16} aria-hidden="true" />
+              {tab === 'contacts' && showAddForm ? '收起' : '添加朋友'}
+            </button>
+          )}
+        </div>
+      </header>
+      <div
+        className="social-tabbar"
+        role="tablist"
+        aria-label="联系人功能"
+        style={{ '--tab': tabIndex } as CSSProperties}
+      >
+        <span className="social-tab-pill" aria-hidden="true" />
+        <button
+          type="button"
+          role="tab"
+          id="social-tab-chat"
+          className="social-tab"
+          aria-selected={tab === 'chat'}
+          aria-controls="social-panel"
+          tabIndex={tab === 'chat' ? 0 : -1}
+          onClick={() => switchTab('chat')}
+          onKeyDown={tabKeys}
+        >
+          <MessageCircle size={16} aria-hidden="true" />
+          <span>聊天</span>
+          {unreadMessages > 0 && (
+            <span className="page-badge" aria-label={`${unreadMessages} 条未读消息`}>
+              {unreadMessages > 99 ? '99+' : unreadMessages}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="social-tab-contacts"
+          className="social-tab"
+          aria-selected={tab === 'contacts'}
+          aria-controls="social-panel"
+          tabIndex={tab === 'contacts' ? 0 : -1}
+          onClick={() => switchTab('contacts')}
+          onKeyDown={tabKeys}
+        >
+          <Users size={16} aria-hidden="true" />
+          <span>联系人</span>
+          <UnreadBadge count={overview?.incoming.length} label="个联系人申请" />
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="social-tab-map"
+          className="social-tab"
+          aria-selected={tab === 'map'}
+          aria-controls="social-panel"
+          tabIndex={tab === 'map' ? 0 : -1}
+          onClick={() => switchTab('map')}
+          onKeyDown={tabKeys}
+        >
+          <MapPin size={16} aria-hidden="true" />
+          <span>地图</span>
+        </button>
+      </div>
+      {pageError && (overview || tab === 'map') && (
+        <div className="page-alert" role="alert">
+          {pageError}
         </div>
       )}
-      {tab === 'contacts' ? (
-        <div className="account-grid">
-          <section className="surface">
-            <div className="section-title">
-              <UserPlus size={21} />
-              <h2>添加联系人</h2>
-            </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void task('add', async () => {
-                  await api(settings, '/social/contacts', { username });
-                  setUsername('');
-                  await refresh();
-                  notify('联系人申请已发送。');
-                });
-              }}
-            >
-              <label className="field-label" htmlFor="contact-username">
-                对方的完整用户名
-              </label>
-              <input
-                id="contact-username"
-                className="standard-input"
-                required
-                minLength={3}
-                maxLength={32}
-                placeholder="例如 astral_friend"
-                value={username}
-                onChange={(e) => setUsername(e.target.value.toLowerCase())}
+      <div
+        className="social-panel"
+        role="tabpanel"
+        id="social-panel"
+        aria-labelledby={`social-tab-${tab}`}
+        data-tab={tab}
+      >
+        {tab === 'chat' ? (
+          !overview ? (
+            errorCard || <Skeleton detail={!narrow} />
+          ) : !contacts.length ? (
+            <div className="page-card">
+              <EmptyState
+                icon={<Users />}
+                title="还没有联系人"
+                text="添加一位朋友，开始跨设备同步的聊天。"
+                action={
+                  <button type="button" className="primary" onClick={toggleAdd}>
+                    <UserPlus size={16} aria-hidden="true" />
+                    添加朋友
+                  </button>
+                }
               />
-              <button className="primary" disabled={!!busy}>
-                发送申请
-              </button>
-            </form>
-            <p className="field-help">
-              把你的用户名 @{session.user.username} 告诉朋友。对方接受申请后，就能聊天。
-            </p>
-          </section>
-          <section className="surface">
-            <h2>联系人申请</h2>
-            {!overview?.incoming.length && !overview?.outgoing.length && (
-              <p className="field-help">暂时没有待处理的申请。</p>
-            )}
-            {overview?.incoming.map((u) => (
-              <div className="person-row" key={u.id}>
-                <div className="avatar">{u.displayName.slice(0, 1)}</div>
-                <span>
-                  <b>{u.displayName}</b>
-                  <small>@{u.username} · 希望添加你</small>
-                </span>
-                <button
-                  className="icon-btn"
-                  aria-label={`接受 ${u.displayName} 的申请`}
-                  disabled={!!busy}
-                  onClick={() =>
-                    void task('accept', async () => {
-                      await api(settings, `/social/contacts/${u.id}`, { accept: true });
-                      await refresh();
-                    })
-                  }
-                >
-                  <Check size={18} />
-                </button>
-                <button
-                  className="icon-btn"
-                  aria-label={`拒绝 ${u.displayName} 的申请`}
-                  disabled={!!busy}
-                  onClick={() =>
-                    void task('reject', async () => {
-                      await api(settings, `/social/contacts/${u.id}`, { accept: false });
-                      await refresh();
-                    })
-                  }
-                >
-                  <X size={18} />
-                </button>
-              </div>
-            ))}
-            {overview?.outgoing.map((u) => (
-              <div className="person-row" key={u.id}>
-                <span>
-                  <b>{u.displayName}</b>
-                  <small>@{u.username} · 等待接受</small>
-                </span>
-                <button
-                  className="text-link"
-                  disabled={!!busy}
-                  onClick={() =>
-                    void task('cancel', async () => {
-                      await api(settings, `/social/contacts/${u.id}`, undefined, 'DELETE');
-                      await refresh();
-                    })
-                  }
-                >
-                  撤回
-                </button>
-              </div>
-            ))}
-          </section>
-          <section className="surface full-width">
-            <h2>我的联系人 · {overview?.contacts.length || 0}</h2>
-            {overview?.contacts.map((u) => (
-              <div className="person-row" key={u.id}>
-                <div className="avatar">{u.displayName.slice(0, 1)}</div>
-                <span>
-                  <b>{u.displayName}</b>
-                  <small>
-                    @{u.username}
-                    {u.city ? ` · ${u.city}` : ''}
-                    {u.bio ? ` · ${u.bio}` : ''}
-                  </small>
-                </span>
-                <button
-                  className="secondary"
-                  onClick={() => {
-                    setSelected(u.id);
-                    setTab('chat');
-                  }}
-                >
-                  聊天
-                </button>
-                <details className="contact-remove">
-                  <summary>更多</summary>
-                  <p>移除后双方无法继续聊天和查看共享位置。</p>
+            </div>
+          ) : (
+            <div
+              className="social-chat"
+              data-view={contact ? 'detail' : 'list'}
+              data-anim={slide || undefined}
+              ref={fill.ref}
+              style={
+                fill.offset == null
+                  ? undefined
+                  : ({ '--social-top': `${fill.offset}px` } as CSSProperties)
+              }
+            >
+              <section
+                className="social-pane social-list"
+                role="region"
+                aria-label="对话列表"
+                inert={listHidden}
+                aria-hidden={listHidden || undefined}
+              >
+                <div className="social-pane-head">
+                  <h2>对话</h2>
+                  <small className="page-num">{contacts.length}</small>
+                </div>
+                <div className="social-scroll">
+                  <ul className="social-convs">
+                    {contacts.map((u) => (
+                      <li key={u.id}>
+                        <button
+                          type="button"
+                          id={'social-conv-' + u.id}
+                          className="social-conv"
+                          aria-current={selected === u.id ? 'true' : undefined}
+                          disabled={!!busy}
+                          onClick={() => openConversation(u.id)}
+                        >
+                          {avatar(u)}
+                          <span className="social-conv-text">
+                            <span className="social-conv-name">{u.displayName}</span>
+                            <span className="social-conv-preview">
+                              {u.latest?.content || '说声你好吧'}
+                            </span>
+                          </span>
+                          <span className="social-conv-side">
+                            {u.latest && (
+                              <time className="social-conv-time page-num" dateTime={u.latest.createdAt}>
+                                {shortTime(u.latest.createdAt)}
+                              </time>
+                            )}
+                            {!!u.unread && (
+                              <span className="page-badge" aria-label={`${u.unread} 条未读`}>
+                                {u.unread > 99 ? '99+' : u.unread}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </section>
+              <section
+                className="social-pane social-detail"
+                role="region"
+                aria-label="聊天详情"
+                inert={detailHidden}
+                aria-hidden={detailHidden || undefined}
+              >
+                {contact ? (
+                  <>
+                    <header className="social-detail-head">
+                      <button
+                        type="button"
+                        className="icon-btn social-back"
+                        ref={backButton}
+                        aria-label="返回联系人列表"
+                        onClick={closeConversation}
+                      >
+                        <ChevronLeft size={18} aria-hidden="true" />
+                      </button>
+                      {avatar(contact, true)}
+                      <div className="social-detail-id">
+                        <h2>{contact.displayName}</h2>
+                        <div className="social-detail-meta">
+                          <Pill tone="accent">联系人私聊</Pill>
+                          <span>
+                            @{contact.username}
+                            {contact.city ? ` · ${contact.city}` : ''}
+                          </span>
+                        </div>
+                      </div>
+                    </header>
+                    <div className="social-msgs" ref={scroll}>
+                      <div className="social-msgs-inner">
+                        {messages.length >= 100 && (
+                          <button
+                            type="button"
+                            className="text-link social-older"
+                            disabled={!!busy}
+                            onClick={() =>
+                              void task('older', async () => {
+                                const peer = selected;
+                                const r = await api<{ messages: DirectMessage[] }>(
+                                  settings,
+                                  `/social/messages/${peer}?before=${messages[0].seq}`,
+                                );
+                                if (selectedRef.current === peer) {
+                                  setOlder(true);
+                                  setMessages((old) => [...r.messages, ...old]);
+                                  if (!r.messages.length) notify('已到最早的消息。');
+                                }
+                              })
+                            }
+                          >
+                            加载更早消息
+                          </button>
+                        )}
+                        {!messages.length && (
+                          <EmptyState
+                            icon={<MessageCircle />}
+                            title="从一句问候开始。"
+                            text="发一条消息，这段对话会同步到你已登录的设备。"
+                          />
+                        )}
+                        {messages.map((m, index) => {
+                          const date = new Date(m.createdAt),
+                            previous = messages[index - 1],
+                            first =
+                              !previous || dayOf(date) !== dayOf(new Date(previous.createdAt));
+                          return (
+                            <div className="social-msg-group" key={m.seq}>
+                              {first && (
+                                <div className="social-day">
+                                  <span>{dayName(date, new Date())}</span>
+                                </div>
+                              )}
+                              <div
+                                className={`social-msg${m.senderId === session.user.id ? ' is-mine' : ''}`}
+                              >
+                                <div className="social-bubble">{m.content}</div>
+                                <time className="social-msg-time page-num" dateTime={m.createdAt}>
+                                  {clock(date)}
+                                </time>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <form
+                      className="social-composer"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!draft.trim() || busy) return;
+                        const peer = selected,
+                          input = draft;
+                        pendingId.current ||= crypto.randomUUID();
+                        const id = pendingId.current;
+                        void task('send', async () => {
+                          const r = await api<{ messages: DirectMessage[] }>(
+                            settings,
+                            `/social/messages/${peer}`,
+                            { id, content: input },
+                          );
+                          if (selectedRef.current === peer) {
+                            setMessages((old) => {
+                              const ids = new Set(r.messages.map((m) => m.id));
+                              return [...old.filter((m) => !ids.has(m.id)), ...r.messages].sort(
+                                (a, b) => a.seq - b.seq,
+                              );
+                            });
+                            setDraft('');
+                            pendingId.current = null;
+                            setOlder(false);
+                          }
+                        });
+                      }}
+                    >
+                      <textarea
+                        ref={composer}
+                        aria-label="聊天消息"
+                        rows={1}
+                        maxLength={5000}
+                        enterKeyHint="send"
+                        placeholder={`给 ${contact.displayName} 发消息…`}
+                        value={draft}
+                        disabled={!!busy}
+                        onChange={(e) => {
+                          setDraft(e.target.value);
+                          pendingId.current = null;
+                        }}
+                        onKeyDown={(e) => {
+                          // 回车发送，Shift+回车换行；输入法选字时的回车不算。
+                          if (
+                            e.key !== 'Enter' ||
+                            e.shiftKey ||
+                            e.nativeEvent.isComposing ||
+                            e.keyCode === 229
+                          )
+                            return;
+                          e.preventDefault();
+                          if (draft.trim() && !busy) e.currentTarget.form?.requestSubmit();
+                        }}
+                      />
+                      <button
+                        type="submit"
+                        className="primary"
+                        aria-label="发送消息"
+                        disabled={!!busy || !draft.trim()}
+                      >
+                        {busy === 'send' ? (
+                          <LoaderCircle className="spin" size={16} aria-hidden="true" />
+                        ) : (
+                          <Send size={16} aria-hidden="true" />
+                        )}
+                        发送
+                      </button>
+                    </form>
+                  </>
+                ) : (
+                  <EmptyState
+                    icon={<MessageCircle />}
+                    title="选一位朋友，聊聊此刻。"
+                    text="消息会同步到你已登录的设备。"
+                  />
+                )}
+              </section>
+            </div>
+          )
+        ) : tab === 'contacts' ? (
+          !overview ? (
+            errorCard || <Skeleton detail={false} />
+          ) : (
+            <div className="social-contacts">
+              <form
+                className="page-card social-add"
+                hidden={!showAddForm}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void task('add', async () => {
+                    await api(settings, '/social/contacts', { username });
+                    setUsername('');
+                    await refresh();
+                    notify('联系人申请已发送。');
+                  });
+                }}
+              >
+                <div className="social-add-head">
+                  <h2>
+                    <UserPlus size={18} aria-hidden="true" />
+                    添加联系人
+                  </h2>
                   <button
-                    className="text-link danger"
+                    type="button"
+                    className="icon-btn"
+                    aria-label="收起添加联系人"
+                    onClick={() => setAddOpen(false)}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                </div>
+                <label className="social-field">
+                  <span>对方的完整用户名</span>
+                  <input
+                    ref={addInput}
+                    id="contact-username"
+                    className="standard-input"
+                    required
+                    minLength={3}
+                    maxLength={32}
+                    placeholder="例如 astral_friend"
+                    autoComplete="off"
+                    aria-invalid={addError ? 'true' : undefined}
+                    aria-describedby="contact-username-help"
+                    value={username}
+                    onChange={(e) => {
+                      setUsername(e.target.value.toLowerCase());
+                      if (addError) setFail(null);
+                    }}
+                  />
+                </label>
+                <p className="page-help" id="contact-username-help">
+                  把你的用户名 @{session.user.username} 告诉朋友。对方接受申请后，就能聊天。
+                </p>
+                {addError && (
+                  <p className="page-field-error" role="alert">
+                    {addError}
+                  </p>
+                )}
+                <div className="social-add-actions">
+                  <button type="submit" className="primary" disabled={!!busy}>
+                    <Send size={16} aria-hidden="true" />
+                    发送申请
+                  </button>
+                </div>
+              </form>
+              {pageError && (
+                <div className="page-alert" role="alert">
+                  {pageError}
+                </div>
+              )}
+              {(overview.incoming.length > 0 || overview.outgoing.length > 0) && (
+                <section
+                  className="page-card page-card-block"
+                  aria-labelledby="social-requests-title"
+                >
+                  <div className="page-card-head">
+                    <h2 id="social-requests-title">联系人申请</h2>
+                    <small className="page-num">
+                      {overview.incoming.length + overview.outgoing.length}
+                    </small>
+                  </div>
+                  <ul className="social-rows">
+                    {overview.incoming.map((u) => (
+                      <li className="social-row" key={u.id}>
+                        {avatar(u, true)}
+                        <div className="social-row-copy">
+                          <b>{u.displayName}</b>
+                          <small className="social-row-meta">
+                            <Pill tone="warning">希望添加你</Pill>
+                            <span>@{u.username}</span>
+                          </small>
+                        </div>
+                        <div className="social-row-actions">
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label={`接受 ${u.displayName} 的申请`}
+                            disabled={!!busy}
+                            onClick={() =>
+                              void task('accept', async () => {
+                                await api(settings, `/social/contacts/${u.id}`, { accept: true });
+                                await refresh();
+                              })
+                            }
+                          >
+                            <Check size={18} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label={`拒绝 ${u.displayName} 的申请`}
+                            disabled={!!busy}
+                            onClick={() =>
+                              void task('reject', async () => {
+                                await api(settings, `/social/contacts/${u.id}`, { accept: false });
+                                await refresh();
+                              })
+                            }
+                          >
+                            <X size={18} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                    {overview.outgoing.map((u) => (
+                      <li className="social-row" key={u.id}>
+                        {avatar(u, true)}
+                        <div className="social-row-copy">
+                          <b>{u.displayName}</b>
+                          <small className="social-row-meta">
+                            <Pill>等待接受</Pill>
+                            <span>@{u.username}</span>
+                          </small>
+                        </div>
+                        <div className="social-row-actions">
+                          <button
+                            type="button"
+                            className="text-link"
+                            disabled={!!busy}
+                            onClick={() =>
+                              void task('cancel', async () => {
+                                await api(settings, `/social/contacts/${u.id}`, undefined, 'DELETE');
+                                await refresh();
+                              })
+                            }
+                          >
+                            撤回
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {contacts.length ? (
+                <ul className="social-contact-grid">
+                  {contacts.map((u) => (
+                    <li className="page-card social-contact" key={u.id}>
+                      <div className="social-contact-top">
+                        {avatar(u)}
+                        <div className="social-contact-id">
+                          <h2>{u.displayName}</h2>
+                          <small>@{u.username}</small>
+                        </div>
+                      </div>
+                      {u.bio && <p className="social-contact-bio">{u.bio}</p>}
+                      <div className="social-contact-foot">
+                        <span className="social-contact-city">
+                          {u.city && (
+                            <>
+                              <MapPin size={14} aria-hidden="true" />
+                              <span>{u.city}</span>
+                            </>
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          className="secondary"
+                          aria-label={`给${u.displayName}发消息`}
+                          onClick={() => {
+                            openConversation(u.id);
+                            setTab('chat');
+                          }}
+                        >
+                          <Send size={15} aria-hidden="true" />
+                          发消息
+                          {!!u.unread && (
+                            <span className="page-badge" aria-label={`${u.unread} 条未读`}>
+                              {u.unread > 99 ? '99+' : u.unread}
+                            </span>
+                          )}
+                        </button>
+                      </div>
+                      <details className="social-more">
+                        <summary>更多</summary>
+                        <p>移除后双方无法继续聊天和查看共享位置。</p>
+                        <button
+                          type="button"
+                          className="text-link danger"
+                          disabled={!!busy}
+                          onClick={() =>
+                            void task('remove', async () => {
+                              await api(settings, `/social/contacts/${u.id}`, undefined, 'DELETE');
+                              await refresh();
+                            })
+                          }
+                        >
+                          确认移除联系人
+                        </button>
+                      </details>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="page-card">
+                  <EmptyState
+                    icon={<Users />}
+                    title="还没有联系人"
+                    text={`把你的用户名 @${session.user.username} 告诉朋友，或者在这里发送申请。`}
+                    action={
+                      <button type="button" className="secondary" onClick={() => setAddOpen(true)}>
+                        <UserPlus size={16} aria-hidden="true" />
+                        添加朋友
+                      </button>
+                    }
+                  />
+                </div>
+              )}
+            </div>
+          )
+        ) : (
+          <div className="social-map-grid">
+            <section className="page-card social-map" aria-label="联系人分享的位置">
+              {loadMap ? (
+                <Suspense fallback={<div className="social-inline-empty">正在准备地图…</div>}>
+                  <ContactMap locations={liveLocations} names={names} />
+                </Suspense>
+              ) : (
+                <div className="social-map-placeholder">
+                  <span className="page-empty-icon" aria-hidden="true">
+                    <MapIcon />
+                  </span>
+                  <strong>看看朋友分享的位置</strong>
+                  <p>
+                    地图由 OpenStreetMap 提供。加载后会向地图服务请求当前视野的底图，分享位置无需先加载地图。
+                  </p>
+                  <button type="button" className="secondary" onClick={() => setLoadMap(true)}>
+                    加载地图
+                  </button>
+                </div>
+              )}
+            </section>
+            <section className="page-card social-share" aria-labelledby="social-share-title">
+              <div className="social-share-top">
+                <div>
+                  <h2 id="social-share-title">位置分享</h2>
+                  <p className="social-share-state" role="status">
+                    {own ? '你正在分享位置' : '位置分享已关闭'}
+                  </p>
+                </div>
+                <Pill tone={own ? 'success' : undefined}>{own ? '近似位置' : '默认关闭'}</Pill>
+              </div>
+              <p className="page-help">
+                <ShieldCheck size={14} aria-hidden="true" />
+                <span>
+                  仅对已接受的联系人可见。每次只获取一次近似位置，不会持续追踪或保存路线；坐标约化到
+                  100 米量级，实际精度可能更低。
+                </span>
+              </p>
+              {own && (
+                <p className="page-help">
+                  <span>
+                    本次有效至 {dateLabel(own.expiresAt)}，到期自动停止。停止后，联系人下一次刷新即移除。
+                  </span>
+                </p>
+              )}
+              <div className="social-share-duration">
+                <span id={durationLabel}>分享有效期</span>
+                <div className="page-seg" role="group" aria-labelledby={durationLabel}>
+                  <button type="button" aria-pressed={duration === 15} onClick={() => setDuration(15)}>
+                    15 分钟
+                  </button>
+                  <button type="button" aria-pressed={duration === 60} onClick={() => setDuration(60)}>
+                    1 小时
+                  </button>
+                </div>
+              </div>
+              <div className="social-share-actions">
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!!busy}
+                  onClick={() => void share()}
+                >
+                  {busy === 'location' ? (
+                    <LoaderCircle className="spin" size={16} aria-hidden="true" />
+                  ) : (
+                    <MapPin size={16} aria-hidden="true" />
+                  )}
+                  {own ? '更新此刻位置' : '分享此刻位置'}
+                </button>
+                {own && (
+                  <button
+                    type="button"
+                    className="secondary"
                     disabled={!!busy}
                     onClick={() =>
-                      void task('remove', async () => {
-                        await api(settings, `/social/contacts/${u.id}`, undefined, 'DELETE');
+                      void task('stop', async () => {
+                        await api(settings, '/social/location', undefined, 'DELETE');
                         await refresh();
+                        notify('位置分享已停止。');
                       })
                     }
                   >
-                    确认移除联系人
+                    停止分享
                   </button>
-                </details>
-              </div>
-            ))}
-            {!overview?.contacts.length && (
-              <p className="field-help">先添加一位朋友，开始新的对话。</p>
-            )}
-          </section>
-        </div>
-      ) : tab === 'chat' && !overview ? (
-        <section className="surface social-empty" role="status">
-          <LoaderCircle className="spin" size={24} />
-          <p>正在读取联系人…</p>
-        </section>
-      ) : tab === 'chat' && !overview?.contacts.length ? (
-        <section className="surface social-empty">
-          <Users size={32} />
-          <h2>还没有联系人</h2>
-          <p>添加一位朋友，开始跨设备同步的聊天。</p>
-          <button className="primary" onClick={() => setTab('contacts')}>
-            <UserPlus size={16} />
-            添加朋友
-          </button>
-        </section>
-      ) : tab === 'chat' ? (
-        <div className={`chat-layout social-chat-layout${contact ? ' has-selection' : ''}`}>
-          <aside className="surface contact-list">
-            <h2>对话</h2>
-            {overview?.contacts.map((u) => (
-              <button
-                className={`contact-choice ${selected === u.id ? 'selected' : ''}`}
-                key={u.id}
-                onClick={() => setSelected(u.id)}
-                disabled={!!busy}
-              >
-                <div className="avatar">{u.displayName.slice(0, 1)}</div>
-                <span>
-                  <b>{u.displayName}</b>
-                  <small>{u.latest?.content || '说声你好吧'}</small>
-                </span>
-                {!!u.unread && (
-                  <span className="unread-count" aria-label={`${u.unread} 条未读消息`}>
-                    {u.unread > 99 ? '99+' : u.unread}
-                  </span>
                 )}
-              </button>
-            ))}
-            {!overview?.contacts.length && (
-              <div className="small-empty">
-                <Users size={28} />
-                <p>还没有联系人</p>
-                <button className="text-link" onClick={() => setTab('contacts')}>
-                  添加朋友 <ArrowRight size={14} aria-hidden="true" />
-                </button>
               </div>
-            )}
-          </aside>
-          <section className="surface chat-panel">
-            {contact ? (
-              <>
-                <div className="chat-heading">
-                  <button
-                    className="icon-btn social-back"
-                    aria-label="返回联系人列表"
-                    onClick={() => setSelected('')}
-                  >
-                    <ChevronLeft size={18} />
-                  </button>
-                  <div>
-                    <h2>{contact.displayName}</h2>
-                    <small>
-                      @{contact.username}
-                      {contact.city ? ` · ${contact.city}` : ''}
-                    </small>
-                  </div>
-                  <span className="tag">联系人私聊</span>
-                </div>
-                <div className="message-scroll" ref={scroll}>
-                  {messages.length >= 100 && (
-                    <button
-                      className="text-link"
-                      disabled={!!busy}
-                      onClick={() =>
-                        void task('older', async () => {
-                          const peer = selected;
-                          const r = await api<{ messages: DirectMessage[] }>(
-                            settings,
-                            `/social/messages/${peer}?before=${messages[0].seq}`,
-                          );
-                          if (selectedRef.current === peer) {
-                            setOlder(true);
-                            setMessages((old) => [...r.messages, ...old]);
-                            if (!r.messages.length) notify('已到最早的消息。');
-                          }
-                        })
-                      }
+            </section>
+            <section className="page-card social-sharing" aria-labelledby="social-sharing-title">
+              <div className="page-card-head">
+                <h2 id="social-sharing-title">正在分享</h2>
+                <small className="page-num">{liveLocations.length}</small>
+              </div>
+              {!liveLocations.length && (
+                <p className="page-help" role={overview ? undefined : 'status'}>
+                  <span>
+                    {overview
+                      ? '现在还没有人分享位置。朋友主动分享后，会出现在这里。'
+                      : '正在读取位置分享…'}
+                  </span>
+                </p>
+              )}
+              <ul className="social-rows">
+                {liveLocations.map((p) => (
+                  <li className="social-row" key={p.userId}>
+                    <span
+                      className={`social-dot${p.userId === session.user.id ? ' is-me' : ''}`}
+                      aria-hidden="true"
                     >
-                      加载更早消息
-                    </button>
-                  )}
-                  {!messages.length && (
-                    <div className="small-empty">
-                      <MessageCircle size={30} />
-                      <p>从一句问候开始。</p>
-                    </div>
-                  )}
-                  {messages.map((m) => (
-                    <div
-                      className={`message ${m.senderId === session.user.id ? 'mine' : ''}`}
-                      key={m.seq}
-                    >
-                      <small>
-                        {m.senderId === session.user.id ? '我' : contact.displayName} ·{' '}
-                        {dateLabel(m.createdAt)}
+                      <MapPin size={16} />
+                    </span>
+                    <div className="social-row-copy">
+                      <b>{names[p.userId] || '联系人'}</b>
+                      <small className="page-num">
+                        {p.latitude.toFixed(3)}, {p.longitude.toFixed(3)} · 约 {Math.round(p.accuracy)}{' '}
+                        米范围 · {dateLabel(p.updatedAt)} 更新 · {dateLabel(p.expiresAt)} 失效
                       </small>
-                      <p>{m.content}</p>
                     </div>
-                  ))}
-                </div>
-                <form
-                  className="message-composer"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!draft.trim() || busy) return;
-                    const peer = selected,
-                      input = draft;
-                    pendingId.current ||= crypto.randomUUID();
-                    const id = pendingId.current;
-                    void task('send', async () => {
-                      const r = await api<{ messages: DirectMessage[] }>(
-                        settings,
-                        `/social/messages/${peer}`,
-                        { id, content: input },
-                      );
-                      if (selectedRef.current === peer) {
-                        setMessages((old) => {
-                          const ids = new Set(r.messages.map((m) => m.id));
-                          return [...old.filter((m) => !ids.has(m.id)), ...r.messages].sort(
-                            (a, b) => a.seq - b.seq,
-                          );
-                        });
-                        setDraft('');
-                        pendingId.current = null;
-                        setOlder(false);
-                      }
-                    });
-                  }}
-                >
-                  <textarea
-                    aria-label="聊天消息"
-                    rows={2}
-                    maxLength={5000}
-                    placeholder={`给 ${contact.displayName} 发消息…`}
-                    value={draft}
-                    disabled={!!busy}
-                    onChange={(e) => {
-                      setDraft(e.target.value);
-                      pendingId.current = null;
-                    }}
-                  />
-                  <button
-                    className="primary"
-                    aria-label="发送消息"
-                    disabled={!!busy || !draft.trim()}
-                  >
-                    {busy === 'send' ? (
-                      <LoaderCircle className="spin" size={18} />
-                    ) : (
-                      <Send size={18} />
-                    )}
-                  </button>
-                </form>
-              </>
-            ) : (
-              <div className="small-empty">
-                <MessageCircle size={36} />
-                <h2>选一位朋友，聊聊此刻。</h2>
-                <p>消息会同步到你已登录的设备。</p>
-              </div>
-            )}
-          </section>
-        </div>
-      ) : (
-        <>
-          <section className="surface location-controls">
-            <div>
-              <div className="section-title">
-                <Shield size={20} />
-                <h2>{own ? '你正在分享位置' : '位置分享已关闭'}</h2>
-                <span className="tag">{own ? '近似位置' : '默认关闭'}</span>
-              </div>
-              <p className="field-help">
-                点击后获取一次近似位置，仅对已接受的联系人可见；不会持续追踪或保存路线。坐标约化到
-                100 米量级，实际精度可能更低。
-              </p>
-              {own && (
-                <p className="field-help">
-                  本次有效至 {dateLabel(own.expiresAt)}。停止后，联系人下一次刷新即移除。
-                </p>
-              )}
-            </div>
-            <div className="action-row">
-              <label className="sr-only" htmlFor="share-duration">
-                分享有效期
-              </label>
-              <select
-                id="share-duration"
-                className="standard-input"
-                value={duration}
-                onChange={(e) => setDuration(Number(e.target.value) as 15 | 60)}
-              >
-                <option value={15}>有效 15 分钟</option>
-                <option value={60}>有效 1 小时</option>
-              </select>
-              <button className="primary" disabled={!!busy} onClick={() => void share()}>
-                {busy === 'location' ? (
-                  <LoaderCircle className="spin" size={17} />
-                ) : (
-                  <MapPin size={17} />
-                )}{' '}
-                {own ? '更新此刻位置' : '分享此刻位置'}
-              </button>
-              {own && (
-                <button
-                  className="secondary"
-                  disabled={!!busy}
-                  onClick={() =>
-                    void task('stop', async () => {
-                      await api(settings, '/social/location', undefined, 'DELETE');
-                      await refresh();
-                      notify('位置分享已停止。');
-                    })
-                  }
-                >
-                  停止分享
-                </button>
-              )}
-            </div>
-          </section>
-          <section className="surface map-surface">
-            {loadMap ? (
-              <Suspense fallback={<div className="small-empty">正在准备地图…</div>}>
-                <ContactMap locations={liveLocations} names={names} />
-              </Suspense>
-            ) : (
-              <div className="map-placeholder">
-                <MapIcon size={42} />
-                <h2>看看朋友分享的位置</h2>
-                <p>
-                  地图由 OpenStreetMap
-                  提供。加载后会向地图服务请求当前视野的底图，分享位置无需先加载地图。
-                </p>
-                <button className="secondary" onClick={() => setLoadMap(true)}>
-                  加载地图
-                </button>
-              </div>
-            )}
-          </section>
-          <section className="surface">
-            <h2>正在分享 · {liveLocations.length}</h2>
-            {!liveLocations.length && (
-              <p className="field-help">现在还没有人分享位置。朋友主动分享后会出现在这里。</p>
-            )}
-            {liveLocations.map((p) => (
-              <div className="person-row" key={p.userId}>
-                <MapPin size={20} />
-                <span>
-                  <b>{names[p.userId] || '联系人'}</b>
-                  <small>
-                    {p.latitude.toFixed(3)}, {p.longitude.toFixed(3)} · 约 {Math.round(p.accuracy)}{' '}
-                    米范围 · {dateLabel(p.updatedAt)} 更新 · {dateLabel(p.expiresAt)} 失效
-                  </small>
-                </span>
-              </div>
-            ))}
-          </section>
-        </>
-      )}
+                    {p.userId === session.user.id && <Pill tone="success">我</Pill>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -231,7 +231,7 @@ export function InvestmentDphSearch({ control, demo, onOpen }: {
     setChoosing(!choosing);
   };
   if (!missing.length && !record.findings.length && record.status === 'idle') return null;
-  return <section className="investment-dph" aria-label="DPH 查找缺失字段">
+  return <section className={`investment-dph${control.error ? ' investment-dph-error' : ''}`} aria-label="DPH 查找缺失字段">
     <div className="investment-dph-heading">
       <div>
         <h3><Search size={17} aria-hidden="true" />{demo ? 'DPH 查证演示' : '本机 DPH 资料查证'}</h3>

@@ -287,6 +287,7 @@ export function SuperAgentPersonalPanel({
   demo = false,
   initialTab = 'activity',
   request,
+  embedded = false,
 }: {
   settings: Settings;
   tasks: readonly SuperAgentPersonalTask[];
@@ -299,6 +300,8 @@ export function SuperAgentPersonalPanel({
   demo?: boolean;
   initialTab?: SuperAgentPersonalTab;
   request?: SuperAgentFollowRequest;
+  // 放进手机上从右侧滑出的栏目面板时，标题和关闭按钮由外面的面板提供。
+  embedded?: boolean;
 }) {
   const [active, setActive] = useState<SuperAgentPersonalTab>(request?.tab ?? initialTab);
   const [demoAgenda, setDemoAgenda] = useState<AgendaItem[]>([]);
@@ -320,11 +323,11 @@ export function SuperAgentPersonalPanel({
     setActive(tabs[next].id);
     controls.current[next]?.focus();
   }
-  return <aside className="sa-personal-panel" aria-label="个人助理面板">
-    <header className="sa-personal-header">
+  return <aside className={'sa-personal-panel' + (embedded ? ' is-embedded' : '')} aria-label="个人助理面板">
+    {!embedded && <header className="sa-personal-header">
       <div className="sa-personal-heading"><Target size={19} aria-hidden="true" /><h2>个人助理</h2></div>
       {onClose && <button className="sa-personal-action" type="button" aria-label="关闭个人助理面板" onClick={onClose}><X size={18} /></button>}
-    </header>
+    </header>}
     <nav className="sa-personal-tabs" role="tablist" aria-label="个人助理内容">
       {tabs.map(({ id: tab, label, icon: Icon }, index) => <button key={tab} ref={node => { controls.current[index] = node; }} type="button" role="tab"
         id={id + '-' + tab} aria-controls={id + '-panel-' + tab} aria-selected={active === tab} tabIndex={active === tab ? 0 : -1}

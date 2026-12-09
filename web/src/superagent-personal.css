@@ -1,10 +1,4 @@
 .sa-personal-panel {
-  --sa-success: #16794f;
-  --sa-success-bg: color-mix(in srgb, #16794f 12%, var(--surface));
-  --sa-warning: #a86408;
-  --sa-warning-bg: color-mix(in srgb, #d97706 12%, var(--surface));
-  --sa-danger: #c43b43;
-  --sa-danger-bg: color-mix(in srgb, #c43b43 12%, var(--surface));
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
   min-width: 0;
@@ -12,14 +6,6 @@
   max-width: 100%;
   background: var(--surface);
   color: var(--text);
-}
-:root[data-theme='dark'] .sa-personal-panel {
-  --sa-success: #4ade80;
-  --sa-success-bg: color-mix(in srgb, #4ade80 14%, var(--surface));
-  --sa-warning: #fbbf24;
-  --sa-warning-bg: color-mix(in srgb, #fbbf24 14%, var(--surface));
-  --sa-danger: #fb7185;
-  --sa-danger-bg: color-mix(in srgb, #fb7185 15%, var(--surface));
 }
 .sa-personal-header,
 .sa-personal-heading,
@@ -53,7 +39,7 @@
   margin: 0 14px;
   padding: 4px;
   border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-soft);
 }
 .sa-personal-tabs button {
@@ -63,7 +49,7 @@
   min-height: 36px;
   padding: 5px;
   gap: 5px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;
@@ -113,7 +99,7 @@
   padding: 5px 8px;
   gap: 5px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   font-size: 12px;
@@ -136,7 +122,7 @@
   gap: 8px;
   padding: 10px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
 }
 .sa-goal-form label {
   display: grid;
@@ -151,7 +137,7 @@
   min-width: 0;
   padding: 7px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface-soft);
   color: var(--text);
 }
@@ -164,7 +150,7 @@
   gap: 8px;
   border: 1px solid var(--border);
   border-inline-start: 3px solid var(--accent);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--surface-soft);
 }
 .sa-goal-next > div,
@@ -177,7 +163,7 @@
 .sa-goal-next small,
 .sa-personal-item summary small {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .sa-goal-next strong,
 .sa-personal-item summary strong {
@@ -192,7 +178,7 @@
 .sa-personal-item {
   min-width: 0;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
 }
 .sa-personal-item > summary {
   display: flex;
@@ -228,7 +214,7 @@
   overflow-wrap: anywhere;
 }
 .sa-personal-error {
-  color: var(--danger, #ba4141);
+  color: var(--danger);
 }
 .sa-personal-item-body progress {
   width: 100%;
@@ -266,4 +252,10 @@
     margin-inline: 9px;
   }
   .sa-personal-tabs button { gap: 3px; padding-inline: 2px; }
+}
+
+/* 放进手机的栏目面板时没有自己的标题行：标签行在上，内容占满剩余高度。 */
+.sa-personal-panel.is-embedded {
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
 }

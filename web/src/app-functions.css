@@ -1,59 +1,135 @@
 .app-function-requests {
+  display: grid;
+  gap: 10px;
   min-width: 0;
   margin: 12px 0;
 }
 .app-function-request {
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface);
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--warning) 38%, var(--border));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--warning) 4%, var(--surface));
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: 1.55;
   overflow-wrap: anywhere;
+}
+.app-function-request[data-tone='info'] {
+  border-color: color-mix(in srgb, var(--info) 38%, var(--border));
+  background: color-mix(in srgb, var(--info) 4%, var(--surface));
 }
 .app-function-request h3 {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 12px;
-  font-size: 1rem;
+  margin: 0 0 2px;
+  font-size: var(--text-base);
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--text);
+}
+.app-function-request h3 > svg {
+  flex: none;
+  color: var(--warning);
+}
+.app-function-request[data-tone='info'] h3 > svg {
+  color: var(--info);
 }
 .app-function-request p {
-  margin: 8px 0;
+  margin: 2px 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.55;
 }
 .app-function-request small {
   display: block;
   color: var(--muted);
-  margin-top: 6px;
+  font-size: var(--text-xs);
+  margin-top: 2px;
 }
+:root .app-function-requests .app-function-request pre.app-function-body,
 .app-function-body {
+  margin: 2px 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  max-width: 100%;
   max-height: 38dvh;
-  overflow-y: auto;
-  font: inherit;
-  padding: 12px;
-  background: var(--bg);
-  border-radius: 10px;
+  overflow: auto;
+  font: 400 var(--text-xs) / 1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  padding: 8px 10px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--warning) 26%, var(--border));
+  border-radius: var(--radius-sm);
 }
 .app-function-request details {
   max-height: 30dvh;
   overflow: auto;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+.app-function-request details summary {
+  cursor: pointer;
+  color: var(--muted);
 }
 .app-function-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 14px;
+  margin-top: 4px;
 }
 .app-function-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 40px;
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: 20px;
 }
-@media (max-width: 400px) {
+.app-function-actions button:hover:not(:disabled) {
+  background: var(--surface-active);
+  color: var(--text);
+}
+.app-function-actions button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.app-function-actions button.primary:hover:not(:disabled) {
+  opacity: 0.92;
+  color: var(--on-accent);
+}
+@media (max-width: 360px) {
   .app-function-request {
     padding: 12px;
   }
+  .app-function-actions button {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 32px;
+    padding: 5px 10px;
+    white-space: normal;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-function-request.ui-page-enter {
+    animation: none;
+  }
+}
+:root[data-motion='reduced'] .app-function-request.ui-page-enter {
+  animation: none;
 }

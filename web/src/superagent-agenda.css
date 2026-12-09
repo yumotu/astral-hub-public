@@ -33,7 +33,7 @@
   gap: 6px;
   padding: 6px 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: 12px;
 }
@@ -56,14 +56,14 @@
   gap: 3px;
   padding: 5px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   text-align: center;
 }
 .sa-calendar-weekday {
   padding-block: 4px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .sa-calendar-day {
   display: grid;
@@ -72,7 +72,7 @@
   min-width: 0;
   min-height: 38px;
   gap: 1px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   color: var(--text);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -85,7 +85,7 @@
 }
 .sa-calendar-day small {
   color: var(--accent);
-  font-size: 9px;
+  font-size: var(--text-xs);
   line-height: 1;
 }
 .sa-planning-form,
@@ -94,7 +94,7 @@
   gap: 9px;
   padding: 10px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface);
 }
 .sa-planning-form label {
@@ -110,7 +110,7 @@
   min-height: 34px;
   padding: 5px 7px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface-soft);
   color: var(--text);
   font: inherit;
@@ -140,7 +140,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  color: var(--danger, #b8444a);
+  color: var(--danger);
 }
 .sa-agenda-items {
   display: grid;
@@ -155,7 +155,7 @@
   gap: 7px;
   padding: 8px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
 }
 .sa-agenda-items li > div {
@@ -167,7 +167,7 @@
 }
 .sa-agenda-items strong { color: var(--text); font-size: 13px; }
 .sa-agenda-items small,
-.sa-agenda-items p { margin: 0; color: var(--muted); font-size: 11px; }
+.sa-agenda-items p { margin: 0; color: var(--muted); font-size: var(--text-xs); }
 .sa-agenda-items p { white-space: pre-wrap; }
 .sa-agenda-items .is-done strong { text-decoration: line-through; }
 .sa-agenda-check {
@@ -176,20 +176,20 @@
   min-height: 29px;
   place-items: center;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   color: var(--accent);
 }
 .sa-briefing-status { grid-template-columns: auto minmax(0, 1fr); align-items: center; color: var(--accent); }
 .sa-briefing-status div { display: grid; gap: 3px; }
 .sa-briefing-status strong { font-size: 13px; color: var(--text); }
-.sa-briefing-status small { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.sa-briefing-status small { font-size: var(--text-xs); color: var(--muted); overflow-wrap: anywhere; }
 .sa-briefing-channel { display: flex; align-items: center; gap: 5px; }
 .sa-briefing-channel svg { flex: 0 0 auto; }
 .sa-briefing-history { display: grid; gap: 7px; min-width: 0; }
 .sa-briefing-history details {
   padding: 8px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
 }
 .sa-briefing-history summary {
@@ -205,4 +205,194 @@
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Mirroring the agenda into the phone calendar (Android). */
+.sa-calendar-sync-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 54px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.sa-calendar-sync-icon {
+  display: grid;
+  flex: 0 0 29px;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  background: var(--surface);
+}
+.sa-calendar-sync-copy {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.sa-calendar-sync-copy strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.sa-calendar-sync-copy small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.sa-calendar-sync-copy small.is-error { color: var(--danger); }
+.sa-calendar-add { margin-top: 7px; }
+.sa-sheet-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(15, 18, 24, 0.45);
+  animation: sa-sheet-fade 160ms ease-out;
+}
+.sa-sheet {
+  display: grid;
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(86vh - env(safe-area-inset-bottom));
+  gap: 12px;
+  /* The sheet reaches the bottom of the screen, which on a phone lies under the system bar. */
+  padding: 14px 14px calc(18px + env(safe-area-inset-bottom));
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  background: var(--surface);
+  box-shadow: 0 -10px 34px rgba(0, 0, 0, 0.18);
+  animation: sa-sheet-up 180ms ease-out;
+}
+.sa-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sa-sheet-header h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+}
+.sa-sheet-section { margin: 2px 0 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+.sa-sheet-desc { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.sa-sheet-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.sa-sheet .check-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.sa-sheet .check-line > input[type='checkbox'] {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.sa-sheet .check-line > span { flex: 1; min-width: 0; }
+.sa-sheet .check-line small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+/* A phone can have many calendars. The list scrolls on its own so that the buttons below stay in view. */
+.sa-calendar-list {
+  display: grid;
+  gap: 6px;
+  max-height: 38vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sa-calendar-restore {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+}
+.sa-calendar-restore .sa-personal-action { justify-self: start; }
+.sa-calendar-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.sa-calendar-option.is-selected {
+  border-color: var(--accent);
+  background: var(--surface-active);
+  font-weight: 600;
+}
+.sa-calendar-option input[type='radio'] { flex-shrink: 0; margin: 0; accent-color: var(--accent); }
+.sa-calendar-clear { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.sa-calendar-clear-button {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+}
+.sa-calendar-clear-button:hover { background: var(--surface-soft); }
+.sa-calendar-clear-confirm {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+}
+.sa-calendar-clear-confirm p { margin: 0; color: var(--text); font-size: 12px; line-height: 1.55; }
+.sa-calendar-clear-confirm > div { display: flex; justify-content: flex-end; gap: 8px; }
+.sa-sheet .sa-personal-action.is-danger {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: #ffffff;
+  font-weight: 600;
+}
+.sa-sheet-footnote { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.toast > .sa-calendar-toast-text {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+@keyframes sa-sheet-up { from { transform: translateY(24px); opacity: 0; } }
+@keyframes sa-sheet-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .sa-sheet, .sa-sheet-overlay { animation: none; }
 }

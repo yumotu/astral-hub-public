@@ -1,0 +1,1232 @@
+/* 塔罗：抽牌、图鉴与手记。断点只用 1100 / 768 / 480 / 360px。
+   卡片、状态胶囊、空状态、输入框等通用样式在 page-kit.css；图鉴的牌面网格与详情弹窗仍在 style.css。 */
+.tarot-main {
+  padding-bottom: 24px;
+}
+.tarot-main > :is(.tarot-head, .tarot-tabs, #tarot-panel),
+.tarot-main #tarot-panel > * {
+  width: 100%;
+  max-width: 920px;
+  margin-right: auto;
+  margin-left: auto;
+}
+.tarot-main #tarot-panel:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+/* ---------- 页头：标题按词组折行 ---------- */
+.tarot-head {
+  margin-bottom: 12px;
+}
+.tarot-main .tarot-head .eyebrow {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+.tarot-main h1.tarot-title {
+  margin: 4px 0 0;
+  font-family: 'Songti SC', 'STSong', 'Noto Serif SC', Georgia, serif;
+  font-size: 28px;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: 1px;
+  color: var(--text);
+  text-wrap: balance;
+}
+.tarot-title span,
+.tarot-title em {
+  display: inline-block;
+}
+.tarot-title em {
+  font-style: normal;
+  color: var(--accent);
+}
+.tarot-head > p {
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+  line-height: 20px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 分段标签：抽牌 / 图鉴 / 手记 ---------- */
+.tarot-tabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 16px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm);
+}
+.tarot-tabs-pill {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 3);
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  transform: translate3d(calc(var(--tab, 0) * 100%), 0, 0);
+  pointer-events: none;
+}
+.tarot-tab {
+  position: relative;
+  z-index: var(--z-base);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-standard);
+}
+.tarot-tab > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.tarot-tab[aria-selected='true'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.tarot-tab-count {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--muted);
+}
+.tarot-tab[aria-selected='true'] .tarot-tab-count {
+  color: var(--accent);
+}
+
+/* ---------- 分区卡片 ---------- */
+.tarot-column {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.tarot-card {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.tarot-card > .page-card-head {
+  min-height: 48px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+}
+.tarot-card > .page-card-head small {
+  letter-spacing: 0.06em;
+}
+.tarot-card > .page-card-head .tarot-head-label {
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.tarot-step {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--accent);
+}
+.tarot-card-body {
+  display: grid;
+  /* 列宽不超过卡片本身，内容再宽也不会把标题挤出可视区。 */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  padding: 16px 14px;
+}
+.tarot-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-soft);
+}
+.tarot-foot-note {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--muted);
+}
+.tarot-foot-note > svg {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  flex: none;
+}
+
+/* ---------- 01 留一个问题给自己 ---------- */
+.tarot-field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+.tarot-label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text);
+}
+.tarot-note {
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--muted);
+}
+.tarot-main .tarot-question {
+  min-height: 104px;
+  max-height: 320px;
+  line-height: 1.7;
+  resize: vertical;
+}
+.tarot-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.tarot-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tarot-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 10px 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  font-size: var(--text-sm);
+  line-height: 20px;
+  color: var(--text);
+  text-align: left;
+  overflow-wrap: anywhere;
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard);
+}
+.tarot-chip > svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--muted);
+}
+.tarot-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.tarot-chip-sk {
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+}
+.tarot-chip-sk:nth-child(1) {
+  width: 190px;
+}
+.tarot-chip-sk:nth-child(2) {
+  width: 224px;
+}
+.tarot-chip-sk:nth-child(3) {
+  width: 168px;
+}
+.tarot-main .page-help .page-link {
+  vertical-align: middle;
+}
+.tarot-spreads {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.tarot-spread {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  text-align: left;
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard);
+}
+.tarot-spread:disabled {
+  opacity: 1;
+}
+.tarot-spread[aria-checked='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.tarot-spread-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.tarot-spread-copy b {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+.tarot-spread-copy small {
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--muted);
+}
+.tarot-spread-mini {
+  flex: none;
+  width: 31px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+.tarot-spread-mini i {
+  position: relative;
+  display: block;
+  width: 13px;
+  height: 23px;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+}
+.tarot-spread-mini i::after {
+  content: '✧';
+  position: absolute;
+  top: 3px;
+  left: 0;
+  font-family: serif;
+  font-size: var(--text-xs);
+  line-height: 1;
+  color: var(--muted);
+}
+.tarot-spread-mini.three {
+  width: 38px;
+}
+.tarot-spread-mini.three i {
+  width: 10px;
+  height: 22px;
+}
+.tarot-spread-mini.three i:first-child {
+  transform: translateY(2px) rotate(-9deg);
+}
+.tarot-spread-mini.three i:last-child {
+  transform: translateY(2px) rotate(9deg);
+}
+.tarot-radio {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+}
+.tarot-radio::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: inherit;
+  background: transparent;
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+.tarot-spread[aria-checked='true'] .tarot-radio {
+  border-color: var(--accent);
+}
+.tarot-spread[aria-checked='true'] .tarot-radio::after {
+  background: var(--accent);
+}
+
+/* ---------- 右侧的静心提示（宽度不小于 1100px 时显示） ---------- */
+.tarot-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 248px;
+  gap: 16px;
+  align-items: stretch;
+}
+.tarot-moment {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 20px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+}
+.moment-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-xs);
+  letter-spacing: 1.5px;
+  color: var(--muted);
+}
+.moment-top > svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.moment-top > span:last-child {
+  margin-left: auto;
+  letter-spacing: 0;
+}
+.tarot-moment h3 {
+  margin: 16px 0 0;
+  font-family: 'Songti SC', 'STSong', 'Noto Serif SC', Georgia, serif;
+  font-size: var(--text-lg);
+  font-weight: 400;
+  letter-spacing: 1px;
+  line-height: 1.8;
+  color: var(--text);
+}
+.tarot-moment p {
+  margin: 10px 0 0;
+  font-size: var(--text-sm);
+  line-height: 1.9;
+  color: var(--muted);
+}
+.moment-art {
+  position: relative;
+  flex: 1;
+  height: 150px;
+  min-height: 130px;
+}
+.moon-shape {
+  position: absolute;
+  left: 45%;
+  top: 22px;
+  width: 65px;
+  height: 65px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface-active);
+}
+.moon-shape::after {
+  content: '';
+  position: absolute;
+  left: 16px;
+  top: -6px;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  background: var(--surface-soft);
+}
+.horizon {
+  position: absolute;
+  left: 0;
+  bottom: -25px;
+  width: 250px;
+  height: 90px;
+  border: 1px solid var(--border);
+  border-radius: 50% 50% 0 0;
+  transform: rotate(-20deg);
+}
+.horizon.h1 {
+  left: -80px;
+}
+.horizon.h2 {
+  left: 16px;
+  bottom: -38px;
+  transform: rotate(12deg);
+}
+.mstar {
+  position: absolute;
+  color: var(--muted);
+}
+.mstar.one {
+  top: 24px;
+  left: 15px;
+  font-size: 24px;
+}
+.mstar.two {
+  top: 99px;
+  right: 4px;
+  font-size: 16px;
+}
+.tarot-moment > small {
+  position: relative;
+  margin-top: 12px;
+  font-size: var(--text-xs);
+  letter-spacing: 2px;
+  color: var(--muted);
+}
+
+/* ---------- 02 抽牌：牌堆 ---------- */
+.tarot-draw-body {
+  /* 牌堆按这一区域的宽度缩放，两侧的牌不会被卡片裁掉。 */
+  container-type: inline-size;
+  justify-items: center;
+  background: radial-gradient(
+    ellipse at 50% 60%,
+    var(--surface-soft) 0,
+    var(--surface-elevated) 72%
+  );
+  text-align: center;
+}
+.tarot-draw-body:not([data-phase='idle']):not([data-phase='drawing']) {
+  background: none;
+  text-align: left;
+}
+.card-fan {
+  --fan-w: min(119px, 15.4cqw);
+  --fan-h: min(186px, 24.2cqw);
+  --fan-step: min(66px, 8.6cqw);
+  --fan-sag: min(3px, 0.43cqw);
+  --fan-lift: min(24px, 3.4cqw);
+  position: relative;
+  width: min(100%, 650px);
+  height: min(244px, 34cqw);
+  margin-top: 8px;
+}
+.tarot-main button.fan-card {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  width: var(--fan-w);
+  height: var(--fan-h);
+  padding: 0;
+  opacity: 1;
+  transform: translateX(calc(-50% + var(--i) * var(--fan-step)))
+    translateY(calc(var(--i) * var(--i) * var(--fan-sag))) rotate(calc(var(--i) * 9deg));
+  transform-origin: 50% 170%;
+  filter: drop-shadow(0 5px 6px color-mix(in srgb, var(--text) 14%, transparent));
+  transition:
+    transform var(--dur-normal) var(--ease-standard),
+    filter var(--dur-normal) var(--ease-standard),
+    opacity var(--dur-fast) var(--ease-standard);
+}
+.tarot-main .fan-card:hover:not(:disabled) {
+  filter: drop-shadow(0 10px 10px color-mix(in srgb, var(--text) 18%, transparent));
+  transform: translateX(calc(-50% + var(--i) * var(--fan-step)))
+    translateY(calc(var(--i) * var(--i) * var(--fan-sag) - var(--fan-lift)))
+    rotate(calc(var(--i) * 9deg));
+}
+.tarot-main .fan-card.picked {
+  opacity: 0.32;
+  transform: translateX(calc(-50% + var(--i) * var(--fan-step)))
+    translateY(calc(var(--i) * var(--i) * var(--fan-sag) - var(--fan-lift) - 4px))
+    rotate(calc(var(--i) * 9deg));
+}
+.picked-label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 55%, transparent);
+  color: var(--on-accent);
+}
+.tarot-callout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 12px 0 0;
+  font-size: var(--text-sm);
+  line-height: 20px;
+  color: var(--muted);
+}
+
+/* ---------- 02 抽牌：牌面与解读 ---------- */
+.tarot-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+.tarot-result-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+.tarot-result-cards {
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+}
+.tarot-main .revealed-cards {
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+  margin: 0;
+}
+.tarot-main .face-wrap {
+  width: min(150px, calc((100% - 32px) / 3));
+  min-width: 0;
+  animation: reveal var(--dur-drawer) var(--ease-out-expo) both;
+}
+.tarot-main .position-label {
+  margin-bottom: 8px;
+  font-size: var(--text-xs);
+  line-height: 18px;
+  letter-spacing: 1px;
+  color: var(--muted);
+  text-align: center;
+  white-space: nowrap;
+}
+.tarot-main .position-label span {
+  margin-left: 6px;
+  letter-spacing: 0.5px;
+  color: var(--text-secondary);
+}
+.tarot-main .orientation {
+  display: block;
+  margin-top: 8px;
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--muted);
+  text-align: center;
+}
+.tarot-quote {
+  margin: 0;
+  font-family: 'Songti SC', 'STSong', 'Noto Serif SC', Georgia, serif;
+  font-size: var(--text-lg);
+  line-height: 1.7;
+  letter-spacing: 0.5px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.tarot-result-body {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.tarot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---------- 解读 ---------- */
+.tarot-reading {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.tarot-reading-head {
+  flex-wrap: wrap;
+  min-height: 28px;
+}
+.tarot-reading-head > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--accent);
+}
+.tarot-reading-head .page-pill {
+  margin-left: auto;
+}
+.tarot-summary {
+  margin: 0;
+  font-family: 'Songti SC', 'STSong', 'Noto Serif SC', Georgia, serif;
+  font-size: var(--text-lg);
+  line-height: 1.8;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tarot-interpretations {
+  display: grid;
+}
+.tarot-interpretations article {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.tarot-interpretations article:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.tarot-interpretations article:last-child {
+  padding-bottom: 0;
+}
+.tarot-interpretation-no {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--accent);
+}
+.tarot-interpretations h3 {
+  margin: 0 0 2px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.tarot-interpretations p {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.7;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tarot-advice {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  font-size: var(--text-sm);
+  line-height: 1.7;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.tarot-advice b {
+  font-weight: 600;
+}
+.tarot-advice ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding-left: 18px;
+  list-style: disc;
+}
+.tarot-reading-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--muted);
+}
+
+/* ---------- 手记列表 ---------- */
+.tarot-history,
+.tarot-history-detail,
+.tarot-gallery {
+  display: grid;
+  gap: 12px;
+}
+.tarot-history-detail > .page-card,
+.tarot-history-detail > .page-link {
+  justify-self: start;
+}
+.tarot-history-detail > .page-card {
+  justify-self: stretch;
+}
+.tarot-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.tarot-search {
+  flex: 1 1 220px;
+  max-width: 360px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  transition: border-color var(--dur-fast) var(--ease-standard);
+}
+.tarot-search:focus-within {
+  border-color: var(--accent);
+}
+.tarot-search > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--muted);
+}
+.tarot-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-md);
+  color: var(--text);
+}
+/* 焦点由外框的高亮表示，输入框自己不再画一圈。 */
+.tarot-main .tarot-search input:focus-visible {
+  outline: none;
+}
+.tarot-search input::placeholder {
+  color: var(--muted);
+}
+.tarot-notes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tarot-note {
+  gap: 10px;
+}
+.tarot-note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: var(--text-xs);
+  line-height: 20px;
+  color: var(--muted);
+}
+.tarot-note-meta .page-pill {
+  margin-left: auto;
+}
+.tarot-note-open {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  color: var(--text);
+  text-align: left;
+}
+.tarot-note-title {
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  transition: color var(--dur-fast) var(--ease-standard);
+}
+.tarot-note-open:hover .tarot-note-title {
+  color: var(--accent);
+}
+.tarot-note-detail-title {
+  font-family: 'Songti SC', 'STSong', 'Noto Serif SC', Georgia, serif;
+  font-size: var(--text-xl);
+  font-weight: 400;
+  line-height: 1.6;
+}
+.tarot-note-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tarot-card-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-soft);
+  font-size: var(--text-xs);
+  line-height: 22px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.tarot-card-name i {
+  font-style: normal;
+  color: var(--muted);
+}
+.tarot-card-name small {
+  font-size: inherit;
+  color: var(--muted);
+}
+.tarot-note-open .page-link {
+  justify-self: start;
+}
+.tarot-note-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.tarot-delete {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--danger);
+}
+
+/* ---------- 图鉴 ---------- */
+.tarot-main .deck-theme-picker {
+  display: flex;
+  gap: 8px;
+}
+.tarot-main .deck-theme-picker button {
+  flex: 1 1 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 10px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-secondary);
+  text-align: left;
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+.tarot-main .deck-theme-picker button > span {
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--muted);
+}
+.tarot-main .deck-theme-picker button[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--text);
+}
+.tarot-main .deck-intro {
+  gap: 24px;
+  padding: 22px;
+  border-radius: var(--radius-md);
+}
+.tarot-main .deck-intro h2 {
+  margin: 12px 0;
+  font-size: var(--text-xl);
+  line-height: 1.6;
+  letter-spacing: 1px;
+}
+.tarot-main .deck-intro p {
+  max-width: 460px;
+  font-size: var(--text-sm);
+  line-height: 1.8;
+}
+.tarot-main .deck-intro small {
+  margin-top: 14px;
+}
+.tarot-main .deck-showcase {
+  height: 280px;
+}
+.tarot-main .gallery-toolbar {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0;
+}
+.tarot-main .gallery-tabs {
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+}
+.tarot-main .gallery-tabs button {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+.tarot-main .gallery-tabs button span {
+  margin-left: 6px;
+  font-size: var(--text-xs);
+  opacity: 1;
+  color: var(--muted);
+}
+.tarot-main .gallery-tabs button.selected {
+  border-color: transparent;
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  font-weight: 600;
+}
+.tarot-main .gallery-tabs button.selected span {
+  color: var(--accent);
+}
+.tarot-main .gallery-toolbar .tarot-search {
+  flex: 0 1 220px;
+}
+.tarot-main .gallery-caption {
+  margin: 0;
+  line-height: 1.7;
+}
+
+/* ---------- 不宽于 1100px：不显示右侧的静心提示，牌面与解读上下排列 ---------- */
+@media (max-width: 1100px) {
+  .tarot-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tarot-moment {
+    display: none;
+  }
+}
+@media (min-width: 1101px) {
+  .tarot-main .face-wrap {
+    width: 136px;
+  }
+  /* 牌面翻开以后，右侧的装饰面板让出位置给解读。 */
+  .tarot-draw-page[data-phase='revealed'] .tarot-moment,
+  .tarot-draw-page[data-phase='result'] .tarot-moment {
+    display: none;
+  }
+  .tarot-draw-page[data-phase='revealed'] .tarot-layout,
+  .tarot-draw-page[data-phase='result'] .tarot-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* 页面足够宽时牌面在左、解读在右；手记详情没有右侧面板，更窄一些就能并排。 */
+@media (min-width: 1101px) {
+  .tarot-history-detail .tarot-result-grid {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 16px 24px;
+  }
+  .tarot-history-detail .tarot-result-grid > .tarot-result-cards {
+    justify-items: start;
+  }
+}
+@media (min-width: 1200px) {
+  .tarot-result-grid {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 16px 24px;
+  }
+  .tarot-result > .tarot-result-grid > .tarot-result-cards {
+    justify-items: start;
+  }
+}
+
+/* ---------- 手机（不宽于 768px）：页头与标签行收进栏目面板，牌堆排成网格 ---------- */
+@media (max-width: 768px) {
+  .workspace > main.tarot-main {
+    padding-top: 12px;
+    padding-inline: 12px;
+  }
+  .deepseek-shell .tarot-head,
+  .deepseek-shell .tarot-tabs {
+    display: none;
+  }
+  .tarot-main .tarot-draw-body {
+    padding: 14px 12px;
+  }
+  .tarot-main .card-fan {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px 10px;
+    width: 100%;
+    max-width: 400px;
+    height: auto;
+    margin: 4px auto 0;
+    padding: 4px 0;
+  }
+  .tarot-main button.fan-card,
+  .tarot-main .fan-card:hover:not(:disabled),
+  .tarot-main .fan-card.picked {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 2 / 3.15;
+    min-width: 44px;
+    transform: none;
+    transform-origin: center;
+    filter: none;
+    transition:
+      opacity var(--dur-fast) var(--ease-standard),
+      box-shadow var(--dur-fast) var(--ease-standard);
+  }
+  .tarot-main .fan-card:hover:not(:disabled) {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  .tarot-main .fan-card:nth-child(n + 5) {
+    translate: calc(50% + 5px) 0;
+  }
+  .tarot-main .fan-card .card-back-image {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .tarot-main .fan-card:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+  }
+  .tarot-main .fan-card.picked {
+    opacity: 0.55;
+    box-shadow: 0 0 0 3px var(--accent);
+  }
+  .tarot-main .picked-label {
+    border-radius: var(--radius-sm);
+  }
+  .tarot-main .revealed-cards {
+    gap: 8px;
+  }
+  .tarot-main .face-wrap {
+    width: calc((100% - 16px) / 3);
+    animation-duration: var(--dur-normal);
+  }
+  .tarot-main .face-wrap:only-child {
+    width: min(176px, 64%);
+  }
+  .tarot-main .position-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .tarot-main .orientation {
+    font-size: var(--text-xs);
+    line-height: 1.5;
+  }
+  .tarot-main .tarot-actions > :is(.primary, .secondary) {
+    flex: 1 1 auto;
+  }
+  .tarot-main .orientation {
+    min-height: 36px;
+  }
+  .tarot-main .tarot-card-name {
+    white-space: normal;
+  }
+  .tarot-main .deck-intro {
+    gap: 14px;
+    padding: 18px;
+  }
+  .tarot-main .deck-showcase {
+    height: 245px;
+  }
+}
+
+/* ---------- 窄屏手机 ---------- */
+@media (max-width: 480px) {
+  .tarot-main h1.tarot-title {
+    font-size: 22px;
+    letter-spacing: 0.5px;
+  }
+  .tarot-main .tarot-card > .page-card-head {
+    min-height: 44px;
+  }
+  .tarot-card-body {
+    padding: 14px 12px;
+  }
+  .tarot-card-foot {
+    padding: 10px 12px;
+  }
+  /* 窄屏下两张牌阵卡片上下排列，说明文字不再被挤成三行。 */
+  .tarot-spreads {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tarot-main .card-fan {
+    gap: 10px 8px;
+  }
+  .tarot-main .tarot-quote,
+  .tarot-summary {
+    font-size: var(--text-md);
+  }
+  .tarot-main .deck-theme-picker {
+    flex-direction: column;
+  }
+  .tarot-main .deck-theme-picker button {
+    justify-content: flex-start;
+    gap: 2px 10px;
+  }
+  /* 窄屏下搜索框独占一行，两个按钮平分下一行。 */
+  .tarot-history > .tarot-toolbar > .tarot-search {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .tarot-history > .tarot-toolbar > .secondary {
+    flex: 1 1 auto;
+  }
+  .tarot-main .deck-intro h2 {
+    font-size: var(--text-lg);
+  }
+  .tarot-main .deck-intro p {
+    font-size: var(--text-xs);
+  }
+  .tarot-main .deck-showcase {
+    height: 221px;
+  }
+  .tarot-main .gallery-tabs button {
+    padding: 0 8px;
+  }
+  .tarot-main .gallery-toolbar .tarot-search {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .tarot-main .revealed-cards .classic-caption {
+    height: 30px;
+    min-height: 30px;
+  }
+  .tarot-main .revealed-cards .classic-caption strong {
+    font-size: var(--text-xs);
+    letter-spacing: 0;
+  }
+}
+
+/* ---------- 极窄手机：牌堆一行三张，标题再降一档 ---------- */
+@media (max-width: 360px) {
+  .tarot-main h1.tarot-title {
+    font-size: 20px;
+    letter-spacing: 0;
+  }
+  /* 极窄时分区标题旁不再显示英文标签，标题可以排成一行。 */
+  .tarot-card > .page-card-head .tarot-head-label {
+    display: none;
+  }
+  .tarot-tab > svg {
+    display: none;
+  }
+  .tarot-main .card-fan {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .tarot-main .fan-card:nth-child(n + 5) {
+    translate: none;
+  }
+  .tarot-main .fan-card:nth-child(7) {
+    grid-column: 2;
+  }
+  .tarot-main .face-wrap {
+    width: calc((100% - 16px) / 3);
+  }
+  .tarot-main .face-wrap:only-child {
+    width: min(160px, 62%);
+  }
+  .tarot-main .orientation {
+    font-size: var(--text-xs);
+  }
+  .tarot-main .deck-intro {
+    padding: 14px;
+  }
+}

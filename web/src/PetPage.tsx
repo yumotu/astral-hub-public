@@ -1,11 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import {
   ArrowRight,
+  ChevronLeft,
   Heart,
   LoaderCircle,
   MessageCircle,
   Moon,
   PawPrint,
+  Pin,
   RefreshCw,
   Send,
   Sparkles,
@@ -76,8 +85,10 @@ export function WhaleSprite({ animation }: { animation: WhaleAnimation }) {
   }, []);
 
   useEffect(() => {
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let frame = 0;
-    let last = performance.now();
+    let last = 0;
+    let running = false;
     frameRef.current = { animation, index: 0, elapsed: 0 };
 
     const paint = (index: number) => {
@@ -106,9 +117,33 @@ export function WhaleSprite({ animation }: { animation: WhaleAnimation }) {
       frame = requestAnimationFrame(tick);
     };
 
+    // Reduced motion and hidden tabs hold the current frame instead of scheduling
+    // new ones; `last` is reset on resume so the pause never counts as elapsed time.
+    const stop = () => {
+      if (!running) return;
+      running = false;
+      cancelAnimationFrame(frame);
+    };
+    const start = () => {
+      if (running || motion.matches || document.hidden) return;
+      running = true;
+      last = performance.now();
+      frame = requestAnimationFrame(tick);
+    };
+    const sync = () => {
+      if (motion.matches || document.hidden) stop();
+      else start();
+    };
+
     paint(0);
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    sync();
+    motion.addEventListener('change', sync);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      stop();
+      motion.removeEventListener('change', sync);
+      document.removeEventListener('visibilitychange', sync);
+    };
   }, [animation, track]);
 
   return (
@@ -126,56 +161,384 @@ export function WhaleSprite({ animation }: { animation: WhaleAnimation }) {
 }
 
 type PetOverlayPosition = { right: number; bottom: number };
+/**
+ * Stored as `{ right, bottom, docked, phoneDocked }`. Entries saved before phones docked by
+ * default have no `phoneDocked`, and then read as docked.
+ */
+type PetOverlayPlacement = PetOverlayPosition & {
+  /** Wide screens: the whale floats until the user docks it. */
+  docked: boolean;
+  /** Phones: the whale stays docked at the right edge until the user pulls it out. */
+  phoneDocked: boolean;
+};
+type PetDrag = {
+  /** Element that received the pointer down and holds the capture. */
+  holder: 'sprite' | 'grip';
+  pointerId: number;
+  startX: number;
+  startY: number;
+  dx: number;
+  dy: number;
+  moved: boolean;
+  /** Overlay rect captured when the drag starts, dock offset included. */
+  rect: DOMRect | null;
+  /**
+   * Offset that keeps the sprite where it was once a docked overlay drops its dock transform.
+   * Measured in the commit that turns on dragging; null until then.
+   */
+  offset: { x: number; y: number } | null;
+};
 
 const DEFAULT_OVERLAY_POSITION: PetOverlayPosition = { right: 24, bottom: 20 };
+/** Phones keep the whale closer to the corner, above the bottom navigation. */
+const DEFAULT_PHONE_POSITION: PetOverlayPosition = { right: 12, bottom: 12 };
+/** Releasing the whale this close to the right viewport edge docks it there. */
+const DOCK_EDGE_DISTANCE = 48;
+/** Pages that own a phone composer; the overlay stays off them on phones. */
+const CONVERSATION_PAGES = new Set(['pi', 'superagent', 'focus-radar']);
+const COMPACT_LAYOUT = '(max-width: 768px)';
+/** Page controls the floating whale must not keep clickable, by position, from the user. */
+const CONTROL_SELECTOR = [
+  'button',
+  'a[href]',
+  'input',
+  'select',
+  'textarea',
+  'label',
+  'summary',
+  '[contenteditable="true"]',
+  '[role="button"]',
+  '[role="tab"]',
+  '[role="link"]',
+  '[role="switch"]',
+  '[role="checkbox"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+].join(',');
+/**
+ * Layers that take over the page. Every backdrop in the app contains a dialog role;
+ * `.file-workbench` has none, and the drawers are flagged by the class they toggle when open.
+ */
+const OPEN_LAYER_SELECTOR = [
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  'dialog[open]',
+  '.file-workbench',
+  '.nav-scrim.is-open',
+  '.project-navigation-scrim.is-open',
+  '.sidebar.open',
+  '.shell[data-mobile-panel]',
+].join(',');
+const NON_TEXT_INPUTS = new Set([
+  'button',
+  'checkbox',
+  'color',
+  'file',
+  'hidden',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+]);
 
-function loadOverlayPosition(key: string): PetOverlayPosition {
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
+function loadOverlayPlacement(key: string, compact: boolean): PetOverlayPlacement {
+  const fallback = compact ? DEFAULT_PHONE_POSITION : DEFAULT_OVERLAY_POSITION;
   try {
     const value = JSON.parse(localStorage.getItem(key) || '{}');
+    const right =
+      typeof value.right === 'number' && Number.isFinite(value.right)
+        ? Math.max(8, Math.round(value.right))
+        : fallback.right;
+    const bottom =
+      typeof value.bottom === 'number' && Number.isFinite(value.bottom)
+        ? Math.max(8, Math.round(value.bottom))
+        : fallback.bottom;
     return {
-      right:
-        typeof value.right === 'number' && Number.isFinite(value.right)
-          ? Math.max(8, Math.round(value.right))
-          : DEFAULT_OVERLAY_POSITION.right,
-      bottom:
-        typeof value.bottom === 'number' && Number.isFinite(value.bottom)
-          ? Math.max(8, Math.round(value.bottom))
-          : DEFAULT_OVERLAY_POSITION.bottom,
+      right,
+      bottom,
+      docked: value.docked === true,
+      phoneDocked: value.phoneDocked !== false,
     };
   } catch {
-    return DEFAULT_OVERLAY_POSITION;
+    return { ...fallback, docked: false, phoneDocked: true };
   }
 }
 
-/** Floating whale companion shared by the non-pet pages. */
-export function PetOverlay({
-  scope,
-  page,
-  onOpen,
-}: {
+/**
+ * Whether the sprite covers a page control. A floating whale steps aside for any control it
+ * touches. The docked tab lives in the page margin and only brushes the edge of full-width list
+ * rows, so it steps aside only for a control that it covers by more than a quarter.
+ */
+function spriteCoversControl(sprite: HTMLElement, substantialOnly: boolean) {
+  const rect = sprite.getBoundingClientRect();
+  if (!rect.width || !rect.height) return false;
+  const covered = new Set<Element>();
+  // 30% to 70% stays inside the sprite's clipped frame on both the wide and the phone size.
+  for (const fx of [0.3, 0.5, 0.7]) {
+    for (const fy of [0.3, 0.5, 0.7]) {
+      const x = rect.left + rect.width * fx;
+      const y = rect.top + rect.height * fy;
+      if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) continue;
+      for (const node of document.elementsFromPoint(x, y)) {
+        if (node.closest('.pet-overlay')) continue;
+        const control = node.closest(CONTROL_SELECTOR);
+        if (control) covered.add(control);
+      }
+    }
+  }
+  if (!substantialOnly) return covered.size > 0;
+  for (const control of covered) {
+    const area = control.getBoundingClientRect();
+    const width = Math.min(area.right, rect.right) - Math.max(area.left, rect.left);
+    const height = Math.min(area.bottom, rect.bottom) - Math.max(area.top, rect.top);
+    if (width > 0 && height > 0 && (width * height) / (area.width * area.height) > 0.25) return true;
+  }
+  return false;
+}
+
+/** Closed layers can stay mounted behind `hidden` or `display: none`; only rendered ones count. */
+function isRendered(element: Element) {
+  return !element.closest('[hidden],[inert]') && element.getClientRects().length > 0;
+}
+
+function isTextEntry(target: EventTarget | null): target is HTMLElement {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (target instanceof HTMLTextAreaElement) return true;
+  return target instanceof HTMLInputElement && !NON_TEXT_INPUTS.has(target.type);
+}
+
+function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia(query).matches,
+  );
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia(query);
+    const sync = () => setMatches(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, [query]);
+
+  return matches;
+}
+
+type PetOverlayProps = {
   scope: string;
   page: string;
   onOpen: () => void;
-}) {
+};
+
+/** Floating whale companion shared by the non-pet pages. It is switched off on phones. */
+export function PetOverlay(props: PetOverlayProps) {
+  const compactLayout = useMediaQuery(COMPACT_LAYOUT);
+  // 手机端暂不显示桌宠。停靠与拖动的实现保留在 WidePetOverlay 和 pet.css 里，重新打开时去掉这一行。
+  if (compactLayout) return null;
+  return <WidePetOverlay {...props} />;
+}
+
+function WidePetOverlay({ scope, page, onOpen }: PetOverlayProps) {
+  const compactLayout = useMediaQuery(COMPACT_LAYOUT);
+  const conversationPage = CONVERSATION_PAGES.has(page);
   const positionKey = useMemo(() => scopedStorageKey('pet-overlay', scope), [scope]);
-  const [position, setPosition] = useState<PetOverlayPosition>(() => loadOverlayPosition(positionKey));
-  const [hovered, setHovered] = useState(false);
-  const dragRef = useRef<
-    (PetOverlayPosition & { startX: number; startY: number }) | null
-  >(null);
-  const draggedRef = useRef(false);
+  const [placement, setPlacement] = useState<PetOverlayPlacement>(() =>
+    loadOverlayPlacement(positionKey, compactLayout),
+  );
+  const [dragging, setDragging] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const [yielding, setYielding] = useState(false);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const spriteRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<PetDrag | null>(null);
+  const skipClickRef = useRef(false);
+  const syncYieldRef = useRef<() => void>(() => {});
+  // Each layout remembers its own choice: phones dock by default, wide screens float.
+  const docked = compactLayout ? placement.phoneDocked : placement.docked;
 
   useEffect(() => {
-    setPosition(loadOverlayPosition(positionKey));
+    setPlacement(loadOverlayPlacement(positionKey, compactLayout));
   }, [positionKey]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(positionKey, JSON.stringify(position));
+      localStorage.setItem(positionKey, JSON.stringify(placement));
     } catch {
       // A failed position save must not affect navigation or the pet page.
     }
-  }, [position, positionKey]);
+  }, [placement, positionKey]);
+
+  // `data-pet` on <html> sizes the right-hand strip that keeps the whale off page content.
+  useEffect(() => {
+    document.documentElement.dataset.pet =
+      compactLayout && conversationPage ? 'hidden' : docked ? 'docked' : 'floating';
+  }, [compactLayout, conversationPage, docked]);
+
+  useEffect(
+    () => () => {
+      delete document.documentElement.dataset.pet;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const root = document.documentElement;
+    let modalFlagOwned = false;
+    let focusedEntry: HTMLElement | null = null;
+
+    const syncLayers = () => {
+      let open = false;
+      for (const layer of document.querySelectorAll(OPEN_LAYER_SELECTOR)) {
+        if (isRendered(layer)) {
+          open = true;
+          break;
+        }
+      }
+      if (open) {
+        root.dataset.modalOpen = 'true';
+        modalFlagOwned = true;
+      } else if (modalFlagOwned) {
+        // Only drop a flag this overlay raised, so other features may share it.
+        delete root.dataset.modalOpen;
+        modalFlagOwned = false;
+      }
+      // A focused field removed from the document never fires focusout.
+      if (focusedEntry && !focusedEntry.isConnected) {
+        focusedEntry = null;
+        delete root.dataset.composerFocus;
+      }
+    };
+    const syncFocus = () => {
+      const active = document.activeElement;
+      focusedEntry =
+        isTextEntry(active) && !overlayRef.current?.contains(active) ? active : null;
+      if (focusedEntry) root.dataset.composerFocus = 'true';
+      else delete root.dataset.composerFocus;
+    };
+    // Focus moving on to another field re-raises the flag through `focusin` in the same task.
+    const onFocusOut = () => {
+      focusedEntry = null;
+      delete root.dataset.composerFocus;
+    };
+
+    syncLayers();
+    syncFocus();
+    // Coalesce bursts of mutations into one selector pass per frame.
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        syncLayers();
+        syncYieldRef.current();
+      });
+    };
+    const observer = new MutationObserver((records) => {
+      const overlay = overlayRef.current;
+      if (overlay && records.every((record) => overlay.contains(record.target))) return;
+      schedule();
+    });
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['class', 'style', 'hidden', 'role', 'open', 'data-mobile-panel', 'inert'],
+    });
+    document.addEventListener('focusin', syncFocus);
+    document.addEventListener('focusout', onFocusOut);
+    window.addEventListener('focus', syncFocus);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      document.removeEventListener('focusin', syncFocus);
+      document.removeEventListener('focusout', onFocusOut);
+      window.removeEventListener('focus', syncFocus);
+      if (modalFlagOwned) delete root.dataset.modalOpen;
+      delete root.dataset.composerFocus;
+    };
+  }, []);
+
+  // A smaller window must not leave the whale above or beside the viewport.
+  useEffect(() => {
+    const keepOnScreen = () => {
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      setPlacement((current) => {
+        const right = Math.min(current.right, Math.max(8, width - 48));
+        const bottom = Math.min(current.bottom, Math.max(8, height - 48));
+        return right === current.right && bottom === current.bottom
+          ? current
+          : { ...current, right, bottom };
+      });
+    };
+    window.addEventListener('resize', keepOnScreen);
+    return () => window.removeEventListener('resize', keepOnScreen);
+  }, []);
+
+  // The overlay's dock transform and the sprite's drag transform are written at different
+  // times: classes change on commit, the pointer delta on every move. Re-balance both inside
+  // the commit that toggles `dragging` so no frame shows both offsets or neither.
+  useLayoutEffect(() => {
+    const sprite = spriteRef.current;
+    const drag = dragRef.current;
+    if (!sprite) return;
+    if (dragging && drag?.rect) {
+      // A docked overlay has just dropped its dock transform: measure where it floats now so the
+      // sprite stays where the pointer picked it up.
+      const floating = overlayRef.current?.getBoundingClientRect();
+      drag.offset ??= floating
+        ? { x: drag.rect.right - floating.right, y: drag.rect.bottom - floating.bottom }
+        : { x: 0, y: 0 };
+      sprite.style.transform = `translate3d(${drag.offset.x + drag.dx}px, ${drag.offset.y + drag.dy}px, 0)`;
+    } else if (!dragging) {
+      sprite.style.transform = '';
+    }
+  }, [dragging, placement]);
+
+  // A whale that covers a page control fades out and lets the click through. A floating whale does
+  // so for any control it touches; the docked tab only when it covers most of one.
+  // It is checked after page, placement and layout changes, on scroll and resize, and when
+  // page content changes (through the mutation observer above); only while the whale shows.
+  useEffect(() => {
+    const overlay = overlayRef.current;
+    if (!overlay) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const sprite = spriteRef.current;
+      const root = document.documentElement;
+      const active =
+        sprite &&
+        !dragging &&
+        root.dataset.modalOpen !== 'true' &&
+        root.dataset.keyboard !== 'open' &&
+        isRendered(overlay);
+      setYielding(active ? spriteCoversControl(sprite, docked) : false);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    syncYieldRef.current = schedule;
+    schedule();
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      syncYieldRef.current = () => {};
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [docked, dragging, page, placement, compactLayout]);
 
   const pageLabel =
     ({
@@ -189,66 +552,170 @@ export function PetOverlay({
     } as Record<string, string>)[page] || '星屿';
   const animation: WhaleAnimation =
     page === 'superagent' || page === 'yushe' ? 'running' : page === 'investment' ? 'review' : page === 'mail' ? 'waiting' : 'idle';
-  const personalChat = page === 'superagent' || page === 'focus-radar';
+  // Phones show the sprite neither on conversation pages nor as the docked pull tab; pulling the
+  // tab out shows it at once so that it can follow the pointer.
+  const spriteHidden = compactLayout && (conversationPage || (docked && !dragging));
+  // The grip that starts a drag stays mounted, because it holds the pointer capture.
+  const gripHeld = dragging && dragRef.current?.holder === 'grip';
 
-  function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
+  function setDocked(value: boolean) {
+    setPlacement((current) => ({ ...current, [compactLayout ? 'phoneDocked' : 'docked']: value }));
+  }
+
+  function activate() {
+    if (!docked) onOpen();
+    else setDocked(false);
+  }
+
+  function onPointerDown(event: React.PointerEvent<HTMLElement>) {
+    if (event.button > 0) return;
+    // Keep page focus and selection untouched; the whale follows the pointer through a transform.
     event.preventDefault();
     event.currentTarget.setPointerCapture?.(event.pointerId);
     dragRef.current = {
-      ...position,
+      holder: event.currentTarget === spriteRef.current ? 'sprite' : 'grip',
+      pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
+      dx: 0,
+      dy: 0,
+      moved: false,
+      rect: null,
+      offset: null,
     };
-    draggedRef.current = false;
   }
 
-  function onPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+  function onPointerMove(event: React.PointerEvent<HTMLElement>) {
     const drag = dragRef.current;
-    if (!drag) return;
-    const dx = event.clientX - drag.startX;
-    const dy = event.clientY - drag.startY;
-    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) draggedRef.current = true;
-    setPosition({
-      right: Math.max(8, Math.min(window.innerWidth - 48, drag.right - dx)),
-      bottom: Math.max(8, Math.min(window.innerHeight - 48, drag.bottom - dy)),
-    });
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    drag.dx = event.clientX - drag.startX;
+    drag.dy = event.clientY - drag.startY;
+    if (!drag.moved) {
+      if (Math.hypot(drag.dx, drag.dy) < 4) return;
+      drag.moved = true;
+      drag.rect = overlayRef.current?.getBoundingClientRect() ?? null;
+      drag.offset = null;
+      setDragging(true);
+    }
+    // The sprite carries the pointer delta. The dock offset is added in the commit that turns on
+    // dragging, so until then it moves by the pointer delta alone.
+    const sprite = spriteRef.current;
+    if (sprite) {
+      sprite.style.transform = `translate3d(${(drag.offset?.x ?? 0) + drag.dx}px, ${(drag.offset?.y ?? 0) + drag.dy}px, 0)`;
+    }
   }
 
-  function onPointerUp() {
+  function onPointerUp(event: React.PointerEvent<HTMLElement>) {
+    const drag = dragRef.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
     dragRef.current = null;
+    if (!drag.moved) return;
+    // The click that follows a drag release must not open the pet page, dock or recall the whale.
+    skipClickRef.current = true;
+    window.setTimeout(() => {
+      skipClickRef.current = false;
+    }, 0);
+    if (event.type === 'pointercancel' || !drag.rect) {
+      setDragging(false);
+      return;
+    }
+    // On phones the placement counts from the bottom navigation, which the whale floats above.
+    const baseline = compactLayout ? drag.rect.bottom + placement.bottom : window.innerHeight;
+    const right = Math.round(window.innerWidth - (drag.rect.right + drag.dx));
+    const bottom = clamp(
+      Math.round(baseline - (drag.rect.bottom + drag.dy)),
+      8,
+      Math.max(8, baseline - 48),
+    );
+    const dock = right <= DOCK_EDGE_DISTANCE;
+    setPlacement((current) => ({
+      ...current,
+      right: dock ? Math.max(8, right) : clamp(right, 8, window.innerWidth - 48),
+      bottom,
+      [compactLayout ? 'phoneDocked' : 'docked']: dock,
+    }));
+    setDragging(false);
   }
 
   return (
     <div
-      className={`pet-overlay${hovered ? ' is-hovered' : ''}${personalChat ? ' in-personal-chat' : ''}`}
-      style={{ right: position.right, bottom: position.bottom }}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
+      ref={overlayRef}
+      className={`pet-overlay${conversationPage ? ' in-conversation' : ''}${docked && !dragging ? ' is-docked' : ''}${dragging ? ' is-dragging' : ''}${revealed ? ' is-hovered' : ''}`}
+      data-yielding={yielding ? 'true' : undefined}
+      style={
+        {
+          right: placement.right,
+          // On phones the whale floats above the bottom navigation; the space it keeps follows the bar.
+          bottom: compactLayout
+            ? `calc(var(--bottom-nav-space, 0px) + ${placement.bottom}px)`
+            : placement.bottom,
+          '--pet-anchor-right': `${placement.right}px`,
+        } as CSSProperties
+      }
+      onPointerEnter={() => setRevealed(true)}
+      onPointerLeave={() => setRevealed(false)}
     >
       <div
+        ref={spriteRef}
         className="pet-overlay-sprite"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
         onClick={() => {
-          if (!draggedRef.current) onOpen();
+          if (skipClickRef.current) {
+            skipClickRef.current = false;
+            return;
+          }
+          activate();
         }}
+        onFocus={() => setRevealed(true)}
+        onBlur={() => setRevealed(false)}
         role="button"
         tabIndex={0}
-        aria-label="打开大肥鱼桌宠"
+        aria-label={docked ? '召回大肥鱼桌宠' : '打开大肥鱼桌宠'}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') onOpen();
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          activate();
         }}
       >
-        <WhaleSprite animation={animation} />
+        <span className="pet-overlay-shadow" aria-hidden="true" />
+        {!spriteHidden && <WhaleSprite animation={animation} />}
+        <span className="pet-dock-handle" aria-hidden="true">
+          <span className="pet-handle-chevron">
+            <ChevronLeft size={14} />
+          </span>
+          <span className="pet-handle-paw">
+            <PawPrint size={14} />
+          </span>
+        </span>
       </div>
-      {hovered && (
-        <div className="pet-overlay-panel" role="status">
-          <strong>大肥鱼</strong>
-          <span>{pageLabel} · 在线</span>
-          <small>拖动调整位置，点击打开桌宠</small>
-        </div>
+      {((yielding && !docked) || gripHeld) && (
+        <button
+          type="button"
+          className="pet-grip"
+          aria-label="停靠大肥鱼桌宠"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onClick={() => {
+            if (skipClickRef.current) {
+              skipClickRef.current = false;
+              return;
+            }
+            setDocked(true);
+          }}
+        >
+          <Pin size={15} aria-hidden="true" />
+        </button>
       )}
+      <div className="pet-overlay-panel" role="status" aria-hidden={!revealed}>
+        <strong>大肥鱼</strong>
+        <span>{pageLabel} · 在线</span>
+        <small>拖动调整位置，靠近右缘停靠，点击打开桌宠</small>
+      </div>
     </div>
   );
 }
@@ -458,7 +925,7 @@ export function PetPage({
                   <b>{bar.value}</b>
                 </div>
                 <div className={`pet-bar pet-bar-${bar.tone}`}>
-                  <span style={{ width: `${bar.value}%` }} />
+                  <span style={{ '--progress': bar.value / 100 } as CSSProperties} />
                 </div>
               </div>
             ))}

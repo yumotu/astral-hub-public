@@ -169,3 +169,45 @@ test('discarding local drafts releases the forty-entry cap without recreating th
   );
   assert.equal(restored.list().filter((v) => v.id === id).length, 1);
 });
+
+test('text brought in from outside keeps its notice with the draft, across edits and a reopen', () => {
+  const s = storage(),
+    j = createConversationPreparationJournal(s, 'a'),
+    server = { origin: 'server', projectId: null },
+    share = { source: 'share', truncated: false };
+  j.begin(id, server);
+  j.bring(id, { text: '分享的文字', notice: share });
+  assert.equal(j.list()[0].draft, '分享的文字');
+  assert.deepEqual(j.list()[0].notice, share);
+  // Text that was there before stays above; the notice names the text brought in last.
+  j.draft(id, '先写的一句');
+  j.bring(id, { text: '划词的文字', notice: { source: 'selection', truncated: false } });
+  assert.equal(j.list()[0].draft, '先写的一句\n\n划词的文字');
+  assert.deepEqual(j.list()[0].notice, { source: 'selection', truncated: false });
+  // 清空 removes the text and the notice together.
+  j.bring(id, { text: '', notice: share });
+  assert.equal(j.list()[0].draft, '');
+  assert.equal(j.list()[0].notice, undefined);
+  // Too long for the composer: cut and said so.
+  j.bring(id, { text: '长'.repeat(9000), notice: share });
+  assert.equal(j.list()[0].draft.length, 8000);
+  assert.deepEqual(j.list()[0].notice, { source: 'share', truncated: true });
+  // The handoff to the composer carries the notice.
+  j.resolve(id, { origin: 'server', nativeId });
+  assert.deepEqual(j.claim(id).notice, { source: 'share', truncated: true });
+  assert.throws(() => j.bring(nativeId, { text: '文字', notice: share }), /准备中的对话不存在/);
+  assert.throws(() =>
+    j.bring(id, { text: '文字', notice: { source: 'clipboard', truncated: false } }),
+  );
+});
+
+test('a reopened preparation still shows which text was brought in', () => {
+  const s = storage();
+  const first = createConversationPreparationJournal(s, 'a');
+  first.begin(id, { origin: 'server', projectId: null });
+  first.bring(id, { text: '重启前分享的文字', notice: { source: 'link', truncated: false } });
+  const reopened = createConversationPreparationJournal(s, 'a');
+  assert.equal(reopened.list()[0].state, 'unknown');
+  assert.equal(reopened.list()[0].draft, '重启前分享的文字');
+  assert.deepEqual(reopened.list()[0].notice, { source: 'link', truncated: false });
+});

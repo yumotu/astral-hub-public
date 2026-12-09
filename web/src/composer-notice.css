@@ -1,0 +1,72 @@
+/* Text brought in from outside waits above the composer, aligned with its card. */
+.composer-notice {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% - 40px);
+  max-width: 1000px;
+  margin: 0 auto 10px;
+  padding: 4px 6px 4px 11px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  color: var(--text);
+}
+.composer-notice-icon {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  margin-top: 3px;
+  /* Plain blue on white is too faint; the mix keeps the icon readable in both themes. */
+  color: color-mix(in srgb, var(--accent) 78%, var(--text));
+}
+.composer-notice-copy {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.composer-notice-copy p {
+  margin: 0;
+  line-height: inherit;
+}
+.composer-notice-more {
+  margin-top: 3px !important;
+  color: color-mix(in srgb, var(--muted) 55%, var(--text));
+  font-size: 12px;
+}
+.composer-notice-clear {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  color: color-mix(in srgb, var(--accent) 75%, var(--text));
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.composer-notice-clear:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+/* The sign-in page says why a shared text is waiting for the account. */
+.account-form .account-login-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .composer-notice {
+    width: calc(100% - 24px);
+  }
+}

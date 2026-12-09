@@ -1,8 +1,10 @@
-import { Bell, CheckCheck, ChevronRight, LoaderCircle } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { Bell, CheckCheck, ChevronRight, LoaderCircle, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { lockBodyScroll } from './scroll-lock';
 import type { NotificationModel } from './notifications';
 export function NotificationButton({ model }: { model: NotificationModel }) {
   const ref = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     const close = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) ref.current.open = false;
@@ -10,9 +12,26 @@ export function NotificationButton({ model }: { model: NotificationModel }) {
     document.addEventListener('pointerdown', close);
     return () => document.removeEventListener('pointerdown', close);
   }, []);
+  // 手机上面板带遮罩铺在页面上方，打开期间页面不滚动。
+  useEffect(() => {
+    if (!open || !window.matchMedia('(max-width: 480px)').matches) return;
+    return lockBodyScroll();
+  }, [open]);
+  function close() {
+    if (!ref.current) return;
+    ref.current.open = false;
+    ref.current.querySelector('summary')?.focus();
+  }
   if (!model.signedIn) return null;
   return (
-    <details className="notification-center" ref={ref}>
+    <details className="notification-center" ref={ref} onToggle={(e) => setOpen(e.currentTarget.open)}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing || e.defaultPrevented || !e.currentTarget.open) return;
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }}
+    >
       <summary
         aria-label={`通知中心，${model.unread} 条未读`}
         title="通知中心"
@@ -23,6 +42,7 @@ export function NotificationButton({ model }: { model: NotificationModel }) {
           <span className="notification-badge">{model.unread > 99 ? '99+' : model.unread}</span>
         )}
       </summary>
+      <div className="notification-scrim" aria-hidden="true" onClick={close} />
       <div className="notification-list">
         <div className="notification-list-heading">
           <strong>通知</strong>
@@ -41,6 +61,9 @@ export function NotificationButton({ model }: { model: NotificationModel }) {
             )}
             全部已读
           </button>
+          <button type="button" className="notification-close" aria-label="关闭通知" onClick={close}>
+            <X size={16} />
+          </button>
         </div>
         {model.error && (
           <p className="notification-empty" role="status">
@@ -56,7 +79,7 @@ export function NotificationButton({ model }: { model: NotificationModel }) {
             key={n.id}
             className={n.readAt ? '' : 'is-unread'}
             onClick={() => {
-              if (ref.current) ref.current.open = false;
+              close();
               void model.open(n);
             }}
           >

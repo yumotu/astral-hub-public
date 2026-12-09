@@ -18,7 +18,7 @@
 .sa-demo-controls button {
   padding: 7px 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -30,7 +30,7 @@
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   font-size: 14px;
   line-height: 1.8;
 }
@@ -51,7 +51,7 @@
   .sa-demo-controls {
     gap: 5px;
     padding: 8px 10px;
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
   .sa-demo-controls button {
     padding: 6px 8px;

@@ -5,10 +5,10 @@
   margin: 14px 16px 4px;
   height: 48px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .mobile-gesture-diagram > span {
   flex: 1;
@@ -16,14 +16,14 @@
   place-items: center;
 }
 .mobile-gesture-diagram > i {
-  background: var(--accent-soft, #4d6bfe33);
+  background: var(--accent-soft);
   border-inline: 1px solid var(--accent);
 }
 @media (max-width: 1000px) {
   .mobile-panels-root .assistant-workspace .assistant-layout .project-conversation-list {
-    display: block !important;
+    display: block;
     position: fixed;
-    z-index: 46;
+    z-index: var(--z-drawer);
     top: var(--app-viewport-top, 0px);
     bottom: auto;
     right: 0;
@@ -50,11 +50,19 @@
     transition-delay: 0s;
     animation: none;
   }
+  /* 提高一级特异性，保证面板层级由令牌决定而不受样式加载顺序影响。 */
+  .mobile-panels-root .assistant-workspace .assistant-layout .project-conversation-list.is-open {
+    z-index: var(--z-drawer);
+  }
+  .mobile-panels-root .project-navigation-scrim.is-open {
+    z-index: var(--z-scrim);
+  }
   .mobile-panels-root .project-navigation-scrim,
-  .mobile-panels-root .nav-scrim {
+  .mobile-panels-root .nav-scrim,
+  .mobile-panels-root .page-section-scrim {
     position: fixed;
     inset: 0;
-    z-index: 25;
+    z-index: var(--z-scrim);
     display: block;
     visibility: hidden;
     pointer-events: none;
@@ -64,21 +72,39 @@
       visibility 0s 240ms;
   }
   .mobile-panels-root .project-navigation-scrim.is-open,
-  .mobile-panels-root .nav-scrim.is-open {
+  .mobile-panels-root .nav-scrim.is-open,
+  .mobile-panels-root .page-section-scrim.is-open {
     visibility: visible;
     pointer-events: auto;
     opacity: var(--panel-scrim-opacity, 1);
     transition-delay: 0s;
   }
-  .mobile-panels-root[data-panel-dragging] .project-conversation-list,
-  .mobile-panels-root[data-panel-dragging] .sidebar,
-  .mobile-panels-root[data-panel-dragging] .project-navigation-scrim,
-  .mobile-panels-root[data-panel-dragging] .nav-scrim {
-    transition: none !important;
-  }
 }
-@media (max-width: 700px) {
+/* ---------- 移动端底部导航 ---------- */
+/* Space the page keeps free for the bar: set at ≤768px below, 0 elsewhere. */
+:root {
+  --bottom-nav-space: 0px;
+}
+nav.mobile-bottom-nav {
+  display: none;
+}
+
+/* ---------- 平板竖屏与手机：侧栏变抽屉并停在底部导航上方 ---------- */
+@media (max-width: 768px) {
+  :root {
+    --bottom-nav-space: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
+  }
+  /* 软键盘弹起时底栏隐藏，页面内容与抽屉重新占满。 */
+  html[data-keyboard='open'] {
+    --bottom-nav-space: 0px;
+  }
   .mobile-panels-root .sidebar {
+    /* 下边界止于底部导航之上，内容整体可纵向滚动。 */
+    bottom: var(--bottom-nav-space);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    /* 遮罩已在 --z-scrim，抽屉必须同步到 --z-drawer 才压在遮罩之上。 */
+    z-index: var(--z-drawer);
     transform: translateX(-100%);
     visibility: hidden;
     pointer-events: none;
@@ -92,13 +118,150 @@
     pointer-events: auto;
     transition-delay: 0s;
   }
+  /* 该抽屉用 top + height 定位以跟随可视化视口，因此改高度而不是 bottom。 */
+  .mobile-panels-root .assistant-workspace .assistant-layout .project-conversation-list.is-open {
+    top: var(--app-viewport-top, 0px);
+    bottom: auto;
+    height: calc(var(--app-viewport-height, 100dvh) - var(--bottom-nav-space));
+  }
+  nav.mobile-bottom-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-bottom-nav);
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-rows: var(--bottom-nav-height);
+    gap: 0;
+    height: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
+    padding: 0 4px env(safe-area-inset-bottom);
+    border-top: 1px solid var(--border);
+    background: var(--surface-glass);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    color: var(--muted);
+    transition:
+      transform var(--dur-drawer) var(--ease-out-expo),
+      opacity var(--dur-drawer) var(--ease-out-expo),
+      visibility 0s;
+  }
+  /* visibility 为 0s 的离散切换：下移动画结束后才退出焦点顺序，回来时立即恢复。 */
+  html[data-keyboard='open'] nav.mobile-bottom-nav {
+    transform: translate3d(0, 110%, 0);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      transform var(--dur-drawer) var(--ease-out-expo),
+      opacity var(--dur-drawer) var(--ease-out-expo),
+      visibility 0s var(--dur-drawer);
+  }
+  nav.mobile-bottom-nav .tab-pill {
+    position: absolute;
+    left: 4px;
+    top: 7px;
+    display: block;
+    width: calc((100% - 8px) / 4);
+    height: 30px;
+    pointer-events: none;
+    /* 选中项由 MobileBottomNav 写入 --active-index；指示条只移动 transform。 */
+    transform: translate3d(calc(var(--active-index, 0) * 100%), 0, 0);
+    transition: transform var(--dur-normal) var(--ease-out-expo);
+  }
+  nav.mobile-bottom-nav .tab-pill::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 0;
+    width: 48px;
+    height: 30px;
+    margin-left: -24px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+  }
+  /* 带类名的选择器用于覆盖 style.css 中 nav / nav button 的裸元素规则。 */
+  nav.mobile-bottom-nav .tab {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 1px;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--muted);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    line-height: 16px;
+    text-align: center;
+    white-space: nowrap;
+  }
+  nav.mobile-bottom-nav .tab:hover {
+    background: none;
+  }
+  nav.mobile-bottom-nav .tab-icon {
+    width: 22px;
+    height: 22px;
+    margin-bottom: 1px;
+  }
+  nav.mobile-bottom-nav .tab-label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  nav.mobile-bottom-nav .tab[data-active] {
+    color: var(--text);
+    font-weight: 600;
+  }
+  nav.mobile-bottom-nav .tab[data-active] .tab-icon {
+    color: var(--accent);
+  }
+  nav.mobile-bottom-nav .tab-badge {
+    position: absolute;
+    top: 3px;
+    left: calc(50% + 5px);
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border: 2px solid var(--surface);
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  /* SuperAgent 标签只提示有无新内容，不显示数量；数量在它自己的页面上看。 */
+  nav.mobile-bottom-nav .tab-dot {
+    position: absolute;
+    top: 5px;
+    left: calc(50% + 6px);
+    width: 8px;
+    height: 8px;
+    border: 2px solid var(--surface);
+    border-radius: var(--radius-pill);
+    background: var(--danger);
+  }
+  /* 内收的焦点环：标签贴近视口下沿，向外偏移会被裁掉。 */
+  nav.mobile-bottom-nav .tab:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
 }
-@media (prefers-reduced-motion: reduce) {
-  .mobile-panels-root .sidebar,
-  .mobile-panels-root .project-conversation-list,
-  .mobile-panels-root .nav-scrim,
-  .mobile-panels-root .project-navigation-scrim {
-    transition-duration: 0s !important;
-    transition-delay: 0s !important;
+
+/* 拖动跟手：拖动期间关闭过渡。置于文件末尾且特异性高于上面各面板、遮罩的 transition 规则。 */
+@media (max-width: 1000px) {
+  .mobile-panels-root[data-panel-dragging] .assistant-workspace .assistant-layout .project-conversation-list,
+  .mobile-panels-root[data-panel-dragging] .sidebar,
+  .mobile-panels-root[data-panel-dragging] .project-navigation-scrim,
+  .mobile-panels-root[data-panel-dragging] .nav-scrim,
+  .mobile-panels-root[data-panel-dragging] .page-section-scrim,
+  .mobile-panels-root[data-panel-dragging] .page-section-panel {
+    transition: none;
   }
 }

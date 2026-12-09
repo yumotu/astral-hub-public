@@ -517,3 +517,31 @@ test('temporary side-chat retention tool reuses scoped preferences without openi
     ),
   );
 });
+
+test('calendar sync settings reach the butler for the signed-in account only and a repeated change is refused', async (t) => {
+  const f = await fixture(t);
+  const before = await f.invoke('agenda_calendar.read');
+  assert.equal(before.state, 'done');
+  assert.equal(before.result.settings.enabled, false);
+  assert.equal(before.result.settings.revision, 0);
+  assert.equal(before.result.lastSync, null);
+  const patch = { revision: 0, enabled: true, reminderMinutes: 10 };
+  const turnedOn = await f.invoke('agenda_calendar.configure', { patch });
+  assert.equal(turnedOn.state, 'done');
+  assert.equal(turnedOn.result.settings.enabled, true);
+  assert.equal(turnedOn.result.settings.revision, 1);
+  assert.equal((await f.invoke('agenda_calendar.configure', { patch })).status, 409, 'the same request does not apply twice');
+
+  const route = '/superagent/agenda/calendar-sync';
+  assert.equal((await f.req(route, undefined, f.other.token)).settings.enabled, false, 'another account is not affected');
+  assert.equal((await f.req(route, { revision: 1, enabled: false }, f.other.token, 'PATCH')).status, 409);
+  assert.equal((await f.req(route + '/report', { status: 'synced', count: 3 }, f.owner.token)).status, 200);
+  assert.equal((await f.req(route, undefined, f.other.token)).lastSync, null);
+  assert.equal((await f.req(route, { revision: 1, enabled: false }, f.owner.token, 'PATCH')).settings.enabled, false, 'the owner can turn it off in the app');
+  const after = await f.invoke('agenda_calendar.read');
+  assert.equal(after.result.settings.enabled, false);
+  assert.equal(after.result.settings.reminderMinutes, 10);
+  assert.equal(after.result.settings.revision, 2);
+  assert.equal(after.result.lastSync.status, 'synced');
+  assert.equal(after.result.lastSync.count, 3);
+});

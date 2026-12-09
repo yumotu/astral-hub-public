@@ -10,7 +10,7 @@ import { dshReadSchema } from './dsh-files.mjs';
 import { dshExtensionChatChange } from '../shared/dsh-extensions.mjs';
 import { assistanceSourceSchema } from './assistance-context.mjs';
 import { focusRadarCreateRuleSchema, focusRadarUpdateRuleSchema, focusRadarUpdateItemSchema } from './focus-radar.mjs';
-import { agendaArchiveSchema, agendaCreateSchema, agendaListSchema, agendaUpdateSchema } from './personal-agenda.mjs';
+import { agendaArchiveSchema, agendaCalendarSchema, agendaCreateSchema, agendaListSchema, agendaUpdateSchema } from './personal-agenda.mjs';
 import { personalBriefingRunSchema, personalBriefingScheduleSchema } from './personal-briefings.mjs';
 import { cycleCreateSchema, cycleUpdateSchema, cycleRunSchema, cycleRevisionSchema } from './personal-schedules.mjs';
 import {
@@ -107,6 +107,18 @@ export function registerAppFeatures(
         return { preview: { title: '归档事项', item: item.title, date: item.date, time: item.time }, private: input };
       },
       commit: (ctx, { id, patch }) => ({ item: personalAgenda.archive(ctx.owner, id, patch) }),
+    });
+    engine.register({
+      name: 'agenda_calendar.read',
+      description: '读取当前账号「同步到手机日历」的设置，以及安卓手机上的星屿最近一次上报的同步结果（只有结果和数量）。写入手机日历不需要逐条确认。',
+      schema: empty,
+      execute: ctx => personalAgenda.calendarSync(ctx.owner),
+    });
+    engine.register({
+      name: 'agenda_calendar.configure',
+      description: '根据用户明确要求打开或关闭「同步到手机日历」，或修改是否附带备注、在日历里提前多少分钟提醒。关闭后，手机日历里由星屿写入的日程会被删除。先读取修订号，首次为 0。',
+      schema: z.object({ patch: agendaCalendarSchema }).strict(),
+      execute: (ctx, { patch }) => ({ settings: personalAgenda.configureCalendarSync(ctx.owner, patch) }),
     });
   }
   if (personalBriefings) {

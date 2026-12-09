@@ -38,7 +38,7 @@ type Report = {
   };
 };
 const money = (v: string | null) =>
-  v === null ? '待核算' : '¥' + v.replace(/0+$/, '').replace(/\.$/, '');
+  v === null ? '待核算' : '¥' + (v.replace(/0+$/, '').replace(/\.$/, '') || '0');
 const sourceLabel = (source: string) =>
   (
     ({
@@ -58,6 +58,74 @@ const sourceLabel = (source: string) =>
     }) as Record<string, string>
   )[source] || '其他AI功能';
 const n = (v: number | null) => (v === null ? '未知' : v.toLocaleString('zh-CN'));
+type UsageCell = string | { text: string; note?: string };
+/** 同一份数据两种呈现：宽屏是表格，不宽于 768px 时是卡片，手机上不需要横向滚动。 */
+function UsageTable({
+  label,
+  caption,
+  columns,
+  rows,
+}: {
+  label: string;
+  caption?: string;
+  columns: string[];
+  rows: UsageCell[][];
+}) {
+  const text = (cell: UsageCell) => (typeof cell === 'string' ? cell : cell.text);
+  const note = (cell: UsageCell) => (typeof cell === 'string' ? undefined : cell.note);
+  return (
+    <>
+      <div className="usage-table-scroll">
+        <table aria-label={label}>
+          {caption && <caption>{caption}</caption>}
+          <thead>
+            <tr>
+              {columns.map((column) => (
+                <th key={column} scope="col">
+                  {column}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={index}>
+                {row.map((cell, column) => (
+                  column === 0 ? (
+                    <th key={column} scope="row" className="usage-cell-name">
+                      {text(cell)}
+                      {note(cell) && <small>{note(cell)}</small>}
+                    </th>
+                  ) : (
+                    <td key={column} className="usage-num">
+                      {text(cell)}
+                    </td>
+                  )
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <ul className="usage-cards" aria-label={label}>
+        {rows.map((row, index) => (
+          <li key={index}>
+            <b>{text(row[0])}</b>
+            {note(row[0]) && <small>{note(row[0])}</small>}
+            <dl>
+              {columns.slice(1).map((column, column_) => (
+                <div key={column}>
+                  <dt>{column}</dt>
+                  <dd className="usage-num">{text(row[column_ + 1])}</dd>
+                </div>
+              ))}
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
 const day = (date: Date) => new Date(date.getTime() + 8 * 3600000).toISOString().slice(0, 10);
 export function UsagePanel({ settings }: { settings: Settings }) {
   const [from, setFrom] = useState(() => day(new Date(Date.now() - 29 * 86400000))),
@@ -163,28 +231,34 @@ export function UsagePanel({ settings }: { settings: Settings }) {
           {error}
         </p>
       )}
+      {busy && !report && (
+        <p className="usage-status" role="status">
+          <RefreshCw size={14} className="spin" aria-hidden="true" />
+          正在读取所选日期的用量…
+        </p>
+      )}
       {report && (
         <>
           <div className="usage-totals">
             <div>
               <span>已核算费用</span>
-              <strong>{money(report.total.costCny)}</strong>
+              <strong className="usage-num">{money(report.total.costCny)}</strong>
             </div>
             <div>
               <span>已记录输入 / 输出 Token</span>
-              <strong>
+              <strong className="usage-num">
                 {n(report.total.input)} / {n(report.total.output)}
               </strong>
             </div>
             <div>
               <span>已记录缓存命中 / 未命中</span>
-              <strong>
+              <strong className="usage-num">
                 {n(report.total.cacheHit)} / {n(report.total.cacheMiss)}
               </strong>
             </div>
             <div>
               <span>计量记录</span>
-              <strong>{n(report.total.requests)}</strong>
+              <strong className="usage-num">{n(report.total.requests)}</strong>
             </div>
           </div>
           {(report.total.unknownUsage > 0 || report.total.unpriced > 0) && (
@@ -194,38 +268,20 @@ export function UsagePanel({ settings }: { settings: Settings }) {
             </p>
           )}
           {report.admin && (
-            <div className="usage-table-scroll">
-              <table>
-                <caption>各账户合计</caption>
-                <thead>
-                  <tr>
-                    <th>账户</th>
-                    <th>请求</th>
-                    <th>缓存命中</th>
-                    <th>未命中</th>
-                    <th>输出</th>
-                    <th>费用</th>
-                    <th>待核算</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.accounts.map((a) => (
-                    <tr key={a.id}>
-                      <th>
-                        {a.displayName}
-                        <small>{a.username}</small>
-                      </th>
-                      <td>{n(a.requests)}</td>
-                      <td>{n(a.cacheHit)}</td>
-                      <td>{n(a.cacheMiss)}</td>
-                      <td>{n(a.output)}</td>
-                      <td>{money(a.costCny)}</td>
-                      <td>{a.unpriced}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <UsageTable
+              label="各账户合计"
+              caption="各账户合计"
+              columns={['账户', '请求', '缓存命中', '未命中', '输出', '费用', '待核算']}
+              rows={report.accounts.map((a) => [
+                { text: a.displayName, note: a.username },
+                n(a.requests),
+                n(a.cacheHit),
+                n(a.cacheMiss),
+                n(a.output),
+                money(a.costCny),
+                String(a.unpriced),
+              ])}
+            />
           )}
           <details>
             <summary>
@@ -255,10 +311,10 @@ export function UsagePanel({ settings }: { settings: Settings }) {
                           : ''}
                         {sourceLabel(r.source)}
                       </span>
-                      <span>
+                      <span className="usage-num">
                         {n(r.tokens?.input ?? null)} 输入 · {n(r.tokens?.output ?? null)} 输出
                       </span>
-                      <strong>{money(r.costCny)}</strong>
+                      <strong className="usage-num">{money(r.costCny)}</strong>
                     </div>
                     {r.reason && (
                       <small>
@@ -289,33 +345,18 @@ export function UsagePanel({ settings }: { settings: Settings }) {
               每百万 Token，按请求开始时的北京时间区分高峰、空闲时段。价格核验于{' '}
               {report.priceCard.verifiedAt}。
             </p>
-            <div className="usage-table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>模型 / 时段</th>
-                    <th>缓存命中</th>
-                    <th>未命中</th>
-                    <th>输出</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {Object.entries(report.priceCard.models).flatMap(([model, bands]) =>
-                    Object.entries(bands).map(([band, r]) => (
-                      <tr key={model + band}>
-                        <th>
-                          {model}
-                          <small>{band === 'peak' ? '高峰' : '空闲'}</small>
-                        </th>
-                        <td>¥{r.cacheHit}</td>
-                        <td>¥{r.cacheMiss}</td>
-                        <td>¥{r.output}</td>
-                      </tr>
-                    )),
-                  )}
-                </tbody>
-              </table>
-            </div>
+            <UsageTable
+              label="DeepSeek 官方单价"
+              columns={['模型 / 时段', '缓存命中', '未命中', '输出']}
+              rows={Object.entries(report.priceCard.models).flatMap(([model, bands]) =>
+                Object.entries(bands).map(([band, r]) => [
+                  { text: model, note: band === 'peak' ? '高峰' : '空闲' },
+                  '¥' + r.cacheHit,
+                  '¥' + r.cacheMiss,
+                  '¥' + r.output,
+                ]),
+              )}
+            />
             <a href={report.priceCard.source} target="_blank" rel="noreferrer">
               查看官方价格
             </a>

@@ -28,7 +28,7 @@
   margin: 0;
   padding: 8px 12px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   background: var(--surface-active);
   color: var(--text);
   font-size: 14px;
@@ -47,8 +47,8 @@
   gap: 5px;
   padding: 5px 7px;
   color: var(--muted);
-  border-radius: 6px;
-  font-size: 10px;
+  border-radius: var(--radius-xs);
+  font-size: var(--text-xs);
   line-height: 1.4;
 }
 .message-action:hover,
@@ -76,7 +76,7 @@
   padding: 6px 16px;
   border-bottom: 1px solid var(--border);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-xs);
 }
 .branch-origin span {
   min-width: 0;
@@ -84,7 +84,7 @@
 }
 .branch-origin button {
   color: var(--accent);
-  font-size: 10px;
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 .app-updates .update-actions {

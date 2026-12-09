@@ -6,11 +6,11 @@
   align-items: center;
   gap: 16px;
   padding: 0 12px;
-  z-index: 10000;
+  z-index: var(--z-desktop-bar);
   background: var(--surface);
   color: var(--muted);
   border-bottom: 1px solid var(--border);
-  font-size: 11px;
+  font-size: var(--text-xs);
   -webkit-app-region: drag;
 }
 .desktop-window-bar > div {
@@ -23,7 +23,7 @@
   height: 28px;
   display: grid;
   place-items: center;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   -webkit-app-region: no-drag;
 }
 .desktop-window-bar button::before {
@@ -37,7 +37,7 @@
 .desktop-window-bar button svg {
   grid-area: 1 / 1;
   color: #222;
-  z-index: 1;
+  z-index: var(--z-base);
   opacity: 0;
 }
 .desktop-window-bar button:hover svg,

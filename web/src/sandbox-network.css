@@ -50,7 +50,7 @@
 .sandbox-network-status {
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface-soft);
 }
 .network-requests {
@@ -77,7 +77,7 @@
     padding: 16px;
   }
   .sandbox-network-trigger span {
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
   .sandbox-network-body .action-row {
     flex-wrap: wrap;

@@ -1,10 +1,32 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { BookOpen, CheckCircle2, GraduationCap, LoaderCircle, RefreshCw } from 'lucide-react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import {
+  BookOpen,
+  CheckCircle2,
+  ChevronDown,
+  CircleAlert,
+  CircleCheck,
+  GraduationCap,
+  History,
+  LoaderCircle,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
 import { api, dateLabel } from './data';
 import { serverIdentity } from './session';
 import { peekAPI, setAPICache } from './resource-cache';
 import { PiMarkdown } from './PiMarkdown';
 import { useBackLayer } from './back-navigation';
+import { useOptionalMobilePanels } from './MobilePanels';
+import { PageSectionPanel } from './PageSectionPanel';
 import type { AuthSession, Settings } from './types';
 import './learning.css';
 
@@ -57,17 +79,158 @@ type Wrong = {
   resolved: boolean;
   updatedAt: string;
 };
+type Tone = 'accent' | 'success' | 'warning' | 'danger' | undefined;
+const TABS = ['learn', 'wrong'] as const;
+type Tab = (typeof TABS)[number];
+// 学习的栏目。手机上从右侧栏目面板切换，不再在页面顶部占一行。
+const LEARNING_SECTIONS = [
+  { id: 'learn', label: '学习与练习', description: '生成讲解与练习题', icon: BookOpen },
+  { id: 'wrong', label: '错题本', description: '做错过的题目', icon: RotateCcw },
+] as const;
+const LEVELS = [
+  ['beginner', '从基础开始'],
+  ['intermediate', '进阶理解'],
+  ['advanced', '深入应用'],
+] as const;
+const LETTERS = 'ABCDEFGH';
+
+const lastChoice = (attempt?: Attempt) =>
+  attempt && 'choiceIndex' in attempt.answer ? attempt.answer.choiceIndex : null;
+const lastText = (attempt?: Attempt) =>
+  attempt && 'text' in attempt.answer ? attempt.answer.text : '';
+/** 题干和选项里用反引号包住的内容显示为等宽的代码样式。 */
+function rich(text: string) {
+  return text.split(/(`[^`]+`)/).map((part, index) =>
+    index % 2 ? (
+      <code className="learning-code" key={index}>
+        {part.slice(1, -1)}
+      </code>
+    ) : (
+      part
+    ),
+  );
+}
+
+function Pill({ tone, children }: { tone?: Tone; children: ReactNode }) {
+  return (
+    <span className="learning-pill" data-tone={tone}>
+      {children}
+    </span>
+  );
+}
+
+function Inline({
+  tone,
+  title,
+  text,
+  action,
+}: {
+  tone: 'info' | 'success' | 'danger';
+  title: string;
+  text?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div
+      className="learning-inline"
+      data-tone={tone}
+      role={tone === 'danger' ? 'alert' : 'status'}
+    >
+      <span className="learning-inline-icon" aria-hidden="true">
+        {tone === 'danger' ? (
+          <CircleAlert />
+        ) : tone === 'success' ? (
+          <CircleCheck />
+        ) : (
+          <span className="learning-dot" />
+        )}
+      </span>
+      <span className="learning-inline-copy">
+        <b>{title}</b>
+        {text && <span>{text}</span>}
+        {action}
+      </span>
+    </div>
+  );
+}
+
+function Progress({ done, total, label }: { done: number; total: number; label: string }) {
+  return (
+    <span
+      className="learning-progress"
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={total}
+      aria-valuenow={done}
+    >
+      <span style={{ transform: `scaleX(${total ? Math.min(1, done / total) : 0})` }} />
+    </span>
+  );
+}
+
+function Explain({ result, question, id }: { result?: Attempt; question: Question; id: string }) {
+  const [open, setOpen] = useState(false);
+  if (!result) return null;
+  const options = result.question?.options || question.options || [];
+  return (
+    <>
+      <div className="learning-q-foot">
+        <button
+          type="button"
+          className="page-link"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen(!open)}
+        >
+          <span>{open ? '收起解析' : '查看解析'}</span>
+          <span className="learning-link-chevron" aria-hidden="true">
+            <ChevronDown />
+          </span>
+        </button>
+      </div>
+      <div className="learning-explain-box" id={id} hidden={!open}>
+        <b>答案与解析</b>
+        {result.correctIndex !== undefined && (
+          <p>
+            <span className="learning-explain-label">正确答案</span>
+            {LETTERS[result.correctIndex]}. {options[result.correctIndex]}
+          </p>
+        )}
+        <PiMarkdown text={result.explanation} />
+        {result.referenceAnswer && (
+          <>
+            <p>
+              <span className="learning-explain-label">参考回答</span>
+            </p>
+            <PiMarkdown text={result.referenceAnswer} />
+          </>
+        )}
+        {result.rubric && (
+          <ul className="learning-rubric">
+            {result.rubric.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
+  );
+}
 
 function Exercise({
   question,
   latest,
   onGrade,
   draftKey,
+  index,
 }: {
   question: Question;
   latest?: Attempt;
   onGrade: (answer: Answer, id: string) => Promise<Attempt>;
   draftKey: string;
+  /** 有序号时显示题号、题型和作答状态（课程里）；没有时只显示题目（错题本里）。 */
+  index?: number;
 }) {
   const [draft] = useState(() => {
     try {
@@ -76,27 +239,35 @@ function Exercise({
       return {};
     }
   });
-  const [choice, setChoice] = useState<number | null>(draft.choice ?? null),
-    [text, setText] = useState<string>(draft.text || ''),
+  // 没有草稿时沿用最近一次作答的答案，已有判题结果的题目能看到当时选的是哪一项。
+  const [choice, setChoice] = useState<number | null>(
+      draft.choice !== undefined ? draft.choice : lastChoice(latest),
+    ),
+    [text, setText] = useState<string>(
+      draft.text !== undefined ? draft.text : lastText(latest),
+    ),
     [result, setResult] = useState(latest),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const attempt = useRef<{ signature: string; id: string } | null>(draft.attempt || null),
-    group = useId();
-  useEffect(() => {
+    group = useId(),
+    explainId = useId();
+  function save() {
     try {
       sessionStorage.setItem(draftKey, JSON.stringify({ choice, text, attempt: attempt.current }));
     } catch {}
-  }, [draftKey, choice, text]);
+  }
+  useEffect(save, [draftKey, choice, text]);
   const answer: Answer = question.kind === 'choice' ? { choiceIndex: choice ?? -1 } : { text };
   const valid = question.kind === 'choice' ? choice !== null : !!text.trim();
+  // 已有判题结果时先锁定选项，重新作答后才能改选。
+  const locked = busy || !!result;
+  const state = !result ? 'none' : result.passed ? 'correct' : 'wrong';
   async function submit() {
     const signature = JSON.stringify(answer);
     if (attempt.current?.signature !== signature)
       attempt.current = { signature, id: crypto.randomUUID() };
-    try {
-      sessionStorage.setItem(draftKey, JSON.stringify({ choice, text, attempt: attempt.current }));
-    } catch {}
+    save();
     setBusy(true);
     setError('');
     try {
@@ -107,76 +278,126 @@ function Exercise({
       setBusy(false);
     }
   }
+  // 重新作答保留原来的选择，方便对照修改；只换掉判题请求的编号。
+  function reset() {
+    setResult(undefined);
+    setError('');
+    attempt.current = null;
+    save();
+  }
   return (
-    <article className="learning-exercise surface" aria-label={question.prompt}>
-      <span className="tag">{question.kind === 'choice' ? '单项选择' : '问答题'}</span>
-      <h3>{question.prompt}</h3>
+    <article
+      className="learning-q"
+      data-state={state}
+      aria-label={index === undefined ? question.prompt : `第 ${index + 1} 题：${question.prompt}`}
+    >
+      {index !== undefined && (
+        <div className="learning-q-head">
+          <span className="learning-q-no" aria-hidden="true">
+            {String(index + 1).padStart(2, '0')}
+          </span>
+          <span className="learning-q-kind">{question.kind === 'choice' ? '单项选择' : '问答题'}</span>
+          <span className="learning-q-status">
+            {state === 'none' ? (
+              <Pill>未作答</Pill>
+            ) : state === 'correct' ? (
+              <Pill tone="success">已掌握</Pill>
+            ) : (
+              <Pill tone="danger">待巩固</Pill>
+            )}
+          </span>
+        </div>
+      )}
+      <h3 className="learning-q-prompt">{rich(question.prompt)}</h3>
       {question.kind === 'choice' ? (
-        <fieldset disabled={busy} className="learning-options">
+        <fieldset disabled={locked} className="learning-options">
           <legend className="sr-only">选择一个答案</legend>
-          {question.options?.map((option, i) => (
-            <label key={i}>
-              <input
-                type="radio"
-                name={group}
-                checked={choice === i}
-                onChange={() => setChoice(i)}
-              />
-              <span>
-                {String.fromCharCode(65 + i)}. {option}
-              </span>
-            </label>
-          ))}
+          {question.options?.map((option, i) => {
+            const picked = choice === i,
+              right = !!result && result.correctIndex === i,
+              wrong = !!result && picked && !result.passed;
+            return (
+              <label
+                key={i}
+                className="learning-option"
+                data-correct={right ? 'true' : undefined}
+                data-pressed={picked ? 'true' : undefined}
+              >
+                <input
+                  type="radio"
+                  name={group}
+                  checked={picked}
+                  onChange={() => setChoice(i)}
+                />
+                <span className="learning-option-key" aria-hidden="true">
+                  {LETTERS[i]}
+                </span>
+                <span className="learning-option-text">{rich(option)}</span>
+                {(right || wrong) && (
+                  <span className="learning-option-mark" aria-hidden="true">
+                    {right ? <CircleCheck /> : <CircleAlert />}
+                  </span>
+                )}
+              </label>
+            );
+          })}
         </fieldset>
       ) : (
-        <label className="field-label">
-          你的回答
+        <div className="learning-short">
+          <label className="field-label" htmlFor={explainId + '-answer'}>
+            你的回答
+          </label>
           <textarea
+            id={explainId + '-answer'}
             aria-label="你的回答"
             className="standard-input"
             rows={3}
             maxLength={6000}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            disabled={busy}
+            disabled={locked}
             placeholder="用自己的话解释，也可以举例说明。"
           />
-        </label>
+        </div>
       )}
-      <div className="action-row">
-        <button className="primary" disabled={busy || !valid} onClick={() => void submit()}>
-          {busy ? <LoaderCircle size={16} className="spin" /> : <CheckCircle2 size={16} />}{' '}
-          {busy ? '正在判题' : '提交答案'}
-        </button>
-        {(result || error) && (
+      {!result && (
+        <div className="learning-q-actions">
           <button
-            className="secondary"
-            disabled={busy}
-            onClick={() => {
-              setResult(undefined);
-              setError('');
-              setChoice(null);
-              setText('');
-              attempt.current = null;
-            }}
+            type="button"
+            className="primary"
+            disabled={busy || !valid}
+            onClick={() => void submit()}
           >
-            重新作答
+            {busy ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : null}
+            {busy ? '正在判题' : '提交答案'}
           </button>
-        )}
-      </div>
+          {error && (
+            <button type="button" className="secondary" disabled={busy} onClick={reset}>
+              重新作答
+            </button>
+          )}
+        </div>
+      )}
+      {busy && (
+        <div className="learning-feedback" data-tone="info" role="status">
+          <b>
+            <span className="learning-dot" aria-hidden="true" />
+            正在判题
+          </b>
+          <p>问答题由 AI 按评分要点批改，通常需要一些时间。</p>
+        </div>
+      )}
       {error && (
-        <p role="alert" className="error">
+        <p role="alert" className="learning-field-error">
           {error} 如需重新生成判题请求，请先点“重新作答”。
         </p>
       )}
       {result && (
-        <section
-          className={`learning-feedback ${result.passed ? 'passed' : ''}`}
-          aria-label="判题结果"
-        >
-          <strong>
+        <section className="learning-feedback" data-tone={result.passed ? 'success' : 'danger'} aria-label="判题结果">
+          <b>
+            {result.passed ? <CircleCheck aria-hidden="true" /> : <CircleAlert aria-hidden="true" />}
             {result.score} / 100 · {result.passed ? '已掌握' : '加入错题本'}
-          </strong>
+          </b>
           <p>{result.feedback}</p>
           {(result.questionRevision || 1) !== (question.revision || 1) && (
             <p className="field-help">
@@ -184,30 +405,112 @@ function Exercise({
               版；历史分数保留，重新作答使用新版。
             </p>
           )}
-          <details>
-            <summary>答案与解析</summary>
-            {result.correctIndex !== undefined && (
-              <p>
-                正确选项：{String.fromCharCode(65 + result.correctIndex)}.{' '}
-                {(result.question?.options || question.options)?.[result.correctIndex]}
-              </p>
-            )}
-            {result.referenceAnswer && <PiMarkdown text={result.referenceAnswer} />}
-            <PiMarkdown text={result.explanation} />
-            {result.rubric && (
-              <ul>
-                {result.rubric.map((r) => (
-                  <li key={r}>{r}</li>
-                ))}
-              </ul>
-            )}
-          </details>
-          {result.method === 'ai' && (
-            <small>AI按评分要点批改，80分起视为掌握；请结合解析核对。</small>
-          )}
+          <div className="learning-feedback-actions">
+            <button type="button" className="page-link" disabled={busy} onClick={reset}>
+              重新作答
+            </button>
+            {result.method === 'ai' && <small>AI 按评分要点批改，80 分起视为掌握；请结合解析核对。</small>}
+          </div>
         </section>
       )}
+      <Explain result={result} question={question} id={explainId} />
     </article>
+  );
+}
+
+/** 错题本里的一道题：默认收起，点「重新练习」后展开作答区。 */
+function WrongItem({
+  item,
+  viewKey,
+  onGrade,
+}: {
+  item: Wrong;
+  viewKey: string;
+  onGrade: (lessonId: string, questionId: string, answer: Answer, id: string, revision?: number) => Promise<Attempt>;
+}) {
+  const [open, setOpen] = useState(false);
+  const practice = useId();
+  return (
+    <li className="page-card learning-card learning-wrong-item" data-open={open} data-resolved={item.resolved}>
+      <div className="learning-wrong-head">
+        <span className="learning-wrong-icon" aria-hidden="true">
+          {item.resolved ? <CircleCheck /> : <RotateCcw />}
+        </span>
+        <div className="learning-wrong-copy">
+          <h2>{rich(item.question.prompt)}</h2>
+          <p>
+            来源：{item.title} · 答错 <b className="learning-num">{item.wrongCount}</b> 次 · 练习{' '}
+            <b className="learning-num">{item.reviewCount}</b> 次
+          </p>
+        </div>
+        {item.resolved ? <Pill tone="success">已掌握</Pill> : <Pill tone="warning">待复习</Pill>}
+      </div>
+      {open && (
+        <div className="learning-wrong-practice" id={practice}>
+          <Exercise
+            draftKey={viewKey + item.lessonId + item.questionId + ':' + (item.question.revision || 1)}
+            question={{ ...item.question, id: item.questionId }}
+            onGrade={(answer, id) =>
+              onGrade(item.lessonId, item.questionId, answer, id, item.question.revision || 1)
+            }
+          />
+        </div>
+      )}
+      <div className="learning-wrong-actions">
+        <button
+          type="button"
+          className="secondary"
+          aria-expanded={open}
+          aria-controls={practice}
+          onClick={() => setOpen(!open)}
+        >
+          <RotateCcw size={15} aria-hidden="true" />
+          {open ? '收起练习' : '重新练习'}
+        </button>
+      </div>
+    </li>
+  );
+}
+
+/** 读取失败：说明是没加载出来，而不是没有记录。 */
+function LoadFailed({ what, onRetry }: { what: string; onRetry: () => void }) {
+  return (
+    <div className="page-empty">
+      <span className="page-empty-icon" aria-hidden="true">
+        <CircleAlert />
+      </span>
+      <strong>{what}没有加载出来</strong>
+      <p>请检查与服务器的连接，然后重新加载。</p>
+      <button type="button" className="secondary" onClick={onRetry}>
+        重新加载
+      </button>
+    </div>
+  );
+}
+
+function Skeleton() {
+  const lines = (wide = false) => (
+    <span className="learning-skel-lines">
+      {wide && <span className="learning-skel learning-skel-title" />}
+      <span className="learning-skel" />
+      <span className="learning-skel" />
+      <span className="learning-skel learning-skel-mid" />
+    </span>
+  );
+  return (
+    <div className="learning-skeleton" aria-hidden="true">
+      <div className="page-card learning-card learning-skel-body">{lines(true)}</div>
+      <div className="page-card learning-card">
+        <span className="learning-skel-row">
+          <span className="learning-skel learning-skel-icon" />
+          {lines()}
+        </span>
+        <span className="learning-skel-row">
+          <span className="learning-skel learning-skel-icon" />
+          {lines()}
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -220,6 +523,7 @@ export function LearningPage({
   session: AuthSession | null;
   login: () => void;
 }) {
+  const mobilePanels = useOptionalMobilePanels();
   const viewKey =
     'astral.learning.view:' +
     JSON.stringify([serverIdentity(settings), session?.user.id || 'guest']);
@@ -234,7 +538,7 @@ export function LearningPage({
     [level, setLevel] = useState<string>(saved.level || 'beginner'),
     [choiceCount, setChoiceCount] = useState<string>(String(saved.choiceCount ?? 2)),
     [shortCount, setShortCount] = useState<string>(String(saved.shortCount ?? 1)),
-    [tab, setTab] = useState<'learn' | 'wrong'>(saved.tab === 'wrong' ? 'wrong' : 'learn'),
+    [tab, setTab] = useState<Tab>(saved.tab === 'wrong' ? 'wrong' : 'learn'),
     [selected, setSelected] = useState<string>(saved.selected || '');
   const [lessons, setLessons] = useState<Lesson[]>(
       () => peekAPI<{ lessons: Lesson[] }>(settings, '/learning/lessons')?.lessons || [],
@@ -247,6 +551,9 @@ export function LearningPage({
     [wrong, setWrong] = useState<Wrong[]>(
       () => peekAPI<{ items: Wrong[] }>(settings, '/learning/wrong')?.items || [],
     ),
+    // 两份列表各自是否完成过一次读取；完成之前显示加载指示。
+    [settled, setSettled] = useState({ lessons: false, wrong: false }),
+    [reloading, setReloading] = useState(false),
     [resolved, setResolved] = useState(false),
     [busy, setBusy] = useState(''),
     [error, setError] = useState('');
@@ -254,7 +561,16 @@ export function LearningPage({
     [wrongNext, setWrongNext] = useState<string | null>(null),
     [moreBusy, setMoreBusy] = useState(false);
   const [maximum, setMaximum] = useState(40),
-    [maximumDraft, setMaximumDraft] = useState('40');
+    [maximumDraft, setMaximumDraft] = useState('40'),
+    [maximumNote, setMaximumNote] = useState<{ tone: 'success' | 'danger'; text: string } | null>(
+      null,
+    );
+  const tabbar = useRef<HTMLDivElement>(null),
+    head = useRef<HTMLElement>(null),
+    opened = useRef(false);
+  const levelLabel = useId(),
+    levelName = useId(),
+    countErrorId = useId();
   const total = Number(choiceCount) + Number(shortCount);
   const validCounts =
     [choiceCount, shortCount].every(
@@ -303,6 +619,7 @@ export function LearningPage({
   async function saveMaximum() {
     setBusy('settings');
     setError('');
+    setMaximumNote(null);
     try {
       const r = await api<{ maxQuestions: number }>(
         settings,
@@ -313,9 +630,10 @@ export function LearningPage({
       if (alive.current) {
         setMaximum(r.maxQuestions);
         setMaximumDraft(String(r.maxQuestions));
+        setMaximumNote({ tone: 'success', text: `上限已更新为 ${r.maxQuestions} 题。` });
       }
     } catch (e) {
-      if (alive.current) setError((e as Error).message);
+      if (alive.current) setMaximumNote({ tone: 'danger', text: (e as Error).message });
     } finally {
       if (alive.current) setBusy('');
     }
@@ -332,18 +650,23 @@ export function LearningPage({
   );
   async function refresh() {
     const version = ++refreshVersion.current;
-    const [l, w] = await Promise.all([
-      api<{ lessons: Lesson[]; next?: string | null }>(settings, '/learning/lessons'),
-      api<{ items: Wrong[]; next?: string | null }>(
-        settings,
-        '/learning/wrong' + (resolved ? '?resolved=include' : ''),
-      ),
-    ]);
-    if (alive.current && version === refreshVersion.current) {
-      setLessons(l.lessons);
-      setWrong(w.items);
-      setLessonsNext(l.next || null);
-      setWrongNext(w.next || null);
+    try {
+      const [l, w] = await Promise.all([
+        api<{ lessons: Lesson[]; next?: string | null }>(settings, '/learning/lessons'),
+        api<{ items: Wrong[]; next?: string | null }>(
+          settings,
+          '/learning/wrong' + (resolved ? '?resolved=include' : ''),
+        ),
+      ]);
+      if (alive.current && version === refreshVersion.current) {
+        setLessons(l.lessons);
+        setWrong(w.items);
+        setLessonsNext(l.next || null);
+        setWrongNext(w.next || null);
+      }
+    } finally {
+      if (alive.current && version === refreshVersion.current)
+        setSettled((current) => ({ ...current, lessons: true, wrong: true }));
     }
   }
   async function older(kind: 'lessons' | 'wrong') {
@@ -391,6 +714,18 @@ export function LearningPage({
         if (alive.current) setError(e.message);
       });
   }, [settings, session, resolved]);
+  // 读取失败后重新加载：等待期间显示骨架屏，不再显示「还没有学习记录」。
+  async function retryLoad() {
+    setError('');
+    setReloading(true);
+    try {
+      await refresh();
+    } catch (e) {
+      if (alive.current) setError((e as Error).message);
+    } finally {
+      if (alive.current) setReloading(false);
+    }
+  }
   useEffect(() => {
     if (!selected || !session) return;
     let live = true;
@@ -433,6 +768,29 @@ export function LearningPage({
       clearTimeout(timer);
     };
   }, [settings, session, selected]);
+  // 切换标签页时指示条滑到当前标签下方。
+  useLayoutEffect(() => {
+    const bar = tabbar.current?.querySelector<HTMLElement>('.learning-tab-bar');
+    const current = tabbar.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (!bar || !current) return;
+    bar.style.transform = `translate3d(${current.offsetLeft}px, 0, 0) scaleX(${current.offsetWidth / 100})`;
+  }, [tab, lessons.length, wrong.length]);
+  // 页面滚过头部的距离时，切换标签页后回到头部下方，标签行和新面板一起进入视野。
+  useEffect(() => {
+    if (!opened.current) {
+      opened.current = true;
+      return;
+    }
+    const element = head.current;
+    if (!element) return;
+    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+    if (!element.offsetParent) {
+      if (window.scrollY > 0) requestAnimationFrame(() => window.scrollTo({ top: 0, behavior }));
+      return;
+    }
+    const top = element.getBoundingClientRect().bottom + window.scrollY + 12;
+    if (window.scrollY > top) window.scrollTo({ top, behavior });
+  }, [tab]);
   async function generate() {
     if (!validCounts) {
       setError('请填写有效题量，总数须在1至' + maximum + '之间。');
@@ -466,6 +824,7 @@ export function LearningPage({
       if (alive.current) {
         setSelected(r.lesson.id);
         setLesson(r.lesson);
+        setTab('learn');
         await refresh();
       }
     } catch (e) {
@@ -507,6 +866,21 @@ export function LearningPage({
     });
     return r.attempt;
   }
+  function switchTab(next: Tab, focus = false) {
+    setTab(next);
+    if (focus)
+      tabbar.current?.querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus({ preventScroll: true });
+  }
+  function tabKeys(event: KeyboardEvent<HTMLButtonElement>) {
+    let next: Tab | null = null;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft')
+      next = tab === 'learn' ? 'wrong' : 'learn';
+    else if (event.key === 'Home') next = 'learn';
+    else if (event.key === 'End') next = 'wrong';
+    else return;
+    event.preventDefault();
+    switchTab(next, true);
+  }
   if (!session)
     return (
       <section className="surface">
@@ -517,297 +891,529 @@ export function LearningPage({
         </button>
       </section>
     );
+  const pending = wrong.filter((w) => !w.resolved).length,
+    questions = lesson?.status === 'ready' ? lesson.questions || [] : [],
+    answered = questions.filter((q) => lesson?.attempts?.some((a) => a.questionId === q.id)).length,
+    mastered = questions.filter((q) => lesson?.attempts?.some((a) => a.questionId === q.id && a.passed))
+      .length,
+    generating = busy === 'generate';
+  const sectionCounts: Partial<Record<Tab, number>> = {
+    ...(settled.lessons && !lessonsNext && !(error && !lessons.length) ? { learn: lessons.length } : {}),
+    ...(settled.wrong && !wrongNext && !(error && !wrong.length) ? { wrong: pending } : {}),
+  };
   return (
-    <div className="learning-page">
-      <div className="page-heading compact">
-        <div className="section-title">
-          <GraduationCap size={24} />
-          <h1>学习</h1>
-        </div>
-        <p>把知识讲明白，练习后再检查哪里需要巩固。</p>
-      </div>
-      <nav className="learning-tabs" aria-label="学习功能">
-        <button
-          className={tab === 'learn' ? 'primary' : 'secondary'}
-          onClick={() => setTab('learn')}
-        >
-          <BookOpen size={16} /> 学习与练习
-        </button>
-        <button
-          className={tab === 'wrong' ? 'primary' : 'secondary'}
-          onClick={() => {
-            setSelected('');
-            setLesson(null);
-            setTab('wrong');
-          }}
-        >
-          错题本
-        </button>
-        <button
-          className="icon-btn"
-          aria-label="刷新学习记录"
-          onClick={() => void refresh().catch((e) => setError(e.message))}
-        >
-          <RefreshCw size={16} />
-        </button>
-      </nav>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
+    <div className="learning-page page-kit">
+      {mobilePanels && (
+        <PageSectionPanel
+          title="学习栏目"
+          trigger={LEARNING_SECTIONS.find((item) => item.id === tab)?.label ?? '学习与练习'}
+          sections={LEARNING_SECTIONS.map(({ id, label, description, icon: Icon }) => ({
+            id,
+            label,
+            description,
+            icon: <Icon size={19} aria-hidden="true" />,
+            ...(sectionCounts[id] === undefined ? {} : { count: sectionCounts[id] }),
+          }))}
+          active={tab}
+          onSelect={(id) => switchTab(id as Tab)}
+        />
       )}
-      {tab === 'learn' ? (
-        <>
-          <form
-            className="surface learning-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void generate();
-            }}
-          >
-            <label className="field-label">
-              想学习的知识点
-              <textarea
-                aria-label="想学习的知识点"
-                className="standard-input"
-                rows={2}
-                maxLength={2000}
-                value={topic}
-                onChange={(e) => setTopic(e.target.value)}
-                placeholder="例如：Python装饰器、哈希表冲突处理、英语虚拟语气"
-                required
-                minLength={2}
-              />
-            </label>
-            <div className="learning-form-options">
-              <label className="field-label">
-                程度
-                <select
-                  className="standard-input"
-                  value={level}
-                  onChange={(e) => setLevel(e.target.value)}
-                >
-                  <option value="beginner">从基础开始</option>
-                  <option value="intermediate">进阶理解</option>
-                  <option value="advanced">深入应用</option>
-                </select>
-              </label>
-              <label className="field-label">
-                选择题数量
-                <input
-                  aria-label="选择题数量"
-                  className="standard-input"
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={maximum}
-                  step={1}
-                  required
-                  value={choiceCount}
-                  onChange={(e) => setChoiceCount(e.target.value)}
-                />
-              </label>
-              <label className="field-label">
-                问答题数量
-                <input
-                  aria-label="问答题数量"
-                  className="standard-input"
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={maximum}
-                  step={1}
-                  required
-                  value={shortCount}
-                  onChange={(e) => setShortCount(e.target.value)}
-                />
-              </label>
-            </div>
-            <p className="field-help">
-              共{Number.isFinite(total) ? total : 0}题，上限{maximum}
-              题。两类题可任意分配。先生成完整讲解，再每批最多8题准备练习；离开页面后继续生成，可在学习记录查看进度。
-            </p>
-            <div className="action-row">
-              <button
-                className="primary"
-                disabled={!!busy || topic.trim().length < 2 || !validCounts}
-              >
-                {busy ? <LoaderCircle size={16} className="spin" /> : <GraduationCap size={16} />}{' '}
-                {busy ? '正在准备讲解和题目' : '生成讲解与练习'}
-              </button>
-              {error && (
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={!!busy}
-                  onClick={() => {
-                    generation.current = null;
-                    void generate();
-                  }}
-                >
-                  新建生成请求
-                </button>
-              )}
-            </div>
-          </form>
-          {session.user.role === 'owner' && (
-            <details className="surface learning-form">
-              <summary>管理员 · 练习总上限</summary>
-              <p className="field-help">
-                全站每份练习默认最多40题，可设置1至200题；已有课程不受降低上限影响。
-              </p>
-              <div className="learning-form-options">
-                <label className="field-label">
-                  总题数上限
-                  <input
-                    aria-label="总题数上限"
+      <header className="learning-head" ref={head}>
+        <span className="learning-head-icon" aria-hidden="true">
+          <GraduationCap size={22} />
+        </span>
+        <div className="learning-head-copy">
+          <h1>学习</h1>
+          <p>把知识讲明白，练习后再检查哪里需要巩固。</p>
+        </div>
+      </header>
+      <div className="learning-tabbar" role="tablist" aria-label="学习功能" ref={tabbar}>
+        <button
+          type="button"
+          role="tab"
+          className="learning-tab"
+          data-tab="learn"
+          id="learning-tab-learn"
+          aria-selected={tab === 'learn'}
+          aria-controls="learning-panel"
+          tabIndex={tab === 'learn' ? 0 : -1}
+          onClick={() => switchTab('learn')}
+          onKeyDown={tabKeys}
+        >
+          <BookOpen size={16} aria-hidden="true" />
+          <span>学习与练习</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="learning-tab"
+          data-tab="wrong"
+          id="learning-tab-wrong"
+          aria-selected={tab === 'wrong'}
+          aria-controls="learning-panel"
+          tabIndex={tab === 'wrong' ? 0 : -1}
+          onClick={() =>
+            switchTab('wrong')
+          }
+          onKeyDown={tabKeys}
+        >
+          <RotateCcw size={16} aria-hidden="true" />
+          <span>错题本</span>
+          {/* 读取失败时还不知道有多少错题，不显示数字。 */}
+          {settled.wrong && !(error && !wrong.length) && (
+            <span className="learning-tab-count" aria-label={`${pending} 道待复习`}>
+              {pending}
+            </span>
+          )}
+        </button>
+        <span className="learning-tab-bar" aria-hidden="true" />
+      </div>
+      {error && (
+        <div className="page-alert" role="alert">
+          <span>{error}</span>
+          {!lessons.length && !wrong.length && (
+            <button type="button" className="secondary" onClick={() => void retryLoad()}>
+              重新加载
+            </button>
+          )}
+        </div>
+      )}
+      <div
+        className="learning-panel"
+        role="tabpanel"
+        id="learning-panel"
+        aria-labelledby={`learning-tab-${tab}`}
+        key={tab}
+      >
+        {tab === 'learn' ? (
+          <>
+            <form
+              className="page-card learning-card learning-card-sectioned learning-form"
+              noValidate
+              aria-labelledby="learning-form-title"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void generate();
+              }}
+            >
+              <div className="page-card-head">
+                <h2 id="learning-form-title">
+                  <Sparkles size={16} aria-hidden="true" />
+                  生成新的讲解
+                </h2>
+                <small>讲解与练习 · 在后台生成</small>
+              </div>
+              <div className="learning-form-body">
+                <label className="learning-field">
+                  <span>想学习的知识点</span>
+                  <textarea
+                    aria-label="想学习的知识点"
                     className="standard-input"
-                    type="number"
-                    min={1}
-                    max={200}
-                    step={1}
-                    value={maximumDraft}
-                    onChange={(e) => setMaximumDraft(e.target.value)}
+                    rows={2}
+                    maxLength={2000}
+                    value={topic}
+                    onChange={(e) => setTopic(e.target.value)}
+                    placeholder="例如：Python装饰器、哈希表冲突处理、英语虚拟语气"
+                    required
+                    minLength={2}
                   />
                 </label>
-                <button
-                  className="secondary"
-                  disabled={
-                    !!busy ||
-                    !Number.isInteger(Number(maximumDraft)) ||
-                    Number(maximumDraft) < 1 ||
-                    Number(maximumDraft) > 200
-                  }
-                  onClick={() => void saveMaximum()}
-                >
-                  保存上限
-                </button>
-              </div>
-            </details>
-          )}
-          {lesson && (
-            <section className="learning-lesson">
-              <header className="section-title">
-                <h2>{lesson.title}</h2>
-                <button
-                  className="text-link"
-                  onClick={() => {
-                    setSelected('');
-                    setLesson(null);
-                  }}
-                >
-                  返回学习记录
-                </button>
-              </header>
-              <div className="surface learning-explanation">
-                {lesson.status === 'generating' && (
-                  <p role="status">
-                    <LoaderCircle size={16} className="spin" />{' '}
-                    {lesson.progress?.stage === 'planning'
-                      ? '讲解已保存，正在规划整套题目的覆盖与难度'
-                      : lesson.progress?.stage === 'questions' ||
-                          lesson.progress?.stage === 'repair'
-                        ? '讲解已保存，正在分批准备练习'
-                        : '正在准备详细讲解'}{' '}
-                    · {lesson.progress?.completed || 0} / {lesson.progress?.total || total}题
+                <div className="learning-form-row">
+                  <div className="learning-field learning-field-level">
+                    <span id={levelLabel}>程度</span>
+                    <div className="learning-seg" role="radiogroup" aria-labelledby={levelLabel}>
+                      {LEVELS.map(([value, text]) => (
+                        <label key={value}>
+                          <input
+                            type="radio"
+                            name={levelName}
+                            value={value}
+                            checked={level === value}
+                            onChange={() => setLevel(value)}
+                          />
+                          <span>{text}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                  <label className="learning-field">
+                    <span>选择题数量</span>
+                    <input
+                      aria-label="选择题数量"
+                      className="standard-input"
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={maximum}
+                      step={1}
+                      required
+                      aria-invalid={!validCounts}
+                      aria-describedby={validCounts ? undefined : countErrorId}
+                      value={choiceCount}
+                      onChange={(e) => setChoiceCount(e.target.value)}
+                    />
+                  </label>
+                  <label className="learning-field">
+                    <span>问答题数量</span>
+                    <input
+                      aria-label="问答题数量"
+                      className="standard-input"
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={maximum}
+                      step={1}
+                      required
+                      aria-invalid={!validCounts}
+                      aria-describedby={validCounts ? undefined : countErrorId}
+                      value={shortCount}
+                      onChange={(e) => setShortCount(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <p className="learning-note">
+                  共 <b className="learning-num">{Number.isFinite(total) ? total : '—'}</b> 题，上限{' '}
+                  <b className="learning-num">{maximum}</b>{' '}
+                  题。两类题可任意分配；先生成完整讲解，再每批最多 8 题准备练习，离开页面后继续生成。
+                </p>
+                {!validCounts && (
+                  <p className="learning-field-error" id={countErrorId}>
+                    题量总数需要在 1 到 {maximum} 之间，两类题都不能是负数。
                   </p>
                 )}
-                {lesson.error && (
-                  <p className="error" role="alert">
-                    {lesson.error} 部分内容保留，未自动重试；请明确新建生成请求。
-                  </p>
+                <div className="learning-form-actions">
+                  <button
+                    type="submit"
+                    className="primary"
+                    disabled={!!busy || topic.trim().length < 2 || !validCounts}
+                  >
+                    {busy ? (
+                      <LoaderCircle size={16} className="spin" aria-hidden="true" />
+                    ) : (
+                      <GraduationCap size={16} aria-hidden="true" />
+                    )}
+                    {generating ? '正在准备讲解和题目' : '生成讲解与练习'}
+                  </button>
+                </div>
+                {generating && (
+                  <Inline tone="info" title={`正在生成「${topic.trim()}」`} text="讲解和题目在后台准备，完成后会自动打开。" />
                 )}
-                <PiMarkdown text={lesson.explanation || ''} />
               </div>
-              {lesson.status === 'ready' && <h2>检验理解 · {lesson.questions?.length}题</h2>}
-              {lesson.questions?.map((q) => (
-                <Exercise
-                  key={lesson.id + q.id + ':' + (q.revision || 1)}
-                  draftKey={viewKey + lesson.id + q.id + ':' + (q.revision || 1)}
-                  question={q}
-                  latest={lesson.attempts?.filter((a) => a.questionId === q.id).at(-1)}
-                  onGrade={(answer, id) => grade(lesson.id, q.id, answer, id, q.revision || 1)}
-                />
-              ))}
-            </section>
-          )}
-          <section className="surface learning-history">
-            <h2>学习记录</h2>
-            {!lessons.length && <p className="muted">生成第一份讲解后，记录会保存在这里。</p>}
-            {lessons.map((l) => (
-              <button key={l.id} className="learning-history-row" onClick={() => setSelected(l.id)}>
-                <span>
-                  <strong>{l.title}</strong>
-                  <small>
-                    {dateLabel(l.createdAt)} ·{' '}
-                    {l.status === 'ready'
-                      ? '讲解与练习已保存'
-                      : l.status === 'generating'
-                        ? '生成中 · ' +
-                          (l.progress?.completed || 0) +
-                          ' / ' +
-                          (l.progress?.total || '') +
-                          '题'
-                        : '生成未完成，请明确重试'}
-                  </small>
+            </form>
+            {(!settled.lessons || reloading) && !lessons.length && !error ? (
+              <>
+                <span className="sr-only" role="status">
+                  正在加载学习记录
                 </span>
-                <span>查看</span>
-              </button>
-            ))}
-            {lessonsNext && (
+                <Skeleton />
+              </>
+            ) : (
+              <>
+                {lesson && (
+                  <section className="page-card learning-card learning-lesson" aria-labelledby="learning-lesson-title">
+                    <div className="learning-lesson-head">
+                      <div className="learning-lesson-heading">
+                        <span className="learning-kicker">讲解与题目</span>
+                        <h2 id="learning-lesson-title">{lesson.title}</h2>
+                        <p className="learning-lesson-meta">
+                          {lesson.status === 'ready' ? '讲解与练习已保存' : '讲解已保存 · 练习准备中'} ·{' '}
+                          {dateLabel(lesson.createdAt)}生成
+                          <button
+                            type="button"
+                            className="page-link"
+                            onClick={() => {
+                              setSelected('');
+                              setLesson(null);
+                            }}
+                          >
+                            返回学习记录
+                          </button>
+                        </p>
+                      </div>
+                      {lesson.status === 'ready' && questions.length > 0 && (
+                        <span
+                          className="learning-lesson-score learning-num"
+                          aria-label={`共 ${questions.length} 题，其中 ${mastered} 题已掌握`}
+                        >
+                          已掌握 {mastered} / {questions.length}
+                        </span>
+                      )}
+                    </div>
+                    <div className="learning-explain">
+                      <h3 className="learning-subhead">讲解</h3>
+                      {lesson.status === 'generating' && (
+                        <p className="learning-generating" role="status">
+                          <span>
+                            {lesson.progress?.stage === 'planning'
+                              ? '讲解已保存，正在规划整套题目的覆盖与难度'
+                              : lesson.progress?.stage === 'questions' ||
+                                  lesson.progress?.stage === 'repair'
+                                ? '讲解已保存，正在分批准备练习'
+                                : '正在准备详细讲解'}
+                          </span>
+                          <span className="learning-num">
+                            {lesson.progress?.completed || 0} / {lesson.progress?.total || total} 题
+                          </span>
+                        </p>
+                      )}
+                      {lesson.status === 'generating' && (
+                        <Progress
+                          done={lesson.progress?.completed || 0}
+                          total={lesson.progress?.total || total}
+                          label="生成进度"
+                        />
+                      )}
+                      {lesson.error && (
+                        <Inline
+                          tone="danger"
+                          title="生成未完成"
+                          text={`${lesson.error} 可以回到上方填写同样的知识点，重新发起生成。`}
+                        />
+                      )}
+                      {lesson.explanation && <PiMarkdown text={lesson.explanation} />}
+                    </div>
+                    {questions.length > 0 && (
+                      <>
+                        <div className="learning-quiz-head">
+                          <h3 className="learning-subhead">
+                            检验理解<span className="learning-quiz-total learning-num">{questions.length} 题</span>
+                          </h3>
+                          <span className="learning-quiz-progress learning-num">
+                            已作答 {answered} / {questions.length}
+                          </span>
+                        </div>
+                        <ol className="learning-questions">
+                          {questions.map((q, index) => (
+                            <Exercise
+                              key={lesson.id + q.id + ':' + (q.revision || 1)}
+                              index={index}
+                              draftKey={viewKey + lesson.id + q.id + ':' + (q.revision || 1)}
+                              question={q}
+                              latest={lesson.attempts?.filter((a) => a.questionId === q.id).at(-1)}
+                              onGrade={(answer, id) => grade(lesson.id, q.id, answer, id, q.revision || 1)}
+                            />
+                          ))}
+                        </ol>
+                      </>
+                    )}
+                  </section>
+                )}
+                <section className="page-card learning-card learning-card-sectioned learning-records" aria-labelledby="learning-records-title">
+                  <div className="page-card-head">
+                    <h2 id="learning-records-title">
+                      <History size={16} aria-hidden="true" />
+                      学习记录
+                    </h2>
+                    {lessons.length > 0 && <small>共 {lessons.length} 条 · 生成在后台继续</small>}
+                  </div>
+                  {lessons.length ? (
+                    <ul className="learning-record-list">
+                      {lessons.map((l) => (
+                        <li className="learning-record" data-status={l.status} key={l.id}>
+                          <button
+                            type="button"
+                            className="learning-record-row"
+                            aria-current={selected === l.id ? 'true' : undefined}
+                            onClick={() => setSelected(l.id)}
+                          >
+                            <span className="learning-record-icon" aria-hidden="true">
+                              {l.status === 'generating' ? (
+                                <span className="learning-dot" />
+                              ) : l.status === 'ready' ? (
+                                <BookOpen />
+                              ) : (
+                                <CircleAlert />
+                              )}
+                            </span>
+                            <span className="learning-record-copy">
+                              <b>{l.title}</b>
+                              <small>
+                                {l.status === 'ready'
+                                  ? '讲解与练习已保存'
+                                  : l.status === 'generating'
+                                    ? '讲解已保存 · 正在准备练习'
+                                    : '生成未完成 · 部分内容保留'}
+                              </small>
+                              {l.status === 'generating' && (
+                                <>
+                                  <Progress
+                                    done={l.progress?.completed || 0}
+                                    total={l.progress?.total || 0}
+                                    label={`「${l.topic}」的生成进度`}
+                                  />
+                                  <span className="learning-progress-text">
+                                    已准备 {l.progress?.completed || 0} / {l.progress?.total || 0} 题
+                                  </span>
+                                </>
+                              )}
+                            </span>
+                            <span className="learning-record-side">
+                              {l.status === 'ready' ? (
+                                <Pill tone="success">已完成</Pill>
+                              ) : l.status === 'generating' ? (
+                                <Pill tone="accent">生成中</Pill>
+                              ) : (
+                                <Pill tone="danger">生成失败</Pill>
+                              )}
+                              <time className="learning-record-time" dateTime={l.createdAt}>
+                                {dateLabel(l.createdAt)}
+                              </time>
+                              <span className="page-link learning-record-toggle">
+                                <span>{selected === l.id ? '查看课程' : '打开课程'}</span>
+                                <span className="learning-link-chevron" aria-hidden="true">
+                                  <ChevronDown />
+                                </span>
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : error && !lessons.length ? (
+                    <LoadFailed what="学习记录" onRetry={() => void retryLoad()} />
+                  ) : (
+                    <div className="learning-empty">
+                      <span className="learning-empty-icon" aria-hidden="true">
+                        <History />
+                      </span>
+                      <strong>还没有学习记录</strong>
+                      <p>生成第一份讲解后，记录会保存在这里。</p>
+                    </div>
+                  )}
+                  {lessonsNext && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={moreBusy}
+                      onClick={() => void older('lessons')}
+                    >
+                      {moreBusy ? '正在读取' : '加载更早学习记录'}
+                    </button>
+                  )}
+                </section>
+                {session.user.role === 'owner' && (
+                  <details className="page-card learning-card learning-admin">
+                    <summary className="learning-admin-summary">
+                      <ShieldCheck size={16} aria-hidden="true" />
+                      <span>管理员 · 练习总上限</span>
+                      <span className="learning-link-chevron learning-admin-chevron" aria-hidden="true">
+                        <ChevronDown />
+                      </span>
+                    </summary>
+                    <div className="learning-admin-body">
+                      <p>
+                        全站每份练习默认最多 <b className="learning-num">40</b> 题，可设置 1 至 200
+                        题；已有课程不受降低上限的影响。
+                      </p>
+                      <div className="learning-admin-row">
+                        <label className="learning-field">
+                          <span>总题数上限</span>
+                          <input
+                            aria-label="总题数上限"
+                            className="standard-input"
+                            type="number"
+                            min={1}
+                            max={200}
+                            step={1}
+                            value={maximumDraft}
+                            onChange={(e) => setMaximumDraft(e.target.value)}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={
+                            busy === 'settings' ||
+                            !Number.isInteger(Number(maximumDraft)) ||
+                            Number(maximumDraft) < 1 ||
+                            Number(maximumDraft) > 200
+                          }
+                          onClick={() => void saveMaximum()}
+                        >
+                          {busy === 'settings' ? (
+                            <LoaderCircle size={16} className="spin" aria-hidden="true" />
+                          ) : (
+                            <CheckCircle2 size={16} aria-hidden="true" />
+                          )}
+                          保存上限
+                        </button>
+                      </div>
+                      {maximumNote && (
+                        <p className="learning-inline-note" data-tone={maximumNote.tone} role="status">
+                          {maximumNote.tone === 'success' ? (
+                            <CircleCheck size={14} aria-hidden="true" />
+                          ) : (
+                            <CircleAlert size={14} aria-hidden="true" />
+                          )}
+                          <span>{maximumNote.text}</span>
+                        </p>
+                      )}
+                    </div>
+                  </details>
+                )}
+              </>
+            )}
+          </>
+        ) : (!settled.wrong || reloading) && !wrong.length && !error ? (
+          <>
+            <span className="sr-only" role="status">
+              正在加载错题本
+            </span>
+            <Skeleton />
+          </>
+        ) : wrong.length ? (
+          <section className="learning-wrong">
+            <div className="learning-wrong-toolbar">
+              <label className="learning-check">
+                <input
+                  type="checkbox"
+                  checked={resolved}
+                  onChange={(e) => setResolved(e.target.checked)}
+                />
+                包含已掌握的题目
+              </label>
+              <span className="learning-wrong-summary">
+                待复习 <b className="learning-num">{pending}</b> · 已掌握{' '}
+                <b className="learning-num">{wrong.length - pending}</b>
+              </span>
+            </div>
+            <p className="learning-note">
+              未达到 80 分自动收录；再练达到 80 分后标为已掌握，历史仍保留。
+            </p>
+            <ul className="learning-wrong-list">
+              {wrong.map((w) => (
+                <WrongItem key={w.lessonId + w.questionId} item={w} viewKey={viewKey} onGrade={grade} />
+              ))}
+            </ul>
+            {wrongNext && (
               <button
+                type="button"
                 className="secondary"
                 disabled={moreBusy}
-                onClick={() => void older('lessons')}
+                onClick={() => void older('wrong')}
               >
-                {moreBusy ? '正在读取' : '加载更早学习记录'}
+                {moreBusy ? '正在读取' : '加载更早错题'}
               </button>
             )}
           </section>
-        </>
-      ) : (
-        <section className="learning-wrong">
-          <label className="check-label">
-            <input
-              type="checkbox"
-              checked={resolved}
-              onChange={(e) => setResolved(e.target.checked)}
-            />{' '}
-            包含已掌握的题目
-          </label>
-          <p className="field-help">未达到80分自动收录；再练达到80分后标为已掌握，历史仍保留。</p>
-          {!wrong.length && (
-            <div className="surface">
-              <BookOpen size={24} />
-              <p>这里暂时没有待巩固的错题。</p>
-            </div>
-          )}
-          {wrong.map((w) => (
-            <div key={w.lessonId + w.questionId}>
-              <header className="learning-review-heading">
-                <strong>{w.title}</strong>
-                <small>
-                  答错{w.wrongCount}次 · 练习{w.reviewCount}次 · {w.resolved ? '已掌握' : '待巩固'}
-                </small>
-              </header>
-              <Exercise
-                key={w.lessonId + w.questionId + ':' + (w.question.revision || 1)}
-                draftKey={viewKey + w.lessonId + w.questionId + ':' + (w.question.revision || 1)}
-                question={{ ...w.question, id: w.questionId }}
-                latest={w.lastAttempt}
-                onGrade={(answer, id) =>
-                  grade(w.lessonId, w.questionId, answer, id, w.question.revision || 1)
-                }
-              />
-            </div>
-          ))}
-          {wrongNext && (
-            <button className="secondary" disabled={moreBusy} onClick={() => void older('wrong')}>
-              {moreBusy ? '正在读取' : '加载更早错题'}
+        ) : error && !wrong.length ? (
+          <div className="page-card">
+            <LoadFailed what="错题本" onRetry={() => void retryLoad()} />
+          </div>
+        ) : (
+          <div className="page-card learning-card learning-empty">
+            <span className="learning-empty-icon" aria-hidden="true">
+              <BookOpen />
+            </span>
+            <strong>错题本是空的</strong>
+            <p>练习中答错的题会自动收进错题本；重新练习答对后标为已掌握。</p>
+            <button type="button" className="secondary" onClick={() => switchTab('learn')}>
+              <BookOpen size={16} aria-hidden="true" />
+              去学习与练习
             </button>
-          )}
-        </section>
-      )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

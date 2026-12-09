@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { Bot, LoaderCircle, Send, Square, X } from 'lucide-react';
 import { api } from './data';
 import { accountScope, loadSession } from './session';
+import { lockBodyScroll } from './scroll-lock';
 import { usePiTasks, taskPending, taskLabel, type PiTask } from './pi-tasks';
 import { PluginRequests } from './PluginRequests';
 import { PiMarkdown } from './PiMarkdown';
@@ -86,9 +87,8 @@ export function MailAgent({
   }, [task?.id, task?.status]);
   useEffect(() => {
     if (!open) return;
-    const prior = document.activeElement as HTMLElement | null,
-      overflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const prior = document.activeElement as HTMLElement | null;
+    const unlock = lockBodyScroll();
     panel.current?.focus();
     const keydown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -122,7 +122,7 @@ export function MailAgent({
     window.addEventListener('keydown', keydown, true);
     return () => {
       window.removeEventListener('keydown', keydown, true);
-      document.body.style.overflow = overflow;
+      unlock();
       prior?.focus();
     };
   }, [open, onClose]);

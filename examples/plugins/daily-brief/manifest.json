@@ -1,0 +1,52 @@
+{
+  "manifestVersion": 1,
+  "id": "daily-brief",
+  "name": "今日速览",
+  "version": "1.0.0",
+  "description": "把日程、简报和笔记整理成一段可以直接阅读的文字。",
+  "author": { "name": "Astral Hub" },
+  "license": "MIT",
+  "engines": { "astral": ">=0.10.0" },
+  "entry": "index.mjs",
+  "ui": { "entry": "ui/index.html", "title": "今日速览" },
+  "permissions": {
+    "ai": { "calls": 2 },
+    "functions": ["agenda.list", "briefing.read"]
+  },
+  "functions": [
+    {
+      "id": "morning",
+      "description": "生成今日速览：读取当前账号的日程和最近简报，再整理成一段简短的文字。",
+      "expose": ["assistant"],
+      "confirmation": "none",
+      "timeoutSeconds": 60,
+      "input": {
+        "type": "object",
+        "properties": {
+          "focus": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "想重点关注的事，可以不填"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "tidy",
+      "description": "把一段笔记整理成三条以内的要点。",
+      "expose": ["assistant", "page"],
+      "confirmation": "none",
+      "timeoutSeconds": 60,
+      "input": {
+        "type": "object",
+        "properties": {
+          "text": { "type": "string", "minLength": 1, "maxLength": 4000, "description": "需要整理的笔记" }
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

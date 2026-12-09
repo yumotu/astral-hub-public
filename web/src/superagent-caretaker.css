@@ -1,21 +1,13 @@
 .superagent-caretaker {
-  --sa-success: #16794f;
-  --sa-success-bg: color-mix(in srgb, #16794f 12%, var(--surface));
-  --sa-warning: #a86408;
-  --sa-warning-bg: color-mix(in srgb, #d97706 12%, var(--surface));
-  --sa-danger: #c43b43;
-  --sa-danger-bg: color-mix(in srgb, #c43b43 12%, var(--surface));
+  --sa-success: var(--success);
+  --sa-success-bg: var(--success-bg);
+  --sa-warning: var(--warning);
+  --sa-warning-bg: var(--warning-bg);
+  --sa-danger: var(--danger);
+  --sa-danger-bg: var(--danger-bg);
   position: relative;
-  z-index: 2;
+  z-index: var(--z-base);
   margin: 0 0 14px;
-}
-:root[data-theme='dark'] .superagent-caretaker {
-  --sa-success: #4ade80;
-  --sa-success-bg: color-mix(in srgb, #4ade80 14%, var(--surface));
-  --sa-warning: #fbbf24;
-  --sa-warning-bg: color-mix(in srgb, #fbbf24 14%, var(--surface));
-  --sa-danger: #fb7185;
-  --sa-danger-bg: color-mix(in srgb, #fb7185 15%, var(--surface));
 }
 
 .superagent-caretaker-trigger {
@@ -26,7 +18,7 @@
   min-height: 52px;
   padding: 7px 8px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--text);
   text-align: left;
@@ -51,7 +43,7 @@
   height: 34px;
   flex: 0 0 auto;
   border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
-  border-radius: 11px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--accent) 16%, var(--surface-active));
   color: var(--accent);
 }
@@ -72,7 +64,7 @@
 
 .superagent-caretaker-title small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--text-xs);
 }
 
 .superagent-caretaker-status {
@@ -81,7 +73,7 @@
   gap: 3px;
   margin-left: auto;
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 
@@ -93,14 +85,14 @@
   position: fixed;
   top: 24px;
   left: 250px;
-  z-index: 60;
+  z-index: var(--z-popover);
   display: flex;
   width: min(620px, calc(100vw - 280px));
   max-height: calc(100vh - 48px);
   flex-direction: column;
   padding: 17px;
   border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border));
-  border-radius: 17px;
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--surface) 96%, var(--accent));
   box-shadow: 0 24px 70px color-mix(in srgb, #000 30%, transparent), 0 0 0 1px color-mix(in srgb, var(--accent) 7%, transparent);
 }
@@ -141,7 +133,7 @@
   align-items: center;
   gap: 4px;
   color: var(--accent);
-  font-size: 8px;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.1em;
 }
@@ -154,7 +146,7 @@
 .superagent-caretaker-runtime {
   flex: 0 0 auto;
   color: var(--accent);
-  font-size: 9px;
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 
@@ -174,7 +166,7 @@
   position: relative;
   padding: 5px 7px 7px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--text-xs);
 }
 
 .superagent-caretaker-tabs button.active {
@@ -199,10 +191,10 @@
   height: 13px;
   margin-left: 2px;
   place-items: center;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: var(--surface-active);
   color: var(--accent);
-  font-size: 8px;
+  font-size: var(--text-xs);
 }
 
 .superagent-caretaker-messages {
@@ -232,7 +224,7 @@
   width: 100%;
   padding: 7px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface-soft);
   text-align: left;
 }
@@ -247,7 +239,7 @@
   width: 24px;
   height: 24px;
   place-items: center;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
 }
 
@@ -264,19 +256,19 @@
 .superagent-caretaker-activity strong {
   overflow: hidden;
   color: var(--text);
-  font-size: 9px;
+  font-size: var(--text-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .superagent-caretaker-activity small {
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--text-xs);
 }
 
 .superagent-caretaker-activity-status {
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 
@@ -285,7 +277,7 @@
   max-width: 94%;
   padding: 7px 9px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--surface-soft);
 }
 
@@ -298,7 +290,7 @@
 .superagent-caretaker-message p {
   margin: 0;
   color: var(--text);
-  font-size: 10px;
+  font-size: var(--text-xs);
   line-height: 1.55;
 }
 
@@ -308,7 +300,7 @@
   gap: 3px;
   margin-bottom: 3px;
   color: var(--accent);
-  font-size: 8px;
+  font-size: var(--text-xs);
   font-weight: 700;
 }
 
@@ -317,7 +309,7 @@
   align-items: center;
   gap: 4px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--text-xs);
 }
 
 .superagent-caretaker-thinking span {
@@ -342,14 +334,14 @@
   gap: 5px;
   margin-top: 9px;
   color: var(--accent);
-  font-size: 9px;
+  font-size: var(--text-xs);
 }
 
 .superagent-caretaker-compose {
   margin-top: 7px;
   padding: 8px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-soft);
 }
 
@@ -361,14 +353,15 @@
   border: 0;
   background: transparent;
   color: var(--text);
-  font-size: 10px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   resize: none;
 }
 
 .superagent-caretaker-compose textarea:focus {
-  border: 0 !important;
-  box-shadow: none !important;
+  /* style.css 的 textarea:focus 仍以 !important 写入 border-color；边框宽度为 0，颜色不会显示。 */
+  border: 0;
+  box-shadow: none;
 }
 
 .superagent-caretaker-compose > div {
@@ -385,7 +378,7 @@
   place-items: center;
   width: 25px;
   height: 25px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
 }
 
 .superagent-caretaker-attach {
@@ -417,9 +410,9 @@
 .superagent-caretaker-quick button {
   padding: 4px 6px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--text-xs);
 }
 
 .superagent-caretaker-quick button:hover {
@@ -436,14 +429,14 @@
 .superagent-caretaker-retention {
   margin: 8px 0 0;
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--text-xs);
   line-height: 1.5;
 }
 
 .superagent-caretaker-focus {
   margin: 10px 0 11px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-xs);
   line-height: 1.65;
 }
 
@@ -458,7 +451,7 @@
   gap: 2px;
   padding: 7px 5px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface-soft);
   text-align: center;
 }
@@ -470,7 +463,7 @@
 
 .superagent-caretaker-summary small {
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--text-xs);
 }
 
 .superagent-caretaker-links {
@@ -484,7 +477,7 @@
   gap: 7px;
   width: 100%;
   padding: 7px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
   text-align: left;
 }
@@ -503,14 +496,14 @@
 
 .superagent-caretaker-links strong {
   color: var(--text);
-  font-size: 10px;
+  font-size: var(--text-xs);
   font-weight: 600;
 }
 
 .superagent-caretaker-links small {
   overflow: hidden;
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--text-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -528,17 +521,17 @@
   align-items: center;
   gap: 3px;
   padding: 4px 5px;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: var(--surface-active);
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--text-xs);
 }
 
 .superagent-caretaker-demo {
   gap: 4px;
   margin-top: 9px;
   color: var(--accent);
-  font-size: 9px;
+  font-size: var(--text-xs);
 }
 
 @media (max-width: 700px) {
@@ -563,7 +556,7 @@
   margin: 0 4px;
   padding: 7px 10px;
   border-color: transparent;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: transparent;
   box-shadow: none;
 }
@@ -575,7 +568,7 @@
 .superagent-caretaker-trigger .superagent-caretaker-orb {
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
 }
 .superagent-caretaker-count {
   display: grid;
@@ -583,10 +576,10 @@
   height: 17px;
   margin-left: 3px;
   place-items: center;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--accent);
   color: #fff;
-  font-size: 9px;
+  font-size: var(--text-xs);
   font-weight: 700;
 }
 .superagent-caretaker-panel {
@@ -596,7 +589,7 @@
   max-height: calc(100vh - 36px);
   padding: 0;
   overflow: hidden;
-  border-radius: 20px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
 }
 .superagent-chat-header {
@@ -626,7 +619,7 @@
   align-items: center;
   gap: 5px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--text-xs);
 }
 .superagent-chat-avatar {
   display: grid;
@@ -656,7 +649,7 @@
   padding: 8px 16px;
   border-bottom: 1px solid var(--border);
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--text-xs);
 }
 .superagent-caretaker-messages {
   display: flex;
@@ -687,21 +680,21 @@
   min-width: 0;
   padding: 9px 11px 7px;
   border: 1px solid var(--border);
-  border-radius: 15px 15px 15px 4px;
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-lg) var(--radius-xs);
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 3px 10px color-mix(in srgb, #000 7%, transparent);
 }
 .superagent-chat-row.user .superagent-chat-bubble {
   border-color: color-mix(in srgb, var(--accent) 38%, transparent);
-  border-radius: 15px 15px 4px 15px;
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
   background: color-mix(in srgb, var(--accent) 14%, var(--surface));
 }
 .superagent-chat-bubble p {
   margin: 0;
   white-space: pre-wrap;
   color: inherit;
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1.65;
 }
 .superagent-chat-bubble small {
@@ -710,13 +703,13 @@
   gap: 4px;
   margin-top: 6px;
   color: var(--accent);
-  font-size: 8px;
+  font-size: var(--text-xs);
 }
 .superagent-chat-bubble time {
   display: block;
   margin-top: 4px;
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--text-xs);
   opacity: .82;
 }
 .superagent-chat-bubble.thinking {
@@ -736,7 +729,7 @@
 .superagent-chat-bubble.thinking i:nth-child(3) { animation-delay: 240ms; }
 .superagent-chat-bubble.thinking span {
   margin-left: 4px;
-  font-size: 9px;
+  font-size: var(--text-xs);
 }
 .superagent-chat-quick {
   display: flex;
@@ -748,10 +741,10 @@
   flex: 0 0 auto;
   padding: 6px 9px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface);
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 .superagent-chat-quick button:hover {
@@ -762,7 +755,7 @@
   margin: 0 12px;
   padding: 8px 8px 7px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: 0 4px 16px color-mix(in srgb, #000 8%, transparent);
 }
@@ -772,7 +765,7 @@
   padding: 4px 5px;
   border: 0;
   background: transparent;
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1.55;
 }
 .superagent-caretaker-compose textarea:focus {
@@ -788,7 +781,7 @@
   width: 27px;
   height: 27px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
 }
 .superagent-caretaker-send {
@@ -805,7 +798,7 @@
 }
 .superagent-caretaker-retention {
   margin: 8px 15px 0;
-  font-size: 8px;
+  font-size: var(--text-xs);
   line-height: 1.5;
 }
 .superagent-chat-footer {
@@ -817,7 +810,7 @@
   padding: 8px 15px 12px;
   border-top: 1px solid var(--border);
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--text-xs);
 }
 .superagent-chat-footer span,
 .superagent-chat-footer button {
@@ -839,7 +832,7 @@
     left: 10px;
     width: auto;
     max-height: none;
-    border-radius: 18px;
+    border-radius: var(--radius-lg);
   }
   .superagent-caretaker-messages {
     max-height: none;
@@ -923,10 +916,10 @@
   gap: 4px;
   padding: 4px 6px;
   border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border));
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--accent) 7%, var(--surface));
   color: var(--text);
-  font-size: 9px;
+  font-size: var(--text-xs);
 }
 .superagent-compose-file > svg { flex: 0 0 auto; color: var(--accent); }
 .superagent-compose-file > button {
@@ -946,7 +939,7 @@
   gap: 7px;
   margin-top: 4px;
 }
-.superagent-composer-hint { flex: 1; color: var(--muted); font-size: 8px; }
+.superagent-composer-hint { flex: 1; color: var(--muted); font-size: var(--text-xs); }
 .superagent-caretaker-attach { position: relative; }
 .superagent-caretaker-attach input {
   position: absolute;
@@ -965,17 +958,17 @@
 }
 .superagent-caretaker.is-page .superagent-chat-identity { gap: 11px; }
 .superagent-caretaker.is-page .superagent-chat-identity strong { font-size: 15px; }
-.superagent-caretaker.is-page .superagent-chat-identity small { font-size: 11px; }
+.superagent-caretaker.is-page .superagent-chat-identity small { font-size: var(--text-xs); }
 .superagent-header-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 7px; }
 .superagent-follow-button { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 6px 10px; white-space: nowrap; }
 .superagent-follow-button[aria-expanded='true'] { color: var(--accent); background: var(--surface-active); }
 .superagent-follow-button > span {
   min-width: 16px;
   padding: 1px 4px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--accent);
   color: var(--surface);
-  font-size: 10px;
+  font-size: var(--text-xs);
   text-align: center;
 }
 .superagent-personal-layout {
@@ -1002,7 +995,7 @@
   max-width: 100%;
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -1023,7 +1016,7 @@
   gap: 6px;
   padding: 10px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-soft);
 }
 .superagent-computer-approval strong,
@@ -1036,8 +1029,8 @@
   overflow-wrap: anywhere;
 }
 .superagent-computer-approval strong svg { flex: 0 0 auto; color: var(--accent); }
-.superagent-computer-approval small { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-.superagent-computer-lease { flex-basis: 100%; font-size: 11px; overflow-wrap: anywhere; }
+.superagent-computer-approval small { font-size: var(--text-xs); color: var(--muted); overflow-wrap: anywhere; }
+.superagent-computer-lease { flex-basis: 100%; font-size: var(--text-xs); overflow-wrap: anywhere; }
 .superagent-conversation { display: flex; min-height: 0; min-width: 0; flex-direction: column; }
 .superagent-caretaker.is-page .superagent-caretaker-messages {
   padding: 24px clamp(18px, 6%, 70px);
@@ -1047,7 +1040,7 @@
 .superagent-caretaker.is-page .superagent-chat-bubble p { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
 .superagent-caretaker.is-page .superagent-caretaker-compose { flex: 0 0 auto; margin-top: 10px; }
 .superagent-caretaker.is-page .superagent-caretaker-compose textarea { font-size: 14px; }
-.superagent-caretaker.is-page .superagent-composer-hint { font-size: 11px; }
+.superagent-caretaker.is-page .superagent-composer-hint { font-size: var(--text-xs); }
 .superagent-caretaker.is-page .superagent-chat-footer { flex: 0 0 auto; }
 .superagent-source-button {
   display: inline-flex;
@@ -1060,7 +1053,7 @@
   font: inherit;
   cursor: pointer;
 }
-.superagent-send-error { margin: 4px 12px 8px; color: var(--danger, #b8444a); font-size: 12px; }
+.superagent-send-error { margin: 4px 12px 8px; color: var(--danger); font-size: 12px; }
 .superagent-follow-panel {
   min-height: 0;
   min-width: 0;
@@ -1081,7 +1074,7 @@
   width: min(100%, 1380px);
   margin-inline: auto;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 @media (max-width: 760px) {
@@ -1091,7 +1084,7 @@
   .superagent-caretaker.is-page .superagent-caretaker-messages { padding: 16px 12px; }
   .superagent-caretaker.is-page .superagent-chat-identity { gap: 7px; }
   .superagent-caretaker.is-page .superagent-chat-identity strong { font-size: 13px; }
-  .superagent-caretaker.is-page .superagent-chat-identity small { font-size: 10px; }
+  .superagent-caretaker.is-page .superagent-chat-identity small { font-size: var(--text-xs); }
   .superagent-follow-button { gap: 4px; padding-inline: 7px; }
   .superagent-demo-shell { padding: 0; }
   .superagent-demo-shell .superagent-caretaker.is-page .is-page-panel { border: 0; border-radius: 0; }
@@ -1139,7 +1132,7 @@
   min-width: 0;
   padding: 0 26px 0 10px;
   border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background-color: var(--surface-soft);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%23949bab' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
@@ -1224,11 +1217,11 @@
 }
 @media (max-width: 375px) {
   .superagent-caretaker-compose .superagent-composer-hint {
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
   :root .superagent-composer-toolbar select,
   :root[data-theme='dark'] .superagent-composer-toolbar select {
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1243,7 +1236,7 @@
 /* Compact, account-scoped approval controls beside a readable chat stream. */
 .superagent-caretaker.is-page .superagent-chat-identity strong { font-size: 16px; }
 .superagent-caretaker.is-page .superagent-chat-identity small { font-size: 12px; }
-.superagent-caretaker.is-page .superagent-chat-bubble { border-radius: 14px; padding: 11px 14px; }
+.superagent-caretaker.is-page .superagent-chat-bubble { border-radius: var(--radius-md); padding: 11px 14px; }
 .superagent-caretaker.is-page .superagent-chat-bubble.is-chat-reply {
   border-color: transparent;
   background: transparent;
@@ -1258,7 +1251,7 @@
 .superagent-caretaker.is-page .superagent-chat-bubble small { font-size: 12px; gap: 6px; margin-top: 8px; }
 .superagent-caretaker.is-page .superagent-chat-bubble time { font-size: 12px; margin-top: 6px; }
 .superagent-caretaker.is-page .superagent-chat-footer { font-size: 12px; padding: 9px clamp(18px, 7vw, 92px) 12px; }
-.superagent-caretaker.is-page .superagent-caretaker-compose { border-radius: 16px; }
+.superagent-caretaker.is-page .superagent-caretaker-compose { border-radius: var(--radius-lg); }
 .superagent-caretaker.is-page .superagent-composer-hint { font-size: 12px; }
 .superagent-caretaker.is-page .superagent-computer-approvals {
   box-sizing: border-box;
@@ -1272,7 +1265,7 @@
 .superagent-computer-approval {
   gap: 5px;
   padding: 12px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border-color: color-mix(in srgb, var(--sa-warning) 38%, var(--border));
   background: color-mix(in srgb, var(--sa-warning) 4%, var(--surface));
   box-shadow: 0 2px 10px var(--shadow);
@@ -1294,7 +1287,7 @@
   max-width: 164px;
   padding: 0 26px 0 10px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background-color: var(--surface);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%23949bab' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E");
   background-position: right 8px center;
@@ -1307,7 +1300,7 @@
   flex: 0 0 auto;
   min-height: 32px;
   padding: 5px 15px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   font-weight: 600;
   color: var(--on-accent);
@@ -1329,7 +1322,7 @@
   min-width: 0;
   border: 1px solid color-mix(in srgb, var(--sa-warning) 35%, var(--border));
   border-inline-start: 3px solid var(--sa-warning);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--sa-warning-bg);
   padding: 8px 12px;
 }
@@ -1380,7 +1373,7 @@
 .superagent-task-status {
   flex: 0 0 auto;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   white-space: nowrap;
   background: var(--surface-active);
   color: var(--muted);
@@ -1459,5 +1452,251 @@
 }
 @media (max-width: 360px) {
   .superagent-approval-later,
-  .superagent-computer-leasebar .superagent-computer-lease { font-size: 11.5px; }
+  .superagent-computer-leasebar .superagent-computer-lease { font-size: var(--text-xs); }
+}
+
+/* Phase 2: in-progress SuperAgent work card, inline steps, collapsible trace and elapsed timer. */
+.superagent-caretaker.is-page .superagent-chat-bubble.is-work-card {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.superagent-caretaker.is-page .superagent-chat-bubble.is-work-card[data-status='failed'] {
+  border-color: var(--danger-border);
+}
+.superagent-caretaker.is-page .superagent-chat-bubble.is-work-card > .superagent-work-receipt {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+.superagent-work-steps-inline {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+}
+.superagent-work-step-inline,
+.superagent-work-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text);
+}
+.superagent-work-step-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--muted);
+}
+.superagent-work-step-dot[data-tone='accent'] {
+  background: var(--accent);
+}
+.superagent-work-step-dot[data-tone='success'] {
+  background: var(--success);
+}
+.superagent-work-step-dot[data-tone='warning'] {
+  background: var(--warning);
+}
+.superagent-work-step-dot[data-tone='danger'] {
+  background: var(--danger);
+}
+.superagent-work-step-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.superagent-work-step-state {
+  flex: 0 0 auto;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.superagent-work-step-state[data-tone='accent'] {
+  color: var(--accent);
+}
+.superagent-work-step-state[data-tone='success'] {
+  color: var(--success);
+}
+.superagent-work-step-state[data-tone='warning'] {
+  color: var(--warning);
+}
+.superagent-work-step-state[data-tone='danger'] {
+  color: var(--danger);
+}
+.superagent-caretaker.is-page .superagent-chat-bubble.is-work-card .superagent-task-title-wrap {
+  align-items: flex-start;
+}
+.superagent-caretaker.is-page .superagent-chat-bubble.is-work-card .superagent-task-dot {
+  margin-top: 6px;
+}
+.superagent-caretaker.is-page .superagent-chat-bubble.is-work-card > .superagent-task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px 10px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+/* 仅进行中的卡片把状态与操作分列两端；已结束的卡片保持操作按钮靠左的原位。 */
+.superagent-caretaker.is-page
+  .superagent-chat-bubble.is-work-card:is(
+    [data-status='queued'],
+    [data-status='running'],
+    [data-status='waiting_user']
+  )
+  > .superagent-task-meta {
+  justify-content: space-between;
+}
+.superagent-caretaker.is-page .superagent-chat-bubble.is-work-card > .superagent-task-meta:empty {
+  display: none;
+}
+.superagent-task-meta-info {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.superagent-task-meta-status,
+.superagent-work-elapsed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.superagent-work-elapsed {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.superagent-work-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.superagent-work-actions .superagent-source-button {
+  min-height: 28px;
+  padding: 3px 2px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+.superagent-work-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    transform var(--dur-instant) var(--ease-standard),
+    opacity var(--dur-fast) var(--ease-standard);
+}
+.superagent-work-action:hover:not(:disabled) {
+  background: var(--surface-active);
+  color: var(--text);
+}
+.superagent-work-action:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.superagent-work-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.superagent-work-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.superagent-work-stop {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.superagent-work-stop:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 18%, var(--surface));
+  color: var(--danger);
+}
+.superagent-caretaker.is-page .superagent-chat-bubble.is-work-card > .superagent-work-stop-error {
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+.superagent-work-steps-collapse {
+  min-width: 0;
+}
+.superagent-work-steps-collapse > .ui-collapse-inner {
+  min-width: 0;
+}
+.superagent-work-steps {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 360px) {
+  .superagent-caretaker.is-page .superagent-chat-bubble.is-work-card .superagent-task-heading {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+  .superagent-work-action {
+    white-space: normal;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .superagent-work-action {
+    transition: none;
+  }
+  .superagent-work-steps-inline.ui-page-enter {
+    animation: none;
+  }
+}
+:root[data-motion='reduced'] .superagent-work-action {
+  transition: none;
+}
+:root[data-motion='reduced'] .superagent-work-steps-inline.ui-page-enter {
+  animation: none;
+}
+
+/* 应用里的手机布局：页面自己的页头去掉，由顶栏上的「个人助理」按钮和右侧的栏目面板代替。
+   独立演示页（.superagent-demo-shell）没有应用顶栏，保留页头。 */
+@media (max-width: 768px) {
+  .deepseek-shell .superagent-caretaker.is-page .superagent-chat-header {
+    display: none;
+  }
 }

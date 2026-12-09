@@ -62,9 +62,11 @@ function ProcessGroup({ items, active }: { items: Activity[]; active: boolean })
   return (
     <details
       className={`execution-process ${running ? 'is-running' : ''} ${failed ? 'has-error' : ''}`}
+      data-status={running ? 'running' : failed ? 'error' : 'done'}
       open={expanded}
     >
       <summary
+        className="ui-focus-ring"
         onClick={(event) => {
           event.preventDefault();
           setChoice(!expanded);
@@ -79,7 +81,7 @@ function ProcessGroup({ items, active }: { items: Activity[]; active: boolean })
         )}
         <span>{label}</span>
         <small>{items.length} 步</small>
-        <ChevronDown size={13} className="process-chevron" />
+        <ChevronDown size={14} className="process-chevron" />
       </summary>
       <div className="process-steps">
         {items.map((item, index) => {
@@ -87,12 +89,29 @@ function ProcessGroup({ items, active }: { items: Activity[]; active: boolean })
             item.kind === 'tool'
               ? activityTarget(item)
               : { label: item.text.replace(/\s+/g, ' ').slice(0, 160) };
+          const stepStatus =
+            item.kind === 'tool'
+              ? item.status === 'running'
+                ? running
+                  ? 'running'
+                  : 'muted'
+                : item.status === 'error'
+                  ? 'error'
+                  : 'done'
+              : running && index === items.length - 1
+                ? 'running'
+                : 'muted';
           return (
             <details
-              className={`process-step ${item.kind === 'tool' && item.status === 'error' ? 'has-error' : ''}`}
+              className={`process-step ${stepStatus === 'running' ? 'is-running' : ''} ${stepStatus === 'error' ? 'has-error' : ''} ${stepStatus === 'done' ? 'is-done' : ''}`}
+              data-status={stepStatus}
               key={item.kind === 'tool' ? item.id : index}
             >
-              <summary>
+              <summary className="ui-focus-ring">
+                <span
+                  className={`process-step-dot${stepStatus === 'running' ? ' ui-loop' : ''}`}
+                  aria-hidden="true"
+                />
                 <StepIcon item={item} active={running} />
                 <span className="process-step-label">
                   {item.kind === 'thinking' ? '思考' : toolLabels[item.name] || item.name}
@@ -124,7 +143,7 @@ function ProcessGroup({ items, active }: { items: Activity[]; active: boolean })
                         : '完成'}
                   </span>
                 )}
-                <ChevronDown size={11} className="step-chevron" />
+                <ChevronDown size={13} className="step-chevron" />
               </summary>
               <div className="process-step-body">
                 {item.kind === 'thinking' ? (

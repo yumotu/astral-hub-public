@@ -11,8 +11,7 @@ button > .lucide,
 summary > .lucide {
   pointer-events: none;
 }
-.brand-symbol,
-.sidebar-note > span {
+.brand-symbol {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -37,23 +36,12 @@ summary > .lucide {
     transform: translateX(0);
   }
 }
-@media (max-width: 700px) {
+@media (max-width: 768px) {
   .mobile-nav-close {
     display: inline-flex;
     position: absolute;
     top: max(12px, env(safe-area-inset-top));
     right: 12px;
-  }
-  .sidebar {
-    width: min(280px, calc(100vw - 40px));
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .project-conversation-list.is-open {
-    animation: none !important;
-  }
-  .sidebar {
-    transition: none !important;
   }
 }
 /* Keep generic-page titles readable when notification and connection controls share the header. */
@@ -65,12 +53,10 @@ summary > .lucide {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.topbar .topbar-actions {
-  flex-shrink: 0;
-}
-@media (max-width: 700px) {
+/* 移动端顶栏形态：两套头部共用同一套尺寸、间距与紧凑控件。 */
+@media (max-width: 768px) {
   .topbar {
-    height: calc(56px + env(safe-area-inset-top));
+    height: calc(var(--topbar-height) + env(safe-area-inset-top));
     padding: env(safe-area-inset-top) 12px 0;
     gap: 12px;
   }
@@ -86,17 +72,23 @@ summary > .lucide {
     font-weight: 600;
     color: var(--text);
   }
-  .topbar .topbar-actions {
+  .topbar-actions {
     gap: 6px;
   }
-  .topbar .connection-pill {
+  .global-theme-toggle {
+    padding: 7px;
+  }
+  .global-theme-toggle span {
+    display: none;
+  }
+  :is(.topbar, .assistant-workspace-heading) .connection-pill {
     width: 40px;
     height: 36px;
     justify-content: center;
     gap: 4px;
     padding: 0;
   }
-  .topbar .connection-label {
+  :is(.topbar, .assistant-workspace-heading) .connection-label {
     display: none;
   }
 }

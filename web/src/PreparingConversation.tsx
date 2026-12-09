@@ -6,6 +6,7 @@ import { AssistantUserMessage } from './AssistantUserMessage';
 import { useMobilePanels } from './MobilePanels';
 import { UnifiedConversationNavigation, useUnifiedConversations } from './UnifiedConversations';
 import { preparationTextLimit } from '../../shared/conversation-preparation.mjs';
+import { ComposerNotice, type ComposerNoticeState } from './ComposerNotice';
 import type { Settings } from './types';
 import { api } from './data';
 import './conversation-preparation.css';
@@ -23,7 +24,8 @@ export function usePreparedConversation({
   origin: 'server' | 'computer' | 'remote';
   nativeId: string;
   ready: boolean;
-  restoreDraft: (text: string) => void;
+  // The notice, when present, belongs to text brought in from outside.
+  restoreDraft: (text: string, notice?: ComposerNoticeState) => void;
   send: (message: PreparedMessage, saved: () => void) => unknown;
 }) {
   const model = useUnifiedConversations();
@@ -96,7 +98,7 @@ export function usePreparedConversation({
     }
     if (!value) return;
     const saved = () => {
-      current.restoreDraft(value.draft);
+      current.restoreDraft(value.draft, value.notice);
       current.model!.finishPreparation(value.id);
     };
     if (value.message) {
@@ -287,6 +289,19 @@ export function PreparingConversation({
             <p className="error" role="alert">
               {error}
             </p>
+          )}
+          {prep.notice && (
+            <ComposerNotice
+              notice={prep.notice}
+              clear={() => {
+                try {
+                  model.preparationBring(prep.id, { text: '', notice: prep.notice! });
+                  setError('');
+                } catch {
+                  setError('草稿暂时无法保存，请保留当前内容后重试。');
+                }
+              }}
+            />
           )}
           <AssistantComposer
             area={area}

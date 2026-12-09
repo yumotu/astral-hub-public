@@ -5,6 +5,7 @@ import { Globe, X, LoaderCircle } from 'lucide-react';
 import { api } from './data';
 import type { Settings } from './types';
 import './sandbox-network.css';
+import { lockBodyScroll } from './scroll-lock';
 import {
   readOperationPreferences,
   saveOperationPreferences,
@@ -104,12 +105,11 @@ export function SandboxNetworkControl({
         }
       }
     };
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlock = lockBodyScroll();
     window.addEventListener('keydown', key, true);
     return () => {
       window.removeEventListener('keydown', key, true);
-      document.body.style.overflow = overflow;
+      unlock();
     };
   }, [open]);
   const enabled = !!policy?.enabled && !!policy.expiresAt && policy.expiresAt > Date.now();

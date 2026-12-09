@@ -45,7 +45,6 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.computer-workspace,
 .computer-files,
 .computer-editor {
   min-width: 0;
@@ -54,7 +53,7 @@
   max-height: 280px;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   margin: 12px 0;
 }
 .computer-file-row {
@@ -112,13 +111,6 @@
 .computer-page .pair-command {
   min-width: 0;
 }
-.project-tree > .project-display-name {
-  padding: 8px 12px;
-  margin: 0 8px;
-}
-.computer-workspace > .project-display-name {
-  margin: 8px 0;
-}
 .computer-files > p[role='status'] {
   display: flex;
   align-items: center;
@@ -147,11 +139,6 @@
   .computer-file-list {
     max-height: 220px;
   }
-}
-.computer-tabs {
-  display: flex;
-  gap: 8px;
-  padding: 12px 0;
 }
 .computer-plugins {
   min-width: 0;
@@ -187,7 +174,7 @@
   overflow-wrap: anywhere;
 }
 .computer-package-integrity {
-  font-size: 10px;
+  font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
 .computer-plugins > textarea {
@@ -205,7 +192,7 @@
 .computer-plugin-card {
   border: 1px solid var(--border);
   background: var(--surface-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   padding: 14px;
   margin: 12px 0;
   overflow-wrap: anywhere;
@@ -242,18 +229,6 @@
   .computer-plugin-actions > button {
     flex: 1 1 auto;
   }
-}
-.computer-tabs button {
-  flex: 1;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 10px;
-  background: var(--surface);
-  color: var(--muted);
-}
-.computer-tabs [aria-selected='true'] {
-  background: var(--accent-soft);
-  color: var(--accent);
 }
 .computer-chat {
   display: flex;
@@ -296,7 +271,7 @@
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   padding: 5px;
   background: var(--surface);
 }
@@ -324,27 +299,16 @@
     height: clamp(300px, calc(var(--app-height, 100dvh) - 410px), 700px);
   }
   .computer-device-meta {
-    font-size: 11px;
+    font-size: var(--text-xs);
     margin: 6px 0;
   }
   .computer-device-meta h2,
   .computer-device-meta > .tag {
     display: none;
   }
-  .computer-workspace > .computer-toolbar .project-display-name {
-    font-size: 0;
-    width: 28px;
-    height: 28px;
-    padding: 5px;
-  }
-  .computer-workspace > .computer-toolbar > label {
-    min-width: 0;
-  }
   html[data-keyboard='open'] .computer-page .page-heading,
   html[data-keyboard='open'] .computer-page .remote-pair,
   html[data-keyboard='open'] .computer-page .computer-toolbar,
-  html[data-keyboard='open'] .computer-page .computer-tabs,
-  html[data-keyboard='open'] .computer-workspace > button,
   html[data-keyboard='open'] .computer-page .field-help {
     display: none;
   }
@@ -403,7 +367,7 @@
   align-items: center;
   padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface-soft);
   color: var(--accent);
   font-size: 12px;

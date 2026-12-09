@@ -15,7 +15,7 @@
   overflow: hidden;
   padding: 28px 32px;
   border: 1px solid var(--border);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background:
     radial-gradient(
       circle at 18% 18%,
@@ -53,7 +53,7 @@
 
 .pet-whale-sprite {
   position: relative;
-  z-index: 1;
+  z-index: var(--z-base);
   width: 192px;
   height: 208px;
   background-repeat: no-repeat;
@@ -62,7 +62,9 @@
   filter: drop-shadow(0 18px 20px rgb(49 66 130 / 18%));
   opacity: 0;
   transform: translateY(0) scale(0.9);
-  transition: opacity 0.2s ease, transform 0.25s ease;
+  transition:
+    opacity var(--dur-fast) var(--ease-standard),
+    transform var(--dur-normal) var(--ease-out-expo);
 }
 
 .pet-whale-sprite.is-ready {
@@ -73,66 +75,389 @@
   transform: translateY(-3px) scale(0.93);
 }
 
-.pet-overlay {
-  position: fixed;
-  z-index: 1200;
-  display: grid;
-  justify-items: end;
-  gap: 4px;
-  pointer-events: none;
-  user-select: none;
+/* ---------- 悬浮桌宠：层级 --z-pet，弹层、抽屉、软键盘与输入聚焦时避让 ---------- */
+/* 桌面布局（含 769–1100 图标栏）所有页面在右侧留出专属栏；停靠时收窄，隐藏或未渲染时归零。padding 不做过渡。 */
+html[data-pet='floating'] {
+  --pet-gutter: 170px;
 }
 
-.mobile-preview .pet-overlay.in-personal-chat {
-  display: none;
+html[data-pet='docked'] {
+  --pet-gutter: 96px;
 }
 
-@media (max-width: 760px) {
-  .pet-overlay.in-personal-chat {
-    display: none;
+html[data-pet='hidden'] {
+  --pet-gutter: 0px;
+}
+
+@media (min-width: 769px) {
+  .deepseek-shell:not(.mobile-preview) {
+    padding-right: var(--pet-gutter, 0px);
   }
 }
 
+.pet-overlay {
+  /* 停靠：把悬浮锚点处的桌宠向右滑动到探出视口 54px（角色约露出八成）；
+     悬停或聚焦时回探 10px。锚点由内联 --pet-anchor-right 提供。 */
+  --pet-dock-overhang: 54px;
+  --pet-dock-x: calc(var(--pet-anchor-right, 24px) + var(--pet-dock-overhang));
+  --pet-peek-x: calc(var(--pet-dock-x) - 10px);
+  position: fixed;
+  right: 24px;
+  bottom: 20px;
+  z-index: var(--z-pet);
+  pointer-events: none;
+  user-select: none;
+  transition:
+    transform var(--dur-normal) var(--ease-out-expo),
+    opacity var(--dur-normal) var(--ease-standard);
+}
+
+.pet-overlay.is-dragging {
+  transition: none;
+}
+
+.pet-overlay.is-docked {
+  transform: translate3d(var(--pet-dock-x), 0, 0);
+}
+
+.pet-overlay.is-docked:is(:hover, :focus-within) {
+  transform: translate3d(var(--pet-peek-x), 0, 0);
+}
+
+/* 弹层、抽屉或手机面板打开时退到所有遮罩之下 */
+:root[data-modal-open='true'] .pet-overlay {
+  z-index: var(--z-base);
+}
+
+:root[data-modal-open='true'] .pet-overlay,
+:root[data-keyboard='open'] .pet-overlay,
+:root[data-composer-focus='true'] .pet-overlay {
+  transform: translate3d(0, 12px, 0) scale(0.86);
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+:root[data-modal-open='true'] .pet-overlay.is-docked,
+:root[data-keyboard='open'] .pet-overlay.is-docked,
+:root[data-composer-focus='true'] .pet-overlay.is-docked {
+  transform: translate3d(var(--pet-dock-x), 12px, 0) scale(0.86);
+}
+
 .pet-overlay-sprite {
+  position: relative;
   width: 154px;
   height: 172px;
-  display: grid;
-  place-items: center;
   pointer-events: auto;
   cursor: grab;
   touch-action: none;
+  border-radius: var(--radius-lg);
+  /* 点击热区贴合角色不透明外框，透明边距不拦截页面操作 */
+  clip-path: inset(25px 39px 4px 39px round 16px);
 }
 
 .pet-overlay-sprite:active {
   cursor: grabbing;
 }
 
+.pet-overlay-sprite:focus-visible .pet-whale-sprite {
+  filter: drop-shadow(0 0 2px var(--accent)) drop-shadow(0 0 4px var(--accent));
+}
+
+.pet-overlay.is-docked .pet-overlay-sprite {
+  cursor: pointer;
+  /* 角色外框加上左侧缺口，停靠手柄保持可点 */
+  clip-path: polygon(
+    39px 25px,
+    115px 25px,
+    115px 168px,
+    39px 168px,
+    39px 118px,
+    14px 118px,
+    14px 74px,
+    39px 74px
+  );
+}
+
+:root[data-modal-open='true'] .pet-overlay-sprite,
+:root[data-keyboard='open'] .pet-overlay-sprite,
+:root[data-composer-focus='true'] .pet-overlay-sprite {
+  pointer-events: none;
+}
+
+/* 让行：悬浮的桌宠压住可点击控件时淡化，并把点击放行给控件；右上角保留一个可以停靠的小图钉。
+   从图钉开始的拖动期间图钉保持显示，因为指针捕获在它上面。 */
+.pet-overlay[data-yielding='true'] .pet-overlay-sprite {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.pet-overlay[data-yielding='true'] .pet-overlay-shadow {
+  opacity: 0.2;
+}
+
+.pet-grip {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  z-index: 1;
+  display: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-sm);
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.pet-grip svg {
+  width: 15px;
+  height: 15px;
+}
+
+.pet-overlay[data-yielding='true'] .pet-grip,
+.pet-overlay.is-dragging .pet-grip {
+  display: grid;
+}
+
+.pet-overlay-shadow {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  width: 72px;
+  height: 16px;
+  margin-left: -36px;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--text) 13%, transparent),
+    transparent
+  );
+  transition: opacity var(--dur-normal) var(--ease-standard);
+}
+
+.pet-overlay.is-docked .pet-overlay-shadow {
+  opacity: 0.45;
+}
+
+/* 画框在容器内绝对底居中，192x208 固有尺寸不会把网格撑偏 */
 .pet-overlay-sprite .pet-whale-sprite {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  margin-left: -96px;
   transform: scale(0.72);
   transform-origin: center bottom;
 }
 
+.pet-overlay.is-dragging .pet-overlay-sprite {
+  will-change: transform;
+}
+
+.pet-dock-handle {
+  display: none;
+  position: absolute;
+  left: 16px;
+  top: 76px;
+  z-index: var(--z-sticky);
+  width: 24px;
+  height: 40px;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  color: var(--muted);
+  opacity: 0.92;
+  transition:
+    transform var(--dur-fast) var(--ease-out-expo),
+    opacity var(--dur-fast) var(--ease-standard);
+}
+
+.pet-dock-handle svg {
+  width: 14px;
+  height: 14px;
+}
+
+.pet-handle-chevron,
+.pet-handle-paw {
+  display: grid;
+  place-items: center;
+}
+
+.pet-handle-paw {
+  display: none;
+}
+
+.pet-overlay.is-docked .pet-dock-handle {
+  display: grid;
+}
+
+.pet-overlay.is-docked:is(:hover, :focus-within) .pet-dock-handle {
+  opacity: 1;
+  border-color: var(--accent);
+  color: var(--accent);
+  transform: translate3d(-2px, 0, 0);
+}
+
+/* 提示卡绝对定位于桌宠上方，不参与定位计算，因此显隐不会挪动桌宠 */
 .pet-overlay-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
   display: grid;
   gap: 2px;
   min-width: 150px;
-  padding: 9px 11px;
+  max-width: 220px;
+  padding: 8px 11px;
   border: 1px solid var(--border);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-  box-shadow: 0 14px 30px rgb(32 43 81 / 16%);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-md);
   color: var(--muted);
-  font-size: 11px;
-  pointer-events: auto;
+  font-size: var(--text-xs, 12px);
+  line-height: 18px;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(0, 4px, 0);
+  transition:
+    opacity var(--dur-fast) var(--ease-standard),
+    transform var(--dur-fast) var(--ease-standard);
+}
+
+.pet-overlay.is-hovered .pet-overlay-panel {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.pet-overlay.is-docked .pet-overlay-panel {
+  display: none;
 }
 
 .pet-overlay-panel strong {
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--text-sm, 13px);
 }
 
 .pet-overlay-panel span {
   color: var(--accent);
+}
+
+/* 手机（含桌面上的手机预览）：对话页不显示悬浮桌宠 */
+.mobile-preview .pet-overlay.in-conversation {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .pet-overlay.in-conversation {
+    display: none;
+  }
+}
+
+/* 手机：悬浮于底部导航之上，可以拖动；停靠态收敛为贴右缘的拉签 */
+@media (max-width: 768px) {
+  .pet-overlay {
+    /* 停靠的拉签贴住右缘：把悬浮锚点向右移去它到右缘的距离，高度不变 */
+    --pet-dock-x: var(--pet-anchor-right, 12px);
+    right: 12px;
+    bottom: calc(var(--bottom-nav-space, 0px) + 12px);
+    transform-origin: right bottom;
+  }
+
+  .pet-overlay-sprite {
+    width: 112px;
+    height: 126px;
+    clip-path: inset(20px 29px 3px 28px round 12px);
+    /* 拖动悬浮的桌宠时页面不跟着滚动 */
+    touch-action: none;
+  }
+
+  /* 停靠的拉签只占右缘：从它开始的滑动仍然滚动页面，点按才弹出桌宠 */
+  .pet-overlay.is-docked .pet-overlay-sprite {
+    touch-action: manipulation;
+  }
+
+  .pet-overlay-sprite .pet-whale-sprite {
+    transform: scale(0.52);
+  }
+
+  .pet-overlay-shadow {
+    width: 54px;
+    margin-left: -27px;
+  }
+
+  /* 拉签：可见 16px，热区 20px，落在内容区的右边距里，滚动列表时不压住行内按钮 */
+  .pet-overlay.is-docked {
+    transform-origin: right center;
+  }
+
+  .pet-overlay.is-docked .pet-overlay-sprite {
+    width: 20px;
+    height: 44px;
+    clip-path: none;
+    border-radius: var(--radius-md) 0 0 var(--radius-md);
+  }
+
+  .pet-overlay.is-docked .pet-overlay-sprite .pet-whale-sprite,
+  .pet-overlay.is-docked .pet-overlay-shadow {
+    display: none;
+  }
+
+  .pet-overlay.is-docked .pet-dock-handle {
+    left: auto;
+    right: 0;
+    top: 0;
+    width: 16px;
+    height: 44px;
+    padding-left: 1px;
+    border: 1px solid var(--border-strong);
+    border-right: 0;
+    border-radius: var(--radius-md) 0 0 var(--radius-md);
+    background: var(--surface-elevated);
+    color: var(--accent);
+    box-shadow: var(--shadow-md);
+    opacity: 1;
+  }
+
+  .pet-overlay.is-docked .pet-handle-chevron {
+    display: none;
+  }
+
+  .pet-overlay.is-docked .pet-handle-paw {
+    display: grid;
+  }
+
+  .pet-overlay.is-docked .pet-dock-handle svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .pet-overlay.is-docked:is(:hover, :focus-within) .pet-dock-handle {
+    transform: none;
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface-elevated));
+  }
+
+  .pet-overlay.is-docked .pet-overlay-sprite:focus-visible {
+    outline: 0;
+  }
+
+  .pet-overlay.is-docked .pet-overlay-sprite:focus-visible .pet-dock-handle {
+    border-color: var(--accent);
+    box-shadow:
+      0 0 0 2px var(--accent),
+      var(--shadow-md);
+  }
+
+  /* 软键盘弹起时完全让位，不压住输入框 */
+  :root[data-keyboard='open'] .pet-overlay {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
 .pet-stars span {
@@ -168,157 +493,6 @@
   animation-delay: 2.1s;
 }
 
-.pet-avatar {
-  position: relative;
-  z-index: 1;
-  width: 172px;
-  height: 156px;
-  animation: pet-float 4.2s ease-in-out infinite;
-}
-
-.pet-avatar.is-bouncing {
-  animation: pet-bounce 0.68s ease-in-out;
-}
-
-.pet-body {
-  position: absolute;
-  inset: 34px 16px 10px;
-  border: 1px solid color-mix(in srgb, #bfcaff 58%, #fff);
-  border-radius: 48% 48% 44% 44%;
-  background: linear-gradient(155deg, #ffffff 0%, #f0f3ff 52%, #dde5ff 100%);
-  box-shadow:
-    inset 0 -12px 24px rgb(169 183 255 / 20%),
-    0 18px 36px rgb(49 66 130 / 16%);
-}
-
-.pet-ear {
-  position: absolute;
-  top: 20px;
-  z-index: 0;
-  width: 54px;
-  height: 64px;
-  border: 1px solid color-mix(in srgb, #bfcaff 58%, #fff);
-  border-radius: 52% 52% 10% 52%;
-  background: linear-gradient(145deg, #f6f8ff, #dce4ff);
-}
-
-.pet-ear::after {
-  position: absolute;
-  inset: 12px 12px 14px;
-  border-radius: inherit;
-  background: #f8c9d4;
-  content: '';
-  opacity: 0.8;
-}
-
-.pet-ear.left {
-  left: 24px;
-  transform: rotate(-20deg);
-}
-
-.pet-ear.right {
-  right: 24px;
-  transform: rotate(20deg) scaleX(-1);
-}
-
-.pet-tail {
-  position: absolute;
-  right: 2px;
-  bottom: 30px;
-  z-index: 0;
-  width: 64px;
-  height: 64px;
-  border: 9px solid #dce4ff;
-  border-bottom-color: transparent;
-  border-left-color: transparent;
-  border-radius: 50%;
-  transform: rotate(28deg);
-  animation: pet-tail 3.8s ease-in-out infinite;
-}
-
-.pet-eye {
-  position: absolute;
-  top: 72px;
-  width: 12px;
-  height: 16px;
-  border-radius: 50%;
-  background: #2d3448;
-  animation: pet-blink 4.6s infinite;
-}
-
-.pet-eye::after {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 4px;
-  height: 5px;
-  border-radius: 50%;
-  background: #fff;
-  content: '';
-}
-
-.pet-eye.left {
-  left: 52px;
-}
-
-.pet-eye.right {
-  right: 52px;
-}
-
-.pet-blush {
-  position: absolute;
-  top: 92px;
-  width: 20px;
-  height: 9px;
-  border-radius: 50%;
-  background: #ffc6d3;
-  filter: blur(0.4px);
-  opacity: 0.85;
-}
-
-.pet-blush.left {
-  left: 30px;
-}
-
-.pet-blush.right {
-  right: 30px;
-}
-
-.pet-mouth {
-  position: absolute;
-  top: 94px;
-  left: 50%;
-  width: 18px;
-  height: 9px;
-  border-bottom: 2px solid #5b6178;
-  border-radius: 0 0 50% 50%;
-  transform: translateX(-50%);
-}
-
-.pet-avatar[data-mood='sleepy'] .pet-eye {
-  height: 4px;
-  animation: none;
-  border-radius: 4px;
-}
-
-.pet-avatar[data-mood='sleepy'] .pet-mouth {
-  width: 10px;
-  height: 5px;
-}
-
-.pet-avatar[data-mood='low'] .pet-mouth {
-  width: 14px;
-  height: 6px;
-  border-top: 2px solid #5b6178;
-  border-bottom: 0;
-  border-radius: 50% 50% 0 0;
-}
-
-.pet-avatar[data-mood='happy'] .pet-mouth {
-  width: 22px;
-  height: 11px;
-}
-
 .pet-shadow {
   position: absolute;
   bottom: 16px;
@@ -333,13 +507,13 @@
 
 .pet-copy {
   position: relative;
-  z-index: 1;
+  z-index: var(--z-base);
   min-width: 0;
 }
 
 .pet-copy .eyebrow {
   color: var(--accent);
-  font-size: 10px;
+  font-size: var(--text-xs, 12px);
   letter-spacing: 1.6px;
 }
 
@@ -367,7 +541,7 @@
   max-width: 100%;
   padding: 10px 14px;
   border: 1px solid var(--border);
-  border-radius: 12px 12px 12px 4px;
+  border-radius: var(--radius-md) var(--radius-md) var(--radius-md) var(--radius-xs);
   background: color-mix(in srgb, var(--accent) 6%, var(--surface));
   color: var(--text);
   font-size: 13px;
@@ -392,7 +566,7 @@
   justify-content: space-between;
   gap: 8px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs, 12px);
 }
 
 .pet-stat-head span {
@@ -411,15 +585,19 @@
   height: 6px;
   margin-top: 5px;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface-deep);
 }
 
+/* 填充比例由 --progress（0–1）驱动，只缩放合成层，不过渡 width */
 .pet-bar span {
   display: block;
+  width: 100%;
   height: 100%;
   border-radius: inherit;
-  transition: width 0.45s ease;
+  transform: scaleX(var(--progress, 0));
+  transform-origin: left center;
+  transition: transform var(--dur-fast) var(--ease-out-expo);
 }
 
 .pet-bar-mood span {
@@ -448,7 +626,7 @@
   align-items: center;
   padding: 13px 14px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--text);
   text-align: left;
@@ -470,7 +648,7 @@
   width: 38px;
   height: 38px;
   place-items: center;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
 }
 
 .pet-action-icon.mood {
@@ -501,7 +679,7 @@
 
 .pet-action small {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-xs, 12px);
   line-height: 1.2;
 }
 
@@ -534,25 +712,25 @@
   max-width: min(82%, 560px);
   padding: 9px 12px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-soft);
 }
 
 .pet-message.pet {
   justify-self: start;
-  border-bottom-left-radius: 4px;
+  border-bottom-left-radius: var(--radius-xs);
 }
 
 .pet-message.user {
   justify-self: end;
   border-color: color-mix(in srgb, var(--accent) 25%, var(--border));
-  border-bottom-right-radius: 4px;
+  border-bottom-right-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--accent) 8%, var(--surface));
 }
 
 .pet-message-author {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-xs, 12px);
   letter-spacing: 0.5px;
 }
 
@@ -565,11 +743,12 @@
   overflow-wrap: anywhere;
 }
 
-.pet-typing {
+/* 特异性压过 .pet-message p 的正文颜色。 */
+.pet-message .pet-typing {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--muted) !important;
+  color: var(--muted);
 }
 
 .pet-ai-banner {
@@ -591,7 +770,7 @@
   padding: 10px 12px;
   resize: vertical;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -610,7 +789,7 @@
   height: 44px;
   flex: 0 0 auto;
   place-items: center;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
 }
 
 .pet-send:disabled {
@@ -624,69 +803,8 @@
     radial-gradient(circle at 88% 82%, rgb(246 183 86 / 8%), transparent 28%), var(--surface);
 }
 
-:root[data-theme='dark'] .pet-body {
-  border-color: #4b5374;
-  background: linear-gradient(155deg, #eef1ff 0%, #d8dfff 52%, #bec9f2 100%);
-}
-
-:root[data-theme='dark'] .pet-ear {
-  border-color: #4b5374;
-  background: linear-gradient(145deg, #e5e9ff, #c2cbed);
-}
-
-:root[data-theme='dark'] .pet-tail {
-  border-color: #c2cbed;
-  border-bottom-color: transparent;
-  border-left-color: transparent;
-}
-
 :root[data-theme='dark'] .pet-speech {
   background: color-mix(in srgb, var(--accent) 13%, var(--surface));
-}
-
-@keyframes pet-float {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-7px);
-  }
-}
-
-@keyframes pet-bounce {
-  0%,
-  100% {
-    transform: translateY(0) scale(1);
-  }
-  35% {
-    transform: translateY(-18px) scale(1.03);
-  }
-  65% {
-    transform: translateY(-4px) scale(0.99);
-  }
-}
-
-@keyframes pet-blink {
-  0%,
-  42%,
-  48%,
-  100% {
-    transform: scaleY(1);
-  }
-  45% {
-    transform: scaleY(0.12);
-  }
-}
-
-@keyframes pet-tail {
-  0%,
-  100% {
-    transform: rotate(28deg);
-  }
-  50% {
-    transform: rotate(42deg);
-  }
 }
 
 @keyframes pet-twinkle {
@@ -735,7 +853,7 @@
 
   .pet-hero {
     padding: 18px 14px;
-    border-radius: 14px;
+    border-radius: var(--radius-md);
   }
 
   .pet-stage {
@@ -771,15 +889,16 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pet-avatar,
-  .pet-tail,
-  .pet-stars span,
-  .pet-eye {
+  .pet-stars span {
     animation: none;
   }
 
   .pet-bar span,
-  .pet-action {
+  .pet-action,
+  .pet-overlay,
+  .pet-overlay-shadow,
+  .pet-overlay-panel,
+  .pet-dock-handle {
     transition: none;
   }
 }

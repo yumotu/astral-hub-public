@@ -120,7 +120,9 @@ try {
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
       await page.goto(server + '/?demo=superagent');
-      await page.getByRole('button', { name: /^跟进/ }).click();
+      // 手机宽度下管家页的页头由顶栏上的「个人助理」按钮代替，从那里打开跟进面板。
+      if (width <= 768) await page.locator('.page-section-trigger').click();
+      else await page.getByRole('button', { name: /^跟进/ }).click();
       await page.getByRole('tab', { name: '周期', exact: true }).click();
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
       const panel = page.getByRole('region', { name: '周期计划管理' });

@@ -25,7 +25,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   background: var(--surface-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 .computer-project-setup ol {
   padding-left: 22px;

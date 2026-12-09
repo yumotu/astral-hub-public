@@ -118,6 +118,7 @@ export async function prepareRelease({
         '0.9.7',
         '0.9.8',
         '0.10.0',
+        '0.11.0',
       ].includes(version)
         ? [await readFile(join(root, `docs/release-${version}.md`), 'utf8')]
         : version === '0.8.5'

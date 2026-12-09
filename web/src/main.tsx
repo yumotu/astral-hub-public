@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DesktopWindowBar } from './DesktopWindowBar';
-import { MobilePanelsProvider, useMobilePanels } from './MobilePanels';
+import { MobilePanelsProvider, useMobilePanels, useOptionalMobilePanels } from './MobilePanels';
+import { PageSectionPanel } from './PageSectionPanel';
 import { PiTasksProvider } from './pi-tasks';
-import { resourceScope, warmResourceCache } from './resource-cache';
+import { resourceScope, warmResourceCache, peekAPI } from './resource-cache';
 import { useBackLayer } from './back-navigation';
 import {
   Sparkles,
@@ -44,11 +45,17 @@ import {
   PawPrint,
   LineChart,
   CalendarDays,
+  CalendarCheck,
   GripVertical,
   ChevronUp,
   ChevronDown,
   Fish,
   Radar,
+  MessageSquare,
+  ChevronLeft,
+  LayoutGrid,
+  CircleAlert,
+  Ellipsis,
 } from 'lucide-react';
 import {
   deck,
@@ -80,6 +87,7 @@ import type {
   Spread,
   SyncStatus,
   AuthSession,
+  User,
 } from './types';
 import type { PluginLayout } from './data';
 import { loadSession, persistSession, accountScope, serverIdentity } from './session';
@@ -97,12 +105,18 @@ import type { SuperAgentFollowRequest } from './SuperAgentPersonalPanel';
 import type { FocusRadarItem } from './FocusRadarPage';
 import { LearningPage } from './LearningPage';
 import { PetOverlay, PetPage } from './PetPage';
+import { PluginPackageImport, PluginPackagePage, PluginPackages } from './PluginPackages';
+import type { PackageNotice, PackageView } from './PluginPackages';
 import { YushePage } from './YushePage';
+import { MobileBottomNav } from './MobileBottomNav';
+import { CommandPalette } from './CommandPalette';
+import type { PaletteEntry } from './CommandPalette';
 import { interpretReading, runAIPlugin, tarotQuestions } from './ai';
-import { SettingsPage } from './SettingsPage';
+import { SettingsPage, type SettingsGroup } from './SettingsPage';
 import { Gallery } from './Gallery';
 import { CardVisual, DeckThemeContext } from './Cards';
 import type { DeckTheme } from './Cards';
+import './motion.css';
 import './style.css';
 import './theme.css';
 import './assistant-deepseek.css';
@@ -113,18 +127,31 @@ import './file-preview.css';
 import { ThemeProvider, useTheme } from './Theme';
 import { useNotifications } from './notifications';
 import { NotificationButton } from './NotificationCenter';
+import { useAgendaCalendarSync } from './useAgendaCalendar';
+import { useAgendaReminderLifecycle } from './useAgendaReminder';
+import {
+  appEntryFromLaunchSearch,
+  appDestinationSchema,
+  destinationFromNotification,
+  type AppDestination,
+} from '../../shared/app-entry.mjs';
+import { appEntryInbox, listenAppEntry, type AppEntry, type EntryRejection } from './app-entry';
+import type { ComposerPrefill } from './ComposerNotice';
 import { useUnread, UnreadBadge } from './unread';
 import './notifications.css';
 import './icons.css';
-import './tarot-mobile.css';
 import './chat-layout.css';
 import './mail-workspace.css';
-import './social-mobile.css';
+import './page-kit.css';
+import './social.css';
+import './tarot.css';
+import './plugins.css';
 import './pet.css';
 import './investment.css';
 import './mail-schedule.css';
 import './superagent-caretaker.css';
 import './yushe.css';
+import './settings.css';
 
 type SidebarPlugin = {
   id: string;
@@ -140,11 +167,42 @@ const builtinSidebarPlugins: SidebarPlugin[] = [
   { id: 'tarot', name: '塔罗', description: '抽牌、图鉴与手记', page: 'tarot', builtin: true, icon: Layers },
   { id: 'mail', name: '邮件', description: '收件箱与邮件助手', page: 'mail', builtin: true, icon: Mail },
   { id: 'investment', name: '投资研究', description: '基金、股票与组合', page: 'investment', builtin: true, icon: LineChart },
-  { id: 'builtin:focus-radar', name: '关注雷达', description: '在 SuperAgent 中查看跟进动态', page: 'focus-radar', builtin: true, icon: Radar },
+  { id: 'builtin:focus-radar', name: '关注雷达', description: 'SuperAgent 动态视图', page: 'focus-radar', builtin: true, icon: Radar },
   { id: 'learning', name: '学习', description: '讲解、练习与错题本', page: 'learning', builtin: true, icon: BookOpen },
   { id: 'pet', name: '桌宠', description: '陪伴、心情与对话', page: 'pet', builtin: true, icon: PawPrint },
   { id: 'yushe', name: '鱼社', description: 'QQ、B站与桌宠管家', page: 'yushe', builtin: true, icon: Fish },
 ];
+
+/** 插件区折叠状态按账号单独保存；写入新的本地键，不改动 astral.plugin-layout 的结构。 */
+function pluginShelfStorageKey(scope: string) {
+  return scopedStorageKey('plugin-shelf', scope);
+}
+function loadPluginShelfCollapsed(scope: string) {
+  try {
+    return localStorage.getItem(pluginShelfStorageKey(scope)) === 'collapsed';
+  } catch {
+    return false;
+  }
+}
+
+/** 命令面板快捷键提示：Mac 显示 ⌘，其它平台显示 Ctrl。 */
+function shortcutKeyLabel() {
+  if (typeof navigator === 'undefined') return 'Ctrl';
+  const platform =
+    (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ||
+    navigator.platform ||
+    '';
+  return /mac|iphone|ipad|ipod/i.test(platform) ? '⌘' : 'Ctrl';
+}
+
+/** 命令面板「最近会话」行：只用到壳层需要的字段。 */
+type PaletteConversation = {
+  id: string;
+  title?: string | null;
+  updatedAt: string;
+  archivedAt?: string | null;
+  active: { origin: 'server' | 'computer' | 'remote'; nativeId: string };
+};
 
 function CardBack({ small = false }: { small?: boolean }) {
   return (
@@ -176,6 +234,7 @@ function App() {
     return { ...s, ...loadScopedAI(accountScope(s, loadSession(s))) };
   });
   const [session, setSession] = useState<AuthSession | null>(() => loadSession(connection));
+  useAgendaReminderLifecycle({ ...connection, sessionToken: session?.token }, session?.user.id);
   function changeSession(next: AuthSession | null) {
     persistSession(next);
     setSession(next);
@@ -196,6 +255,21 @@ function App() {
     setConnection(next);
     if (serverIdentity(next) !== serverIdentity(connection)) setSession(loadSession(next));
   }
+  // 减动效标记：motion.css 的循环动画停止规则依赖 html[data-motion="reduced"]。
+  useEffect(() => {
+    const root = document.documentElement;
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => {
+      if (query.matches) root.setAttribute('data-motion', 'reduced');
+      else root.removeAttribute('data-motion');
+    };
+    sync();
+    query.addEventListener('change', sync);
+    return () => {
+      query.removeEventListener('change', sync);
+      root.removeAttribute('data-motion');
+    };
+  }, []);
   const scope = accountScope(connection, session);
   return (
     <MobilePanelsProvider key={scope}>
@@ -231,6 +305,9 @@ function Workspace({
 }) {
   const [dphExecutionId,setDphExecutionId] = useState<string|null>(null);
   const [startupPage, setStartupPage] = useState(() => loadStartupPage(scope));
+  // seq 每次递增：已经停在设置页时再次定位到同一分组，也要重新滚动过去。
+  const [settingsGroupRequest, setSettingsGroupRequest] = useState<{ group: SettingsGroup; seq: number } | null>(null);
+  const settingsGroupSeq = useRef(0);
   const [page, setPage] = useState<Page>(() =>
     (() => {
       const demo = new URLSearchParams(location.search).get('demo');
@@ -257,65 +334,114 @@ function Workspace({
   const [contactNotice, setContactNotice] = useState<{ id: string; contactId?: string } | null>(
     null,
   );
-  const openNotification = (notification: {
-    id?: string;
-    conversationId?: string | null;
-    taskId?: string | null;
-    target?: import('./notifications').AppNotification['target'];
-  }) => {
-    if (notification.target?.type === 'superagent-briefing' || notification.target?.type === 'superagent-cycle') {
-      openPersonal({ tab: 'briefings', reportId: notification.target.runId, legacyReport: notification.target.type === 'superagent-briefing' });
+  const entryAlive = useRef(true);
+  useEffect(() => {
+    entryAlive.current = true;
+    return () => {
+      entryAlive.current = false;
+    };
+  }, []);
+  const entryIdentity = useRef('');
+  entryIdentity.current = `${settings.url}\n${session?.user.id || ''}\n${settings.sessionToken || ''}`;
+  const entrySession = useRef(session);
+  entrySession.current = session;
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  function applyDestination(destination: AppDestination) {
+    if (destination.type === 'page') {
+      navigate(destination.page);
       return;
     }
-    if (notification.target?.type === 'mail') {
-      setMailNotice({ id: notification.id || crypto.randomUUID(), ...notification.target });
-      setPage('mail');
-      return;
-    }
-    if (notification.target?.type === 'contact' || notification.target?.type === 'contacts') {
+    if (destination.type === 'target') {
+      const { target, noticeId } = destination;
+      if (target.type === 'superagent-briefing' || target.type === 'superagent-cycle') {
+        openPersonal({ tab: 'briefings', reportId: target.runId, legacyReport: target.type === 'superagent-briefing' });
+        return;
+      }
+      if (target.type === 'mail') {
+        setMailNotice({ id: noticeId, ...target });
+        setPage('mail');
+        return;
+      }
       setContactNotice({
-        id: notification.id || crypto.randomUUID(),
-        ...(notification.target.type === 'contact'
-          ? { contactId: notification.target.contactId }
-          : {}),
+        id: noticeId,
+        ...(target.type === 'contact' ? { contactId: target.contactId } : {}),
       });
       setPage('social');
       return;
     }
-    if (notification.conversationId) {
-      localStorage.setItem(
-        `astral.pi.last:${settings.url}:${session?.user.id || 'guest'}`,
-        notification.conversationId,
-      );
-      window.dispatchEvent(new CustomEvent('astral-open-pi', { detail: notification }));
-    }
+    localStorage.setItem(
+      `astral.pi.last:${settings.url}:${session?.user.id || 'guest'}`,
+      destination.id,
+    );
+    window.dispatchEvent(
+      new CustomEvent('astral-open-pi', { detail: { conversationId: destination.id } }),
+    );
     setPage('pi');
-  };
-  const notifications = useNotifications(settings, session?.user.id, openNotification);
-  useEffect(() => {
-    const id = new URLSearchParams(location.search).get('notification');
-    if (!session || !id || !/^[a-f0-9-]{36}$/.test(id)) return;
-    let active = true;
-    void api<{ notification: import('./notifications').AppNotification }>(
-      settings,
-      '/notifications/' + id,
-    )
-      .then((v) => {
-        if (active) openNotification(v.notification);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [session?.user.id, settings.url]);
-  useEffect(() => {
-    const id = new URLSearchParams(location.search).get('piConversation');
-    if (session && /^[a-f0-9-]{36}$/.test(id || '')) {
-      localStorage.setItem(`astral.pi.last:${settings.url}:${session.user.id}`, id!);
-      window.dispatchEvent(new CustomEvent('astral-open-pi', { detail: { conversationId: id } }));
+  }
+  // Links, notification taps and other apps enter here. An entry only opens a page or fills the composer.
+  async function openEntry(entry: AppEntry | AppDestination) {
+    if (entry.type === 'draft') {
+      // The text belongs to the account that was signed in when it arrived.
+      setComposerPrefill({ ...entry, id: crypto.randomUUID(), owner: session?.user.id || '' });
       setPage('pi');
+      return;
     }
+    if (entry.type !== 'notification') {
+      applyDestination(entry);
+      return;
+    }
+    const identity = entryIdentity.current;
+    const value = await api<{ notification: import('./notifications').AppNotification }>(
+      settings,
+      '/notifications/' + entry.id,
+    );
+    // The account may have changed while the request was in flight.
+    if (!entryAlive.current || entryIdentity.current !== identity) return;
+    applyDestination(destinationFromNotification(value.notification));
+  }
+  const openEntryRef = useRef(openEntry);
+  openEntryRef.current = openEntry;
+  const notifications = useNotifications(settings, session?.user.id, openEntry);
+  const phoneCalendar = useAgendaCalendarSync(settings, session?.user.id);
+  const [composerPrefill, setComposerPrefill] = useState<ComposerPrefill | null>(null);
+  // Lets the sign-in page say that a shared text is waiting for the account.
+  const [shareWaiting, setShareWaiting] = useState(false);
+  useEffect(() => {
+    // Web and desktop launch links keep their addresses and share the entry handling.
+    const entry = session ? appEntryFromLaunchSearch(location.search) : null;
+    if (entry) void openEntryRef.current(entry).catch(() => {});
   }, [session?.user.id, settings.url]);
+  useEffect(
+    () =>
+      listenAppEntry(
+        (entry) => {
+          const ready = appEntryInbox.receive(entry, !!entrySession.current);
+          if (!ready) {
+            setShareWaiting(appEntryInbox.waiting()?.type === 'draft');
+            navigateRef.current('account');
+            return;
+          }
+          void openEntryRef.current(ready).catch(() => {});
+        },
+        undefined,
+        (reason: EntryRejection) =>
+          setNotice(
+            reason === 'blank'
+              ? '分享的内容是空白的，没有带入。'
+              : '只能带入文字，这次分享的内容不支持。',
+          ),
+      ),
+    [],
+  );
+  useEffect(() => {
+    if (!session) return;
+    const entry = appEntryInbox.take();
+    if (entry) {
+      setShareWaiting(false);
+      void openEntryRef.current(entry).catch(() => {});
+    }
+  }, [session?.user.id]);
   const { appearance, toggle: toggleTheme } = useTheme();
   const [deckTheme, setDeckTheme] = useState<DeckTheme>(() => {
     try {
@@ -329,7 +455,7 @@ function Workspace({
       localStorage.setItem('astral.deckTheme', deckTheme);
     } catch {}
   }, [deckTheme]);
-  const { displayPanel: mobilePanel, setPanel: setMobilePanel } = useMobilePanels();
+  const { displayPanel: mobilePanel, setPanel: setMobilePanel, sectionTrigger } = useMobilePanels();
   const mobileNav = mobilePanel === 'workspace';
   const setMobileNav = (open: boolean) => setMobilePanel(open ? 'workspace' : null);
   const [activePluginId, setActivePluginId] = useState('');
@@ -339,7 +465,11 @@ function Workspace({
   const [syncing, setSyncing] = useState(false);
   const [lastSync, setLastSync] = useState('');
   const [plugins, setPlugins] = useState<Plugin[]>(() => loadPlugins(scope));
+  const [pluginSync, setPluginSync] = useState<'idle' | 'loading' | 'error'>('idle');
   const [pluginLayout, setPluginLayout] = useState<PluginLayout>(() => loadPluginLayout(scope));
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [caretakerUnread, setCaretakerUnread] = useState(0);
+  const [recentConversations, setRecentConversations] = useState<PaletteConversation[]>([]);
   const entriesRef = useRef(entries);
   const syncLock = useRef(false);
   const history = entries
@@ -360,15 +490,28 @@ function Workspace({
       return () => clearTimeout(t);
     }
   }, [notice]);
-  const refresh = useCallback(async (s: Settings) => {
-    const result = await api<SyncStatus>(s, '/status');
-    setStatus(result);
-    const p = await api<{ plugins: Plugin[] }>(s, '/plugins');
-    setPlugins((current) => [
-      ...new Map([...current, ...p.plugins].map((p) => [p.id, p])).values(),
-    ]);
-    return result;
+  const syncPlugins = useCallback(async (s: Settings) => {
+    setPluginSync('loading');
+    try {
+      const p = await api<{ plugins: Plugin[] }>(s, '/plugins');
+      setPlugins((current) => [
+        ...new Map([...current, ...p.plugins].map((p) => [p.id, p])).values(),
+      ]);
+      setPluginSync('idle');
+    } catch {
+      setPluginSync('error');
+    }
   }, []);
+  const refresh = useCallback(
+    async (s: Settings) => {
+      const result = await api<SyncStatus>(s, '/status');
+      setStatus(result);
+      // 插件列表读不到不等于服务器没连上：连接状态保留，插件页单独提示重新同步。
+      await syncPlugins(s);
+      return result;
+    },
+    [syncPlugins],
+  );
   useEffect(() => {
     setStatus(null);
     if (settings.sessionToken || settings.token) refresh(settings).catch(() => setStatus(null));
@@ -434,18 +577,68 @@ function Workspace({
       setNotice('插件布局未能保存，请检查本机存储空间。');
     }
   }, [pluginLayout, scope]);
+  // Cmd+K / Ctrl+K 打开命令面板；输入法组字与按住连发不触发。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat) return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      setPaletteOpen((open) => !open);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+  useBackLayer(paletteOpen, () => setPaletteOpen(false), 95);
+  // 面板打开后读取最近更新的对话：先用缓存快照，再用最新结果替换；失败时不新增条目。
+  useEffect(() => {
+    if (!paletteOpen || !session) return;
+    let live = true;
+    const path = '/assistant/conversations?targets=deferred';
+    const pick = (rows: PaletteConversation[] | undefined) => {
+      const seen = new Set<string>();
+      return [...(rows || [])]
+        .filter((row) => !row.archivedAt && !!row.active?.nativeId)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .filter((row) => {
+          const key = `${row.active.origin}:${row.active.nativeId}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        })
+        .slice(0, 6);
+    };
+    const cached = peekAPI<{ conversations: PaletteConversation[] }>(settings, path);
+    if (cached) setRecentConversations(pick(cached.conversations));
+    void api<{ conversations: PaletteConversation[] }>(settings, path, undefined, undefined, false, {
+      fresh: true,
+      timeout: 12000,
+    })
+      .then((result) => {
+        if (live) setRecentConversations(pick(result.conversations));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [paletteOpen, session, settings]);
   function saveSettings(s: Settings) {
     saveConnection(s);
     setNotice('本机设置已保存，AI 密钥不会同步。');
   }
-  function navigate(p: Page) {
+  function navigate(p: Page, group?: SettingsGroup) {
     if (p === 'mail') setMailNotice(null);
     if (p === 'social') setContactNotice(null);
     if (p === 'superagent') setFollowRequest(undefined);
     if (p !== page) pageHistory.current = [...pageHistory.current.slice(-19), page];
+    if (p === 'settings' && group) {
+      settingsGroupSeq.current += 1;
+      setSettingsGroupRequest({ group, seq: settingsGroupSeq.current });
+    }
     setPage(p);
     setMobileNav(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    // 定位到分组时由设置页自己滚动到目标，不再先滚回页面顶部。
+    if (p !== 'settings' || !group) window.scrollTo({ top: 0, behavior: 'smooth' });
   }
   function openPersonal(request: SuperAgentFollowRequest) {
     navigate('superagent');
@@ -459,11 +652,13 @@ function Workspace({
     if (!item.target) return;
     pageHistory.current = [...pageHistory.current.slice(-19), page];
     setMobileNav(false);
-    if (item.target.type === 'mail' || item.target.type === 'superagent-briefing' || item.target.type === 'superagent-cycle') {
-      openNotification({ id: item.noticeId, target: item.target });
-    } else {
-      openNotification({ id: item.noticeId, conversationId: item.target.conversationId, taskId: item.target.taskId });
-    }
+    const target = item.target;
+    const destination = appDestinationSchema.safeParse(
+      target.type === 'assistant'
+        ? { type: 'conversation', id: target.conversationId, taskId: target.taskId }
+        : { type: 'target', target, noticeId: item.noticeId },
+    );
+    if (destination.success) applyDestination(destination.data);
   }
   function openSubagentConversation(conversationId: string, origin: 'server' | 'computer' | 'remote' | 'dph' = 'server') {
     if(origin==='dph'){setDphExecutionId(conversationId);return;}
@@ -478,7 +673,7 @@ function Workspace({
       localStorage.removeItem(key + ':preparation-selection');
     }
     if (origin !== 'server') { setPage('pi'); return; }
-    openNotification({ conversationId });
+    applyDestination({ type: 'conversation', id: conversationId });
   }
   const sidebarPlugins: SidebarPlugin[] = [
     ...builtinSidebarPlugins.map((plugin) => plugin.id === 'mail' ? { ...plugin, badge: unread.mail?.count ?? 0 } : plugin),
@@ -505,6 +700,9 @@ function Workspace({
     10,
   );
   const tarotActive = ['tarot', 'gallery', 'history'].includes(page);
+  // 切换塔罗分页时整个页面会重新挂载，用这个标记记住“切换后把焦点放到新标签上”。
+  const tarotTabFocus = useRef(false);
+  // 顶栏面包屑与命令面板共用的页面名称。
   const pageLabel = tarotActive
     ? '塔罗'
     : page === 'plugins' && activePluginId
@@ -512,7 +710,7 @@ function Workspace({
       : (
           {
             pi: '智能助手',
-            superagent: '智能管家',
+            superagent: 'SuperAgent',
             workspace: '工作台',
             mail: '邮件',
             investment: '投资研究',
@@ -528,13 +726,43 @@ function Workspace({
         )[page];
   const aiConfigured =
     settings.aiMode === 'local' ? !!settings.apiKey.trim() : !!status?.aiConfigured;
+  // 主导航四项：图标 + 名称 + 一行说明；图标栏形态只显示图标与短标签。
   const nav = [
-    { id: 'pi' as Page, label: '智能助手', icon: Bot },
-    { id: 'workspace' as Page, label: '工作台', icon: CalendarDays },
-    { id: 'social' as Page, label: '联系人', icon: Users },
+    { id: 'superagent' as Page, label: 'SuperAgent', rail: '管家', description: '总控与周期', icon: Bot },
+    {
+      id: 'pi' as Page,
+      label: '智能助手',
+      rail: '助手',
+      description: 'Pi · DSH 深度会话',
+      icon: MessageSquare,
+    },
+    {
+      id: 'workspace' as Page,
+      label: '工作台',
+      rail: '工作台',
+      description: '日程与待办',
+      icon: CalendarDays,
+    },
+    { id: 'social' as Page, label: '联系人', rail: '联系人', description: '消息与好友申请', icon: Users },
   ];
+  const shortcutKey = shortcutKeyLabel();
   const shellActions = (
     <div className="topbar-actions">
+      <button
+        type="button"
+        className="cmdk-trigger"
+        aria-label="打开命令面板"
+        aria-haspopup="dialog"
+        aria-expanded={paletteOpen}
+        title={`打开命令面板（${shortcutKey} K）`}
+        onClick={() => setPaletteOpen(true)}
+      >
+        <Search size={16} aria-hidden="true" />
+        <span className="cmdk-trigger-keys" aria-hidden="true">
+          <kbd>{shortcutKey}</kbd>
+          <kbd>K</kbd>
+        </span>
+      </button>
       <NotificationButton model={notifications} />
       <button
         className="global-theme-toggle"
@@ -547,7 +775,7 @@ function Workspace({
       <button
         className={`connection-pill ${status ? 'connected' : ''}`}
         aria-label={status ? '个人服务器已连接，打开连接设置' : '连接个人服务器'}
-        onClick={() => navigate('settings')}
+        onClick={() => navigate('settings', 'connection')}
       >
         <span className="connection-dot" />
         <span className="connection-label">{status ? '个人服务器已连接' : '连接个人服务器'}</span>
@@ -555,6 +783,124 @@ function Workspace({
       </button>
     </div>
   );
+  // 命令面板的动作经由 ref 调用，避免 useMemo 捕获过期的闭包。
+  const paletteActions = useRef({
+    navigate,
+    openPlugin,
+    openSubagentConversation,
+    toggleTheme,
+    openPersonal,
+  });
+  paletteActions.current = {
+    navigate,
+    openPlugin,
+    openSubagentConversation,
+    toggleTheme,
+    openPersonal,
+  };
+  const paletteEntries = useMemo<PaletteEntry[]>(() => {
+    const pageEntries: PaletteEntry[] = nav.map((item) => ({
+      key: `page:${item.id}`,
+      group: '页面',
+      label: item.label,
+      hint: item.description,
+      icon: <item.icon size={16} />,
+      keywords: item.description,
+      run: () => paletteActions.current.navigate(item.id),
+    }));
+    pageEntries.push(
+      {
+        key: 'page:settings',
+        group: '页面',
+        label: '连接与设置',
+        hint: '服务器、助手与通知',
+        icon: <SettingsIcon size={16} />,
+        keywords: '设置 连接 服务器 助手 通知',
+        run: () => paletteActions.current.navigate('settings'),
+      },
+      {
+        key: 'page:account',
+        group: '页面',
+        label: '我的账号',
+        hint: '资料与登录',
+        icon: <UserRound size={16} />,
+        keywords: '账号 登录 头像 资料',
+        run: () => paletteActions.current.navigate('account'),
+      },
+      {
+        key: 'page:plugins',
+        group: '页面',
+        label: '插件管理',
+        hint: '安装与管理插件',
+        icon: <Puzzle size={16} />,
+        keywords: '插件 安装 管理',
+        run: () => paletteActions.current.navigate('plugins'),
+      },
+    );
+    const pluginEntries: PaletteEntry[] = [
+      ...builtinSidebarPlugins.map((plugin) => ({
+        key: `plugin:${plugin.id}`,
+        group: '插件' as const,
+        label: plugin.name,
+        hint: plugin.description,
+        icon: <plugin.icon size={16} />,
+        keywords: plugin.description,
+        run: () => paletteActions.current.navigate(plugin.page),
+      })),
+      ...plugins.map((plugin) => ({
+        key: `plugin:${plugin.id}`,
+        group: '插件' as const,
+        label: plugin.name,
+        hint: plugin.description || '自定义插件',
+        icon: <Puzzle size={16} />,
+        keywords: plugin.description,
+        run: () => paletteActions.current.openPlugin(plugin.id),
+      })),
+    ];
+    const conversationEntries: PaletteEntry[] = recentConversations.map((conversation) => ({
+      key: `conversation:${conversation.active.origin}:${conversation.active.nativeId}`,
+      group: '最近会话',
+      label: conversation.title?.trim() || '未命名对话',
+      hint: dateLabel(conversation.updatedAt),
+      icon: <MessageSquare size={16} />,
+      keywords: '最近 会话 对话',
+      run: () =>
+        paletteActions.current.openSubagentConversation(
+          conversation.active.nativeId,
+          conversation.active.origin,
+        ),
+    }));
+    const actionEntries: PaletteEntry[] = [
+      {
+        key: 'action:theme',
+        group: '快捷操作',
+        label: appearance === 'dark' ? '切换为浅色主题' : '切换为深色主题',
+        hint: '立即生效',
+        icon: appearance === 'dark' ? <Sun size={16} /> : <Moon size={16} />,
+        keywords: '主题 深色 浅色 外观',
+        run: () => paletteActions.current.toggleTheme(),
+      },
+      {
+        key: 'action:cycles',
+        group: '快捷操作',
+        label: '打开个人周期面板',
+        hint: '周期简报与跟进',
+        icon: <RefreshCw size={16} />,
+        keywords: '周期 简报 跟进 superagent',
+        run: () => paletteActions.current.openPersonal({ tab: 'briefings' }),
+      },
+      {
+        key: 'action:settings',
+        group: '快捷操作',
+        label: '打开连接与设置',
+        hint: '服务器与助手',
+        icon: <SettingsIcon size={16} />,
+        keywords: '连接 设置 服务器',
+        run: () => paletteActions.current.navigate('settings', 'connection'),
+      },
+    ];
+    return [...pageEntries, ...pluginEntries, ...conversationEntries, ...actionEntries];
+  }, [plugins, recentConversations, appearance]);
   return (
     <DeckThemeContext.Provider value={deckTheme}>
       <div className={`shell deepseek-shell ${mobilePreview ? 'mobile-preview' : ''}`} data-mobile-panel={mobilePanel || undefined}>
@@ -566,7 +912,7 @@ function Workspace({
           >
             <X size={19} />
           </button>
-          <SuperAgentCaretaker connected={!!status} key={scope} scope={scope} settings={settings} onNavigate={navigate} onNotice={setNotice} />
+          <SuperAgentCaretaker connected={!!status} key={scope} scope={scope} settings={settings} onNavigate={navigate} onNotice={setNotice} onUnreadChange={setCaretakerUnread} />
           <a
             href="#"
             className="brand"
@@ -587,11 +933,20 @@ function Workspace({
             {nav.map((n) => (
               <button
                 key={n.id}
-                className={page === n.id ? 'active' : ''}
+                type="button"
+                className={`nav-item ${page === n.id ? 'active' : ''}`}
+                aria-label={n.label}
+                aria-current={page === n.id ? 'page' : undefined}
                 onClick={() => navigate(n.id)}
               >
-                <n.icon size={19} />
-                {n.label}
+                <n.icon size={19} aria-hidden="true" />
+                <span className="nav-item-copy">
+                  <b>{n.label}</b>
+                  <small>{n.description}</small>
+                </span>
+                <span className="nav-rail-label" aria-hidden="true">
+                  {n.rail}
+                </span>
                 {n.id === 'social' && (
                   <UnreadBadge
                     count={(unread.social?.messages || 0) + (unread.social?.requests || 0)}
@@ -607,6 +962,7 @@ function Workspace({
               updateLayout={setPluginLayout}
               page={page}
               activePluginId={activePluginId}
+              scope={scope}
               openPlugin={(plugin) => {
                 if (plugin.builtin) {
                   navigate(plugin.page);
@@ -620,28 +976,22 @@ function Workspace({
               }}
             />
           </nav>
-          <div className="sidebar-note">
-            <span>
-              <Sparkles size={20} aria-hidden="true" />
-            </span>
-            <p>
-              想法在这里，
-              <br />
-              慢慢变成行动。
-            </p>
-            <small>A SPACE TO GET THINGS DONE</small>
-          </div>
           <div className="sidebar-bottom">
             <button
               className={page === 'settings' ? 'active' : ''}
+              title="连接与设置"
               onClick={() => navigate('settings')}
             >
               <SettingsIcon size={18} />
-              连接与设置
+              <span className="sidebar-bottom-label">连接与设置</span>
             </button>
-            <button className="profile" onClick={() => navigate('account')}>
+            <button
+              className="profile"
+              title={session?.user.displayName || '我的个人空间'}
+              onClick={() => navigate('account')}
+            >
               <div className="avatar">{session?.user.displayName.slice(0, 1) || '屿'}</div>
-              <span>
+              <span className="profile-copy">
                 {session?.user.displayName || '我的个人空间'}
                 <small>{session ? '@' + session.user.username : '登录以连接朋友'}</small>
               </span>
@@ -660,7 +1010,7 @@ function Workspace({
         className={`workspace ${isConversationPage ? 'assistant-workspace' : ''} ${page === 'mail' ? 'mail-workspace' : ''} ${page === 'workspace' ? 'mail-schedule-workspace' : ''} ${page === 'investment' ? 'investment-workspace' : ''} ${page === 'plugins' || page === 'mail' || page === 'workspace' || page === 'investment' || page === 'pet' || page === 'yushe' ? 'plugin-workspace' : ''} ${page === 'pet' ? 'pet-workspace' : ''} ${page === 'yushe' ? 'yushe-workspace' : ''}`}
         >
           {page !== 'pi' && (
-            <header className="topbar">
+            <header className={`topbar${sectionTrigger ? ' has-section-trigger' : ''}`}>
               <div className="crumb">
                 <button
                   className="mobile-menu icon-btn"
@@ -672,69 +1022,75 @@ function Workspace({
                 <span>我的空间</span>
                 <ChevronRight size={13} />
                 <b>{pageLabel}</b>
+                {sectionTrigger && (
+                  <button
+                    type="button"
+                    className="page-section-trigger"
+                    aria-haspopup="dialog"
+                    aria-expanded={mobilePanel === 'sections'}
+                    aria-label={`打开${sectionTrigger.title}`}
+                    onClick={() => setMobilePanel(mobilePanel === 'sections' ? null : 'sections')}
+                  >
+                    <span className="page-section-trigger-label">{sectionTrigger.label}</span>
+                    {!!sectionTrigger.badge && (
+                      <span className="page-section-trigger-badge">
+                        {sectionTrigger.badge > 99 ? '99+' : sectionTrigger.badge}
+                      </span>
+                    )}
+                    <ChevronDown size={15} aria-hidden="true" />
+                  </button>
+                )}
               </div>
               {shellActions}
             </header>
           )}
           <main
-            className={isConversationPage ? 'assistant-main' : page === 'mail' ? 'mail-main' : page === 'workspace' ? 'mail-schedule-main' : page === 'investment' ? 'investment-main' : page === 'yushe' ? 'yushe-main' : ''}
+            className={tarotActive ? 'tarot-main page-kit' : isConversationPage ? 'assistant-main' : page === 'mail' ? 'mail-main' : page === 'workspace' ? 'mail-schedule-main' : page === 'investment' ? 'investment-main' : page === 'yushe' ? 'yushe-main' : page === 'plugins' ? 'plugins-main page-kit' : ''}
             data-panel-swipe={!isConversationPage ? '' : undefined}
             key={page === 'plugins' ? `${page}:${activePluginId}` : page}
           >
             {tarotActive && (
-              <div className="plugin-local-nav">
-                <div>
-                  <Layers size={19} />
-                  <b>塔罗</b>
-                  <span>内置插件</span>
-                </div>
-                <div role="tablist" aria-label="塔罗功能">
-                  {(
-                    [
-                      { id: 'tarot', label: '抽牌' },
-                      { id: 'gallery', label: '图鉴' },
-                      { id: 'history', label: '手记' },
-                    ] as const
-                  ).map((t) => (
-                    <button
-                      key={t.id}
-                      role="tab"
-                      aria-selected={page === t.id}
-                      className={page === t.id ? 'active' : ''}
-                      onClick={() => navigate(t.id)}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            {page === 'tarot' ? (
-              <Tarot
-                aiConfigured={
-                  settings.aiMode === 'local' ? !!settings.apiKey.trim() : !!status?.aiConfigured
+              <TarotHeader
+                page={page as TarotTab}
+                counts={{ gallery: deck.length, history: history.length }}
+                syncLabel={
+                  lastSync ? `最近同步于 ${lastSync}` : '记录保存在当前设备，可同步至个人服务器'
                 }
-                settings={settings}
-                save={saveReading}
-                openSettings={() => navigate('settings')}
+                theme={deckTheme}
+                navigate={navigate}
+                focusTab={tarotTabFocus}
               />
-            ) : page === 'gallery' ? (
-              <Gallery theme={deckTheme} onThemeChange={setDeckTheme} />
-            ) : page === 'history' ? (
-              <History
-                readings={history}
-                remove={(id) => {
-                  setEntries((es) =>
-                    es.map((e) => (e.id === id ? { id, deleted: true, data: null } : e)),
-                  );
-                  setNotice('已删除记录；同步后其他设备也会删除。');
-                }}
-                start={() => navigate('tarot')}
-                sync={() => sync()}
-                syncing={syncing}
-                lastSync={lastSync}
-              />
+            )}
+            {tarotActive ? (
+              <div id="tarot-panel" role="tabpanel" aria-labelledby={`tarot-tab-${page}`}>
+              {page === 'tarot' ? (
+                <Tarot
+                  aiConfigured={
+                    settings.aiMode === 'local' ? !!settings.apiKey.trim() : !!status?.aiConfigured
+                  }
+                  settings={settings}
+                  save={saveReading}
+                  openSettings={() => navigate('settings', 'connection')}
+                />
+              ) : page === 'gallery' ? (
+                <Gallery theme={deckTheme} onThemeChange={setDeckTheme} />
+              ) : page === 'history' ? (
+                <History
+                  readings={history}
+                  remove={(id) => {
+                    setEntries((es) =>
+                      es.map((e) => (e.id === id ? { id, deleted: true, data: null } : e)),
+                    );
+                    setNotice('已删除记录；同步后其他设备也会删除。');
+                  }}
+                  start={() => navigate('tarot')}
+                  sync={() => sync()}
+                  syncing={syncing}
+                />
+              ) : null}
+              </div>
             ) : page === 'plugins' ? (
+
               <Plugins
                 selectedId={activePluginId}
                 openPlugin={openPlugin}
@@ -744,10 +1100,13 @@ function Workspace({
                 plugins={plugins}
                 updatePlugins={setPlugins}
                 settings={settings}
+                theme={appearance}
+                user={session?.user}
                 connected={!!status}
-                refresh={() => refresh(settings)}
+                pluginSync={pluginSync}
+                syncPlugins={() => void syncPlugins(settings)}
                 notify={setNotice}
-                openSettings={() => navigate('settings')}
+                openSettings={() => navigate('settings', 'connection')}
               />
             ) : page === 'account' ? (
               <AccountPage
@@ -756,6 +1115,7 @@ function Workspace({
                 changeSession={changeSession}
                 saveSettings={saveSettings}
                 notify={setNotice}
+                loginHint={shareWaiting ? '登录后会把分享的文字带入新对话。' : ''}
               />
             ) : page === 'social' ? (
               <SocialPage
@@ -774,6 +1134,8 @@ function Workspace({
                 login={() => navigate('account')}
                 shellActions={shellActions}
                 openNavigation={() => setMobileNav(true)}
+                prefill={composerPrefill}
+                prefillShown={() => setComposerPrefill(null)}
               />
             ) : page === 'superagent' || page === 'focus-radar' ? (
               <SuperAgentCaretaker
@@ -849,10 +1211,10 @@ function Workspace({
                 settings={settings}
                 aiConfigured={aiConfigured}
                 scope={scope}
-                openSettings={() => navigate('settings')}
+                openSettings={() => navigate('settings', 'connection')}
               />
             ) : page === 'yushe' ? (
-              <YushePage settings={settings} aiConfigured={aiConfigured} scope={scope} openSettings={() => navigate('settings')} />
+              <YushePage settings={settings} aiConfigured={aiConfigured} scope={scope} openSettings={() => navigate('settings', 'connection')} />
             ) : (
               <SettingsPage
                 admin={session?.user.role === 'owner'}
@@ -867,6 +1229,8 @@ function Workspace({
                 lastSync={lastSync}
                 notify={setNotice}
                 startupPage={startupPage}
+                groupRequest={settingsGroupRequest}
+                openAccount={() => navigate('account')}
                 setStartupPage={(next) => {
                   persistStartupPage(scope, next);
                   setStartupPage(next);
@@ -884,7 +1248,16 @@ function Workspace({
             )}
           </main>
         </div>
-        {notice && (
+        {phoneCalendar.notice ? (
+          <div className="toast" role="status">
+            <CalendarCheck size={17} />
+            <button type="button" className="sa-calendar-toast-text"
+              onClick={() => { phoneCalendar.dismiss(); openPersonal({ tab: 'agenda' }); }}>{phoneCalendar.notice}</button>
+            <button aria-label="关闭通知" onClick={phoneCalendar.dismiss}>
+              <X size={14} />
+            </button>
+          </div>
+        ) : notice && (
           <div className="toast" role="status">
             <Check size={17} />
             {notice}
@@ -895,6 +1268,22 @@ function Workspace({
         )}
         {dphExecutionId && <SuperAgentDphExecution settings={settings} taskId={dphExecutionId} onClose={()=>setDphExecutionId(null)} />}
         {page !== 'pet' && <PetOverlay scope={scope} page={page} onOpen={() => navigate('pet')} />}
+        <MobileBottomNav
+          page={page}
+          moreOpen={mobileNav}
+          unread={{
+            social: (unread.social?.messages || 0) + (unread.social?.requests || 0),
+            mail: unread.mail?.count ?? 0,
+            superagent: caretakerUnread,
+          }}
+          onNavigate={navigate}
+          onMore={() => setMobileNav(!mobileNav)}
+        />
+        <CommandPalette
+          open={paletteOpen}
+          entries={paletteEntries}
+          onClose={() => setPaletteOpen(false)}
+        />
       </div>
     </DeckThemeContext.Provider>
   );
@@ -906,6 +1295,7 @@ function SidebarPluginShelf({
   updateLayout,
   page,
   activePluginId,
+  scope,
   openPlugin,
   openManager,
 }: {
@@ -914,12 +1304,19 @@ function SidebarPluginShelf({
   updateLayout: (next: PluginLayout) => void;
   page: Page;
   activePluginId: string;
+  scope: string;
   openPlugin: (plugin: SidebarPlugin) => void;
   openManager: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => loadPluginShelfCollapsed(scope));
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      localStorage.setItem(pluginShelfStorageKey(scope), collapsed ? 'collapsed' : 'expanded');
+    } catch {}
+  }, [collapsed, scope]);
   const byId = new Map(plugins.map((plugin) => [plugin.id, plugin]));
   const orderedIds = [
     ...layout.order.filter((id) => byId.has(id)),
@@ -955,13 +1352,27 @@ function SidebarPluginShelf({
     patchLayout({ hidden: layout.hidden.filter((id) => id !== pluginId) });
   }
   return (
-    <section className={`sidebar-plugin-shelf ${editing ? 'is-editing' : ''}`} aria-label="插件入口">
+    <section
+      className={`sidebar-plugin-shelf ${editing ? 'is-editing' : ''}`}
+      aria-label="插件入口"
+      data-collapsed={collapsed ? 'true' : 'false'}
+    >
       <div className="sidebar-plugin-heading">
         <div>
           <span>插件</span>
           <small>{visible.length} 个已载入</small>
         </div>
         <div className="sidebar-plugin-heading-actions">
+          <button
+            type="button"
+            className="sidebar-plugin-collapse"
+            aria-label={collapsed ? '展开插件入口' : '折叠插件入口'}
+            title={collapsed ? '展开插件入口' : '折叠插件入口'}
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed((value) => !value)}
+          >
+            {collapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+          </button>
           <button
             type="button"
             className={editing ? 'is-active' : ''}
@@ -1016,6 +1427,7 @@ function SidebarPluginShelf({
                 type="button"
                 className={`sidebar-plugin-button ${page === plugin.page && (plugin.builtin || activePluginId === plugin.id) ? 'active' : ''}`}
                 aria-label={`打开插件 ${plugin.name}`}
+                title={`打开插件 ${plugin.name}`}
                 aria-current={page === plugin.page && (plugin.builtin || activePluginId === plugin.id) ? 'page' : undefined}
                 onClick={() => openPlugin(plugin)}
               >
@@ -1054,6 +1466,149 @@ function SidebarPluginShelf({
   );
 }
 
+const TAROT_TABS = [
+  { id: 'tarot', label: '抽牌', description: '选牌阵，提出问题', icon: WandSparkles },
+  { id: 'gallery', label: '图鉴', description: '78 张牌的含义', icon: LayoutGrid },
+  { id: 'history', label: '手记', description: '每次占卜的记录', icon: BookOpen },
+] as const;
+type TarotTab = (typeof TAROT_TABS)[number]['id'];
+
+/** 抽牌、图鉴、手记三个分页共用的页头和分段标签。 */
+function TarotHeader({
+  page,
+  counts,
+  syncLabel,
+  theme,
+  navigate,
+  focusTab,
+}: {
+  page: TarotTab;
+  counts: { gallery: number; history: number };
+  syncLabel: string;
+  theme: DeckTheme;
+  navigate: (page: Page) => void;
+  /** 方向键切换分页后，把焦点移到新的标签上。 */
+  focusTab: { current: boolean };
+}) {
+  const mobilePanels = useOptionalMobilePanels();
+  const index = TAROT_TABS.findIndex((t) => t.id === page);
+  const head =
+    page === 'tarot'
+      ? {
+          eyebrow: 'A LITTLE CLARITY WITHIN',
+          title: ['向内看，', '答案自会浮现。'],
+          sub: '让一场小小的抽牌，成为与自己认真对话的开始。',
+        }
+      : page === 'gallery'
+        ? {
+            eyebrow:
+              theme === 'classic'
+                ? 'RIDER · WAITE · SMITH · CLASSIC TAROT'
+                : 'THE INNER CONSTELLATION · ORIGINAL TAROT',
+            title: ['一副牌，', '七十八种看见。'],
+            sub:
+              theme === 'classic'
+                ? '人物、旅途与古老象征。用经典韦特的七十八幅场景，重新看见此刻。'
+                : '星屿 · 内在星图。以星轨、自然与古老符号，描绘属于此刻的内心风景。',
+          }
+        : {
+            eyebrow: 'LITTLE NOTES, GENTLE GROWTH',
+            title: ['把每次看见，', '留给以后的自己。'],
+            sub: `共 ${counts.history} 篇手记 · ${syncLabel}`,
+          };
+  useEffect(() => {
+    if (!focusTab.current) return;
+    focusTab.current = false;
+    document.getElementById(`tarot-tab-${page}`)?.focus();
+  }, []);
+  function tabKeys(e: React.KeyboardEvent) {
+    const last = TAROT_TABS.length - 1;
+    const target =
+      e.key === 'ArrowRight'
+        ? Math.min(last, index + 1)
+        : e.key === 'ArrowLeft'
+          ? Math.max(0, index - 1)
+          : e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? last
+              : index;
+    if (target === index) return;
+    e.preventDefault();
+    focusTab.current = true;
+    navigate(TAROT_TABS[target].id);
+  }
+  return (
+    <>
+      {mobilePanels && (
+        <PageSectionPanel
+          title="塔罗栏目"
+          trigger={TAROT_TABS[index]?.label ?? '抽牌'}
+          sections={TAROT_TABS.map(({ id, label, description, icon: Icon }) => ({
+            id,
+            label,
+            description,
+            icon: <Icon size={19} aria-hidden="true" />,
+            ...(id === 'gallery'
+              ? { count: counts.gallery }
+              : id === 'history'
+                ? { count: counts.history }
+                : {}),
+          }))}
+          active={page}
+          onSelect={(id) => navigate(id as TarotTab)}
+        />
+      )}
+      <header className="tarot-head">
+        <div className="eyebrow">
+          <span aria-hidden="true" />
+          {head.eyebrow}
+        </div>
+        <h1 className="tarot-title">
+          <span>{head.title[0]}</span> <em>{head.title[1]}</em>
+        </h1>
+        <p>{head.sub}</p>
+      </header>
+      <div
+        className="tarot-tabs"
+        role="tablist"
+        aria-label="塔罗功能"
+        style={{ '--tab': index } as React.CSSProperties}
+      >
+        <span className="tarot-tabs-pill" aria-hidden="true" />
+        {TAROT_TABS.map((t) => (
+          <button
+            key={t.id}
+            id={`tarot-tab-${t.id}`}
+            type="button"
+            role="tab"
+            aria-selected={page === t.id}
+            aria-controls="tarot-panel"
+            tabIndex={page === t.id ? 0 : -1}
+            className="tarot-tab"
+            onClick={() => navigate(t.id)}
+            onKeyDown={tabKeys}
+          >
+            {t.id === 'tarot' ? (
+              <WandSparkles aria-hidden="true" />
+            ) : t.id === 'gallery' ? (
+              <LayoutGrid aria-hidden="true" />
+            ) : (
+              <BookOpen aria-hidden="true" />
+            )}
+            <span>{t.label}</span>
+            {t.id !== 'tarot' && (
+              <span className="tarot-tab-count page-num">
+                {t.id === 'gallery' ? counts.gallery : counts.history}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
 function Tarot({
   aiConfigured,
   settings,
@@ -1073,7 +1628,7 @@ function Tarot({
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
-  const resultRef = useRef<HTMLDivElement>(null);
+  const resultRef = useRef<HTMLElement>(null);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [suggestionState, setSuggestionState] = useState<'idle' | 'loading' | 'ready' | 'error'>(
     'idle',
@@ -1184,104 +1739,290 @@ function Tarot({
     setSaved(false);
     void refreshSuggestions();
   }
+  const drawing = phase === 'idle' || phase === 'drawing';
   return (
-    <>
-      <div className="page-heading">
-        <div className="eyebrow">
-          <span /> A LITTLE CLARITY WITHIN
-        </div>
-        <h1>
-          向内看，<em>答案自会浮现。</em>
-        </h1>
-        <p>让一场小小的抽牌，成为与自己认真对话的开始。</p>
-        <div className="heading-star">✧</div>
-      </div>
+    <div className="tarot-draw-page" data-phase={phase}>
       <div className="tarot-layout">
-        <section className="ritual-panel">
-          <div className="section-title">
-            <span className="number-badge">01</span>
-            <h2>留一个问题给自己</h2>
-            <span className="small-label">THE INTENTION</span>
-          </div>
-          <label className="field-label" htmlFor="question">
-            此刻，你想探索什么？
-          </label>
-          <div className="question-box">
-            <textarea
-              id="question"
-              maxLength={1000}
-              value={question}
-              disabled={phase !== 'idle'}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder={'关于关系、成长、未来的选择……\n也可以，只是想听听此刻的自己。'}
-            />
-            <span>{question.length} / 1000</span>
-          </div>
-          <div className="suggestion-heading">
-            <span>{suggestionState === 'loading' ? '正在生成推荐问题…' : 'AI 推荐问题'}</span>
-            <button
-              className="text-link"
-              onClick={() => void refreshSuggestions()}
-              disabled={!aiConfigured || phase !== 'idle' || suggestionState === 'loading'}
-            >
-              <RefreshCw size={12} className={suggestionState === 'loading' ? 'spin' : ''} />
-              换一组
-            </button>
-          </div>
-          <div className="suggestions" aria-busy={suggestionState === 'loading'}>
-            {suggestions.map((q) => (
-              <button key={q} disabled={phase !== 'idle'} onClick={() => setQuestion(q)}>
-                {q}
-                <ArrowUpRight size={11} />
-              </button>
-            ))}
-          </div>
-          {(suggestionError || !aiConfigured) && (
-            <p className="suggestion-hint" role="status">
-              {suggestionError || '连接 AI 后自动生成推荐问题，也可以直接输入。'}
-            </p>
-          )}
-          <div className="spread-header">
-            <label className="field-label">选择你的牌阵</label>
-            <span>78 张完整牌组 · 含正逆位</span>
-          </div>
-          <div className="spread-options">
-            {(['single', 'three'] as Spread[]).map((s) => (
-              <button
-                key={s}
-                className={`spread-choice ${spread === s ? 'chosen' : ''}`}
+        <div className="tarot-column">
+          <section className="page-card tarot-card" aria-labelledby="tarot-intention-title">
+            <div className="page-card-head">
+              <span className="tarot-step page-num" aria-hidden="true">
+                01
+              </span>
+              <h2 id="tarot-intention-title">留一个问题给自己</h2>
+              <small className="tarot-head-label">THE INTENTION</small>
+            </div>
+            <div className="tarot-card-body">
+              <div className="tarot-field-head">
+                <label className="tarot-label" htmlFor="question">
+                  此刻，你想探索什么？
+                </label>
+                <span className="tarot-note page-num">{question.length} / 1000</span>
+              </div>
+              <textarea
+                id="question"
+                className="standard-input tarot-question"
+                maxLength={1000}
+                value={question}
                 disabled={phase !== 'idle'}
-                onClick={() => setSpread(s)}
-              >
-                <span className={`spread-mini ${s}`}>
-                  <i />
-                  {s === 'three' && (
+                onChange={(e) => setQuestion(e.target.value)}
+                placeholder={'关于关系、成长、未来的选择……\n也可以，只是想听听此刻的自己。'}
+              />
+              <div className="tarot-subhead">
+                <span id="tarot-suggestions-label">
+                  {suggestionState === 'loading' ? '正在生成推荐问题…' : 'AI 推荐问题'}
+                </span>
+                <button
+                  type="button"
+                  className="page-link"
+                  onClick={() => void refreshSuggestions()}
+                  disabled={!aiConfigured || phase !== 'idle' || suggestionState === 'loading'}
+                >
+                  <RefreshCw size={14} className={suggestionState === 'loading' ? 'spin' : ''} />
+                  换一组
+                </button>
+              </div>
+              {aiConfigured && (
+                <div
+                  className="tarot-chips"
+                  aria-labelledby="tarot-suggestions-label"
+                  aria-busy={suggestionState === 'loading'}
+                >
+                  {suggestionState === 'loading' && !suggestions.length ? (
                     <>
-                      <i />
-                      <i />
+                      <span className="tarot-chip tarot-chip-sk page-sk" />
+                      <span className="tarot-chip tarot-chip-sk page-sk" />
+                      <span className="tarot-chip tarot-chip-sk page-sk" />
                     </>
+                  ) : (
+                    suggestions.map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        className="tarot-chip"
+                        disabled={phase !== 'idle'}
+                        onClick={() => setQuestion(q)}
+                      >
+                        <span>{q}</span>
+                        <ArrowUpRight size={14} aria-hidden="true" />
+                      </button>
+                    ))
                   )}
+                </div>
+              )}
+              {suggestionError && (
+                <p className="page-help" role="status">
+                  <CircleAlert size={14} aria-hidden="true" />
+                  <span>{suggestionError}</span>
+                </p>
+              )}
+              {!aiConfigured && (
+                <p className="page-help" role="status">
+                  <span>
+                    连接 AI 后自动生成推荐问题，也可以直接输入。{' '}
+                    <button type="button" className="page-link" onClick={openSettings}>
+                      连接设置
+                      <ArrowUpRight size={14} aria-hidden="true" />
+                    </button>
+                  </span>
+                </p>
+              )}
+              <div className="tarot-field-head">
+                <span className="tarot-label" id="tarot-spread-label">
+                  选择你的牌阵
                 </span>
-                <span>
-                  <b>{spreads[s].name}</b>
-                  <small>{s === 'three' ? '过去 · 现在 · 未来' : '一张牌，一份此刻的指引'}</small>
-                </span>
-                <span className="radio">{spread === s && <span />}</span>
-              </button>
-            ))}
-          </div>
-          <div className="intention-bottom">
-            <span>
-              <Shield size={14} />
-              属于你的问题，留在你的空间
-            </span>
-            <button className="text-link" onClick={openSettings}>
-              连接设置
-              <ArrowUpRight size={13} />
-            </button>
-          </div>
-        </section>
-        <aside className="moment-panel">
+                <span className="tarot-note">78 张完整牌组 · 含正逆位</span>
+              </div>
+              <div
+                className="tarot-spreads"
+                role="radiogroup"
+                aria-labelledby="tarot-spread-label"
+              >
+                {(['single', 'three'] as Spread[]).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    role="radio"
+                    aria-checked={spread === s}
+                    className="tarot-spread"
+                    disabled={phase !== 'idle'}
+                    onClick={() => setSpread(s)}
+                  >
+                    <span className={`tarot-spread-mini ${s}`} aria-hidden="true">
+                      <i />
+                      {s === 'three' && (
+                        <>
+                          <i />
+                          <i />
+                        </>
+                      )}
+                    </span>
+                    <span className="tarot-spread-copy">
+                      <b>{spreads[s].name}</b>
+                      <small>{s === 'three' ? '过去 · 现在 · 未来' : '一张牌，一份此刻的指引'}</small>
+                    </span>
+                    <span className="tarot-radio" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="tarot-card-foot">
+              <span className="tarot-foot-note">
+                <Shield size={14} aria-hidden="true" />
+                属于你的问题，留在你的空间
+              </span>
+              {phase === 'idle' && (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!question.trim() || !!busy}
+                  onClick={start}
+                >
+                  {busy ? (
+                    <LoaderCircle size={16} className="spin" aria-hidden="true" />
+                  ) : (
+                    <Sparkles size={16} aria-hidden="true" />
+                  )}
+                  {busy ? '正在洗牌' : '开始抽牌'}
+                </button>
+              )}
+            </div>
+          </section>
+
+          <section
+            ref={resultRef}
+            className="page-card tarot-card"
+            aria-labelledby="tarot-draw-title"
+          >
+            <div className="page-card-head">
+              <span className="tarot-step page-num" aria-hidden="true">
+                02
+              </span>
+              <h2 id="tarot-draw-title">
+                {phase === 'idle'
+                  ? '让直觉，选一张牌'
+                  : phase === 'drawing'
+                    ? `轻触牌面，选出 ${count} 张牌`
+                    : '你抽到的，是此刻的回声'}
+              </h2>
+              <small>
+                {phase === 'drawing'
+                  ? `${selected.length} / ${count} 张已选`
+                  : phase === 'idle'
+                    ? '静心 · 默念 · 抽牌'
+                    : `${spreads[reading?.spread || spread].name} · ${reading?.cards.length ?? count} 张牌`}
+              </small>
+            </div>
+            <div className="tarot-card-body tarot-draw-body" data-phase={phase}>
+              {drawing ? (
+                <>
+                  <div className={`card-fan ${phase === 'drawing' ? 'selectable' : ''}`}>
+                    {Array.from({ length: 7 }, (_, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        className={`fan-card ${selected.includes(i) ? 'picked' : ''}`}
+                        style={{ '--i': i - 3 } as React.CSSProperties}
+                        disabled={phase !== 'drawing' || selected.includes(i)}
+                        onClick={() => pick(i)}
+                        aria-label={`抽取第 ${i + 1} 张牌`}
+                      >
+                        <CardBack />
+                        {selected.includes(i) && (
+                          <span className="picked-label">
+                            <Check size={17} aria-hidden="true" />
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="tarot-callout">
+                    <span aria-hidden="true">✧</span>
+                    {phase === 'idle'
+                      ? '把问题轻放在心里，准备好了就开始吧。'
+                      : '没有标准答案，选择让你停留的那张。'}
+                  </p>
+                  {phase === 'drawing' && (
+                    <button type="button" className="page-link" onClick={reset}>
+                      <RefreshCw size={14} aria-hidden="true" />
+                      重新整理思绪
+                    </button>
+                  )}
+                </>
+              ) : (
+                reading && (
+                  <ReadingView
+                    reading={reading}
+                    actions={
+                      <>
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={!!busy || !aiConfigured}
+                          onClick={analyze}
+                        >
+                          {busy === 'analyze' ? (
+                            <LoaderCircle size={16} className="spin" aria-hidden="true" />
+                          ) : (
+                            <Sparkles size={16} aria-hidden="true" />
+                          )}
+                          {busy === 'analyze'
+                            ? '正在细读你的牌阵…'
+                            : saved && reading.source === 'deepseek'
+                              ? '重新生成解读'
+                              : 'DeepSeek 为我解读'}
+                        </button>
+                        {saved ? (
+                          <span className="page-pill" data-tone="success" role="status">
+                            已存入手记
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={!!busy}
+                            onClick={localResult}
+                          >
+                            查看本地牌义并保存
+                          </button>
+                        )}
+                        <button type="button" className="page-link" disabled={!!busy} onClick={reset}>
+                          <RefreshCw size={14} aria-hidden="true" />
+                          新的一次抽牌
+                        </button>
+                      </>
+                    }
+                  >
+                    {!aiConfigured && (
+                      <p className="page-help">
+                        <span>
+                          {settings.aiMode === 'server'
+                            ? '连接个人服务器后即可解读；API Key 由服务器保管。'
+                            : '在本机填写 DeepSeek 密钥，即可直连解读。'}{' '}
+                          <button type="button" className="page-link" onClick={openSettings}>
+                            去设置
+                            <ArrowUpRight size={14} aria-hidden="true" />
+                          </button>
+                        </span>
+                      </p>
+                    )}
+                  </ReadingView>
+                )
+              )}
+              {error && (
+                <p className="page-alert" role="alert">
+                  {error}
+                </p>
+              )}
+            </div>
+            <div className="tarot-card-foot">
+              <span className="tarot-foot-note">
+                塔罗是一面镜子，帮助你看见可能；人生的方向，始终由你掌握。
+              </span>
+            </div>
+          </section>
+        </div>
+        <aside className="tarot-moment" aria-hidden="true">
           <div className="moment-top">
             <Sun size={18} />
             <span>A MOMENT FOR YOU</span>
@@ -1309,174 +2050,67 @@ function Tarot({
           <small>THE UNIVERSE WITHIN YOU</small>
         </aside>
       </div>
-      <section className={`draw-panel ${phase !== 'idle' ? 'started' : ''}`}>
-        <div className="draw-heading">
-          <div className="section-title">
-            <span className="number-badge">02</span>
-            <h2>
-              {phase === 'idle'
-                ? '让直觉，选一张牌'
-                : phase === 'drawing'
-                  ? `轻触牌面，选出 ${count} 张牌`
-                  : '你抽到的，是此刻的回声'}
-            </h2>
-          </div>
-          <span className="draw-state">
-            {phase === 'drawing'
-              ? `${selected.length} / ${count} 张已选`
-              : phase === 'idle'
-                ? '静心 · 默念 · 抽牌'
-                : '每一张，都有它的位置'}
-          </span>
-        </div>
-        {phase === 'idle' || phase === 'drawing' ? (
-          <>
-            <div className={`card-fan ${phase === 'drawing' ? 'selectable' : ''}`}>
-              {Array.from({ length: 7 }, (_, i) => (
-                <button
-                  key={i}
-                  className={`fan-card ${selected.includes(i) ? 'picked' : ''}`}
-                  style={{ '--i': i - 3 } as React.CSSProperties}
-                  disabled={phase !== 'drawing' || selected.includes(i)}
-                  onClick={() => pick(i)}
-                  aria-label={`抽取第 ${i + 1} 张牌`}
-                >
-                  <CardBack />
-                  {selected.includes(i) && (
-                    <span className="picked-label">
-                      <Check size={17} />
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-            <div className="draw-callout">
-              <span className="tiny-spark">✧</span>
-              <p>
-                {phase === 'idle'
-                  ? '把问题轻放在心里，准备好了就开始吧。'
-                  : '没有标准答案，选择让你停留的那张。'}
-              </p>
-            </div>
-            {phase === 'idle' ? (
-              <button
-                className="primary start-btn"
-                disabled={!question.trim() || !!busy}
-                onClick={start}
-              >
-                {busy ? <LoaderCircle className="spin" size={17} /> : <Sparkles size={17} />}
-                洗牌，开始抽取
-                <ArrowRight size={17} />
-              </button>
-            ) : (
-              <button className="text-link" onClick={reset}>
-                <RefreshCw size={14} />
-                重新整理思绪
-              </button>
-            )}
-          </>
-        ) : (
-          <>
-            <div className={`revealed-cards ${count === 1 ? 'single-card' : ''}`}>
-              {reading!.cards.map((c, i) => (
-                <FaceCard key={c.id} card={c} index={i} />
-              ))}
-            </div>
-            <div className="reading-question">“ {reading!.question} ”</div>
-            <div className="action-row">
-              <button className="primary" disabled={!!busy || !aiConfigured} onClick={analyze}>
-                {busy === 'analyze' ? (
-                  <LoaderCircle size={17} className="spin" />
-                ) : (
-                  <Sparkles size={17} />
-                )}{' '}
-                {busy === 'analyze'
-                  ? '正在细读你的牌阵…'
-                  : saved && reading?.source === 'deepseek'
-                    ? '重新生成解读'
-                    : 'DeepSeek 为我解读'}
-              </button>
-              <button className="secondary" disabled={!!busy || saved} onClick={localResult}>
-                {saved ? '已存入手记' : '查看本地牌义并保存'}
-              </button>
-              <button className="text-link" disabled={!!busy} onClick={reset}>
-                <RefreshCw size={14} />
-                新的一次抽牌
-              </button>
-            </div>
-            {!aiConfigured && (
-              <p className="inline-hint">
-                {settings.aiMode === 'server'
-                  ? '连接个人服务器后即可解读；API Key 由服务器保管。'
-                  : '在本机填写 DeepSeek 密钥，即可直连解读。'}{' '}
-                <button className="text-link" onClick={openSettings}>
-                  去设置
-                  <ArrowUpRight size={12} />
-                </button>
-              </p>
-            )}
-          </>
-        )}
-        {error && (
-          <div className="error" role="alert">
-            {error}
-          </div>
-        )}
-        <div className="draw-foot">
-          <span>✧</span>塔罗是一面镜子，帮助你看见可能；人生的方向，始终由你掌握。
-        </div>
-      </section>
-      {phase === 'result' && reading && (
-        <div ref={resultRef}>
-          <ReadingDetail reading={reading} />
-        </div>
-      )}
-      <div className="bottom-cards">
-        <div>
-          <span className="soft-icon">
-            <BookOpen size={20} />
-          </span>
-          <div>
-            <b>每一次抽牌，都值得被记下</b>
-            <p>在占卜手记里，回望自己的变化与成长。</p>
-          </div>
-        </div>
-        <div>
-          <span className="soft-icon">
-            <Cloud size={20} />
-          </span>
-          <div>
-            <b>灵感随行，空间由你掌握</b>
-            <p>连接个人服务器，让记录在设备间相遇。</p>
-          </div>
-          <button className="icon-btn" aria-label="设置个人服务器" onClick={openSettings}>
-            <ArrowUpRight size={20} />
-          </button>
-        </div>
-      </div>
-    </>
+    </div>
   );
 }
-function ReadingDetail({ reading }: { reading: Reading }) {
+
+/** 抽好的牌与对应的解读。宽度足够时牌面在左、解读在右，窄屏上下排列。 */
+function ReadingView({
+  reading,
+  actions,
+  children,
+  showQuestion = true,
+}: {
+  reading: Reading;
+  actions?: React.ReactNode;
+  children?: React.ReactNode;
+  /** 手记详情已经把问题作为标题显示，不再重复一遍。 */
+  showQuestion?: boolean;
+}) {
   return (
-    <section className="reading-detail">
-      <div className="section-title">
-        <Sparkles size={19} />
-        <h2>{reading.analysis ? '给你的解读' : '来自牌面的提醒'}</h2>
-        <span className="tag">
-          {reading.analysis ? `DeepSeek · ${reading.model || 'AI'}` : '本地牌义 · 非 AI 解读'}
+    <div className="tarot-result" data-count={reading.cards.length}>
+      {showQuestion && <p className="tarot-quote">“ {reading.question} ”</p>}
+      <div className="tarot-result-grid">
+        <div className="tarot-result-cards">
+          <div className="revealed-cards">
+            {reading.cards.map((c, i) => (
+              <FaceCard key={c.id} card={c} index={i} />
+            ))}
+          </div>
+        </div>
+        <div className="tarot-result-body">
+          <ReadingDetail reading={reading} />
+          {actions && <div className="tarot-actions">{actions}</div>}
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ReadingDetail({ reading }: { reading: Reading }) {
+  const ai = !!reading.analysis;
+  return (
+    <section className="tarot-reading" aria-label={ai ? '给你的解读' : '来自牌面的提醒'}>
+      <div className="page-card-head tarot-reading-head">
+        <Sparkles size={16} aria-hidden="true" />
+        <h2>{ai ? '给你的解读' : '来自牌面的提醒'}</h2>
+        <span className="page-pill" data-tone={ai ? 'accent' : undefined}>
+          {ai ? `AI 解读 · ${reading.model || 'AI'}` : '本地牌义 · 非 AI 解读'}
         </span>
       </div>
-      <p className="summary-text">
+      <p className="tarot-summary">
         {reading.analysis?.summary ||
           '这些是牌面的象征词，试着观察：哪些与你的现状产生共鸣？哪些让你想换个角度看待问题？'}
       </p>
-      <div className="interpretations">
+      <div className="tarot-interpretations">
         {reading.cards.map((c, i) => {
           const info = deck.find((d) => d.id === c.id)!;
           return (
             <article key={c.id}>
-              <span>0{i + 1}</span>
+              <span className="tarot-interpretation-no page-num" aria-hidden="true">
+                {String(i + 1).padStart(2, '0')}
+              </span>
               <div>
                 <h3>
                   {reading.analysis?.cards[i]?.title ||
@@ -1491,7 +2125,7 @@ function ReadingDetail({ reading }: { reading: Reading }) {
         })}
       </div>
       {reading.analysis && (
-        <div className="advice">
+        <div className="tarot-advice">
           <b>把启发，变成小小的行动</b>
           <ul>
             {reading.analysis.advice.map((a, i) => (
@@ -1500,29 +2134,45 @@ function ReadingDetail({ reading }: { reading: Reading }) {
           </ul>
         </div>
       )}
-      <div className="inline-hint">解读供娱乐与自我反思，请结合现实信息做出判断。</div>
+      <p className="tarot-reading-note">解读供娱乐与自我反思，请结合现实信息做出判断。</p>
     </section>
   );
 }
+
 function History({
   readings,
   remove,
   start,
   sync,
   syncing,
-  lastSync,
 }: {
   readings: Reading[];
   remove: (id: string) => void;
   start: () => void;
   sync: () => void;
   syncing: boolean;
-  lastSync: string;
 }) {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<Reading | null>(null);
   const [confirm, setConfirm] = useState('');
-  useBackLayer(!!selected, () => setSelected(null), 40);
+  const backRef = useRef<HTMLButtonElement>(null);
+  // 打开详情的那篇手记：返回列表后把焦点还给它。
+  const openerRef = useRef<string | null>(null);
+  useBackLayer(!!selected, close, 40);
+  function open(r: Reading) {
+    openerRef.current = r.id;
+    setSelected(r);
+  }
+  function close() {
+    setSelected(null);
+  }
+  useEffect(() => {
+    if (selected) backRef.current?.focus();
+    else if (openerRef.current) {
+      (document.querySelector(`.tarot-note[data-note="${openerRef.current}"] .tarot-note-open`) as HTMLButtonElement | null)?.focus();
+      openerRef.current = null;
+    }
+  }, [selected]);
   function download() {
     const blob = new Blob(
       [JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), readings }, null, 2)],
@@ -1537,130 +2187,155 @@ function History({
   }
   if (selected)
     return (
-      <>
-        <button className="text-link back-link" onClick={() => setSelected(null)}>
-          <ArrowLeft size={16} />
+      <div className="tarot-history-detail">
+        <button ref={backRef} type="button" className="page-link" onClick={close}>
+          <ChevronLeft size={14} aria-hidden="true" />
           返回占卜手记
         </button>
-        <div className="page-heading compact">
-          <div className="eyebrow">A PAGE OF YOUR JOURNEY</div>
-          <h1 className="history-title">{selected.question}</h1>
-          <p>
-            {dateLabel(selected.createdAt)} · {spreads[selected.spread].name}
-          </p>
-        </div>
-        <div className="revealed-cards history-cards">
-          {selected.cards.map((c, i) => (
-            <FaceCard key={c.id} card={c} index={i} />
-          ))}
-        </div>
-        <ReadingDetail reading={selected} />
-      </>
-    );
-  return (
-    <>
-      <div className="page-heading compact">
-        <div className="eyebrow">LITTLE NOTES, GENTLE GROWTH</div>
-        <h1>
-          把每次看见，<em>留给以后的自己。</em>
-        </h1>
-        <p>
-          共 {readings.length} 篇手记 ·{' '}
-          {lastSync ? `最近同步于 ${lastSync}` : '记录保存在当前设备，可同步至个人服务器'}
-        </p>
+        <section className="page-card tarot-card" aria-label="手记详情">
+          <div className="tarot-card-body">
+            <div className="tarot-note-meta">
+              <time dateTime={selected.createdAt}>{dateLabel(selected.createdAt)}</time>
+              <span>{spreads[selected.spread].name}</span>
+              <span className="page-pill" data-tone={selected.source === 'deepseek' ? 'accent' : undefined}>
+                {selected.source === 'deepseek' ? 'AI 解读' : '本地牌义'}
+              </span>
+            </div>
+            <h2 className="tarot-note-title tarot-note-detail-title">{selected.question}</h2>
+            <ReadingView reading={selected} showQuestion={false} />
+          </div>
+        </section>
       </div>
-      <div className="toolbar">
-        <div className="search-box">
-          <Search size={17} />
+    );
+  const list = readings.filter((r) =>
+    (
+      r.question + r.cards.map((c) => deck.find((d) => d.id === c.id)?.name).join('')
+    ).includes(query.trim()),
+  );
+  return (
+    <div className="tarot-history">
+      <div className="tarot-toolbar">
+        <div className="tarot-search">
+          <Search size={16} aria-hidden="true" />
           <input
+            type="text"
+            inputMode="search"
             aria-label="搜索占卜手记"
             placeholder="寻找一个问题或一张牌…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        <button className="secondary" onClick={download} disabled={!readings.length}>
-          <Download size={16} />
+        <button type="button" className="secondary" onClick={download} disabled={!readings.length}>
+          <Download size={16} aria-hidden="true" />
           导出
         </button>
-        <button className="secondary" onClick={sync} disabled={syncing}>
-          <RefreshCw className={syncing ? 'spin' : ''} size={16} />
-          同步记录
+        <button type="button" className="secondary" onClick={sync} disabled={syncing}>
+          <RefreshCw className={syncing ? 'spin' : ''} size={16} aria-hidden="true" />
+          {syncing ? '正在同步' : '同步记录'}
         </button>
       </div>
       {!readings.length ? (
-        <div className="empty-state">
-          <BookOpen size={34} />
-          <h2>你的故事，从第一张牌开始</h2>
-          <p>完成抽牌并保存解读后，会在这里留下一页。</p>
-          <button className="primary" onClick={start}>
-            开始一次抽牌
-            <ArrowRight size={16} />
-          </button>
+        <div className="page-card">
+          <div className="page-empty">
+            <span className="page-empty-icon" aria-hidden="true">
+              <BookOpen />
+            </span>
+            <strong>你的故事，从第一张牌开始</strong>
+            <p>完成抽牌并保存解读后，会在这里留下一页。</p>
+            <button type="button" className="primary" onClick={start}>
+              开始一次抽牌
+              <ArrowRight size={16} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      ) : !list.length ? (
+        <div className="page-card">
+          <div className="page-empty">
+            <span className="page-empty-icon" aria-hidden="true">
+              <Search />
+            </span>
+            <strong>没有找到这篇手记</strong>
+            <p>换个问题里的词，或者一张牌的名字试试。</p>
+            <button type="button" className="secondary" onClick={() => setQuery('')}>
+              清除搜索
+            </button>
+          </div>
         </div>
       ) : (
-        <div className="history-grid">
-          {readings
-            .filter((r) =>
-              (
-                r.question + r.cards.map((c) => deck.find((d) => d.id === c.id)?.name).join('')
-              ).includes(query),
-            )
-            .map((r) => (
-              <article className="history-item" key={r.id}>
-                <div className="history-date">
-                  {dateLabel(r.createdAt)}
-                  <span className="tag">{r.source === 'deepseek' ? 'AI 解读' : '本地牌义'}</span>
-                </div>
-                <button className="history-open" onClick={() => setSelected(r)}>
-                  <h2>{r.question}</h2>
-                  <div className="history-card-names">
-                    {r.cards.map((c) => (
-                      <span key={c.id}>
-                        ✧ {deck.find((d) => d.id === c.id)?.name}
-                        <small>{c.reversed ? '逆' : '正'}</small>
-                      </span>
-                    ))}
-                  </div>
-                  <span className="text-link">
-                    翻开这一页
-                    <ArrowUpRight size={14} />
-                  </span>
-                </button>
-                <div className="history-item-foot">
-                  <span>{spreads[r.spread].name}</span>
-                  {confirm === r.id ? (
-                    <span className="delete-confirm">
-                      删除后同步至其他设备{' '}
-                      <button
-                        onClick={() => {
-                          remove(r.id);
-                          setConfirm('');
-                        }}
-                      >
-                        确认
-                      </button>
-                      <button aria-label="取消删除" onClick={() => setConfirm('')}>
-                        <X size={13} />
-                      </button>
+        <ul className="tarot-notes">
+          {list.map((r) => (
+            <li key={r.id} className="page-card tarot-note" data-note={r.id}>
+              <div className="tarot-note-meta">
+                <time dateTime={r.createdAt}>{dateLabel(r.createdAt)}</time>
+                <span className="page-pill" data-tone={r.source === 'deepseek' ? 'accent' : undefined}>
+                  {r.source === 'deepseek' ? 'AI 解读' : '本地牌义'}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="tarot-note-open"
+                aria-label={`翻开手记：${r.question}`}
+                onClick={() => open(r)}
+              >
+                <span className="tarot-note-title">{r.question}</span>
+                <span className="tarot-note-cards">
+                  {r.cards.map((c) => (
+                    <span key={c.id} className="tarot-card-name">
+                      <i aria-hidden="true">✧</i>
+                      {deck.find((d) => d.id === c.id)?.name}
+                      <small>{c.reversed ? '逆' : '正'}</small>
                     </span>
-                  ) : (
+                  ))}
+                </span>
+                <span className="page-link">
+                  翻开这一页
+                  <ArrowUpRight size={14} aria-hidden="true" />
+                </span>
+              </button>
+              <div className="tarot-note-foot">
+                <span>{spreads[r.spread].name}</span>
+                {confirm === r.id ? (
+                  <span className="tarot-delete" role="group" aria-label="确认删除这篇手记">
+                    删除后同步至其他设备
                     <button
-                      className="icon-btn"
-                      aria-label={`删除手记：${r.question}`}
-                      onClick={() => setConfirm(r.id)}
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        remove(r.id);
+                        setConfirm('');
+                      }}
                     >
-                      <Trash2 size={15} />
+                      确认删除
                     </button>
-                  )}
-                </div>
-              </article>
-            ))}
-        </div>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label="取消删除"
+                      onClick={() => setConfirm('')}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={`删除手记：${r.question}`}
+                    onClick={() => setConfirm(r.id)}
+                  >
+                    <Trash2 size={15} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
-    </>
+    </div>
   );
 }
+type PluginErrorScope = 'editor' | 'run' | 'remove';
 function Plugins({
   selectedId,
   openPlugin,
@@ -1670,8 +2345,11 @@ function Plugins({
   plugins,
   updatePlugins,
   settings,
+  theme,
+  user,
   connected,
-  refresh,
+  pluginSync,
+  syncPlugins,
   notify,
   openSettings,
 }: {
@@ -1683,8 +2361,12 @@ function Plugins({
   plugins: Plugin[];
   updatePlugins: (plugins: Plugin[]) => void;
   settings: Settings;
+  theme: 'light' | 'dark';
+  user: User | undefined;
   connected: boolean;
-  refresh: () => Promise<unknown>;
+  /** 服务器上的插件列表：读取中、读取失败，或没有在读取。没有连接服务器时不会读取。 */
+  pluginSync: 'idle' | 'loading' | 'error';
+  syncPlugins: () => void;
   notify: (s: string) => void;
   openSettings: () => void;
 }) {
@@ -1695,8 +2377,9 @@ function Plugins({
   );
   const [input, setInput] = useState('');
   const [output, setOutput] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ scope: PluginErrorScope; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [menu, setMenu] = useState<string | null>(null);
   const [deleting, setDeleting] = useState('');
   const [wishOpen, setWishOpen] = useState(false);
   const [wish, setWish] = useState('');
@@ -1707,6 +2390,32 @@ function Plugins({
   const [wishPreview, setWishPreview] = useState(false);
   const [draggedPluginId, setDraggedPluginId] = useState<string | null>(null);
   const [dragOverPluginId, setDragOverPluginId] = useState<string | null>(null);
+  const [packagePage, setPackagePage] = useState<PackageView | null>(null);
+  const [packageFlow, setPackageFlow] = useState(false);
+  const [packageNotice, setPackageNotice] = useState<PackageNotice | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const wishButton = useRef<HTMLButtonElement | null>(null);
+  const editorButton = useRef<HTMLButtonElement | null>(null);
+  const panel = editor ? 'editor' : wishOpen ? 'wish' : null;
+  // 面板在工具栏下方打开：把视口带到面板，光标直接落进输入框。
+  useEffect(() => {
+    if (!panel) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const element = panelRef.current;
+    element?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
+    element?.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true });
+  }, [panel, wishTarget?.id]);
+  // 点到卡片菜单以外的地方时收起菜单。
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: PointerEvent) => {
+      if ((e.target as Element | null)?.closest?.('.plugin-menu, .plugin-more')) return;
+      setMenu(null);
+      setDeleting('');
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [menu]);
 
   function reorderPlugin(fromId: string, toId: string) {
     if (fromId === toId) return;
@@ -1725,6 +2434,18 @@ function Plugins({
     if (index < 0 || target < 0 || target >= plugins.length) return;
     reorderPlugin(pluginId, plugins[target].id);
   }
+  // 菜单收起后，焦点回到这张卡片的「更多操作」按钮。
+  function closeMenu() {
+    // 「更多操作」按钮不会随菜单卸载，可以直接把焦点放回去。
+    document.getElementById(`plugin-more-${menu ?? ''}`)?.focus();
+    setMenu(null);
+    setDeleting('');
+  }
+  // 取消移除后回到菜单，焦点落在「移除」上。
+  function cancelRemove(id: string) {
+    setDeleting('');
+    requestAnimationFrame(() => document.getElementById(`plugin-remove-${id}`)?.focus());
+  }
   async function savePlugin(p: Plugin) {
     if (connected) await api(settings, '/plugins', p);
     updatePlugins([...plugins.filter((item) => item.id !== p.id), p]);
@@ -1738,6 +2459,21 @@ function Plugins({
     setWishOpen(true);
     setEditor(false);
     setActive(null);
+    setMenu(null);
+    setDeleting('');
+  }
+  function openEditor() {
+    setEditor(true);
+    setActive(null);
+    setError((current) => (current?.scope === 'editor' ? null : current));
+    setWishOpen(false);
+    setMenu(null);
+    setDeleting('');
+  }
+  function closePanel(which: 'wish' | 'editor') {
+    if (which === 'wish') setWishOpen(false);
+    else setEditor(false);
+    (which === 'wish' ? wishButton : editorButton).current?.focus();
   }
   async function generateWish() {
     if (!connected) {
@@ -1775,35 +2511,38 @@ function Plugins({
       setWishTarget(null);
       setWishDraft(null);
       setWish('');
+      wishButton.current?.focus();
     } catch (e) {
       setWishError((e as Error).message);
     }
   }
   async function install() {
-    setError('');
+    setError((current) => (current?.scope === 'editor' ? null : current));
     setBusy(true);
     try {
       const p = pluginSchema.parse(JSON.parse(manifest));
       await savePlugin(p);
       setEditor(false);
+      editorButton.current?.focus();
       notify(connected ? '插件已保存到本机并同步配置。' : '插件已在本机启用，无需服务器即可运行。');
     } catch (e) {
-      setError(
-        e instanceof SyntaxError ? 'JSON 格式有误，请检查括号和引号。' : (e as Error).message,
-      );
+      setError({
+        scope: 'editor',
+        text: e instanceof SyntaxError ? 'JSON 格式有误，请检查括号和引号。' : (e as Error).message,
+      });
     } finally {
       setBusy(false);
     }
   }
   async function run() {
     if (!active) return;
-    setError('');
+    setError((current) => (current?.scope === 'run' ? null : current));
     setOutput('');
     setBusy(true);
     try {
       setOutput(await runAIPlugin(settings, active, input));
     } catch (e) {
-      setError((e as Error).message);
+      setError({ scope: 'run', text: (e as Error).message });
     } finally {
       setBusy(false);
     }
@@ -1812,400 +2551,603 @@ function Plugins({
     try {
       if (connected) await api(settings, `/plugins/${id}`, undefined, 'DELETE');
       updatePlugins(plugins.filter((p) => p.id !== id));
-      setDeleting('');
       notify('插件已移除。');
     } catch (e) {
-      setError((e as Error).message);
+      setError({ scope: 'remove', text: (e as Error).message });
+    } finally {
+      setMenu(null);
+      setDeleting('');
     }
   }
+  if (packagePage)
+    return (
+      <PluginPackagePage
+        pkg={packagePage}
+        settings={settings}
+        theme={theme}
+        onBack={() => setPackagePage(null)}
+      />
+    );
+  if (packageFlow)
+    return (
+      <PluginPackageImport
+        settings={settings}
+        onClose={(notice) => {
+          setPackageNotice(notice);
+          setPackageFlow(false);
+        }}
+      />
+    );
+  const builtinCards = [
+  {
+    name: '塔罗占卜',
+    description: '78 张牌与此刻的你相遇，从牌面里寻找另一种看待生活的方式。',
+    meta: '抽牌 · 图鉴 · 手记',
+    open: '打开塔罗',
+    run: openTarot,
+    icon: Layers,
+  },
+  {
+    name: '学习',
+    description: '按知识点讲解与练习，选择题精确判分、问答题智能批改，保留错题与复习记录。',
+    meta: '讲解 · 练习 · 错题本',
+    open: '打开学习',
+    run: openLearning,
+    icon: BookOpen,
+  },
+  {
+    name: '桌宠',
+    description: '一只会记得你心情的小屿，摸摸、喂食、聊天，陪你把今天过完。',
+    meta: '陪伴 · 心情 · AI 对话',
+    open: '打开桌宠',
+    run: openPet,
+    icon: PawPrint,
+  },
+];
+  const syncing = connected && pluginSync === 'loading';
   return (
     <>
-      <div className="page-heading compact">
-        <div className="eyebrow">A SPACE THAT GROWS WITH YOU</div>
-        <h1>
-          {active ? active.name : '让工作空间，'}
-          {!active && <em>多一点可能。</em>}
-        </h1>
-        <p>{active ? active.description : '管理已安装的插件，每个插件也可以从左侧直接打开。'}</p>
+      <div className={`plugins-head${active ? '' : ' plugins-overview-heading'}`}>
+        {active ? (
+          <>
+            <h1 className="plugins-title">{active.name}</h1>
+            <p>{active.description}</p>
+          </>
+        ) : (
+          <>
+            <div className="eyebrow">A SPACE THAT GROWS WITH YOU</div>
+            <h1 className="plugins-title">
+              <span>让工作空间，</span> <em>多一点可能。</em>
+            </h1>
+            <p>管理已安装的插件，每个插件也可以从左侧直接打开。</p>
+          </>
+        )}
       </div>
+      <PluginPackages
+        settings={settings}
+        user={user}
+        notice={packageNotice}
+        onNotice={setPackageNotice}
+        onImport={() => setPackageFlow(true)}
+        onOpen={(pkg) => {
+          setPackageNotice(null);
+          setPackagePage(pkg);
+        }}
+      />
       {!selectedId && (
-        <div className="toolbar">
-          <span className="muted">
-            {plugins.length + 3} 个插件 · 同一个 DeepSeek 连接
-            {plugins.length > 1 && <small className="plugin-order-hint">拖动卡片调整顺序</small>}
-          </span>
-          <div className="action-row">
-            <button className="secondary" onClick={() => openWish()}>
-              <WandSparkles size={16} />
-              许愿接入
-            </button>
-            <button
-              className="primary"
-              onClick={() => {
-                setEditor(true);
-                setActive(null);
-                setError('');
-                setWishOpen(false);
-              }}
-            >
-              <Plus size={16} />
-              接入自定义插件
-            </button>
+        <>
+          <div className="plugins-toolbar">
+            <p className="plugins-count">
+              <span className="page-dot" aria-hidden="true" />
+              {syncing ? (
+                <span role="status">正在同步服务器上的插件…</span>
+              ) : (
+                <span>
+                  <b className="page-num">{plugins.length + builtinCards.length}</b> 个插件 ·
+                  同一个 DeepSeek 连接
+                </span>
+              )}
+            </p>
+            {plugins.length > 1 && <span className="plugins-order-hint">拖动卡片调整顺序</span>}
+            <div className="plugins-actions">
+              <button
+                type="button"
+                className="secondary"
+                ref={wishButton}
+                aria-expanded={wishOpen}
+                aria-controls="plugin-panel-wish"
+                onClick={() => (wishOpen ? closePanel('wish') : openWish())}
+              >
+                <WandSparkles size={16} />
+                许愿接入
+              </button>
+              <button
+                type="button"
+                className="primary"
+                ref={editorButton}
+                aria-expanded={editor}
+                aria-controls="plugin-panel-editor"
+                onClick={() => (editor ? closePanel('editor') : openEditor())}
+              >
+                <Plus size={16} />
+                接入自定义插件
+              </button>
+            </div>
           </div>
-        </div>
-      )}
-      {!selectedId && (
-        <div className="plugin-grid">
-          <article className="plugin-item builtin">
-            <div className="plugin-icon">
-              <Layers size={24} />
+          {connected && pluginSync === 'error' && (
+            <div className="page-alert plugins-sync-error" role="alert">
+              <CircleAlert size={16} aria-hidden="true" />
+              <span>服务器上的插件没有同步下来，本机的插件照常可用。</span>
+              <button type="button" className="secondary" onClick={syncPlugins}>
+                重新同步
+              </button>
             </div>
-            <span className="tag">内置 · 已启用</span>
-            <h2>塔罗占卜</h2>
-            <p>78 张牌与此刻的你相遇，从牌面里寻找另一种看待生活的方式。</p>
-            <div className="plugin-meta">抽牌 · 图鉴 · 手记</div>
-            <button className="text-link" onClick={openTarot}>
-              打开塔罗
-              <ArrowUpRight size={15} />
-            </button>
-          </article>
-          <article className="plugin-item builtin">
-            <div className="plugin-icon">
-              <BookOpen size={24} />
-            </div>
-            <span className="tag">内置 · 已启用</span>
-            <h2>学习</h2>
-            <p>按知识点讲解与练习，选择题精确判分、问答题智能批改，保留错题与复习记录。</p>
-            <div className="plugin-meta">讲解 · 练习 · 错题本</div>
-            <button className="text-link" onClick={openLearning}>
-              打开学习
-              <ArrowUpRight size={15} />
-            </button>
-          </article>
-          <article className="plugin-item builtin">
-            <div className="plugin-icon">
-              <PawPrint size={24} />
-            </div>
-            <span className="tag">内置 · 已启用</span>
-            <h2>智能桌宠</h2>
-            <p>一只会记得你心情的小屿，摸摸、喂食、聊天，陪你把今天过完。</p>
-            <div className="plugin-meta">陪伴 · 心情 · AI 对话</div>
-            <button className="text-link" onClick={openPet}>
-              打开桌宠
-              <ArrowUpRight size={15} />
-            </button>
-          </article>
-          {plugins.map((p, index) => (
-            <article
-              className={`plugin-item plugin-item-draggable ${
-                dragOverPluginId === p.id ? 'is-drag-over' : ''
-              }`}
-              key={p.id}
-              draggable={!editor && !wishOpen}
-              onDragStart={(event) => {
-                if (editor || wishOpen) return;
-                setDraggedPluginId(p.id);
-                event.dataTransfer.effectAllowed = 'move';
-                event.dataTransfer.setData('text/plain', p.id);
-              }}
-              onDragOver={(event) => {
-                if (!draggedPluginId || draggedPluginId === p.id) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = 'move';
-                setDragOverPluginId(p.id);
-              }}
-              onDragLeave={() => {
-                if (dragOverPluginId === p.id) setDragOverPluginId(null);
-              }}
-              onDrop={(event) => {
-                event.preventDefault();
-                const fromId = draggedPluginId || event.dataTransfer.getData('text/plain');
-                if (fromId) reorderPlugin(fromId, p.id);
-                setDraggedPluginId(null);
-                setDragOverPluginId(null);
-              }}
-              onDragEnd={() => {
-                setDraggedPluginId(null);
-                setDragOverPluginId(null);
-              }}
+          )}
+          {wishOpen && (
+            <section
+              className="page-card plugin-panel"
+              id="plugin-panel-wish"
+              aria-labelledby="plugin-wish-title"
+              ref={panelRef}
             >
-              <div className="plugin-drag-row">
-                <span
-                  className="plugin-drag-handle"
-                  role="img"
-                  aria-label="拖动插件排序"
-                  title="拖动调整顺序"
-                >
-                  <GripVertical size={17} aria-hidden="true" />
-                </span>
-                <span className="plugin-position">{String(index + 1).padStart(2, '0')}</span>
-                <span className="plugin-order-actions">
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label={`将插件 ${p.name} 上移`}
-                    disabled={index === 0}
-                    onClick={() => movePluginBy(p.id, -1)}
-                  >
-                    <ChevronUp size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label={`将插件 ${p.name} 下移`}
-                    disabled={index === plugins.length - 1}
-                    onClick={() => movePluginBy(p.id, 1)}
-                  >
-                    <ChevronDown size={14} />
-                  </button>
-                </span>
-              </div>
-              <div className="plugin-icon">
-                <BookOpen size={24} />
-              </div>
-              <span className="tag">自定义 · v{p.version}</span>
-              <h2>{p.name}</h2>
-              <p>{p.description}</p>
-              <div className="plugin-actions">
+              <div className="page-card-head">
+                <h2 id="plugin-wish-title">
+                  <WandSparkles size={16} aria-hidden="true" />
+                  {wishTarget ? `许愿修改「${wishTarget.name}」` : '许愿接入一个新插件'}
+                </h2>
                 <button
-                  className="text-link"
-                  onClick={() => {
-                    openPlugin(p.id);
-                  }}
+                  type="button"
+                  className="icon-btn"
+                  aria-label="关闭许愿面板"
+                  onClick={() => closePanel('wish')}
                 >
-                  打开插件
-                  <ArrowUpRight size={15} />
+                  <X size={18} />
                 </button>
-                <button className="text-link" onClick={() => openWish(p)}>
-                  <Pencil size={13} />
-                  许愿修改
-                </button>
-                {deleting === p.id ? (
-                  <>
-                    <button className="text-link danger" onClick={() => uninstall(p.id)}>
-                      确认移除
-                    </button>
+              </div>
+              <div className="plugin-panel-body">
+                <p className="plugin-help">
+                  用一句话说清你想要的能力、语气或输出形式。DeepSeek
+                  会生成一份可预览的提示词，不会立即保存。
+                </p>
+                {wishTarget && (
+                  <div className="plugin-target">
+                    <Pencil size={14} aria-hidden="true" />
+                    正在修改：{wishTarget.name}
+                    <span>id 保持不变</span>
+                  </div>
+                )}
+                <label className="field-label" htmlFor="plugin-wish">
+                  你的愿望
+                </label>
+                <textarea
+                  id="plugin-wish"
+                  className="standard-textarea plugin-wish-input"
+                  value={wish}
+                  onChange={(e) => {
+                    setWish(e.target.value);
+                    setWishError('');
+                  }}
+                  maxLength={2000}
+                  aria-invalid={!!wishError}
+                  placeholder={
+                    wishTarget
+                      ? '例如：语气再温柔一点，输出改成三小段，最后留一句给明天的提醒。'
+                      : '例如：我想要一个把梦境整理成象征解读的插件，语气安静，不要下结论。'
+                  }
+                />
+                <div className="plugin-examples">
+                  <span className="plugin-examples-label">试试：</span>
+                  {[
+                    '把每天最想记住的一件小事写成温柔的手记',
+                    '把梦境整理成象征解读，不要下确定结论',
+                    '把零散想法整理成三条可执行的下一步',
+                  ].map((example) => (
                     <button
-                      className="icon-btn"
-                      aria-label="取消移除"
-                      onClick={() => setDeleting('')}
+                      type="button"
+                      className="secondary"
+                      key={example}
+                      onClick={() => {
+                        setWish(example);
+                        setWishError('');
+                      }}
                     >
-                      <X size={14} />
+                      {example}
                     </button>
-                  </>
-                ) : (
+                  ))}
+                </div>
+                <div className="plugin-panel-actions">
                   <button
-                    className="icon-btn"
-                    aria-label={`移除插件 ${p.name}`}
-                    onClick={() => setDeleting(p.id)}
+                    type="button"
+                    className="primary"
+                    disabled={wishBusy || !wish.trim() || !connected}
+                    onClick={generateWish}
                   >
-                    <Trash2 size={15} />
+                    {wishBusy ? (
+                      <LoaderCircle className="spin" size={16} />
+                    ) : (
+                      <WandSparkles size={16} />
+                    )}
+                    让 DeepSeek 写出提示词
                   </button>
+                  {!connected && (
+                    <span className="plugin-hint">许愿生成需要连接个人服务器的 DeepSeek。</span>
+                  )}
+                </div>
+                {wishError && (
+                  <p className="page-field-error plugin-error" role="alert">
+                    <CircleAlert size={14} aria-hidden="true" />
+                    {wishError}
+                  </p>
+                )}
+                {wishDraft && (
+                  <div className="plugin-draft">
+                    <div className="plugin-draft-head">
+                      <span className="plugin-draft-icon" aria-hidden="true">
+                        <Sparkles size={18} />
+                      </span>
+                      <div className="plugin-draft-copy">
+                        <h3>{wishDraft.name}</h3>
+                        <p>{wishDraft.description}</p>
+                        <span className="page-pill">
+                          {wishDraft.id} · {wishDraft.icon}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="plugin-draft-block">
+                      <span className="plugin-draft-label">输入标签</span>
+                      <p className="plugin-draft-value">{wishDraft.inputLabel}</p>
+                    </div>
+                    <div className="plugin-draft-block">
+                      <span className="plugin-draft-label">系统提示词</span>
+                      <pre className="plugin-prompt">{wishDraft.prompt}</pre>
+                    </div>
+                    <div className="plugin-panel-actions">
+                      <button type="button" className="primary" onClick={installWish}>
+                        <CheckCircle2 size={16} />
+                        {wishTarget ? '保存修改' : '安装并启用'}
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => setWishPreview(!wishPreview)}
+                      >
+                        {wishPreview ? '收起 JSON' : '查看 JSON'}
+                      </button>
+                      <button
+                        type="button"
+                        className="page-link"
+                        disabled={wishBusy}
+                        onClick={generateWish}
+                      >
+                        重新生成
+                      </button>
+                    </div>
+                    {wishPreview && (
+                      <textarea
+                        className="plugin-code plugin-code-readonly"
+                        aria-label="插件配置 JSON"
+                        readOnly
+                        value={JSON.stringify(wishDraft, null, 2)}
+                      />
+                    )}
+                    <p className="plugin-hint">安装后可以随时移除。</p>
+                  </div>
                 )}
               </div>
-            </article>
-          ))}
-          <button
-            className="plugin-add"
-            onClick={() => {
-              openWish();
-            }}
-          >
-            <WandSparkles size={28} />
-            <b>许愿一个新插件</b>
-            <span>说清你想要什么，DeepSeek 帮你把提示词写出来。</span>
-          </button>
-        </div>
-      )}
-      {!connected && (
-        <div className="info-banner">
-          <Cloud size={19} />
-          <span>
-            {settings.aiMode === 'server'
-              ? '连接个人服务器即可使用服务器 AI；也可在设置切换到本机直连。'
-              : '当前选择本机直连，插件使用本机 API Key。'}
-          </span>
-          <button className="text-link" onClick={openSettings}>
-            连接服务器
-            <ArrowRight size={15} />
-          </button>
-        </div>
-      )}
-      {editor && (
-        <section className="surface editor">
-          <div className="section-title">
-            <Puzzle size={20} />
-            <h2>接入一个新插件</h2>
-            <button
-              className="icon-btn push-right"
-              aria-label="关闭插件编辑"
-              onClick={() => setEditor(false)}
-            >
-              <X size={18} />
-            </button>
-          </div>
-          <p className="muted">
-            填写 JSON 配置，定义输入和 AI 的工作方式。下面的「心绪手记」可以直接作为第一个插件安装。
-          </p>
-          <label className="field-label" htmlFor="plugin-json">
-            插件配置 · JSON
-          </label>
-          <textarea
-            id="plugin-json"
-            className="code-editor"
-            value={manifest}
-            onChange={(e) => setManifest(e.target.value)}
-            spellCheck={false}
-          />
-          <div className="action-row">
-            <button className="primary" disabled={busy} onClick={install}>
-              {busy ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />}保存并启用
-            </button>
-            <label className="secondary file-button">
-              导入 JSON
-              <input
-                type="file"
-                accept=".json,application/json"
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (f) {
-                    if (f.size > 20000) {
-                      setError('配置文件过大，请控制在 20 KB 内。');
-                      return;
-                    }
-                    setManifest(await f.text());
-                  }
-                }}
-              />
-            </label>
-            <button
-              className="text-link"
-              onClick={() => setManifest(JSON.stringify(examplePlugin, null, 2))}
-            >
-              恢复示例
-            </button>
-          </div>
-          <p className="inline-hint">
-            v1 支持 ai.text 能力。AI 使用设置中选择的调用方式，密钥不会包含在插件配置或同步数据中。
-          </p>
-        </section>
-      )}
-      {wishOpen && (
-        <section className="surface editor wish-panel">
-          <div className="section-title">
-            <WandSparkles size={20} />
-            <h2>{wishTarget ? `许愿修改「${wishTarget.name}」` : '许愿接入一个新插件'}</h2>
-            <button
-              className="icon-btn push-right"
-              aria-label="关闭许愿面板"
-              onClick={() => setWishOpen(false)}
-            >
-              <X size={18} />
-            </button>
-          </div>
-          <p className="muted">
-            用一句话说清你想要的能力、语气或输出形式。DeepSeek
-            会生成一份可预览的插件配置，不会立即保存。
-          </p>
-          {wishTarget && (
-            <div className="wish-target">
-              <Pencil size={14} />
-              正在修改：{wishTarget.name}
-              <span>id 保持不变</span>
-            </div>
+            </section>
           )}
-          <label className="field-label" htmlFor="plugin-wish">
-            你的愿望
-          </label>
-          <textarea
-            id="plugin-wish"
-            className="standard-textarea wish-input"
-            value={wish}
-            onChange={(e) => setWish(e.target.value)}
-            maxLength={2000}
-            placeholder={
-              wishTarget
-                ? '例如：语气再温柔一点，输出改成三小段，最后留一句给明天的提醒。'
-                : '例如：我想要一个把梦境整理成象征解读的插件，语气安静，不要下结论。'
-            }
-          />
-          <div className="wish-examples">
-            {[
-              '把每天最想记住的一件小事写成温柔的手记',
-              '把梦境整理成象征解读，不要下确定结论',
-              '把零散想法整理成三条可执行的下一步',
-            ].map((example) => (
-              <button className="secondary" key={example} onClick={() => setWish(example)}>
-                {example}
-              </button>
-            ))}
-          </div>
-          <div className="action-row">
-            <button
-              className="primary"
-              disabled={wishBusy || !wish.trim() || !connected}
-              onClick={generateWish}
+          {editor && (
+            <section
+              className="page-card plugin-panel"
+              id="plugin-panel-editor"
+              aria-labelledby="plugin-editor-title"
+              ref={panelRef}
             >
-              {wishBusy ? <LoaderCircle className="spin" size={16} /> : <WandSparkles size={16} />}
-              生成草稿
-            </button>
-            {!connected && (
-              <span className="inline-hint">许愿生成需要连接个人服务器的 DeepSeek。</span>
-            )}
-          </div>
-          {wishError && (
-            <div className="error" role="alert">
-              {wishError}
-            </div>
-          )}
-          {wishDraft && (
-            <div className="wish-draft">
-              <div className="wish-draft-head">
-                <div className="plugin-icon">
-                  <Sparkles size={22} />
+              <div className="page-card-head">
+                <h2 id="plugin-editor-title">
+                  <Puzzle size={16} aria-hidden="true" />
+                  接入一个新插件
+                </h2>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="关闭插件编辑"
+                  onClick={() => closePanel('editor')}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="plugin-panel-body">
+                <p className="plugin-help">
+                  填写 JSON 配置，定义输入和 AI 的工作方式。下面的「心绪手记」可以直接作为第一个插件安装。
+                </p>
+                <label className="field-label" htmlFor="plugin-json">
+                  插件配置 · JSON
+                </label>
+                <textarea
+                  id="plugin-json"
+                  className="plugin-code"
+                  value={manifest}
+                  onChange={(e) => {
+                    setManifest(e.target.value);
+                    setError((current) => (current?.scope === 'editor' ? null : current));
+                  }}
+                  aria-invalid={error?.scope === 'editor'}
+                  spellCheck={false}
+                />
+                {error?.scope === 'editor' && (
+                  <p className="page-field-error plugin-error" role="alert">
+                    <CircleAlert size={14} aria-hidden="true" />
+                    {error.text}
+                  </p>
+                )}
+                <div className="plugin-panel-actions">
+                  <button type="button" className="primary" disabled={busy} onClick={install}>
+                    {busy ? (
+                      <LoaderCircle className="spin" size={16} />
+                    ) : (
+                      <Plus size={16} />
+                    )}
+                    保存并启用
+                  </button>
+                  <label className="secondary file-button">
+                    导入 JSON
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        if (f.size > 20000) {
+                          setError({ scope: 'editor', text: '配置文件过大，请控制在 20 KB 内。' });
+                          return;
+                        }
+                        setManifest(await f.text());
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="page-link"
+                    onClick={() => {
+                      setManifest(JSON.stringify(examplePlugin, null, 2));
+                      setError((current) => (current?.scope === 'editor' ? null : current));
+                    }}
+                  >
+                    恢复示例
+                  </button>
                 </div>
-                <div>
-                  <h3>{wishDraft.name}</h3>
-                  <p>{wishDraft.description}</p>
-                  <span className="tag">
-                    {wishDraft.id} · {wishDraft.icon}
+                <p className="plugin-hint">
+                  v1 支持 ai.text 能力。AI 使用设置中选择的调用方式，密钥不会包含在插件配置或同步数据中。
+                </p>
+              </div>
+            </section>
+          )}
+          {error?.scope === 'remove' && (
+            <div className="page-alert" role="alert">
+              {error.text}
+            </div>
+          )}
+          <div className="plugin-grid">
+            {builtinCards.map((card) => (
+              <article className="plugin-item" data-builtin="true" key={card.name}>
+                <div className="plugin-card-top">
+                  <span className="plugin-icon" aria-hidden="true">
+                    <card.icon size={24} />
                   </span>
                 </div>
-              </div>
-              <label className="field-label">输入标签</label>
-              <p className="wish-input-label">{wishDraft.inputLabel}</p>
-              <label className="field-label">系统提示词</label>
-              <pre className="wish-prompt">{wishDraft.prompt}</pre>
-              <div className="action-row">
-                <button className="primary" onClick={installWish}>
-                  <CheckCircle2 size={16} />
-                  {wishTarget ? '保存修改' : '安装并启用'}
-                </button>
-                <button className="secondary" onClick={() => setWishPreview(!wishPreview)}>
-                  {wishPreview ? '收起 JSON' : '查看 JSON'}
-                </button>
-                <button className="text-link" disabled={wishBusy} onClick={generateWish}>
-                  重新生成
-                </button>
-              </div>
-              {wishPreview && (
-                <textarea
-                  className="code-editor"
-                  readOnly
-                  value={JSON.stringify(wishDraft, null, 2)}
-                />
-              )}
-            </div>
-          )}
-        </section>
+                <div className="plugin-tags">
+                  <span className="page-pill" data-tone="success">
+                    内置 · 已启用
+                  </span>
+                </div>
+                <h2>{card.name}</h2>
+                <p>{card.description}</p>
+                <div className="plugin-meta">{card.meta}</div>
+                <div className="plugin-foot">
+                  <button type="button" className="plugin-open" onClick={card.run}>
+                    {card.open}
+                    <ArrowUpRight size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              </article>
+            ))}
+            {plugins.map((p, index) => (
+              <article
+                className={`plugin-item plugin-item-draggable ${
+                  dragOverPluginId === p.id ? 'is-drag-over' : ''
+                }`}
+                key={p.id}
+                draggable={!editor && !wishOpen}
+                onDragStart={(event) => {
+                  if (editor || wishOpen) return;
+                  setDraggedPluginId(p.id);
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('text/plain', p.id);
+                }}
+                onDragOver={(event) => {
+                  if (!draggedPluginId || draggedPluginId === p.id) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'move';
+                  setDragOverPluginId(p.id);
+                }}
+                onDragLeave={() => {
+                  if (dragOverPluginId === p.id) setDragOverPluginId(null);
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const fromId = draggedPluginId || event.dataTransfer.getData('text/plain');
+                  if (fromId) reorderPlugin(fromId, p.id);
+                  setDraggedPluginId(null);
+                  setDragOverPluginId(null);
+                }}
+                onDragEnd={() => {
+                  setDraggedPluginId(null);
+                  setDragOverPluginId(null);
+                }}
+              >
+                <div className="plugin-card-top">
+                  <span className="plugin-icon" aria-hidden="true">
+                    <Sparkles size={24} />
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn plugin-more"
+                    aria-haspopup="true"
+                    aria-expanded={menu === p.id}
+                    aria-controls={`plugin-menu-${p.id}`}
+                    id={`plugin-more-${p.id}`}
+                    aria-label={`「${p.name}」的更多操作`}
+                    onClick={() => {
+                      if (menu === p.id) closeMenu();
+                      else {
+                        setMenu(p.id);
+                        setDeleting('');
+                      }
+                    }}
+                  >
+                    <Ellipsis size={18} />
+                  </button>
+                </div>
+                <div className="plugin-tags">
+                  <span className="page-pill">自定义 · 已启用</span>
+                </div>
+                <h2>{p.name}</h2>
+                <p>{p.description}</p>
+                <div className="plugin-meta">{p.inputLabel}</div>
+                {menu === p.id ? (
+                  <div
+                    className="plugin-menu"
+                    id={`plugin-menu-${p.id}`}
+                    role="group"
+                    aria-label="更多操作"
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.stopPropagation();
+                        if (deleting === p.id) cancelRemove(p.id);
+                        else closeMenu();
+                      }
+                    }}
+                  >
+                    {deleting === p.id ? (
+                      <>
+                        <span className="plugin-menu-text">
+                          移除「{p.name}」后，需要重新接入才能再次使用。
+                        </span>
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => uninstall(p.id)}
+                        >
+                          确认移除
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary"
+                          id={`plugin-cancel-${p.id}`}
+                          onClick={() => cancelRemove(p.id)}
+                        >
+                          取消
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button type="button" className="secondary" onClick={() => openWish(p)}>
+                          <Pencil size={14} aria-hidden="true" />
+                          许愿修改
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary"
+                          aria-label={`将插件 ${p.name} 上移`}
+                          disabled={index === 0}
+                          onClick={() => movePluginBy(p.id, -1)}
+                        >
+                          <ChevronUp size={14} aria-hidden="true" />
+                          上移
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary"
+                          aria-label={`将插件 ${p.name} 下移`}
+                          disabled={index === plugins.length - 1}
+                          onClick={() => movePluginBy(p.id, 1)}
+                        >
+                          <ChevronDown size={14} aria-hidden="true" />
+                          下移
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary plugin-menu-danger"
+                          id={`plugin-remove-${p.id}`}
+                          onClick={() => {
+                            setDeleting(p.id);
+                            // 进入确认后焦点落在「取消」上：再按一次回车不会误删。
+                            requestAnimationFrame(() =>
+                              document.getElementById(`plugin-cancel-${p.id}`)?.focus(),
+                            );
+                          }}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                          移除
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <div className="plugin-foot">
+                    <button
+                      type="button"
+                      className="plugin-open"
+                      onClick={() => {
+                        openPlugin(p.id);
+                      }}
+                    >
+                      打开插件
+                      <ArrowUpRight size={14} aria-hidden="true" />
+                    </button>
+                    <span
+                      className="plugin-drag-handle"
+                      role="img"
+                      aria-label="拖动插件排序"
+                      title="拖动调整顺序"
+                    >
+                      <GripVertical size={16} aria-hidden="true" />
+                    </span>
+                  </div>
+                )}
+              </article>
+            ))}
+            <button
+              type="button"
+              className="plugin-add"
+              aria-expanded={wishOpen}
+              aria-controls="plugin-panel-wish"
+              onClick={() => openWish()}
+            >
+              <span className="plugin-add-icon" aria-hidden="true">
+                <WandSparkles size={26} />
+              </span>
+              <b>{plugins.length ? '许愿一个新插件' : '还没有自定义插件'}</b>
+              <span>
+                {plugins.length
+                  ? '说清你想要什么，DeepSeek 帮你把提示词写出来。'
+                  : '接入一个自定义插件，或者向 DeepSeek 许愿一个。'}
+              </span>
+            </button>
+          </div>
+        </>
       )}
       {active && (
-        <section className="surface">
-          <div className="section-title">
-            <BookOpen size={20} />
-            <h2>{active.name}</h2>
+        <section className="page-card plugin-run" aria-label={active.name}>
+          <div className="page-card-head">
+            <h2>
+              <Sparkles size={16} aria-hidden="true" />
+              {active.name}
+            </h2>
             <button
-              className="icon-btn push-right"
+              type="button"
+              className="icon-btn plugin-close"
               aria-label="关闭插件"
               onClick={() => openPlugin('')}
             >
@@ -2223,26 +3165,55 @@ function Plugins({
             maxLength={5000}
             placeholder={active.inputPlaceholder}
           />
-          <button className="primary" disabled={!input.trim() || busy} onClick={run}>
-            {busy ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />}生成内容
+          {error?.scope === 'run' && (
+            <p className="page-field-error plugin-error" role="alert">
+              <CircleAlert size={14} aria-hidden="true" />
+              {error.text}
+            </p>
+          )}
+          <button
+            type="button"
+            className="primary plugin-run-button"
+            disabled={!input.trim() || busy}
+            onClick={run}
+          >
+            {busy ? (
+              <LoaderCircle className="spin" size={16} />
+            ) : (
+              <Sparkles size={16} />
+            )}
+            生成内容
           </button>
           {output && (
             <div className="plugin-output">
               {output}
-              <p className="inline-hint">本次插件输出仅在当前页面展示，刷新页面会清除。</p>
+              <p className="page-help">本次插件输出仅在当前页面展示，刷新页面会清除。</p>
             </div>
           )}
         </section>
       )}
-      {error && (
-        <div className="error" role="alert">
-          {error}
+      {!connected && (
+        <div className="page-inline plugin-banner">
+          <span className="page-inline-icon" aria-hidden="true">
+            <Cloud size={18} />
+          </span>
+          <span className="page-inline-copy">
+            {settings.aiMode === 'server'
+              ? '连接个人服务器即可使用服务器 AI；也可在设置切换到本机直连。'
+              : '当前选择本机直连，插件使用本机 API Key。'}
+          </span>
+          <button type="button" className="page-link plugin-banner-link" onClick={openSettings}>
+            连接服务器
+            <ArrowRight size={14} aria-hidden="true" />
+          </button>
         </div>
       )}
-      <div className="info-caption">
-        <Shield size={15} />
-        插件配置保存在本机，可同步到个人服务器；AI 使用设置中选择的调用方式。
-      </div>
+      {!selectedId && (
+        <p className="page-help plugin-caption">
+          <Shield size={15} aria-hidden="true" />
+          插件配置保存在本机，可同步到个人服务器；AI 使用设置中选择的调用方式。
+        </p>
+      )}
     </>
   );
 }

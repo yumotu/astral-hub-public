@@ -1,0 +1,121 @@
+:root {
+  color-scheme: light;
+  --page: #ffffff;
+  --ink: #1f2329;
+  --muted: #6b7280;
+  --line: #e6e8ec;
+  --accent: #4d6bfe;
+  --on-accent: #ffffff;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    sans-serif;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --page: #17191c;
+  --ink: #e5e7eb;
+  --muted: #a6aebb;
+  --line: #343840;
+  --accent: #6b86ff;
+  --on-accent: #ffffff;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.brief {
+  box-sizing: border-box;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 28px 24px 40px;
+}
+
+.brief h1 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 26px;
+  letter-spacing: -0.01em;
+}
+
+.brief-hint {
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.brief-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.brief-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.brief-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.brief-run {
+  margin-top: 12px;
+  padding: 9px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 150ms ease;
+}
+
+.brief-run:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.brief-status {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.brief-points {
+  margin: 12px 0 0;
+  padding-left: 20px;
+}
+
+.brief-points li {
+  margin: 4px 0;
+  padding-left: 2px;
+}
+
+.brief-points:empty {
+  display: none;
+}
+
+@media (max-width: 360px) {
+  .brief {
+    padding: 20px 16px 32px;
+  }
+}

@@ -9,8 +9,8 @@
   padding: 5px 8px;
   color: var(--muted);
   background: transparent;
-  font-size: 11px;
-  border-radius: 6px;
+  font-size: var(--text-xs);
+  border-radius: var(--radius-xs);
 }
 .approval-trigger:hover {
   background: var(--surface-active);
@@ -21,8 +21,8 @@
 .approval-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 310;
-  background: #10182755;
+  z-index: var(--z-modal-urgent);
+  background: var(--scrim);
   display: grid;
   place-items: center;
   padding: 16px;
@@ -34,10 +34,10 @@
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   padding: 20px;
-  box-shadow: 0 16px 60px #0003;
-  font-size: 13px;
+  box-shadow: var(--shadow-lg);
+  font-size: var(--text-sm);
 }
 .approval-dialog header,
 .approval-dialog footer {
@@ -58,12 +58,13 @@
 .approval-dialog select,
 .plugin-request .approval-choice select {
   width: 100%;
-  min-height: 36px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  min-height: 32px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
-  padding: 6px 9px;
+  font-size: var(--text-xs);
+  padding: 5px 9px;
 }
 .approval-dialog fieldset {
   display: flex;
@@ -71,7 +72,7 @@
   gap: 14px;
   border: 1px solid var(--border);
   padding: 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 .approval-dialog fieldset label,
 .approval-dialog .approval-ack {
@@ -88,12 +89,14 @@
 .plugin-request .approval-choice {
   display: grid;
   gap: 6px;
-  margin: 12px 0;
+  margin: 6px 0;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
 }
 @media (max-width: 700px) {
   .approval-trigger {
     min-height: 32px;
-    font-size: 10px;
+    font-size: var(--text-xs);
   }
   .approval-dialog button {
     min-height: 40px;

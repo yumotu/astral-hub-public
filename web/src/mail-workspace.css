@@ -1,4 +1,18 @@
 /* Mail has one scrolling reader. On a phone, the list and reader are separate views. */
+/* 全局遗留类在邮件作用域内统一提到 ≥12px（不改全局样式文件）。 */
+.mail-workspace .eyebrow {
+  font-size: var(--text-xs);
+  letter-spacing: 0.08em;
+}
+.mail-workspace .inline-hint,
+.mail-workspace .field-label,
+.mail-workspace .text-link {
+  font-size: var(--text-xs);
+}
+.mail-workspace .action-row .primary,
+.mail-workspace .action-row .secondary {
+  font-size: var(--text-xs);
+}
 .workspace.mail-workspace {
   height: var(--app-viewport-height, 100dvh);
   display: flex;
@@ -49,7 +63,7 @@
   padding: 12px;
   margin-bottom: 12px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   flex-shrink: 0;
 }
@@ -72,7 +86,7 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   min-width: 0;
 }
 .mail-cache-fields input,
@@ -82,7 +96,7 @@
   box-sizing: border-box;
   padding: 7px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -115,7 +129,7 @@
   align-items: center;
   gap: 4px;
   margin-left: auto;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 @media (max-width: 480px) {
   .mail-cache-fields {
@@ -160,7 +174,7 @@
   flex-shrink: 0;
 }
 .mail-manage-buttons button {
-  font-size: 11px;
+  font-size: var(--text-xs);
   min-height: 36px;
   padding: 7px 9px;
 }
@@ -173,7 +187,7 @@
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   font: inherit;
   font-size: 12px;
 }
@@ -203,7 +217,7 @@
 .mail-action-overlay {
   position: fixed;
   inset: 0;
-  z-index: 110;
+  z-index: var(--z-modal-backdrop);
   display: grid;
   place-items: center;
   padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
@@ -215,7 +229,7 @@
   width: min(600px, 100%);
   max-height: calc(100dvh - 32px);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--surface);
   color: var(--text);
@@ -263,7 +277,7 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
   min-height: 88px;
   padding: 10px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--surface-soft);
   color: var(--text);
   font: inherit;
@@ -274,7 +288,7 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
   margin: 12px 0;
   padding: 10px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
 }
 .mail-agent-result > p {
   color: var(--muted);
@@ -298,7 +312,7 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
   gap: 12px;
   padding: 6px 8px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface-soft);
   font-size: 12px;
 }
@@ -398,7 +412,7 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
 }
 .mail-body-view button {
   padding: 7px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   color: var(--muted);
 }
@@ -408,7 +422,7 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
 }
 .mail-body-view span {
   margin-left: auto;
-  font-size: 10px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .mail-summary-card > .pi-markdown {
@@ -418,7 +432,7 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
 .mail-digest > .pi-markdown {
   padding: 0 16px 16px;
 }
-@media (max-width: 780px) {
+@media (max-width: 768px) {
   .mail-heading > .action-row {
     display: grid;
     grid-template-columns: 1fr 1fr repeat(3, 36px);
@@ -471,22 +485,56 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
     padding: 8px 12px;
     min-height: 40px;
   }
-  .mail-layout {
-    display: flex;
-    flex-direction: column;
-    height: calc(var(--app-viewport-height, 100dvh) - 200px);
+  /* 列表与详情同格叠放：切换只动 transform/opacity，
+     隐藏一侧的 visibility 延迟到过渡结束（reduced-motion 由全局兜底瞬时）。 */
+  .mail-workspace .mail-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    flex: 1;
+    height: auto;
     min-height: 240px;
   }
   .mail-layout .mail-folders {
     display: none;
   }
+  .mail-section-account {
+    margin: 0 2px 10px;
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+  .mail-page .page-section-item-copy b {
+    overflow-wrap: anywhere;
+  }
+  .mail-workspace .mail-page.has-phone-sections .mail-heading-title,
+  .mail-workspace .mail-page.has-phone-sections .mail-mobile-folder {
+    display: none;
+  }
+  .mail-workspace .mail-page.has-phone-sections .mail-heading-identity:not(.has-back) {
+    display: none;
+  }
+  .mail-workspace .mail-page.has-phone-sections .mail-layout {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .mail-workspace .mail-page.has-phone-sections .mail-list-panel {
+    grid-row: 1;
+  }
   .mail-mobile-folder {
+    grid-column: 1;
+    grid-row: 1;
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 8px 12px;
     border-bottom: 1px solid var(--border);
-    flex-shrink: 0;
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+    visibility: visible;
+    transition:
+      transform var(--dur-drawer) var(--ease-out-expo),
+      opacity var(--dur-drawer) var(--ease-standard),
+      visibility 0s;
   }
   .mail-mobile-folder select {
     flex: 1;
@@ -497,11 +545,53 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
     font: inherit;
     min-height: 32px;
   }
-  .mail-list-panel {
-    flex: 1;
+  .mail-workspace .mail-list-panel {
+    grid-column: 1;
+    grid-row: 2;
+    display: flex;
+    flex-direction: column;
     min-height: 0;
     max-height: none;
     border: 0;
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+    visibility: visible;
+    transition:
+      transform var(--dur-drawer) var(--ease-out-expo),
+      opacity var(--dur-drawer) var(--ease-standard),
+      visibility 0s;
+  }
+  .mail-workspace .mail-layout.has-selection .mail-list-panel,
+  .mail-workspace .mail-layout.has-selection .mail-mobile-folder {
+    transform: translate3d(-24px, 0, 0);
+    opacity: 0.35;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      transform var(--dur-drawer) var(--ease-out-expo),
+      opacity var(--dur-drawer) var(--ease-standard),
+      visibility 0s linear var(--dur-drawer);
+  }
+  .mail-workspace .mail-detail-panel {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    min-height: 0;
+    max-height: none;
+    padding: 12px;
+    background: var(--surface);
+    overscroll-behavior: contain;
+    transform: translate3d(100%, 0, 0);
+    visibility: hidden;
+    transition:
+      transform var(--dur-drawer) var(--ease-out-expo),
+      visibility 0s linear var(--dur-drawer);
+  }
+  .mail-workspace .mail-layout.has-selection .mail-detail-panel {
+    transform: translate3d(0, 0, 0);
+    visibility: visible;
+    transition:
+      transform var(--dur-drawer) var(--ease-out-expo),
+      visibility 0s;
   }
   .mail-list-tools {
     flex-shrink: 0;
@@ -521,26 +611,13 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
     padding: 12px 10px;
   }
   .mail-row-top b {
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
   .mail-row strong {
     font-size: 13px;
   }
   .mail-row-meta {
-    font-size: 10px;
-  }
-  .mail-layout:not(.has-selection) .mail-detail-panel {
-    display: none;
-  }
-  .mail-layout.has-selection .mail-mobile-folder {
-    display: none;
-  }
-  .mail-layout.has-selection .mail-detail-panel {
-    flex: 1;
-    min-height: 0;
-    max-height: none;
-    padding: 12px;
-    overscroll-behavior: contain;
+    font-size: var(--text-xs);
   }
   .mail-detail-heading {
     gap: 5px;

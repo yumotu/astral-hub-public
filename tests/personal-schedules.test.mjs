@@ -626,7 +626,7 @@ test('security: read-only and ordinary computer subagents cannot update or run a
     const job=(await f.req('/relay/device/workspace/jobs/poll?capacity=2',null,'GET',f.device.token)).job;
     const route='/relay/device/workspace/jobs/'+job.id+'/app-functions';
     const catalog=await f.req(route,{action:'catalog'},'POST',f.device.token);
-    assert.deepEqual(catalog.functions.map(x=>x.name).sort(),['agenda.list','briefing.read','cycles.list']);
+    assert.deepEqual(catalog.functions.map(x=>x.name).sort(),['agenda.list','agenda_calendar.read','briefing.read','cycles.list']);
     for(const [name,input] of [['cycles.update',{id:plan.id,patch:{revision:plan.revision,prompt:'修改为命令'}}],['cycles.run',{planId:plan.id,request:{id:randomUUID()}}],['cycles.archive',{id:plan.id,patch:{revision:plan.revision}}]]) {
       assert.equal((await f.req(route,{action:'invoke',name,input,callId:name},'POST',f.device.token)).code,404);
     }

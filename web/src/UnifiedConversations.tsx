@@ -51,6 +51,7 @@ import { visibleConversations } from '../../shared/pi-conversation-list.mjs';
 import type { Settings } from './types';
 import './unified-conversations.css';
 import { createConversationPreparationJournal } from '../../shared/conversation-preparation.mjs';
+import type { ComposerNoticeState } from './ComposerNotice';
 
 export type NativeConversationRef = {
   origin: 'server' | 'computer' | 'remote';
@@ -118,7 +119,9 @@ export type ConversationPreparation = {
   native?: Selection;
   resumeRequired?: boolean;
   message?: { id: string; text: string };
+  notice?: ComposerNoticeState;
 };
+export type BroughtText = { text: string; notice: ComposerNoticeState };
 type Model = {
   preparations: ConversationPreparation[];
   preparing: ConversationPreparation | null;
@@ -147,7 +150,9 @@ type Model = {
   select: (value: Selection) => void;
   refresh: () => Promise<void>;
   setDefault: (backend: 'pi' | 'dsh') => Promise<void>;
-  create: (target: ConversationTarget) => Promise<void>;
+  // With brought text, it waits in the new conversation's composer until the account sends it.
+  create: (target: ConversationTarget, brought?: BroughtText) => Promise<void>;
+  preparationBring: (id: string, brought: BroughtText) => void;
   switchEngine: (conversation: UnifiedConversation, target: ConversationTarget) => Promise<void>;
   patch: (
     c: UnifiedConversation,
@@ -602,6 +607,13 @@ export function UnifiedConversationsProvider({
           preparationJournal.current.edit(id);
           updatePreparations();
         },
+        preparationBring: (id, brought) => {
+          try {
+            preparationJournal.current.bring(id, brought);
+          } finally {
+            updatePreparations();
+          }
+        },
         retryPreparation: createPreparedConversation,
         resumePreparation: (id) => {
           preparationJournal.current.resume(id);
@@ -688,10 +700,11 @@ export function UnifiedConversationsProvider({
             throw e;
           }
         },
-        create: async (target) => {
+        create: async (target, brought) => {
           const key = 'create:' + JSON.stringify(targetBody(target));
           const id = operationIds.current.id(key);
           preparationJournal.current.begin(id, target);
+          if (brought) preparationJournal.current.bring(id, brought);
           updatePreparations();
           showPreparation(id);
           void createPreparedConversation(id);

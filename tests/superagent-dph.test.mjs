@@ -238,6 +238,7 @@ test('DPH immediate delegation uses one independent session and a query-only tas
   const catalog = await f.tool(native.sessionId, { action: 'catalog' });
   assert.deepEqual(catalog.functions.map((x) => x.name).sort(), [
     'agenda.list',
+    'agenda_calendar.read',
     'briefing.read',
     'cycles.list',
   ]);
@@ -245,6 +246,7 @@ test('DPH immediate delegation uses one independent session and a query-only tas
     'cycles.update',
     'cycles.run',
     'cycles.archive',
+    'agenda_calendar.configure',
     'contacts.send',
     'memory.remember',
   ])
@@ -325,6 +327,7 @@ test('DPH periodic execution receives a run-only background capability after bro
   const catalog = await f.tool(f.calls[0].sessionId, { action: 'catalog' });
   assert.deepEqual(catalog.functions.map((x) => x.name).sort(), [
     'agenda.list',
+    'agenda_calendar.read',
     'briefing.read',
     'cycles.list',
   ]);

@@ -8,7 +8,7 @@ import { createApp } from '../server/index.mjs';
 
 const adminToken = 'superagent-pi-bridge-admin-only-fixture';
 const password = 'Synthetic Pi credentials fixture';
-const personalTools = ['agenda.list', 'briefing.read', 'cycles.list'];
+const personalTools = ['agenda.list', 'agenda_calendar.read', 'briefing.read', 'cycles.list'];
 
 async function fixture(t, fetchBridge) {
   const dataDir = await mkdtemp(join(tmpdir(), 'astral-superagent-pi-'));
@@ -133,7 +133,7 @@ test('configured Pi executes a real linked subagent request with its selected at
     assert.equal((await rpc({ action: 'invoke', name, callId: name, input: {} })).status, 404);
     assert.equal((await rpc({ action: 'status', callId: name })).status, 404);
   }
-  for (const name of ['agenda.create', 'agenda.update', 'briefing.configure', 'cycles.create', 'cycles.update', 'cycles.run', 'cycles.archive']) {
+  for (const name of ['agenda.create', 'agenda.update', 'agenda_calendar.configure', 'briefing.configure', 'cycles.create', 'cycles.update', 'cycles.run', 'cycles.archive']) {
     assert.equal((await rpc({action:'invoke',name,callId:name,input:{}})).status,404);
   }
   assert.deepEqual((await req('/superagent/agenda')).body.items, []);

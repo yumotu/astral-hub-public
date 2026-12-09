@@ -105,6 +105,7 @@ import { AssistantSettings } from './AssistantSettings';
 import { ProjectConversationList } from './ProjectConversationList';
 import { attachmentSizeMessage } from '../../deploy/pi/attachment-limits.mjs';
 import { insertPastedText } from './composer-paste';
+import { ComposerNotice, type ComposerNoticeState, type ComposerPrefill } from './ComposerNotice';
 import { useBackLayer } from './back-navigation';
 import { DshRemoteWorkspace, RemoteConnectionManager } from './DshRemote';
 import {
@@ -149,7 +150,105 @@ type PiPageProps = {
   login: () => void;
   shellActions: ReactNode;
   openNavigation: () => void;
+  /** Text from outside the app, brought into a new conversation once it is shown. */
+  prefill?: ComposerPrefill | null;
+  prefillShown?: () => void;
 };
+/** 新对话默认引擎下拉。每个挂载点各持一份 DOM 与 ref，关闭逻辑互不干扰。 */
+function EngineOptionsMenu({
+  defaultDriver,
+  dshAvailable,
+  hasSession,
+  onSelectDriver,
+  onOpenMail,
+  onOpenConnections,
+}: {
+  defaultDriver: 'pi' | 'dsh';
+  dshAvailable: boolean;
+  hasSession: boolean;
+  onSelectDriver: (driver: 'pi' | 'dsh') => void;
+  onOpenMail: () => void;
+  onOpenConnections: () => void;
+}) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (event: PointerEvent) => {
+      if (menu.current && !menu.current.contains(event.target as Node)) menu.current.open = false;
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, []);
+  const closeMenu = () => {
+    if (menu.current) menu.current.open = false;
+  };
+  return (
+    <details
+      className="assistant-options"
+      ref={menu}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          closeMenu();
+        }
+      }}
+    >
+      <summary aria-label="助手选项" title="助手选项">
+        <Bot size={16} />
+        <span>{defaultDriver === 'dsh' ? 'DPH' : 'Pi'}</span>
+        <ChevronDown size={12} />
+      </summary>
+      <div className="assistant-options-menu">
+        <span className="assistant-options-label">新对话默认引擎</span>
+        <button
+          className="assistant-engine-current"
+          onClick={() => {
+            onSelectDriver('pi');
+            closeMenu();
+          }}
+        >
+          <Bot size={15} />
+          Pi<span>{defaultDriver === 'pi' ? '默认' : '仅影响新对话'}</span>
+        </button>
+        {dshAvailable ? (
+          <button
+            onClick={() => {
+              onSelectDriver('dsh');
+              closeMenu();
+            }}
+          >
+            DeepSeek Harness<span>{defaultDriver === 'dsh' ? '默认' : '仅影响新对话'}</span>
+          </button>
+        ) : (
+          <span className="assistant-engine-pending">
+            DeepSeek Harness<span>当前不可用</span>
+          </span>
+        )}
+        {hasSession && (
+          <button
+            onClick={() => {
+              closeMenu();
+              onOpenMail();
+            }}
+          >
+            <Mail size={16} />
+            邮件助手
+          </button>
+        )}
+        {hasSession && (
+          <button
+            onClick={() => {
+              closeMenu();
+              onOpenConnections();
+            }}
+          >
+            <Monitor size={16} />
+            管理电脑连接
+          </button>
+        )}
+      </div>
+    </details>
+  );
+}
 export function PiPage(props: PiPageProps) {
   if (!props.session) return <PiWorkspace {...props} />;
   return (
@@ -193,83 +292,25 @@ function PiWorkspace(props: PiPageProps) {
     void refreshRemoteStatus();
   }, [props.settings, props.session]);
   const [mailAssistantOpen, setMailAssistantOpen] = useState(false);
-  const options = useRef<HTMLDetailsElement>(null);
   useBackLayer(connectionsOpen, () => setConnectionsOpen(false), 90);
-  useEffect(() => {
-    const close = (event: PointerEvent) => {
-      if (options.current && !options.current.contains(event.target as Node))
-        options.current.open = false;
-    };
-    document.addEventListener('pointerdown', close);
-    return () => document.removeEventListener('pointerdown', close);
-  }, []);
-  const workspaceActions = (
+  // 引擎下拉独立成一个元素，渲染在标题一侧；共用控件簇始终贴最右缘。
+  const engineOptions = (
+    <EngineOptionsMenu
+      defaultDriver={defaultDriver}
+      dshAvailable={dshAvailable}
+      hasSession={!!props.session}
+      onSelectDriver={(driver) => {
+        void unified?.setDefault(driver).catch(() => {});
+      }}
+      onOpenMail={() => setMailAssistantOpen(true)}
+      onOpenConnections={() => setConnectionsOpen(true)}
+    />
+  );
+  const workspaceActions = <div className="workspace-header-actions">{props.shellActions}</div>;
+  // 准备对话与 DSH 远程头部不在本轮改造范围内，继续沿用「引擎下拉 + 共用控件簇」。
+  const engineAndActions = (
     <div className="workspace-header-actions">
-      <details
-        className="assistant-options"
-        ref={options}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.stopPropagation();
-            if (options.current) options.current.open = false;
-          }
-        }}
-      >
-        <summary aria-label="助手选项" title="助手选项">
-          <Bot size={16} />
-          <span>{defaultDriver === 'dsh' ? 'DPH' : 'Pi'}</span>
-          <ChevronDown size={12} />
-        </summary>
-        <div className="assistant-options-menu">
-          <span className="assistant-options-label">新对话默认引擎</span>
-          <button
-            className="assistant-engine-current"
-            onClick={() => {
-              void unified?.setDefault('pi').catch(() => {});
-              if (options.current) options.current.open = false;
-            }}
-          >
-            <Bot size={15} />
-            Pi<span>{defaultDriver === 'pi' ? '默认' : '仅影响新对话'}</span>
-          </button>
-          {dshAvailable ? (
-            <button
-              onClick={() => {
-                void unified?.setDefault('dsh').catch(() => {});
-                if (options.current) options.current.open = false;
-              }}
-            >
-              DeepSeek Harness<span>{defaultDriver === 'dsh' ? '默认' : '仅影响新对话'}</span>
-            </button>
-          ) : (
-            <span className="assistant-engine-pending">
-              DeepSeek Harness<span>当前不可用</span>
-            </span>
-          )}
-          {props.session && (
-            <button
-              onClick={() => {
-                if (options.current) options.current.open = false;
-                setMailAssistantOpen(true);
-              }}
-            >
-              <Mail size={16} />
-              邮件助手
-            </button>
-          )}
-          {props.session && (
-            <button
-              onClick={() => {
-                if (options.current) options.current.open = false;
-                setConnectionsOpen(true);
-              }}
-            >
-              <Monitor size={16} />
-              管理电脑连接
-            </button>
-          )}
-        </div>
-      </details>
+      {engineOptions}
       {props.shellActions}
     </div>
   );
@@ -285,6 +326,7 @@ function PiWorkspace(props: PiPageProps) {
             <Menu size={19} />
           </button>
           <h1>智能助手</h1>
+          {engineOptions}
           {workspaceActions}
         </header>
       )}
@@ -297,7 +339,7 @@ function PiWorkspace(props: PiPageProps) {
         {unified?.preparing && (
           <PreparingConversation
             settings={props.settings}
-            actions={workspaceActions}
+            actions={engineAndActions}
             openNavigation={props.openNavigation}
             manage={() => setConnectionsOpen(true)}
           />
@@ -308,7 +350,7 @@ function PiWorkspace(props: PiPageProps) {
               key={`dsh:${props.settings.url}:${props.session.user.id}`}
               settings={props.settings}
               owner={props.session.user.id}
-              actions={workspaceActions}
+              actions={engineAndActions}
               openNavigation={props.openNavigation}
               manage={() => setConnectionsOpen(true)}
               navigationControls={navigationControls || undefined}
@@ -321,6 +363,7 @@ function PiWorkspace(props: PiPageProps) {
             <ServerPiPage
               key={`${props.settings.url}:${props.session?.user.id || 'guest'}`}
               driver={driver}
+              engineOptions={engineOptions}
               workspaceActions={driver === 'pi' ? workspaceActions : null}
               openComputerConnections={() => setConnectionsOpen(true)}
               connectionsOpen={connectionsOpen}
@@ -377,12 +420,16 @@ function ServerPiPage({
   session,
   login,
   driver,
+  engineOptions,
   workspaceActions,
   openNavigation,
   openComputerConnections,
   connectionsOpen,
   navigationControls,
+  prefill,
+  prefillShown,
 }: {
+  engineOptions: ReactNode;
   workspaceActions: ReactNode;
   openNavigation: () => void;
   openComputerConnections: () => void;
@@ -392,6 +439,8 @@ function ServerPiPage({
   session: AuthSession | null;
   login: () => void;
   driver: 'pi' | 'dsh';
+  prefill?: ComposerPrefill | null;
+  prefillShown?: () => void;
 }) {
   const unified = useUnifiedConversations();
   const [unifiedNew, setUnifiedNew] = useState(false);
@@ -501,7 +550,13 @@ function ServerPiPage({
       return;
     }
     if (!computerTarget) {
-      drafts.current.set(conversation, { input, staged, pending: pending.current, access });
+      drafts.current.set(conversation, {
+        input,
+        staged,
+        pending: pending.current,
+        access,
+        notice: drafts.current.get(conversation)?.notice,
+      });
       if (input.trim() || staged.length)
         setDraftConversations((old) => [
           ...old.filter((c) => c.id !== conversation),
@@ -689,6 +744,19 @@ function ServerPiPage({
   const entryStateKey = entries
     .map((entry) => `${entry.turn.id}:${entry.task?.status || 'done'}`)
     .join('|');
+  const messageScopeKey = `${settings.url}:${session?.user.id || 'guest'}:${conversation}`;
+  const seenScopeRef = useRef(messageScopeKey);
+  const knownAssistantIdsRef = useRef<Set<string> | null>(null);
+  const animatedAssistantIdsRef = useRef<Set<string>>(new Set());
+  const historyHydratedRef = useRef(!loadingHistory);
+  if (seenScopeRef.current !== messageScopeKey) {
+    seenScopeRef.current = messageScopeKey;
+    knownAssistantIdsRef.current = new Set(entries.map((entry) => entry.turn.id));
+    animatedAssistantIdsRef.current = new Set();
+    historyHydratedRef.current = !loadingHistory;
+  } else if (knownAssistantIdsRef.current === null) {
+    knownAssistantIdsRef.current = new Set(entries.map((entry) => entry.turn.id));
+  }
   const tasksRef = useRef(tasks);
   tasksRef.current = tasks;
   const latestTask = [...currentTasks]
@@ -730,7 +798,14 @@ function ServerPiPage({
   const drafts = useRef(
     new Map<
       string,
-      { input: string; staged: ChatFile[]; pending: string | null; access?: 'read' | 'edit' }
+      {
+        input: string;
+        staged: ChatFile[];
+        pending: string | null;
+        access?: 'read' | 'edit';
+        // Sits above the composer for as long as brought-in text has not been sent.
+        notice?: ComposerNoticeState;
+      }
     >(),
   );
   const branchAttempts = useRef(new Map<string, string>());
@@ -1106,6 +1181,10 @@ function ServerPiPage({
       settings,
       `/pi/conversations/${conversation}`,
     );
+    if (cached?.turns) {
+      for (const turn of cached.turns) knownAssistantIdsRef.current?.add(turn.id);
+    }
+    historyHydratedRef.current = !!cached;
     setTurns(cached?.turns || []);
     setLoadingHistory(!cached);
     setVisible(12);
@@ -1121,6 +1200,13 @@ function ServerPiPage({
     }>(settings, `/pi/conversations/${conversation}`)
       .then((r) => {
         if (live) {
+          if (seenScopeRef.current === messageScopeKey) {
+            for (const turn of r.turns) {
+              if (!animatedAssistantIdsRef.current.has(turn.id))
+                knownAssistantIdsRef.current?.add(turn.id);
+            }
+            historyHydratedRef.current = true;
+          }
           setTurns((old) =>
             [...new Map([...old, ...r.turns].map((t) => [t.id, t])).values()].sort(
               (a, b) => (a.seq || 0) - (b.seq || 0),
@@ -1161,7 +1247,10 @@ function ServerPiPage({
         if (live) setError(e.message);
       })
       .finally(() => {
-        if (live) setLoadingHistory(false);
+        if (live) {
+          if (seenScopeRef.current === messageScopeKey) historyHydratedRef.current = true;
+          setLoadingHistory(false);
+        }
       });
     return () => {
       live = false;
@@ -1189,6 +1278,12 @@ function ServerPiPage({
     )
       .then((r) => {
         if (!live) return;
+        if (!fresh && seenScopeRef.current === messageScopeKey) {
+          for (const turn of r.turns) {
+            if (!animatedAssistantIdsRef.current.has(turn.id))
+              knownAssistantIdsRef.current?.add(turn.id);
+          }
+        }
         setTurns((old) =>
           [...new Map([...old, ...r.turns].map((t) => [t.id, t])).values()].sort(
             (a, b) => (a.seq || 0) - (b.seq || 0),
@@ -1265,7 +1360,14 @@ function ServerPiPage({
     }
     setComputerTarget(null);
     if (discardCurrent) drafts.current.delete(conversation);
-    else drafts.current.set(conversation, { input, staged, pending: pending.current, access });
+    else
+      drafts.current.set(conversation, {
+        input,
+        staged,
+        pending: pending.current,
+        access,
+        notice: drafts.current.get(conversation)?.notice,
+      });
     if (!discardCurrent && (input.trim() || staged.length))
       setDraftConversations((old) => [
         ...old.filter((c) => c.id !== conversation),
@@ -1356,6 +1458,62 @@ function ServerPiPage({
       switchConversation(id, directory, 'read', discardCurrent);
     });
   }
+  // Text from the system share sheet, the text-selection menu or a link fills a new conversation
+  // in the default directory. The conversation left behind keeps its unsent text.
+  useEffect(() => {
+    const value = prefill;
+    if (!value || value.owner !== session?.user.id) return;
+    let live = true;
+    void (async () => {
+      let directory = defaultProjectId || '';
+      if (!preferencesReady) {
+        try {
+          const r = await api<{ preferences: { defaultProjectId: string | null } }>(
+            settings,
+            '/pi/preferences',
+          );
+          if (!live) return;
+          directory = r.preferences.defaultProjectId || '';
+          setDefaultProjectId(r.preferences.defaultProjectId);
+          setPreferencesReady(true);
+        } catch {
+          /* Without the preference the text goes to an independent conversation. */
+        }
+      }
+      if (!live) return;
+      const notice = { source: value.source, truncated: value.truncated };
+      // The conversation is created on the server first, so it stays in the list with its draft
+      // even when the account moves to another conversation before sending.
+      const created = unified
+        ? await unified
+            .create({ origin: 'server', projectId: directory || null }, { text: value.text, notice })
+            .then(
+              () => true,
+              () => false,
+            )
+        : false;
+      if (!live) return;
+      if (!created) {
+        // The new conversation could not be prepared; the text still fills a local one.
+        const id = crypto.randomUUID();
+        draftProjects.current.set(id, directory);
+        drafts.current.set(id, {
+          input: value.text,
+          staged: [],
+          pending: null,
+          access: 'read',
+          notice,
+        });
+        setShowArchived(false);
+        switchConversation(id, directory, 'read');
+      }
+      prefillShown?.();
+    })();
+    return () => {
+      live = false;
+    };
+    // One prefill is applied once; the handlers it needs belong to the render it arrived in.
+  }, [prefill]);
   async function updateConversation(
     c: Conversation,
     patch: { title?: string; pinned?: boolean; archived?: boolean },
@@ -1508,7 +1666,12 @@ function ServerPiPage({
       driver === 'pi' &&
       !removedProject &&
       !uploading,
-    restoreDraft: setInput,
+    restoreDraft: (text, notice) => {
+      setInput(text);
+      // Brought-in text keeps its notice until it is sent or cleared.
+      if (notice && text)
+        drafts.current.set(conversation, { input: text, staged: [], pending: null, access, notice });
+    },
     send,
   });
   const acknowledged = useRef(new Set<string>());
@@ -1567,6 +1730,10 @@ function ServerPiPage({
         top: scroll.current.scrollTop,
       };
     if (visible < entries.length) {
+      for (const entry of entries.slice(0, Math.max(0, entries.length - visible))) {
+        animatedAssistantIdsRef.current.delete(entry.turn.id);
+        knownAssistantIdsRef.current?.add(entry.turn.id);
+      }
       setVisible((n) => n + 12);
       return;
     }
@@ -1586,6 +1753,7 @@ function ServerPiPage({
         throw e;
       }
       if (!alive.current || currentConversation.current !== conversation) return;
+      for (const turn of r.turns) knownAssistantIdsRef.current?.add(turn.id);
       setTurns((current) => [...r.turns, ...current]);
       setVisible((n) => n + r.turns.length);
       setMore(r.turns.length === 50);
@@ -1797,6 +1965,7 @@ function ServerPiPage({
             </small>
           )}
         </div>
+        {engineOptions}
         <div className="action-row">
           <button
             className="icon-btn mobile-new-conversation"
@@ -1843,7 +2012,6 @@ function ServerPiPage({
             </button>
           )}
         </div>
-        {workspaceActions}
         <button
           className="icon-btn mobile-project-navigation"
           aria-label={navigationOpen ? '收起项目与对话' : '打开项目与对话'}
@@ -1853,6 +2021,7 @@ function ServerPiPage({
         >
           <PanelRight size={19} />
         </button>
+        {workspaceActions}
       </header>
       <div
         className={`chat-layout pi-layout assistant-layout ${appearance === 'dark' ? 'pi-terminal' : ''} ${computerTarget ? 'has-computer' : ''}`}
@@ -2222,6 +2391,12 @@ function ServerPiPage({
                   const { turn: t, task: taskState } = entry;
                   const running = !!taskState && ['running', 'stopping'].includes(taskState.status);
                   const unfinished = !!taskState && !running && taskState.status !== 'done';
+                  const knownIds = knownAssistantIdsRef.current!;
+                  if (!historyHydratedRef.current) knownIds.add(t.id);
+                  const isNewAssistant =
+                    (historyHydratedRef.current && !knownIds.has(t.id)) ||
+                    animatedAssistantIdsRef.current.has(t.id);
+                  if (isNewAssistant) animatedAssistantIdsRef.current.add(t.id);
                   return (
                     <div
                       key={t.id}
@@ -2249,7 +2424,7 @@ function ServerPiPage({
                           </button>
                         )}
                       </AssistantUserMessage>
-                      <div className="message assistant">
+                      <div className={`message assistant${isNewAssistant ? ' is-new' : ''}`}>
                         <RunSummary
                           execution={t.execution}
                           status={taskState?.status || 'done'}
@@ -2301,8 +2476,27 @@ function ServerPiPage({
                         ) : null}
                         {running && (taskState?.compacting || !t.output) && (
                           <p className="pi-thinking" role="status">
-                            <LoaderCircle size={16} className="spin" />
-                            {taskState?.compacting ? '压缩中…' : taskState?.phase || '正在处理'}
+                            <span className="pi-thinking-avatar" aria-hidden="true">
+                              <Bot size={15} />
+                            </span>
+                            <span className="pi-thinking-body">
+                              <span className="pi-thinking-pill">
+                                <span className="pi-thinking-dot ui-loop" aria-hidden="true" />
+                                <span>
+                                  {taskState?.compacting
+                                    ? '压缩中…'
+                                    : taskState?.phase || '正在处理'}
+                                </span>
+                              </span>
+                              <span className="pi-thinking-skeleton" aria-hidden="true">
+                                <span className="pi-thinking-skel-line">
+                                  <span className="pi-thinking-skel-shimmer ui-loop" />
+                                </span>
+                                <span className="pi-thinking-skel-line is-short">
+                                  <span className="pi-thinking-skel-shimmer ui-loop" />
+                                </span>
+                              </span>
+                            </span>
                           </p>
                         )}
                         {entry.supplements.map((s) => (
@@ -2393,8 +2587,23 @@ function ServerPiPage({
                     <div className="message assistant">
                       <RunSummary status="running" phase="压缩中…" />
                       <p className="pi-thinking" role="status">
-                        <LoaderCircle size={16} className="spin" />
-                        压缩中…
+                        <span className="pi-thinking-avatar" aria-hidden="true">
+                          <Bot size={15} />
+                        </span>
+                        <span className="pi-thinking-body">
+                          <span className="pi-thinking-pill">
+                            <span className="pi-thinking-dot ui-loop" aria-hidden="true" />
+                            <span>压缩中…</span>
+                          </span>
+                          <span className="pi-thinking-skeleton" aria-hidden="true">
+                            <span className="pi-thinking-skel-line">
+                              <span className="pi-thinking-skel-shimmer ui-loop" />
+                            </span>
+                            <span className="pi-thinking-skel-line is-short">
+                              <span className="pi-thinking-skel-shimmer ui-loop" />
+                            </span>
+                          </span>
+                        </span>
                       </p>
                     </div>
                   </div>
@@ -2437,6 +2646,18 @@ function ServerPiPage({
               composer.current?.focus();
             }}
           />
+          {drafts.current.get(conversation)?.notice && (
+            <ComposerNotice
+              key={`notice:${conversation}`}
+              notice={drafts.current.get(conversation)!.notice!}
+              clear={() => {
+                const draft = drafts.current.get(conversation);
+                if (draft) drafts.current.set(conversation, { ...draft, input: '', notice: undefined });
+                setInput('');
+                pending.current = null;
+              }}
+            />
+          )}
           <AssistantComposer
             area={composer}
             history={scroll}

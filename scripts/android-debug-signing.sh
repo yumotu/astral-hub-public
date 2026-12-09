@@ -5,20 +5,29 @@ key=${ASTRAL_ANDROID_KEYSTORE:?Set the explicit debug keystore path}
 storepass=${ANDROID_STORE_PASSWORD:-android}
 keyalias=${ANDROID_KEY_ALIAS:-androiddebugkey}
 case "${1:-}" in
-  prepare)
-    if [ ! -f "$key" ]; then
-      if [ "${GITHUB_REF:-}" != "${DEFAULT_REF:-unset}" ] || [ "${BOOTSTRAP_SIGNING:-false}" != true ]; then
-        echo '::error::Android signing cache is missing. Explicitly establish a signing baseline on the default branch; existing installations may have a different signature.'
-        exit 1
-      fi
-      umask 077
-      mkdir -p "$(dirname "$key")"
-      keytool -genkeypair -keystore "$key" -storepass android -keypass android \
-        -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
-        -dname 'CN=Astral Debug, O=Astral Hub, C=CN'
+  load)
+    : "${ANDROID_KEYSTORE_BASE64:?Protected Android signing material is required}"
+    : "${ANDROID_KEY_ALIAS:?Android signing alias is required}"
+    : "${ANDROID_STORE_PASSWORD:?Android keystore password is required}"
+    : "${ANDROID_KEY_PASSWORD:?Android key password is required}"
+    : "${EXPECTED_ANDROID_CERT_SHA256:?Published signer fingerprint is required}"
+    [[ "$EXPECTED_ANDROID_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]
+    umask 077
+    mkdir -p "$(dirname "$key")"
+    if [ -e "$key" ] || [ -L "$key" ]; then
+      echo '::error::Signing destination unexpectedly exists; refusing to overwrite.'
+      exit 1
     fi
-    keytool -list -keystore "$key" -storepass "$storepass" -alias "$keyalias" >/dev/null
-    echo 'The explicit Android signing key is present and readable.'
+    tmp=$(mktemp "${key}.XXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$tmp"
+    actual=$(keytool -exportcert -keystore "$tmp" -storepass:env ANDROID_STORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" | sha256sum | cut -d ' ' -f 1)
+    if [ "$actual" != "$EXPECTED_ANDROID_CERT_SHA256" ]; then
+      echo '::error::Protected signing material does not match the published Android signer.'
+      exit 1
+    fi
+    mv -- "$tmp" "$key"
+    echo 'The protected Android signing certificate matches the published signer.'
     ;;
   verify)
     apk=${2:?APK path is required}
@@ -31,5 +40,5 @@ case "${1:-}" in
     fi
     printf 'Verified Android signer SHA-256: %s\n' "$actual"
     ;;
-  *) echo 'Usage: android-debug-signing.sh prepare|verify APK' >&2; exit 2 ;;
+  *) echo 'Usage: android-debug-signing.sh load|verify APK' >&2; exit 2 ;;
 esac

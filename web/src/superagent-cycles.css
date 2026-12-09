@@ -30,7 +30,7 @@
   min-height: 37px;
   border: 1px solid var(--border);
   padding: 8px 10px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   text-align: left;
   background: var(--surface-soft);
   color: var(--text);
@@ -50,7 +50,7 @@
   gap: 10px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-soft);
 }
 .sa-cycle-form label {
@@ -69,7 +69,7 @@
   min-height: 36px;
   padding: 8px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -94,7 +94,7 @@
   gap: 6px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   min-width: 0;
   background: var(--surface);
 }
@@ -116,11 +116,11 @@
 }
 .sa-cycle-state {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-xs);
   white-space: nowrap;
   padding: 3px 5px;
   background: var(--surface-soft);
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
 }
 .sa-cycle-state.enabled {
   color: var(--accent);
@@ -150,7 +150,7 @@
   min-height: 30px;
   padding: 1px 0;
   color: var(--text);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .sa-cycle-actions button:first-child {
   color: var(--accent);
@@ -201,7 +201,7 @@
   line-height: 1.7;
 }
 .sa-cycle-templates.is-compact {display:flex;gap:6px;}
-.sa-cycle-templates.is-compact button {flex:1 1 0;justify-content:center;min-width:0;min-height:32px;padding:5px 8px;gap:5px;font-size:12px;white-space:nowrap;border-radius:10px;background:var(--surface);}
+.sa-cycle-templates.is-compact button {flex:1 1 0;justify-content:center;min-width:0;min-height:32px;padding:5px 8px;gap:5px;font-size:12px;white-space:nowrap;border-radius:var(--radius-sm);background:var(--surface);}
 .sa-cycle-templates.is-compact button span {flex:0 1 auto;}
 .sa-cycle-templates.is-compact button>svg:last-child {display:none;}
 .sa-cycle-reports {padding:0 0 4px;}
@@ -211,14 +211,14 @@
 .sa-cycle-report {padding:8px 0;}
 .sa-cycle-report summary span {font-weight:500;font-size:13px;}
 .sa-cycle-report summary small {font-size:12px;}
-.sa-cycles .sa-cycles-notice {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--accent) 28%,var(--border));border-radius:10px;background:color-mix(in srgb,var(--accent) 8%,var(--surface));color:var(--text);font-size:12px;}
+.sa-cycles .sa-cycles-notice {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--accent) 28%,var(--border));border-radius:var(--radius-md);background:color-mix(in srgb,var(--accent) 8%,var(--surface));color:var(--text);font-size:12px;}
 .sa-cycles-notice span {min-width:0;line-height:1.5;}
-.sa-cycles-notice button {flex:0 0 24px;display:grid;place-items:center;min-height:24px;border-radius:6px;color:var(--muted);}
+.sa-cycles-notice button {flex:0 0 24px;display:grid;place-items:center;min-height:24px;border-radius:var(--radius-xs);color:var(--muted);}
 .sa-cycles .sa-personal-section-heading p {font-size:12px;margin-top:4px;}
 .sa-cycle {
   padding: 12px 13px;
   gap: 6px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   box-shadow: 0 1px 4px var(--shadow);
 }
 .sa-cycle-heading strong { font-size: 14px; font-weight: 600; }
@@ -226,17 +226,18 @@
   font-size: 12px;
   font-weight: 500;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 .sa-cycle-state.enabled {
-  color: var(--sa-success, #16794f);
-  background: var(--sa-success-bg, color-mix(in srgb, #16794f 12%, var(--surface)));
+  color: var(--sa-success);
+  background: var(--sa-success-bg);
 }
 .sa-cycle p { font-size: 12px; line-height: 1.55; }
-.sa-cycle-permission { color: var(--sa-success, var(--muted)); }
+.sa-cycle-permission { color: var(--sa-success); }
 .sa-cycle-actions { padding-top: 6px; gap: 4px 12px; }
 .sa-cycle-actions button { min-height: 30px; font-size: 12px; }
-.sa-cycle-danger-trigger { color: var(--sa-danger, #c43b43) !important; }
+/* 与上面的 button:first-child 同特异性且位于其后，无需 !important。 */
+.sa-cycle-actions button.sa-cycle-danger-trigger { color: var(--sa-danger); }
 .sa-cycle-confirm {
   display: flex;
   flex-wrap: wrap;
@@ -244,19 +245,19 @@
   justify-content: space-between;
   gap: 8px;
   padding: 9px 11px;
-  border: 1px solid color-mix(in srgb, var(--sa-danger, #c43b43) 38%, var(--border));
-  border-radius: 10px;
-  background: var(--sa-danger-bg, color-mix(in srgb, #c43b43 10%, var(--surface)));
+  border: 1px solid color-mix(in srgb, var(--sa-danger) 38%, var(--border));
+  border-radius: var(--radius-md);
+  background: var(--sa-danger-bg);
   font-size: 12px;
 }
-.sa-cycle-confirm span { color: var(--sa-danger, #c43b43); font-weight: 600; }
+.sa-cycle-confirm span { color: var(--sa-danger); font-weight: 600; }
 .sa-cycle-confirm > div { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .sa-cycle-confirm .sa-personal-action { min-height: 30px; padding: 4px 10px; }
 .sa-cycle-confirm-danger {
   min-height: 30px;
   padding: 4px 12px;
-  border-radius: 8px;
-  background: var(--sa-danger, #c43b43);
+  border-radius: var(--radius-sm);
+  background: var(--sa-danger);
   color: #fff;
   font-size: 12px;
   font-weight: 600;

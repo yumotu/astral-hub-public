@@ -3,6 +3,13 @@ import type { FormEvent } from 'react';
 import { CalendarDays, Check, ChevronLeft, ChevronRight, ListTodo, Plus } from 'lucide-react';
 import { api } from './data';
 import type { Settings } from './types';
+import { agendaCalendarEvents, agendaCalendarSyncedWord } from '../../shared/agenda-calendar.mjs';
+import type { AgendaCalendarPatch } from './agenda-calendar';
+import { AgendaCalendarRow, AgendaCalendarSheets, type AgendaCalendarSheet } from './AgendaCalendarRow';
+import { agendaCalendarSync, notifyAgendaCalendar, runAgendaCalendar, useAgendaCalendar } from './useAgendaCalendar';
+import { AgendaReminderRow } from './AgendaReminderRow';
+import { agendaReminderController, useAgendaReminder } from './useAgendaReminder';
+import { nativeAppearance } from './native-appearance';
 import './superagent-agenda.css';
 import {superagentDemoData} from './superagent-demo';
 
@@ -57,6 +64,16 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
   const [refresh, setRefresh] = useState(0);
   const focused = useRef<string | null>(null);
   const signedIn = demo || !!settings.sessionToken;
+  // Mirroring into the phone calendar exists only in the signed-in Android app.
+  const phoneCalendar = useAgendaCalendar();
+  const calendar = demo || !settings.sessionToken || !phoneCalendar ? null : phoneCalendar;
+  const phoneReminder = useAgendaReminder();
+  const reminder = demo || !settings.sessionToken ? null : phoneReminder;
+  const [reminderBusy, setReminderBusy] = useState(false);
+  const [reminderError, setReminderError] = useState('');
+  const [calendarSheet, setCalendarSheet] = useState<AgendaCalendarSheet>(null);
+  const [calendarBusy, setCalendarBusy] = useState(false);
+  const [calendarError, setCalendarError] = useState('');
   useEffect(() => { if (demo) onDemoItems?.(items); }, [demo, items, onDemoItems]);
   useEffect(() => {
     if (!active || demo || !signedIn) return;
@@ -120,6 +137,9 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
         return remove ? remaining : [...remaining, item];
       });
       setNotice(message);
+      if (!demo) window.dispatchEvent(new Event('astral:agenda-changed'));
+      // A change made here reaches the phone calendar right away, without asking again.
+      if (agendaCalendarSync()?.getSnapshot().settings.enabled) void runAgendaCalendar();
       return item;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '操作未完成，请重试。');
@@ -162,8 +182,90 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     if (item) { setDraft(null); setArchive(false); }
   }
   const disabled = busy || loading || !signedIn;
+  async function reminderTask(action: () => Promise<unknown>) {
+    setReminderBusy(true);
+    setReminderError('');
+    try { await action(); }
+    catch (cause) { setReminderError(cause instanceof Error ? cause.message : '提醒操作未完成，请重试。'); }
+    finally { setReminderBusy(false); }
+  }
+  const reportCalendar = (result: { notices: string[] } | null) => {
+    if (result?.notices.length) notifyAgendaCalendar(result.notices.join('；'));
+  };
+  const phoneCalendarNow = () => {
+    const value = agendaCalendarSync();
+    if (!value) throw new Error('这台设备暂时无法使用手机日历。');
+    return value;
+  };
+  async function calendarTask(make: () => Promise<void>) {
+    setCalendarBusy(true);
+    setCalendarError('');
+    try { await make(); }
+    catch (cause) { setCalendarError(cause instanceof Error ? cause.message : '操作未完成，请重试。'); }
+    finally { setCalendarBusy(false); }
+  }
+  function calendarAction() {
+    const sync = agendaCalendarSync();
+    if (!sync || !calendar) return;
+    setCalendarError('');
+    // Starting: one permission request, then a calendar choice only when the phone has several.
+    if (calendar.status === 'never') void calendarTask(async () => {
+      if (!await sync.requestPermission()) return;
+      if (sync.getSnapshot().calendars.length > 1) setCalendarSheet('picker');
+      else reportCalendar(await sync.enable());
+    });
+    else if (calendar.status === 'denied') void sync.openAppSettings().catch(() => setCalendarError('无法打开系统设置。'));
+    else if (calendar.status === 'failed') void runAgendaCalendar();
+    else if (calendar.status === 'unsupported') setCalendarSheet('fallback');
+    else setCalendarSheet('settings');
+  }
+  const chooseCalendar = (calendarId: string) => void calendarTask(async () => {
+    const sync = phoneCalendarNow();
+    if (calendarSheet !== 'picker') { reportCalendar(await sync.chooseCalendar(calendarId)); return; }
+    reportCalendar(await sync.enable(calendarId));
+    setCalendarSheet(null);
+  });
+  const patchCalendar = (change: AgendaCalendarPatch) => void calendarTask(async () => {
+    const sync = phoneCalendarNow();
+    await sync.configure(change);
+    reportCalendar(await sync.sync());
+  });
+  const clearCalendar = () => void calendarTask(async () => {
+    const sync = phoneCalendarNow();
+    const removed = sync.getSnapshot().count;
+    await sync.clearEvents();
+    await sync.configure({ revision: sync.getSnapshot().settings.revision, enabled: false });
+    await sync.sync();
+    if (removed) notifyAgendaCalendar(`已从手机日历删除 ${removed} 项`);
+  });
+  const useFallback = () => void calendarTask(async () => {
+    await phoneCalendarNow().setFallback(true);
+    setCalendarSheet(null);
+  });
+  const restoreCalendar = () => void calendarTask(async () => reportCalendar(await phoneCalendarNow().setFallback(false)));
+  const addViaCalendar = (item: AgendaItem) => void calendarTask(async () => {
+    if (await phoneCalendarNow().addToCalendar(item)) notifyAgendaCalendar('已加入手机日历');
+  });
   return <section className="sa-agenda" aria-label="个人日程和待办">
     <header className="sa-planning-heading"><div><h3>日程与待办</h3><p>有日期的待办会同步出现在日历上。</p></div></header>
+    {reminder && <AgendaReminderRow
+      snapshot={reminderError ? { ...reminder, status: 'failed', error: reminderError } : reminder}
+      busy={reminderBusy}
+      onEnable={(enabled) => { const controller = agendaReminderController(); if (controller) void reminderTask(() => controller.setEnabled(enabled)); }}
+      onPreview={(preview) => { const controller = agendaReminderController(); if (controller) void reminderTask(() => controller.setPreview(preview)); }}
+      onSync={() => { const controller = agendaReminderController(); if (controller) void reminderTask(() => controller.refresh()); }}
+      onNotificationSettings={() => void reminderTask(() => nativeAppearance.openNotificationSettings())}
+      onExactSettings={() => { const controller = agendaReminderController(); if (controller) void reminderTask(() => controller.openExactSettings()); }}
+      calendarReminder={!!calendar?.settings.enabled && calendar.settings.reminderMinutes !== null}
+      onDisableCalendarReminder={() => void reminderTask(async () => {
+        const sync = agendaCalendarSync();
+        if (!sync) throw new Error('手机日历设置不可用。');
+        await sync.configure({ revision: sync.getSnapshot().settings.revision, reminderMinutes: null });
+        const result = await sync.sync();
+        if (!result || result.status !== 'synced') throw new Error('日历设置已保存，但手机日历未能更新，请检查日历同步状态。');
+      })}
+    />}
+    {calendar && <AgendaCalendarRow snapshot={calendar} timeWord={agendaCalendarSyncedWord(calendar.syncedAt)} busy={calendarBusy} onAction={calendarAction} />}
     {!signedIn && <p className="sa-planning-empty">请先登录账号，使用可跨设备同步的日程。</p>}
     {signedIn && <>
       <div className="sa-planning-tabs" role="group" aria-label="日程视图">
@@ -221,6 +323,9 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
             <strong>{item.title}</strong>
             <small>{item.kind === 'event' ? '日程' : item.done ? '已完成' : item.date && item.date < today ? '已逾期' : '待办'} · {view === 'todos' && item.date ? item.date + ' ' : ''}{item.time || (item.date ? '未指定时间' : '未排期')}</small>
             {item.notes && <p>{item.notes}</p>}
+            {calendar?.status === 'fallback' && agendaCalendarEvents([item], calendar.settings, new Date()).has(item.id) &&
+              <button type="button" className="sa-personal-action sa-calendar-add" disabled={disabled || !!draft || calendarBusy || calendar.manual.includes(item.id)}
+                onClick={() => addViaCalendar(item)}>{calendar.manual.includes(item.id) ? '已在手机日历' : '加到日历'}</button>}
           </div>
           <button type="button" className="sa-personal-action" disabled={disabled || !!draft} aria-label={'编辑 ' + item.title} onClick={() => { setDraft(itemDraft(item)); setArchive(false); }}>编辑</button>
         </li>)}
@@ -228,5 +333,8 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
       {error && <div className="sa-planning-error" role="alert">{error}<button type="button" className="sa-personal-action" disabled={busy} onClick={() => { setDraft(null); setRefresh(current => current + 1); }}>重新读取</button></div>}
       {notice && <p className="sa-planning-notice" role="status">{notice}</p>}
     </>}
+    {calendar && calendarSheet && <AgendaCalendarSheets sheet={calendarSheet} snapshot={calendar} busy={calendarBusy} error={calendarError}
+      close={() => { setCalendarSheet(null); setCalendarError(''); }}
+      chooseCalendar={chooseCalendar} patch={patchCalendar} clear={clearCalendar} useFallback={useFallback} restore={restoreCalendar} />}
   </section>;
 }

@@ -27,7 +27,7 @@
   font: inherit;
   padding: 8px 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   cursor: pointer;
@@ -41,7 +41,7 @@
 .dsh-extension-preview {
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   margin: 10px 0;
   min-width: 0;
 }
@@ -64,7 +64,7 @@
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 9px;
   font: inherit;
 }
@@ -129,7 +129,7 @@
 .dsh-pending-messages > summary {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: var(--z-sticky);
   min-height: 25px;
   padding: 4px 0;
   background: var(--surface);
@@ -147,8 +147,14 @@
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
 }
-.dsh-workspace .pi-message-content > .message {
+.dsh-workspace .pi-message-content > .message,
+.dsh-workspace .pi-message-content > .dsh-turn {
   margin-bottom: 22px;
+  min-width: 0;
+  max-width: 100%;
+}
+.dsh-workspace .pi-message-content > .dsh-turn:empty {
+  display: none;
 }
 .dsh-workspace .question-options {
   min-width: 0;
@@ -156,6 +162,12 @@
 .dsh-workspace legend,
 .dsh-workspace .plugin-request p {
   overflow-wrap: anywhere;
+}
+.dsh-workspace .plugin-request legend {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text);
+  margin-bottom: 6px;
 }
 .dsh-chat-settings {
   border-bottom: 1px solid var(--border);
@@ -196,7 +208,7 @@
 .dsh-permission-controls button {
   padding: 7px 12px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--muted);
   font: inherit;
@@ -204,7 +216,7 @@
 }
 .dsh-permission-controls button[aria-checked='true'] {
   color: var(--accent);
-  background: var(--bg);
+  background: var(--surface-active);
   border-color: var(--accent);
 }
 .dsh-permission-controls button:disabled {

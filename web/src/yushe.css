@@ -13,7 +13,7 @@
   align-items: center;
   padding: 24px 26px;
   border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border));
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 9%, var(--surface)), var(--surface));
 }
 
@@ -24,7 +24,7 @@
   height: 66px;
   color: var(--accent);
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
-  border-radius: 19px;
+  border-radius: var(--radius-xl);
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));
 }
 
@@ -32,24 +32,24 @@
 .yushe-hero p { max-width: 680px; margin: 0; color: var(--muted); line-height: 1.65; }
 .yushe-online { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); white-space: nowrap; }
 .yushe-online span { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
-.yushe-online.is-online { color: #238c68; }
-.yushe-online.is-online span { background: #2ca878; box-shadow: 0 0 0 5px color-mix(in srgb, #2ca878 16%, transparent); }
-.yushe-online.is-warning { color: #aa7316; }
-.yushe-online.is-warning span { background: #cf941e; }
+.yushe-online.is-online { color: var(--success); }
+.yushe-online.is-online span { background: var(--success); box-shadow: 0 0 0 5px color-mix(in srgb, var(--success) 16%, transparent); }
+.yushe-online.is-warning { color: var(--warning); }
+.yushe-online.is-warning span { background: var(--warning); }
 
 .yushe-connection-card { display: grid; gap: 10px; }
 .yushe-mode-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 4px 0 6px; }
-.yushe-mode-options button { display: flex; gap: 11px; align-items: flex-start; padding: 14px; text-align: left; color: var(--muted); border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); }
+.yushe-mode-options button { display: flex; gap: 11px; align-items: flex-start; padding: 14px; text-align: left; color: var(--muted); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-raised); }
 .yushe-mode-options button.active { color: var(--text); border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 15%, transparent); }
 .yushe-mode-options button svg { color: var(--accent); margin-top: 2px; }
 .yushe-mode-options b, .yushe-mode-options small { display: block; }
 .yushe-mode-options small { margin-top: 3px; color: var(--muted); font-size: 12px; }
 
 .yushe-capability-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.yushe-capability { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.yushe-capability { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 .yushe-capability svg { color: var(--accent); }
 .yushe-capability small { color: var(--muted); }
-.yushe-empty { grid-column: 1 / -1; padding: 18px; color: var(--muted); border: 1px dashed var(--border); border-radius: 12px; text-align: center; }
+.yushe-empty { grid-column: 1 / -1; padding: 18px; color: var(--muted); border: 1px dashed var(--border); border-radius: var(--radius-md); text-align: center; }
 
 .yushe-tools-card { display: grid; gap: 14px; }
 .yushe-tool-row { display: flex; gap: 14px; align-items: center; justify-content: space-between; padding: 13px 0; border-bottom: 1px solid var(--border); }
@@ -57,11 +57,11 @@
 .yushe-tool-row small { margin-top: 4px; color: var(--muted); }
 .yushe-tool-actions { display: flex; gap: 8px; align-items: center; }
 .yushe-tool-actions .standard-input { width: min(280px, 42vw); }
-.yushe-memory-list { display: grid; gap: 6px; padding: 12px 14px; border-radius: 10px; background: var(--surface-raised); }
+.yushe-memory-list { display: grid; gap: 6px; padding: 12px 14px; border-radius: var(--radius-md); background: var(--surface-raised); }
 .yushe-memory-list p { margin: 0; color: var(--muted); font-size: 13px; white-space: pre-wrap; }
-.yushe-json { max-height: 220px; overflow: auto; margin: 0; padding: 12px; border-radius: 10px; background: var(--surface-raised); color: var(--muted); font-size: 12px; }
+.yushe-json { max-height: 220px; overflow: auto; margin: 0; padding: 12px; border-radius: var(--radius-md); background: var(--surface-raised); color: var(--muted); font-size: 12px; }
 .yushe-chat-log { display: grid; gap: 8px; max-height: 260px; overflow: auto; }
-.yushe-chat-message { display: flex; gap: 9px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: var(--surface-raised); }
+.yushe-chat-message { display: flex; gap: 9px; align-items: flex-start; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-raised); }
 .yushe-chat-message.user { justify-content: flex-end; background: color-mix(in srgb, var(--accent) 11%, var(--surface-raised)); }
 .yushe-chat-message b { color: var(--accent); font-size: 12px; }
 .yushe-chat-message span { white-space: pre-wrap; line-height: 1.55; }

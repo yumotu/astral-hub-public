@@ -1,3 +1,19 @@
+.chat-file {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+.chat-file small {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
 .chat-file .chat-file-preview {
   flex: 1;
   min-width: 0;
@@ -15,54 +31,62 @@
   color: var(--muted);
 }
 .chat-file-preview > .chat-file-label {
+  flex: 1 1 auto;
   min-width: 0;
-  max-width: 200px;
+  max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--text-sm);
+  font-weight: 500;
 }
 .chat-file-visual {
   display: grid;
   place-items: center;
   flex: 0 0 auto;
   overflow: hidden;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
 }
 .chat-file-type {
-  width: 36px;
+  min-width: 44px;
+  max-width: 68px;
   height: 44px;
-  gap: 1px;
-  padding: 3px 2px;
+  gap: 2px;
+  padding: 4px 6px;
   color: var(--muted);
-  background: color-mix(in srgb, currentColor 9%, transparent);
+  background: color-mix(in srgb, currentColor 10%, var(--surface-soft));
+  border: 1px solid color-mix(in srgb, currentColor 24%, var(--border));
 }
 .chat-file-type b {
-  font-size: 8px;
-  line-height: 1;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  line-height: 1.1;
   letter-spacing: 0.02em;
 }
 .chat-file-type.kind-pdf {
-  color: #c86060;
+  color: var(--danger);
 }
 .chat-file-type.kind-document {
-  color: #648cd0;
+  color: var(--info);
 }
 .chat-file-type.kind-spreadsheet {
-  color: #579b7d;
+  color: var(--success);
 }
 .chat-file-type.kind-presentation {
-  color: #cb8a57;
+  color: var(--warning);
 }
 .chat-file-type.kind-archive {
-  color: #a68a52;
+  color: color-mix(in srgb, var(--warning) 75%, var(--muted));
 }
 .chat-file-type.kind-code {
-  color: #9482c3;
+  color: var(--accent);
 }
 .chat-file-type.kind-audio,
 .chat-file-type.kind-video {
-  color: #6a9fae;
+  color: color-mix(in srgb, var(--info) 75%, var(--success));
 }
 .chat-file-thumbnail {
   width: 68px;
@@ -80,13 +104,13 @@
 .chat-file .chat-file-preview:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
 }
 .chat-file-preview small {
   display: block;
-  font-size: 10px;
+  font-size: var(--text-xs);
   color: var(--muted);
-  margin-top: 4px;
+  margin-top: 3px;
 }
 .pi-file-preview-dialog {
   width: min(1000px, 100%);
@@ -110,7 +134,7 @@
   gap: 10px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--border);
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .pi-file-preview-meta button {
@@ -141,7 +165,7 @@
   height: auto;
   object-fit: contain;
   margin: auto;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: var(--surface-soft);
 }
 .pi-document-preview,
@@ -154,7 +178,7 @@
   background: var(--surface-soft);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
 }
 .pi-document-preview {
   font-family: inherit;
@@ -173,7 +197,7 @@
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 14px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .pi-sheet-select label {
@@ -190,7 +214,7 @@
   max-width: 100%;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 .pi-sheet-table table {
   border-collapse: collapse;
@@ -234,7 +258,7 @@
   overflow: auto;
   padding: 12px;
   background: var(--surface-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 .pi-pdf-canvas canvas {
   display: block;
@@ -243,6 +267,9 @@
   max-width: 100%;
 }
 @media (max-width: 600px) {
+  .chat-file-preview > .chat-file-label {
+    max-width: 100%;
+  }
   .pi-file-preview-dialog {
     padding: 16px;
   }

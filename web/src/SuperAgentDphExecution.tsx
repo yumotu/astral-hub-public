@@ -11,6 +11,12 @@ import { api } from './data';
 import { useBackLayer } from './back-navigation';
 import type { Settings } from './types';
 import './superagent-dph.css';
+export type DphExecutionTool = {
+  id: string;
+  name: string;
+  status: string;
+  output?: string;
+};
 export type DphExecutionData = {
   task: {
     id: string;
@@ -23,11 +29,37 @@ export type DphExecutionData = {
   execution: {
     sessionId: string;
     messages?: { id: string; role: string; text: string }[];
-    tools?: { id: string; name: string; status: string; output?: string }[];
+    tools?: DphExecutionTool[];
     usage?: Record<string, number>;
     readonly: boolean;
   };
 };
+export function fetchDphExecution(
+  settings: Settings,
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<DphExecutionData> {
+  return api<DphExecutionData>(
+    settings,
+    '/superagent/dph/tasks/' + taskId,
+    undefined,
+    'GET',
+    false,
+    { fresh: true, signal },
+  );
+}
+export function stopSuperAgentTask(
+  settings: Settings,
+  taskId: string,
+  revision: number,
+): Promise<{ task?: Partial<DphExecutionData['task']> & Record<string, unknown> }> {
+  return api<{ task?: Partial<DphExecutionData['task']> & Record<string, unknown> }>(
+    settings,
+    '/superagent/tasks/' + taskId,
+    { revision },
+    'DELETE',
+  );
+}
 const terminalStatuses = new Set(['succeeded', 'failed', 'cancelled', 'unknown']);
 export function SuperAgentDphExecution({
   settings,
@@ -77,14 +109,7 @@ export function SuperAgentDphExecution({
       if (reading || document.hidden) return;
       reading = true;
       try {
-        const result = await api<DphExecutionData>(
-          settings,
-          '/superagent/dph/tasks/' + taskId,
-          undefined,
-          'GET',
-          false,
-          { fresh: true },
-        );
+        const result = await fetchDphExecution(settings, taskId);
         if (!disposed) {
           setData(result);
           setError('');
@@ -116,22 +141,8 @@ export function SuperAgentDphExecution({
           task: { ...data.task, status: 'cancelled', report: '本期已停止。' },
         });
       else {
-        await api(
-          settings,
-          '/superagent/tasks/' + taskId,
-          { revision: data.task.revision },
-          'DELETE',
-        );
-        setData(
-          await api<DphExecutionData>(
-            settings,
-            '/superagent/dph/tasks/' + taskId,
-            undefined,
-            'GET',
-            false,
-            { fresh: true },
-          ),
-        );
+        await stopSuperAgentTask(settings, taskId, data.task.revision);
+        setData(await fetchDphExecution(settings, taskId));
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : '停止结果待核对。');

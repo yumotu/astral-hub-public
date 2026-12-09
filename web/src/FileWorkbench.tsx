@@ -120,7 +120,7 @@ export function FileWorkbenchProvider({
           height: view?.height || innerHeight,
           top: view?.offsetTop || 0,
           left: view?.offsetLeft || 0,
-          mobile: innerWidth <= 700 || window.matchMedia('(pointer: coarse)').matches,
+          mobile: innerWidth <= 768 || window.matchMedia('(pointer: coarse)').matches,
         });
         setSelection(
           text && position

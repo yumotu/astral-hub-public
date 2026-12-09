@@ -37,7 +37,7 @@
 .workbench-heading small {
   margin-top: 3px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-xs);
 }
 .workbench-file {
   display: flex;
@@ -63,8 +63,8 @@
   background: transparent;
   color: var(--muted);
   padding: 5px 7px;
-  border-radius: 5px;
-  font-size: 11px;
+  border-radius: var(--radius-xs);
+  font-size: var(--text-xs);
 }
 .workbench-toolbar button[aria-pressed='true'] {
   background: var(--surface-active);
@@ -85,7 +85,7 @@
 .workbench-document > pre {
   white-space: pre;
   padding: 14px;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .workbench-editor {
   height: 100%;
@@ -105,7 +105,7 @@
   flex-wrap: wrap;
 }
 .workbench-error {
-  color: var(--danger, #ef4444);
+  color: var(--danger);
 }
 .workbench-error p {
   margin: 0;
@@ -115,7 +115,7 @@
   display: flex;
   justify-content: space-between;
   padding: 7px 12px;
-  font-size: 10px;
+  font-size: var(--text-xs);
   color: var(--muted);
   border-top: 1px solid var(--border);
 }
@@ -163,15 +163,15 @@
 }
 .temporary-chat header span {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-xs);
   flex: 1;
 }
 .selection-quote {
   margin: 0 12px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   background: var(--surface-soft);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   padding: 8px;
 }
 .selection-quote pre {
@@ -188,7 +188,7 @@
 }
 .temporary-question {
   background: var(--surface-active);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 9px 12px;
   white-space: pre-wrap;
 }
@@ -211,7 +211,7 @@
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 9px 10px;
   font: inherit;
   font-size: 12px;
@@ -225,12 +225,12 @@
   margin-top: 7px;
 }
 .temporary-chat form button {
-  font-size: 11px;
+  font-size: var(--text-xs);
   min-height: 30px;
 }
 .selection-question {
   position: fixed;
-  z-index: 190;
+  z-index: var(--z-popover);
   right: auto;
   bottom: auto;
   display: flex;
@@ -241,13 +241,13 @@
   background: var(--surface);
   color: var(--accent);
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   box-shadow: 0 4px 18px #0002;
   font-size: 12px;
 }
 .selection-question[data-mobile] {
   min-height: 44px;
-  border-radius: 22px;
+  border-radius: var(--radius-xl);
   background: var(--accent);
   color: var(--on-accent);
   border-color: transparent;
@@ -261,7 +261,7 @@
   }
   .file-workbench {
     position: fixed;
-    z-index: 205;
+    z-index: var(--z-drawer);
     top: 56px;
     right: 0;
     bottom: 0;
@@ -279,7 +279,7 @@
   .file-workbench {
     inset: 0;
     width: 100%;
-    z-index: 230;
+    z-index: var(--z-modal);
     box-shadow: none;
     padding-top: env(safe-area-inset-top);
     padding-bottom: env(safe-area-inset-bottom);
@@ -296,7 +296,7 @@
     background: var(--surface-soft);
     color: var(--muted);
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     min-height: 36px;
     font-size: 12px;
   }
@@ -371,7 +371,7 @@
 }
 .workbench-confirm button {
   min-height: 34px;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .file-workbench.only-temporary .workbench-mobile-tabs {
   display: none;
@@ -409,7 +409,7 @@
 .temporary-lifetime {
   margin: 0 12px 8px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .temporary-lifetime summary {
   cursor: pointer;
@@ -423,7 +423,7 @@
 }
 .temporary-lifetime button {
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   padding: 5px 9px;
   background: var(--surface);
   color: var(--text);

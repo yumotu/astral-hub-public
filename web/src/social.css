@@ -1,0 +1,876 @@
+/* 联系人页：聊天、联系人与地图。
+   断点只用 768 / 480 / 360px。手机上对话列表与聊天详情叠在同一格，切换只改变位置和透明度；
+   对话区的高度按它到页面顶部的距离算出来，不写死。卡片、状态胶囊等通用样式在 page-kit.css。 */
+.social-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding-bottom: 24px;
+}
+/* 对话区自己留出了到底部的距离，页面不再另加。 */
+.social-page:has(.social-chat:not(.social-skeleton)) {
+  padding-bottom: 0;
+}
+
+/* ---------- 页头 ---------- */
+.social-head {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+}
+.social-head-copy {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+.social-page .eyebrow {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+/* 标题按词组折行：两个词组各自不拆开，放不下时在词组之间换行。 */
+.social-title {
+  margin: 4px 0 0;
+  font-family: inherit;
+  font-size: var(--text-xl);
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text);
+  text-wrap: balance;
+}
+.social-title span,
+.social-title em {
+  display: inline-block;
+}
+.social-title em {
+  font-style: normal;
+  color: var(--accent);
+}
+.social-head-copy > p {
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+  line-height: 20px;
+  color: var(--muted);
+}
+.social-head-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  padding-bottom: 2px;
+}
+
+/* ---------- 分段标签（滑动指示条只做位移动画） ---------- */
+.social-tabbar {
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm);
+}
+.social-tab-pill {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 3);
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  transform: translate3d(calc(var(--tab, 0) * 100%), 0, 0);
+  transition: transform var(--dur-normal) var(--ease-out-expo);
+  pointer-events: none;
+}
+.social-tab {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-standard);
+}
+.social-tab > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.social-tab > span:not(.page-badge):not(.unread-count) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.social-tab[aria-selected='true'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* ---------- 分段面板 ---------- */
+.social-panel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.social-panel[data-tab='chat'] {
+  gap: 0;
+}
+
+/* ---------- 对话区：列表与聊天详情 ---------- */
+.social-chat {
+  --social-bottom: 16px;
+  display: grid;
+  grid-template-columns: clamp(200px, 32%, 300px) minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  /* 高度 = 视口高度 − 到页面顶部的距离 − 底部留白；窗口太矮时至少保留 320px。 */
+  height: max(
+    320px,
+    calc(var(--app-viewport-height, 100dvh) - var(--social-top, 100dvh) - var(--social-bottom))
+  );
+}
+.social-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm);
+}
+.social-pane-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+.social-pane-head h2 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+}
+.social-pane-head small {
+  margin-left: auto;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--muted);
+}
+.social-avatar {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--tint, var(--accent)) 14%, var(--surface-elevated));
+  color: var(--tint, var(--accent));
+  font-family: inherit;
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 1;
+}
+.social-avatar-sm {
+  width: 32px;
+  height: 32px;
+  font-size: var(--text-base);
+}
+.social-scroll {
+  flex: 1 1 0%;
+  min-height: 0;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.social-convs {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.social-conv {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+.social-conv:hover:not(:disabled) {
+  background: var(--surface-soft);
+}
+.social-conv[aria-current='true'] {
+  background: var(--accent-soft);
+}
+.social-conv-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.social-conv-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--text-base);
+  line-height: 20px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.social-conv-preview {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  line-height: 18px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.social-conv-side {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+}
+.social-conv-time {
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.social-detail-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.social-back {
+  display: none;
+  margin-left: -6px;
+}
+.social-detail-id {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.social-detail-id h2 {
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.social-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: var(--text-xs);
+  line-height: 20px;
+  color: var(--muted);
+}
+.social-msgs {
+  flex: 1 1 0%;
+  min-height: 0;
+  padding: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.social-msgs-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.social-older {
+  align-self: center;
+}
+.social-day {
+  display: grid;
+  place-items: center;
+}
+.social-day span {
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-active);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+.social-msg {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  max-width: min(80%, 540px);
+}
+.social-msg.is-mine {
+  align-items: flex-end;
+  margin-left: auto;
+}
+.social-bubble {
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
+  border-bottom-left-radius: var(--radius-xs);
+  background: var(--surface-active);
+  font-size: var(--text-base);
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* 自己的消息用浅色底加描边：正文与背景的对比度在深浅两套主题下都高于 4.5:1。 */
+.social-msg.is-mine .social-bubble {
+  border-radius: var(--radius-lg);
+  border-bottom-right-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.social-msg-time {
+  font-size: var(--text-xs);
+  line-height: 16px;
+  color: var(--muted);
+}
+.social-composer {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+}
+.social-composer textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  max-height: 132px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font: inherit;
+  font-size: var(--text-md);
+  line-height: 20px;
+  color: var(--text);
+  resize: none;
+  overflow-y: auto;
+  transition: border-color var(--dur-fast) var(--ease-standard);
+}
+.social-composer textarea::placeholder {
+  color: var(--muted);
+}
+
+/* ---------- 联系人 ---------- */
+.social-contacts {
+  display: grid;
+  gap: 12px;
+}
+/* 行内的添加联系人表单 */
+.social-add {
+  border-color: var(--accent);
+}
+.social-add[hidden] {
+  display: none;
+}
+.social-add-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text);
+}
+.social-add-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+}
+.social-add-head h2 > svg {
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+.social-add-head .icon-btn {
+  margin-left: auto;
+  color: var(--muted);
+}
+.social-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.social-field > span {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.social-add-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.social-contact-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.social-contact {
+  gap: 10px;
+}
+.social-contact-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.social-contact-id {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.social-contact-id h2 {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.social-contact-id small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.social-contact-bio {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 20px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.social-contact-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.social-contact-city {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--muted);
+}
+.social-more {
+  font-size: var(--text-xs);
+}
+.social-more summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  list-style: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.social-more summary::-webkit-details-marker {
+  display: none;
+}
+.social-more summary:hover {
+  color: var(--text);
+  background: var(--surface-active);
+}
+.social-more[open] {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+}
+.social-more p {
+  margin: 0 0 6px;
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+/* 申请与位置分享共用的列表行 */
+.social-rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.social-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.social-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.social-row:last-child {
+  padding-bottom: 0;
+}
+.social-row-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+/* 第二行放状态胶囊和账号 */
+.social-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+.social-row-copy b {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.social-row-copy small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.social-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.social-row-actions .icon-btn {
+  width: 28px;
+  height: 28px;
+}
+.social-row-actions .icon-btn > svg {
+  width: 16px;
+  height: 16px;
+}
+.social-dot {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.social-dot.is-me {
+  background: var(--success-bg);
+  color: var(--success);
+}
+.social-dot > svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* ---------- 地图与位置分享 ---------- */
+.social-map-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
+  gap: 12px;
+  align-items: start;
+}
+.social-map-grid > .social-sharing {
+  grid-column: 1 / -1;
+}
+.social-map {
+  position: relative;
+  gap: 0;
+  aspect-ratio: 2 / 1;
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface-soft);
+}
+.social-map .contact-map {
+  height: 100%;
+  z-index: var(--z-base);
+}
+.social-map > .field-help {
+  margin: 0;
+  padding: 8px 12px;
+}
+.social-map-placeholder {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 24px;
+  text-align: center;
+  background: radial-gradient(ellipse at 30% 30%, var(--surface-active) 0, transparent 55%);
+}
+.social-map-placeholder strong {
+  font-size: var(--text-md);
+  color: var(--text);
+}
+.social-map-placeholder p {
+  max-width: 420px;
+  margin: 0 0 10px;
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  color: var(--muted);
+}
+.social-inline-empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.social-share {
+  gap: 10px;
+}
+.social-share-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.social-share h2 {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text);
+}
+.social-share-state {
+  margin: 2px 0 0;
+  font-size: var(--text-sm);
+  line-height: 18px;
+  color: var(--muted);
+}
+.social-share-top .page-pill {
+  margin-top: 2px;
+  margin-left: auto;
+}
+.social-share-duration {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.social-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---------- 加载中的骨架屏（静态，不循环动画）；通用的骨架块在 page-kit.css ---------- */
+.social-skeleton {
+  height: auto;
+  min-height: 320px;
+}
+.social-skeleton .social-pane-head {
+  padding: 0 14px;
+}
+.social-sk-list {
+  display: grid;
+  gap: 14px;
+  padding: 16px 14px;
+}
+.social-sk-msgs {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 14px;
+}
+.social-sk-bubble {
+  width: min(62%, 320px);
+  height: 40px;
+  border-radius: var(--radius-lg);
+}
+.social-sk-bubble.is-mine {
+  margin-left: auto;
+}
+.social-sk-bubble.page-sk-short {
+  width: min(42%, 220px);
+}
+
+/* ---------- 手机（不宽于 768px）：同一时间只显示对话列表或聊天详情 ---------- */
+@media (max-width: 768px) {
+  .workspace > main:has(> .social-page) {
+    padding-top: 12px;
+    padding-inline: 12px;
+  }
+  .deepseek-shell .social-head-copy,
+  .deepseek-shell .social-tabbar,
+  .deepseek-shell .social-head:not(:has(.primary)) {
+    display: none;
+  }
+  .deepseek-shell .social-head-actions {
+    padding-bottom: 0;
+  }
+  .social-page {
+    gap: 12px;
+  }
+  .social-head {
+    align-items: flex-start;
+  }
+  /* 手机上不单独显示刷新按钮，联系人每 5 秒自动更新；读取失败时有「重试」。 */
+  .social-head-actions .icon-btn {
+    display: none;
+  }
+  .social-chat {
+    --social-bottom: calc(var(--bottom-nav-space, 0px) + 24px);
+    grid-template-columns: minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .social-list,
+  .social-detail {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .social-detail {
+    z-index: 1;
+  }
+  .social-pane {
+    transition:
+      transform var(--dur-drawer) var(--ease-out-expo),
+      opacity var(--dur-drawer) var(--ease-out-expo);
+  }
+  /* 静止时详情不可见、不响应，并且停在原位；只有切换的瞬间才移到右侧。 */
+  .social-chat[data-view='list'] .social-detail {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .social-chat[data-view='detail'] .social-list {
+    opacity: 0;
+    pointer-events: none;
+    transform: translate3d(-28%, 0, 0);
+  }
+  .social-chat[data-anim='opening'] .social-detail {
+    transition: none;
+    visibility: visible;
+    transform: translate3d(100%, 0, 0);
+  }
+  .social-chat[data-anim='closing'] .social-detail {
+    visibility: visible;
+    transform: translate3d(100%, 0, 0);
+  }
+  .social-chat[data-anim='reset'] .social-pane {
+    transition: none;
+  }
+  .social-back {
+    display: inline-grid;
+  }
+  /* 手机上只显示对话列表，加载指示也只保留列表骨架。 */
+  .social-sk-detail {
+    display: none;
+  }
+  .social-map-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .social-map {
+    aspect-ratio: 16 / 10;
+  }
+}
+
+/* ---------- 窄屏手机 ---------- */
+@media (max-width: 480px) {
+  .social-panel {
+    gap: 12px;
+  }
+  /* 窄屏标签行：收紧间距，文字和未读数并排放得下。 */
+  .social-tab {
+    gap: 4px;
+    padding: 0 4px;
+  }
+  .social-detail-head {
+    padding: 6px 8px 6px 10px;
+    min-height: 52px;
+  }
+  .social-msgs {
+    padding: 12px 10px;
+  }
+  .social-composer {
+    padding: 8px;
+  }
+  .social-contact {
+    padding: 12px;
+  }
+  .social-contact-top {
+    gap: 8px;
+  }
+  /* 窄屏卡片里不显示账号名，城市和「发消息」留在同一行。 */
+  .social-contact-id small {
+    display: none;
+  }
+  .social-share {
+    padding: 12px;
+  }
+}
+
+/* ---------- 极窄手机：联系人卡片改为单列 ---------- */
+@media (max-width: 360px) {
+  .social-contact-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* 极窄时标签只留文字和未读数。 */
+  .social-tab > svg {
+    display: none;
+  }
+  .social-share-actions > button {
+    padding: 0 10px;
+  }
+  .social-conv {
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .social-conv .social-avatar {
+    width: 36px;
+    height: 36px;
+  }
+  .social-msgs {
+    padding: 10px 8px;
+  }
+}

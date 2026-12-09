@@ -15,7 +15,7 @@
 .conversation-preparation-row small {
   display: block;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .preparing-workspace .chat-panel > .error {
   max-height: 80px;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BarChart3, BookOpen, ChevronRight, ExternalLink, FileText, LineChart, LoaderCircle, MessageSquareText, Plus, Radar, RefreshCw, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
+import type { CSSProperties } from 'react';
+import { Activity, AlertTriangle, BarChart3, BookOpen, ChevronRight, ExternalLink, FileText, LineChart, LoaderCircle, MessageSquareText, Plus, Radar, RefreshCw, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, TrendingUp, Wallet, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { analyzeInvestmentMarketArea } from '../../shared/investment-market-analysis.mjs';
 import { api } from './data';
@@ -7,6 +8,8 @@ import type { Settings } from './types';
 import { investmentDemoDashboard, investmentDemoHoldings, isInvestmentDemo, isInvestmentMobileDemo } from './investment-demo';
 import { InvestmentDphSearch, useInvestmentDphResearch } from './InvestmentDphSearch';
 import type { InvestmentResearchFinding } from './InvestmentDphSearch';
+import { useOptionalMobilePanels } from './MobilePanels';
+import { PageSectionPanel } from './PageSectionPanel';
 
 type RiskProfile = 'conservative' | 'balanced' | 'growth';
 type AssetType =
@@ -157,6 +160,20 @@ const views = [
   ['market', '市场态势'],
   ['stocks', '长期股票'],
 ] as const;
+type InvestmentView = (typeof views)[number][0];
+
+// 投资研究的栏目。手机上从右侧栏目面板切换，不再在页面顶部占一行。
+const INVESTMENT_SECTIONS: ReadonlyArray<{
+  id: InvestmentView;
+  label: string;
+  description: string;
+  icon: LucideIcon;
+}> = [
+  { id: 'portfolio', label: '资产总览', description: '总资产、配置与持仓', icon: Wallet },
+  { id: 'funds', label: '基金筛选', description: '候选基金与快速估值', icon: SlidersHorizontal },
+  { id: 'market', label: '市场态势', description: '指数、行业与资金', icon: Activity },
+  { id: 'stocks', label: '长期股票', description: '候选股票与长期研究', icon: TrendingUp },
+];
 
 function selectedDemoAsset(link: string | null): Extract<AssetSelection, { kind: RankingKind }> | null {
   const [kind, code] = link?.split(':') ?? [];
@@ -204,6 +221,11 @@ function money(value: unknown) {
     : '—';
 }
 
+/** 净值与成本价保留四位小数；金额仍用 money()。 */
+function nav(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(4) : '—';
+}
+
 function holdingGain(holding: Holding) {
   if (holding.current_price === null || holding.cost_basis === null) return null;
   return Number(((holding.current_price - holding.cost_basis) * holding.quantity).toFixed(2));
@@ -242,6 +264,24 @@ function signedMoney(value: number | null) {
 
 function gainTone(value: number | null) {
   return value ? (value > 0 ? 'investment-gain-positive' : 'investment-gain-negative') : undefined;
+}
+
+function holdingStatus(holding: Holding): { label: string; tone: 'success' | 'warning' } {
+  if (holding.current_price === null || holding.value === null) return { label: '待补价格', tone: 'warning' };
+  if (!holding.price_as_of) return { label: '待刷新', tone: 'warning' };
+  return { label: '正常', tone: 'success' };
+}
+
+function shareOf(value: number | null, total: number) {
+  return total > 0 && value !== null ? (value / total) * 100 : 0;
+}
+
+function shareStyle(share: number): CSSProperties {
+  return { '--progress': Math.min(1, share / 100) } as CSSProperties;
+}
+
+function openOnActivate(event: React.KeyboardEvent, open: () => void) {
+  if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
 }
 
 function assetResearchUrl(kind: AssetSelection['kind'], name: string, symbol: string, assetType?: AssetType) {
@@ -339,7 +379,7 @@ function TrendChart({ name, series }: { name: string; series: HistorySeries | nu
   const change = series.change_percent;
   return (
     <div className="investment-trend-wrap">
-      <div className="investment-trend-meta"><span>{series.unit || '指数化走势'} · {series.granularity === 'day' ? '每日' : series.period}</span><strong className={typeof change === 'number' && change < 0 ? 'investment-metric-negative' : 'investment-metric-positive'}>{typeof change === 'number' ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '区间涨跌 —'}</strong></div>
+      <div className="investment-trend-meta"><span>{series.unit || '指数化走势'} · {series.granularity === 'day' ? '每日' : series.period}</span><strong className={gainTone(typeof change === 'number' ? change : null)}>{typeof change === 'number' ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '区间涨跌 —'}</strong></div>
       <svg className="investment-trend-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${name} ${series.period}历史走势`} preserveAspectRatio="none"
         onPointerMove={(event) => {
           if (!hasDailyDates) return;
@@ -480,8 +520,28 @@ function AssetDetailPanel({ selection, holdings, settings, demo, onOpenResearch,
   const canResearch = marketCode.test(symbol) && ['fund', 'cash_management', 'domestic_equity', 'international_equity', 'gold', 'bond'].includes(assetType);
   const [live, setLive] = useState<AssetResearch | null>(null);
   const [lookupError, setLookupError] = useState('');
+  const [leaving, setLeaving] = useState(false);
   const panel = useRef<HTMLElement>(null);
-  useEffect(() => { panel.current?.scrollIntoView({ block: 'start' }); }, []);
+  const closeTimer = useRef<number | undefined>(undefined);
+  // 打开详情时焦点所在的持仓行或卡片；关闭后把焦点还给它。
+  const opener = useRef<HTMLElement | null>(null);
+  const requestClose = () => {
+    if (leaving) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { onClose(); return; }
+    setLeaving(true);
+    closeTimer.current = window.setTimeout(onClose, 150);
+  };
+  useEffect(() => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    panel.current?.focus();
+  }, []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(closeTimer.current);
+      opener.current?.focus();
+    },
+    [],
+  );
   useEffect(() => {
     if (demo || !canResearch) return;
     const stop = new AbortController();
@@ -543,34 +603,37 @@ function AssetDetailPanel({ selection, holdings, settings, demo, onOpenResearch,
   const source = research.sources?.join(' · ') || (demo ? '演示快照' : holding?.source || '待查证');
   const asOf = research.as_of || holding?.price_as_of || null;
   const url = assetResearchUrl(selection.kind, name, symbol, holding?.asset_type);
-  const details = holding
+  const details: { label: string; content: string; tone?: string }[] = holding
     ? [
-        ['市值', value === null ? '待补价格' : `${money(value)} ${holding.currency}`],
-        ['较上一交易日', dayGain === null ? '待补充' : `${signedMoney(dayGain)}${dayGainPercent === null ? '' : ` (${percent(dayGainPercent)})`}`],
-        ['累计盈亏', totalGain === null ? '待补充' : `${totalGain >= 0 ? '+' : ''}${money(totalGain)} (${totalGainPercent ?? '—'}%)`],
-        ['组合占比', total > 0 && value !== null ? `${((value / total) * 100).toFixed(1)}%` : '—'],
-        ['数量', String(holding.quantity)],
-        ['成本价 / 现价', `${money(holding.cost_basis)} / ${money(holding.current_price)}`],
+        { label: '市值', content: value === null ? '待补价格' : `${money(value)} ${holding.currency}` },
+        { label: '较上一交易日', content: dayGain === null ? '待补充' : `${signedMoney(dayGain)}${dayGainPercent === null ? '' : ` (${percent(dayGainPercent)})`}`, tone: gainTone(dayGain) },
+        { label: '累计盈亏', content: totalGain === null ? '待补充' : `${totalGain >= 0 ? '+' : ''}${money(totalGain)} (${totalGainPercent ?? '—'}%)`, tone: gainTone(totalGain) },
+        { label: '组合占比', content: total > 0 && value !== null ? `${((value / total) * 100).toFixed(1)}%` : '—' },
+        { label: '数量', content: String(holding.quantity) },
+        { label: '成本价 / 现价', content: `${nav(holding.cost_basis)} / ${nav(holding.current_price)}` },
       ]
     : ranking?.band === '行情观察' ? [
-        ['现价', money(metric(ranking.metrics, 'price'))],
-        ['相对前收盘', percent(metric(ranking.metrics, 'change_1d'))],
-        ['行情日期', String(ranking.metrics?.data_as_of || '—')],
+        { label: '现价', content: money(metric(ranking.metrics, 'price')) },
+        { label: '相对前收盘', content: percent(metric(ranking.metrics, 'change_1d')), tone: gainTone(metric(ranking.metrics, 'change_1d')) },
+        { label: '行情日期', content: String(ranking.metrics?.data_as_of || '—') },
       ] : [
-        ['研究评分', score(ranking?.score)],
-        ['近 3 年年化', percent(metric(ranking?.metrics, 'annualized_return_3y'))],
-        ['近 3 年最大回撤', percent(metric(ranking?.metrics, 'max_drawdown_3y'))],
-        ['研究区间', ranking?.band || '—'],
-        ['置信度', percent(ranking?.confidence)],
-        ['标的类型', assetTypeLabels[assetType] || '股票'],
+        { label: '研究评分', content: score(ranking?.score) },
+        { label: '近 3 年年化', content: percent(metric(ranking?.metrics, 'annualized_return_3y')), tone: gainTone(metric(ranking?.metrics, 'annualized_return_3y')) },
+        { label: '近 3 年最大回撤', content: percent(metric(ranking?.metrics, 'max_drawdown_3y')), tone: gainTone(metric(ranking?.metrics, 'max_drawdown_3y')) },
+        { label: '研究区间', content: ranking?.band || '—' },
+        { label: '置信度', content: percent(ranking?.confidence) },
+        { label: '标的类型', content: assetTypeLabels[assetType] || '股票' },
       ];
   return (
-    <section ref={panel} className="investment-card investment-asset-detail" aria-label={`${name}详情`} aria-busy={waitingForResearch}>
+    <div className={`investment-detail-root${leaving ? ' is-leaving' : ''}`} onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); requestClose(); } }}>
+      <div className="investment-detail-backdrop" aria-hidden="true" onClick={requestClose} />
+      <aside ref={panel} tabIndex={-1} className="investment-detail-drawer" role="dialog" aria-modal="true" aria-label={`${name}详情`}>
+    <section className="investment-card investment-asset-detail" aria-busy={waitingForResearch}>
       <div className="investment-card-heading">
         <div><span className="investment-eyebrow">{isHolding ? '持仓详情' : '研究详情'}</span><h2>{name}</h2><p className="investment-detail-symbol">{assetTypeLabels[assetType] || '股票'} · {symbol || '无代码'}</p></div>
-        <button className="icon-button" type="button" aria-label="关闭资产详情" onClick={onClose}><X size={17} /></button>
+        <button className="icon-button" type="button" aria-label="关闭资产详情" onClick={requestClose}><X size={17} /></button>
       </div>
-      <div className="investment-detail-grid">{details.map(([label, content]) => <div key={label}><small>{label}</small><strong>{content}</strong></div>)}</div>
+      <div className="investment-detail-grid">{details.map((item) => <div key={item.label}><small>{item.label}</small><strong className={item.tone}>{item.content}</strong></div>)}</div>
       {canResearch && !waitingForResearch && <InvestmentDphSearch control={dph} demo={demo} onOpen={onOpenResearch} />}
       {waitingForResearch ? <div className="investment-loading" role="status"><LoaderCircle className="spin" />正在读取标的日线和公开资料…</div> : <div className="investment-research-windows">
         {canResearch && <>
@@ -609,6 +672,8 @@ function AssetDetailPanel({ selection, holdings, settings, demo, onOpenResearch,
       <div className="investment-detail-footer"><span>{source}{asOf ? ` · ${dateLabel(asOf)}` : ''}</span>{url && <a className="secondary investment-detail-link" href={url} target="_blank" rel="noreferrer"><ExternalLink size={14} />查看公开资料</a>}</div>
       <p className="investment-muted">走势、估值、风险和分红信息用于研究参考，公开网页用于补充资料，净值和成交状态以对应官方披露或交易所数据为准。</p>
     </section>
+      </aside>
+    </div>
   );
 }
 
@@ -679,7 +744,7 @@ function MarketAreaCard({ area, overseasIndices }: { area: MarketArea; overseasI
         <div><small>领域报价</small><strong>{area.quote?.value == null ? '—' : area.quote.unit === 'USD/CNY' ? `${area.quote.value.toFixed(4)} USD/CNY` : `${money(area.quote.value)} ${area.quote.unit || ''}`}</strong></div>
         <div><small>数据日期</small><strong>{area.market.as_of || '—'}</strong></div>
       </div>
-      <p className="investment-market-area-foot">{area.quote?.change_1d == null ? '暂无同口径前值' : `较${area.id === 'fx' ? '前次报价' : '前收盘'} ${area.quote.change_1d >= 0 ? '+' : ''}${area.quote.change_1d.toFixed(2)}%`} · {area.source || '等待数据源'}</p>
+      <p className="investment-market-area-foot">{area.quote?.change_1d == null ? '暂无同口径前值' : <>较{area.id === 'fx' ? '前次报价' : '前收盘'} <b className={gainTone(area.quote.change_1d)}>{`${area.quote.change_1d >= 0 ? '+' : ''}${area.quote.change_1d.toFixed(2)}%`}</b></>} · {area.source || '等待数据源'}</p>
       <section className="investment-market-analysis" aria-label={`${area.title}分析`}>
         <h3><BarChart3 size={15} aria-hidden="true" />市场分析</h3>
         <p className="investment-market-analysis-summary">{analysis.summary}</p>
@@ -702,7 +767,7 @@ function MarketAreaCard({ area, overseasIndices }: { area: MarketArea; overseasI
             {overseasIndices.length ? <div className="investment-index-grid">
               {overseasIndices.map((item, index) => <div key={`${String(item.code || item.symbol || 'index')}-${index}`}>
                 <strong>{String(item.name || item.code || '指数')}</strong>
-                <span>{typeof item.change_1d === 'number' && item.change_1d > 0 ? '+' : ''}{percent(item.change_1d)}</span>
+                <span className={gainTone(typeof item.change_1d === 'number' ? item.change_1d : null)}>{typeof item.change_1d === 'number' && item.change_1d > 0 ? '+' : ''}{percent(item.change_1d)}</span>
                 <small>{[item.region || item.currency, item.data_as_of].filter(Boolean).map(String).join(' · ')}</small>
               </div>)}
             </div> : <p className="investment-muted">当前数据源尚未返回海外指数。</p>}
@@ -746,6 +811,8 @@ function HoldingsPanel({
   const [costBasis, setCostBasis] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const nameInput = useRef<HTMLInputElement>(null);
+  const total = holdings.reduce((sum, item) => sum + (item.value || 0), 0);
   const add = async (event: React.FormEvent) => {
     event.preventDefault();
     if (demo) return;
@@ -811,7 +878,7 @@ function HoldingsPanel({
         <p className="investment-muted">{demo ? '这是完整合成数据，用于展示桌面端和手机端布局，不会写入真实账号。' : '只保存到当前账号，用于组合分析和推荐。不会自动读取邮箱、文件或第三方账户。'}</p>
         <form className="investment-holding-form" onSubmit={add}>
           <label>资产类别<select value={assetType} onChange={(event) => setAssetType(event.target.value as AssetType)} disabled={demo}>{Object.entries(assetTypeLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-          <label>名称<input value={demo ? '演示持仓仅供查看' : name} onChange={(event) => setName(event.target.value)} placeholder="例如：沪深300ETF" required disabled={demo} /></label>
+          <label>名称<input ref={nameInput} value={demo ? '演示持仓仅供查看' : name} onChange={(event) => setName(event.target.value)} placeholder="例如：沪深300ETF" required disabled={demo} /></label>
           <label>代码或符号<input value={demo ? '—' : symbol} onChange={(event) => setSymbol(event.target.value)} placeholder="可选" disabled={demo} /></label>
           <label>数量<input value={demo ? '—' : quantity} onChange={(event) => setQuantity(event.target.value)} inputMode="decimal" type="number" min="0" step="any" required disabled={demo} /></label>
           <label>当前价格<input value={demo ? '—' : currentPrice} onChange={(event) => setCurrentPrice(event.target.value)} inputMode="decimal" type="number" min="0" step="any" placeholder="可选" disabled={demo} /></label>
@@ -819,15 +886,53 @@ function HoldingsPanel({
           <button className="primary investment-add-holding" disabled={busy || demo}><Plus size={15} />{demo ? '演示模式不可写入' : '添加持仓'}</button>
         </form>
         {error && <p className="error investment-error" role="alert">{error}</p>}
-        {holdings.length ? <div className="investment-holding-list">{holdings.map((holding) => {
-          const gain = holdingGain(holding);
-          const gainPercent = holdingGainPercent(holding);
-          return <div className="investment-holding-row investment-holding-row-button" role="button" tabIndex={0} key={holding.id} onClick={() => onSelectHolding(holding)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelectHolding(holding); } }}>
-            <div className="investment-holding-main"><strong>{holding.name}</strong><small>{assetTypeLabels[holding.asset_type]} · {holding.symbol || '无代码'} · 份额 {holding.quantity}</small><small>成本 {money(holding.cost_basis)} · 现价 {money(holding.current_price)} · {holding.currency}</small><small>来源 {holding.source} · 数据 {holding.price_as_of ? new Date(holding.price_as_of).toLocaleString('zh-CN') : '待补充'}</small></div>
-            <div className="investment-holding-value"><strong>{holding.value === null ? '待补价格' : `${money(holding.value)} ${holding.currency}`}</strong><small className={gain !== null && gain >= 0 ? 'investment-gain-positive' : 'investment-gain-negative'}>{gain === null ? '盈亏待补充' : `盈亏 ${gain >= 0 ? '+' : ''}${money(gain)} (${gainPercent}%)`}</small></div>
-            {!demo && <button className="icon-button" type="button" aria-label={`删除${holding.name}`} onClick={(event) => { event.stopPropagation(); void remove(holding.id); }} disabled={busy}><Trash2 size={15} /></button>}
-          </div>;
-        })}</div> : <div className="investment-empty investment-portfolio-empty"><p>还没有保存的持仓。</p><small>添加股票、基金、黄金、货币、债券或现金后，系统才会生成组合级操作建议。</small></div>}
+        {holdings.length ? <>
+          <div className="investment-table-wrap">
+            <table className="investment-table">
+              <thead><tr>
+                <th className="investment-col-name">名称 / 代码</th>
+                <th className="investment-col-num">净值</th>
+                <th className="investment-col-num">涨跌幅</th>
+                <th className="investment-col-num">持有金额</th>
+                <th className="investment-col-share">占比</th>
+                <th className="investment-col-status">状态</th>
+                {!demo && <th className="investment-col-actions"><span className="sr-only">操作</span></th>}
+              </tr></thead>
+              <tbody>{holdings.map((holding) => {
+                const dayPercent = holdingDayGainPercent(holding);
+                const share = shareOf(holding.value, total);
+                const status = holdingStatus(holding);
+                return <tr key={holding.id} role="button" tabIndex={0} aria-label={`查看 ${holding.name} 详情`} onClick={() => onSelectHolding(holding)} onKeyDown={(event) => openOnActivate(event, () => onSelectHolding(holding))}>
+                  <td className="investment-col-name"><b>{holding.name}</b><small>{assetTypeLabels[holding.asset_type]} · {holding.symbol || '无代码'}</small></td>
+                  <td className="investment-col-num">{nav(holding.current_price)}</td>
+                  <td className={`investment-col-num ${gainTone(dayPercent) ?? ''}`}>{percent(dayPercent)}</td>
+                  <td className="investment-col-num">{holding.value === null ? '待补价格' : `${money(holding.value)} ${holding.currency}`}</td>
+                  <td className="investment-col-share"><span className="investment-share-bar"><span style={shareStyle(share)} /></span><b>{share.toFixed(1)}%</b></td>
+                  <td className="investment-col-status"><span className="investment-status-pill" data-tone={status.tone}>{status.label}</span></td>
+                  {!demo && <td className="investment-col-actions"><button className="icon-button" type="button" aria-label={`删除${holding.name}`} onClick={(event) => { event.stopPropagation(); void remove(holding.id); }} disabled={busy}><Trash2 size={15} /></button></td>}
+                </tr>;
+              })}</tbody>
+            </table>
+          </div>
+          <div className="investment-holding-cards">{holdings.map((holding) => {
+            const gain = holdingGain(holding);
+            const gainPercent = holdingGainPercent(holding);
+            const dayPercent = holdingDayGainPercent(holding);
+            const share = shareOf(holding.value, total);
+            const status = holdingStatus(holding);
+            return <div className="investment-holding-card" role="button" tabIndex={0} key={holding.id} aria-label={`查看 ${holding.name} 详情`} onClick={() => onSelectHolding(holding)} onKeyDown={(event) => openOnActivate(event, () => onSelectHolding(holding))}>
+              <div className="investment-holding-card-head"><b>{holding.name}</b><span className="investment-status-pill" data-tone={status.tone}>{status.label}</span>{!demo && <button className="icon-button" type="button" aria-label={`删除${holding.name}`} onClick={(event) => { event.stopPropagation(); void remove(holding.id); }} disabled={busy}><Trash2 size={15} /></button>}</div>
+              <small>{assetTypeLabels[holding.asset_type]} · {holding.symbol || '无代码'} · 份额 {holding.quantity}</small>
+              <div className="investment-holding-card-nums">
+                <span><small>净值</small><b>{nav(holding.current_price)}</b></span>
+                <span><small>涨跌幅</small><b className={gainTone(dayPercent)}>{percent(dayPercent)}</b></span>
+                <span><small>持有金额</small><b>{holding.value === null ? '待补' : money(holding.value)}</b></span>
+              </div>
+              <div className="investment-holding-card-share"><span className="investment-share-bar"><span style={shareStyle(share)} /></span><b>{share.toFixed(1)}%</b></div>
+              <small className={`investment-holding-card-gain ${gainTone(gain) ?? ''}`}>{gain === null ? '盈亏待补充' : `盈亏 ${signedMoney(gain)} (${gainPercent}%)`}</small>
+            </div>;
+          })}</div>
+        </> : <div className="investment-empty investment-portfolio-empty"><span className="investment-empty-icon"><BookOpen size={22} aria-hidden="true" /></span><p>还没有保存的持仓。</p><small>添加股票、基金、黄金、货币、债券或现金后，系统才会生成组合级操作建议。</small>{!demo && <button className="secondary" type="button" onClick={() => nameInput.current?.focus()}><Plus size={14} />添加第一笔持仓</button>}</div>}
       </section>
     </>
   );
@@ -848,8 +953,8 @@ function RankingList({ items, kind, onSelectItem }: { items: Ranking[]; kind: Ra
           </div>
           <div className="investment-ranking-metrics">
             {item.band === '行情观察' ? <span>现价 <b>{money(metric(item.metrics, 'price'))}</b></span> : <span>评分 <b>{score(item.score)}</b></span>}
-            {kind === 'fund' && <span>近3年 <b>{percent(metric(item.metrics, 'annualized_return_3y'))}</b></span>}
-            {kind === 'fund' && <span>回撤 <b>{percent(metric(item.metrics, 'max_drawdown_3y'))}</b></span>}
+            {kind === 'fund' && <span>近3年 <b className={gainTone(metric(item.metrics, 'annualized_return_3y'))}>{percent(metric(item.metrics, 'annualized_return_3y'))}</b></span>}
+            {kind === 'fund' && <span>回撤 <b className={gainTone(metric(item.metrics, 'max_drawdown_3y'))}>{percent(metric(item.metrics, 'max_drawdown_3y'))}</b></span>}
             {kind === 'stock' && <span>{item.band || '研究区间'}</span>}
           </div>
         </article>
@@ -885,10 +990,11 @@ export function InvestmentPage({ settings, scope = 'demo', onOpenResearch, previ
   previewDevice?: 'desktop' | 'mobile';
   previewAsset?: string | null;
 }) {
+  const mobilePanels = useOptionalMobilePanels();
   const demoMode = !!previewDevice || isInvestmentDemo();
   const mobileDemoMode = previewDevice ? previewDevice === 'mobile' : isInvestmentMobileDemo();
   const [initialDemoAsset] = useState(() => demoMode ? selectedDemoAsset(previewAsset ?? null) : null);
-  const [view, setView] = useState<(typeof views)[number][0]>(() => {
+  const [view, setView] = useState<InvestmentView>(() => {
     if (initialDemoAsset) return initialDemoAsset.kind === 'fund' ? 'funds' : 'stocks';
     return demoMode && previewAsset === 'market' ? 'market' : 'portfolio';
   });
@@ -929,8 +1035,36 @@ export function InvestmentPage({ settings, scope = 'demo', onOpenResearch, previ
     const timer = demoMode ? undefined : window.setInterval(() => { if (!document.hidden) void load(); }, 30 * 60_000);
     return () => { request.current++; window.clearInterval(timer); };
   }, [demoMode, load]);
+  const selectView = (id: InvestmentView) => {
+    setView(id);
+    setSelectedAsset(null);
+    setSelectedAssetType(null);
+  };
+  const sectionCounts: Partial<Record<InvestmentView, number>> = dashboard
+    ? {
+        portfolio: holdings.length,
+        funds: dashboard.funds.count,
+        market: dashboard.market_areas?.length || undefined,
+        stocks: dashboard.stocks.count,
+      }
+    : {};
   return (
     <section className={`investment-page${mobileDemoMode ? ' investment-demo-mobile' : ''}`} aria-label="投资研究">
+      {mobilePanels && (
+        <PageSectionPanel
+          title="投资研究栏目"
+          trigger={INVESTMENT_SECTIONS.find((item) => item.id === view)?.label ?? '资产总览'}
+          sections={INVESTMENT_SECTIONS.map(({ id, label, description, icon: Icon }) => ({
+            id,
+            label,
+            description,
+            icon: <Icon size={19} aria-hidden="true" />,
+            ...(sectionCounts[id] === undefined ? {} : { count: sectionCounts[id] }),
+          }))}
+          active={view}
+          onSelect={(id) => selectView(id as InvestmentView)}
+        />
+      )}
       <header className="investment-heading">
         <div className="investment-title">
           <span className="investment-icon"><LineChart size={22} /></span>
@@ -942,10 +1076,10 @@ export function InvestmentPage({ settings, scope = 'demo', onOpenResearch, previ
         </div>
       </header>
       <nav className="investment-tabs" aria-label="投资研究视图">
-        {views.map(([id, label]) => <button type="button" aria-pressed={view === id} key={id} className={view === id ? 'active' : ''} onClick={() => { setView(id); setSelectedAsset(null); setSelectedAssetType(null); }}>{label}</button>)}
+        {views.map(([id, label]) => <button type="button" aria-pressed={view === id} key={id} className={view === id ? 'active' : ''} onClick={() => selectView(id)}>{label}</button>)}
       </nav>
       {demoMode && <div className="investment-demo-banner" role="status"><strong>演示数据</strong><span>合成持仓、行情与查证资料，不会读取或写入真实账号。</span></div>}
-      {error && <p className="error investment-error" role="alert">{error}</p>}
+      {error && <div className="error investment-error investment-error-banner" role="alert"><AlertTriangle size={18} aria-hidden="true" /><div><strong>行情加载失败</strong><p>{error}</p></div><button className="secondary" type="button" onClick={() => void load()} disabled={busy}><RefreshCw size={14} className={busy ? 'spin' : ''} />重试</button></div>}
       {busy && !dashboard ? <div className="investment-loading"><LoaderCircle className="spin" /><span>正在读取公开市场数据…</span></div> : dashboard && (
         <div className="investment-content">
           {(view === 'funds' || view === 'stocks') && <AssetLookup key={view} kind={view === 'funds' ? 'fund' : 'stock'} candidates={view === 'funds' ? dashboard.funds.rankings : dashboard.stocks.rankings} demo={demoMode} onSelect={(item) => setSelectedAsset({ kind: view === 'funds' ? 'fund' : 'stock', item })} />}
