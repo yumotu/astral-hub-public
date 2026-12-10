@@ -31,6 +31,8 @@ import { api } from './data';
 import { useBackLayer } from './back-navigation';
 import { localAgendaDate, type AgendaItem } from './SuperAgentAgenda';
 import { PageSectionPanel } from './PageSectionPanel';
+import { ProjectProgressPanel } from './ProjectProgressPanel';
+import { useMediaQuery } from './use-media-query';
 import type { Settings } from './types';
 
 // 工作台的栏目。手机上从右侧的栏目面板里切换，不再在页面顶部占一行。
@@ -511,6 +513,8 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
   openPersonal?: (tab: 'agenda' | 'briefings', agendaItemId?: string) => void;
 }) {
   const [view, setView] = useState<View>('overview');
+  const shortViewport = useMediaQuery('(max-height: 640px)');
+  const compactFirstScreen = shortViewport && !!window.astralDesktop;
   const [tasks, setTasks] = useState<ScheduleTask[]>([]);
   const [conversationRuns, setConversationRuns] = useState<ConversationRun[]>([]);
   const [longTasks, setLongTasks] = useState<LongTask[]>([]);
@@ -722,6 +726,41 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
     else setNotice(`已选择「${title}」作为目标对话。`);
   }
 
+  const overviewMetrics = (
+    <section className="mail-schedule-metrics workbench-metrics" aria-label="工作台摘要">
+      <article>
+        <span>今天待处理</span>
+        <strong>{timeline.filter((item) => !item.done).length}</strong>
+        <MetricNote desktop="按截止时间排序" mobile="按截止时间" />
+      </article>
+      <article>
+        <span>对话执行中</span>
+        <strong>{activeConversationCount}</strong>
+        <MetricNote desktop="Pi / DPH 统一管理" mobile="Pi / DPH" />
+      </article>
+      <article>
+        <span>长期目标</span>
+        <strong>{activeLongTaskCount}</strong>
+        <small>{longTasks.filter(task => task.status === '待验收').length} 项待验收</small>
+      </article>
+      <article>
+        <span>定时计划</span>
+        <strong>{enabledScheduleCount}</strong>
+        <small>{pausedScheduleCount} 项已暂停</small>
+      </article>
+      <article>
+        <span>未来 7 天</span>
+        <strong>{upcoming.length}</strong>
+        <MetricNote desktop="日程与任务合并" mobile="日程与任务" />
+      </article>
+      <article className={overdueCount ? 'is-danger' : ''}>
+        <span>需要回复</span>
+        <strong>{replyCount}</strong>
+        <small>{overdueCount ? `${overdueCount} 项逾期` : '暂无逾期'}</small>
+      </article>
+    </section>
+  );
+
   return (
     <div className="mail-schedule-page">
       <header className="mail-schedule-heading">
@@ -786,38 +825,13 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
 
       {view === 'overview' ? (
         <>
-          <section className="mail-schedule-metrics workbench-metrics" aria-label="工作台摘要">
-            <article>
-              <span>今天待处理</span>
-              <strong>{timeline.filter((item) => !item.done).length}</strong>
-              <MetricNote desktop="按截止时间排序" mobile="按截止时间" />
-            </article>
-            <article>
-              <span>对话执行中</span>
-              <strong>{activeConversationCount}</strong>
-              <MetricNote desktop="Pi / DPH 统一管理" mobile="Pi / DPH" />
-            </article>
-            <article>
-              <span>长期目标</span>
-              <strong>{activeLongTaskCount}</strong>
-              <small>{longTasks.filter(task => task.status === '待验收').length} 项待验收</small>
-            </article>
-            <article>
-              <span>定时计划</span>
-              <strong>{enabledScheduleCount}</strong>
-              <small>{pausedScheduleCount} 项已暂停</small>
-            </article>
-            <article>
-              <span>未来 7 天</span>
-              <strong>{upcoming.length}</strong>
-              <MetricNote desktop="日程与任务合并" mobile="日程与任务" />
-            </article>
-            <article className={overdueCount ? 'is-danger' : ''}>
-              <span>需要回复</span>
-              <strong>{replyCount}</strong>
-              <small>{overdueCount ? `${overdueCount} 项逾期` : '暂无逾期'}</small>
-            </article>
-          </section>
+          {compactFirstScreen ? (
+            <details className="workbench-summary">
+              <summary>工作台统计</summary>
+              {overviewMetrics}
+            </details>
+          ) : overviewMetrics}
+          <ProjectProgressPanel settings={settings} compactFirstScreen={compactFirstScreen} />
 
           <div className="workbench-screen-grid">
             <section className="mail-schedule-panel mail-schedule-timeline-panel">

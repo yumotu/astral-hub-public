@@ -224,7 +224,7 @@ try {
     page.setDefaultTimeout(15000);
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(server + '/?demo=superagent');
+    await page.goto(server + '/?demo=superagent&view=legacy');
     return { context, page, errors };
   };
   const fits = async (page, name) => {

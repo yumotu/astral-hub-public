@@ -82,6 +82,7 @@ test('host execution requires an exact, account-owned, one-use approval and cann
   assert.equal(created.status, 201);
   const id = created.value.id;
   assert.match(f.events[0].message, /root/);
+  assert.equal(f.events[0].approvalScope, 'once');
   assert.match(f.events[0].message, /pwd/);
   assert.equal(f.calls.length, 0);
   await assert.rejects(f.request('/' + id + '/execute', {}), { status: 409 });
@@ -89,6 +90,12 @@ test('host execution requires an exact, account-owned, one-use approval and cann
     f.service.respond(other, { id: taskId }, { id: 'access:' + id, confirmed: true }),
     { status: 404 },
   );
+  await assert.rejects(
+    f.service.respond(owner, { id: taskId }, { id: 'access:' + id, confirmed: true, approval: 'exact' }),
+    { status: 400 },
+  );
+  await assert.rejects(f.request('/' + id + '/execute', {}), { status: 409 });
+  assert.equal(f.calls.length, 0);
   await f.service.respond(owner, { id: taskId }, { id: 'access:' + id, confirmed: true });
   await assert.rejects(
     f.service.respond(owner, { id: taskId }, { id: 'access:' + id, confirmed: true }),
@@ -229,19 +236,19 @@ test('automatic approvals execute once, retain review evidence and are invalidat
     url = new URL(`http://app/api/pi/approval-policies/${conversationId}`),
     actor = { id: owner, role: 'owner' };
   await f.service.handle(
-    { method: 'PATCH', data: { mode: 'assist', targets: ['server'], minutes: 15 } },
+    { method: 'PATCH', data: { mode: 'assist', targets: ['pi'], minutes: 15 } },
     url,
     () => {},
     actor,
   );
-  const created = await f.request('/request', command);
+  const created = await f.request('/request', { ...command, target: 'pi' });
   assert.equal(created.status, 201);
   assert.equal(f.events.length, 0);
   const id = created.value.id;
   assert.equal((await f.request('/' + id + '/execute', {})).status, 200);
   assert.equal(f.calls.length, 1);
   await assert.rejects(f.request('/' + id + '/execute', {}), { status: 409 });
-  const second = (await f.request('/request', { ...command, callId: 'revoke-me' })).value.id;
+  const second = (await f.request('/request', { ...command, target: 'pi', callId: 'revoke-me' })).value.id;
   await f.service.handle({ method: 'PATCH', data: { mode: 'manual' } }, url, () => {}, actor);
   await assert.rejects(f.request('/' + second + '/execute', {}), { status: 409 });
   assert.equal(f.calls.length, 1);

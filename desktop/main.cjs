@@ -17,7 +17,6 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 let window;
-let updater;
 let computer;
 let windowControls;
 require('./window-controls.cjs').registerWindowControls(ipcMain, {
@@ -35,31 +34,11 @@ ipcMain.handle('astral:mail:open-link', async (event, value) => {
   await shell.openExternal(url);
   return { opened: true };
 });
-ipcMain.handle('astral:updates:status', (event) =>
-  trusted(event) ? updater?.status() || { state: 'idle', received: 0, total: 0 } : null,
-);
-ipcMain.handle('astral:updates:platform', (event) =>
-  trusted(event) ? `${process.platform === 'darwin' ? 'mac' : 'win'}-${process.arch}` : null,
-);
-ipcMain.handle('astral:updates:download', async (event, value) => {
-  if (!trusted(event) || !app.isPackaged) throw new Error('请在已安装的星屿桌面应用中更新。');
-  updater ||= require('./updates.cjs').createInstallerUpdater({
-    directory: resolve(app.getPath('userData'), 'updates'),
-    platform: `${process.platform === 'darwin' ? 'mac' : 'win'}-${process.arch}`,
-    open: (path) => shell.openPath(path),
-    progress: (value) => {
-      if (window && !window.isDestroyed())
-        window.webContents.send('astral:updates:progress', value);
-    },
-  });
-  return updater.download(value);
-});
-ipcMain.handle('astral:updates:cancel', (event) => {
-  if (trusted(event)) updater?.cancel();
-});
-ipcMain.handle('astral:updates:install', (event) => {
-  if (!trusted(event) || !updater) throw new Error('请先下载更新。');
-  return updater.install();
+require('./updates.cjs').registerDesktopUpdates(ipcMain, {
+  trusted: (event) => trusted(event) && event.senderFrame === event.sender.mainFrame,
+  openExternal: (url) => shell.openExternal(url),
+  platform: process.platform,
+  arch: process.arch,
 });
 const shown = new Map();
 function trusted(event) {

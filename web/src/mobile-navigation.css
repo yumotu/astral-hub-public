@@ -137,7 +137,7 @@ nav.mobile-bottom-nav {
     height: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
     padding: 0 4px env(safe-area-inset-bottom);
     border-top: 1px solid var(--border);
-    background: var(--surface-glass);
+    background: var(--surface-content);
     -webkit-backdrop-filter: blur(12px);
     backdrop-filter: blur(12px);
     color: var(--muted);
@@ -178,7 +178,7 @@ nav.mobile-bottom-nav {
     height: 30px;
     margin-left: -24px;
     border-radius: var(--radius-pill);
-    background: var(--accent-soft);
+    background: var(--surface-state);
   }
   /* 带类名的选择器用于覆盖 style.css 中 nav / nav button 的裸元素规则。 */
   nav.mobile-bottom-nav .tab {
@@ -249,7 +249,7 @@ nav.mobile-bottom-nav {
   }
   /* 内收的焦点环：标签贴近视口下沿，向外偏移会被裁掉。 */
   nav.mobile-bottom-nav .tab:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
   }
 }

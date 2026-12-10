@@ -17,16 +17,8 @@ contextBridge.exposeInMainWorld('astralDesktop', {
   ),
   openMailLink: (url) => ipcRenderer.invoke('astral:mail:open-link', url),
   updates: {
-    status: () => ipcRenderer.invoke('astral:updates:status'),
     platform: () => ipcRenderer.invoke('astral:updates:platform'),
-    download: (value) => ipcRenderer.invoke('astral:updates:download', value),
-    cancel: () => ipcRenderer.invoke('astral:updates:cancel'),
-    install: () => ipcRenderer.invoke('astral:updates:install'),
-    onProgress: (callback) => {
-      const handler = (_event, value) => callback(value);
-      ipcRenderer.on('astral:updates:progress', handler);
-      return () => ipcRenderer.removeListener('astral:updates:progress', handler);
-    },
+    openReleases: () => ipcRenderer.invoke('astral:updates:releases'),
   },
   notifications: {
     supported: () => ipcRenderer.invoke('astral:notifications:supported'),

@@ -1,0 +1,21 @@
+{
+  "manifestVersion": 1,
+  "id": "release-acceptance",
+  "name": "发布验收",
+  "version": "1.1.0",
+  "description": "在本机核对每次 CI 运行的构建、签名、模拟器、同包真机、发布和部署证据。",
+  "author": { "name": "Astral Hub" },
+  "license": "MIT",
+  "engines": { "astral": ">=0.10.0" },
+  "entry": "index.mjs",
+  "ui": { "entry": "ui/index.html", "title": "发布验收" },
+  "permissions": {},
+  "functions": [
+    {
+      "id": "unavailable",
+      "description": "兼容当前插件清单格式。摘要始终在页面内读取。",
+      "expose": ["page"],
+      "input": { "type": "object", "properties": {}, "additionalProperties": false }
+    }
+  ]
+}

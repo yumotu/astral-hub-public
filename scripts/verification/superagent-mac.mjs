@@ -120,7 +120,7 @@ try {
         const context = await browser.newContext({ viewport: { width, height: 850 }, timezoneId: 'Asia/Shanghai' });
         await context.addInitScript(account => { if (location.origin === account.server) sessionStorage.setItem('astral.account', JSON.stringify(account)); }, session);
         const page = await context.newPage(); const errors = []; page.on('pageerror', e => errors.push(e.message));
-        await page.goto(server + '/?demo=superagent');
+        await page.goto(server + '/?demo=superagent&view=legacy');
         await page.getByRole('combobox', { name: '目标电脑项目', exact: true }).waitFor();
         const bubble = page.locator('.superagent-chat-bubble').filter({ hasText: 'REAL_MAC_SUCCESS short-a' });
         await bubble.getByRole('button', { name: '查看执行对话', exact: true }).click();

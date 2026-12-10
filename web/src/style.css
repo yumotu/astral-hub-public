@@ -8,7 +8,7 @@
     'Microsoft YaHei',
     sans-serif;
   color: var(--text);
-  background: var(--surface);
+  background: var(--surface-canvas);
   font-synthesis: none;
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
@@ -41,10 +41,9 @@ button:disabled {
 button {
   color: inherit;
 }
-button:focus-visible,
-a:focus-visible {
-  outline: 2px solid var(--border);
-  outline-offset: 5px;
+:where(button, a, input, textarea, select, summary):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 button {
   border: 0;
@@ -63,7 +62,7 @@ small {
 }
 input,
 textarea {
-  outline: none;
+  outline-offset: 2px;
 }
 /* 聚焦时靠外圈阴影提示，边框保持常规颜色；组件自己给聚焦状态指定边框色的，以组件为准。 */
 input:focus,
@@ -86,8 +85,8 @@ textarea {
   width: var(--sidebar-width);
   position: fixed;
   inset: 0 auto 0 0;
-  background: var(--surface-soft);
-  border-right: 1px solid var(--border);
+  background: var(--surface-canvas);
+  border-right: 1px solid transparent;
   display: flex;
   flex-direction: column;
   z-index: var(--z-drawer);
@@ -212,8 +211,8 @@ nav button:hover,
   justify-content: space-between;
   gap: 12px;
   min-width: 0;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  border-bottom: 1px solid transparent;
+  background: var(--surface-content);
 }
 .crumb {
   display: flex;

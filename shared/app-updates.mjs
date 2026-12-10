@@ -1,15 +1,21 @@
 import { z } from 'zod';
+export const updatePlatformSchema = z.enum(['mac-arm64', 'mac-x64', 'win-x64', 'android']);
+const versionSchema = z.string().regex(/^\d+\.\d+\.\d+$/);
+const commitSchema = z.string().regex(/^[a-f0-9]{40}$/);
+
 export const updateManifestSchema = z
   .object({
-    version: z.string().regex(/^\d+\.\d+\.\d+$/),
-    commit: z.string().regex(/^[a-f0-9]{40}$/),
+    version: versionSchema,
+    commit: commitSchema,
     generatedAt: z.string().datetime(),
     notes: z.string().max(10000).default(''),
     assets: z
       .array(
         z
           .object({
-            platform: z.enum(['mac-arm64', 'mac-x64', 'win-x64', 'android']),
+            platform: updatePlatformSchema,
+            version: versionSchema.optional(),
+            commit: commitSchema.optional(),
             name: z
               .string()
               .regex(
@@ -38,10 +44,29 @@ export const updateManifestSchema = z
         'win-x64': 'win-x64.exe',
         android: 'android-debug.apk',
       }[a.platform];
-      if (a.name !== `Astral-Hub-${m.version}-${suffix}`)
+      const assetVersion = a.version ?? m.version;
+      if (a.name !== `Astral-Hub-${assetVersion}-${suffix}`)
         ctx.addIssue({ code: 'custom', message: '安装包版本或平台不匹配。' });
     }
   });
+
+/** @typedef {import('zod').infer<typeof updateManifestSchema>} UpdateManifest */
+
+/**
+ * @param {UpdateManifest | null} release
+ * @param {UpdateManifest['assets'][number]['platform']} platform
+ */
+export function resolvePlatformRelease(release, platform) {
+  const asset = release?.assets.find((item) => item.platform === platform);
+  if (!release || !asset) return null;
+  return {
+    ...release,
+    version: asset.version ?? release.version,
+    commit: asset.commit ?? release.commit,
+    assets: [asset],
+  };
+}
+
 export function newerVersion(candidate, current) {
   if (!/^\d+\.\d+\.\d+$/.test(candidate) || !/^\d+\.\d+\.\d+$/.test(current)) return false;
   const a = candidate.split('.').map(Number),

@@ -6,11 +6,18 @@ export function NotificationButton({ model }: { model: NotificationModel }) {
   const ref = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
-    const close = (e: PointerEvent) => {
+    const closeOutside = (e: PointerEvent) => {
+      // Touch starts before the drawer can arbitrate the gesture. Keep the menu
+      // open until release so a swipe meant for the open menu cannot open a drawer.
+      if ((e.pointerType === 'touch') !== (e.type === 'pointerup')) return;
       if (ref.current && !ref.current.contains(e.target as Node)) ref.current.open = false;
     };
-    document.addEventListener('pointerdown', close);
-    return () => document.removeEventListener('pointerdown', close);
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('pointerup', closeOutside);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('pointerup', closeOutside);
+    };
   }, []);
   // 手机上面板带遮罩铺在页面上方，打开期间页面不滚动。
   useEffect(() => {

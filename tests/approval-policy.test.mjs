@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { createApprovalPolicy, commandFamily } from '../server/approval-policy.mjs';
 function fixture(t) {
@@ -7,7 +8,7 @@ function fixture(t) {
   let time = 1000000;
   const p = createApprovalPolicy(db, () => time);
   t.after(() => db.close());
-  return { p, tick: (n) => (time += n) };
+  return { p, db, tick: (n) => (time += n) };
 }
 const c = { target: 'pi', cwd: '/projects/a', command: 'git status --short' };
 test('approval scopes bind account, conversation, environment, working directory and exact bytes', (t) => {
@@ -82,6 +83,36 @@ test('similar command rules cannot broaden scripts or mutation families', (t) =>
     assert.equal(commandFamily(command), null);
     assert.throws(() => p.remember('a', 'one', { ...c, command }, 'similar'), { status: 400 });
   }
-  p.remember('a', 'one', { ...c, target: 'server' }, '15m');
-  assert.deepEqual(p.get('a', 'one').targets, ['server']);
+});
+test('historical server rules and automatic decisions cannot authorize a root command', (t) => {
+  const { p, db } = fixture(t);
+  const hostCommand = { ...c, target: 'server', command: 'git diff --stat' };
+  const writePolicy = db.prepare('INSERT OR REPLACE INTO host_access_policies VALUES(?,?,?)');
+  const writeGrant = db.prepare('INSERT INTO host_access_grants VALUES(?,?,?,?,?,?,?,NULL)');
+  for (const mode of ['assist', 'full']) {
+    writePolicy.run('a', 'one', JSON.stringify({
+      mode, targets: ['server'], expiresAt: null, revision: mode,
+    }));
+    assert.equal(p.decide('a', 'one', hostCommand), null, mode);
+    assert.equal(p.get('a', 'one').mode, 'manual');
+    assert.equal(p.decide('a', 'one', c), null);
+  }
+  const exact = createHash('sha256').update(hostCommand.command).digest('hex');
+  writeGrant.run('family', 'a', 'one', 'server', hostCommand.cwd, 'family', commandFamily(hostCommand.command));
+  writeGrant.run('exact', 'a', 'one', 'server', hostCommand.cwd, 'exact', exact);
+  assert.equal(p.decide('a', 'one', hostCommand), null);
+  assert.deepEqual(p.get('a', 'one').rules, []);
+  p.save('historical', { kind: 'rule', revision: 'exact' });
+  assert.equal(p.valid('a', 'one', 'historical', hostCommand), false);
+
+  writePolicy.run('a', 'one', JSON.stringify({
+    mode: 'assist', targets: ['server', 'pi'], expiresAt: null, revision: 'both',
+  }));
+  assert.equal(p.decide('a', 'one', c)?.kind, 'assist');
+  assert.deepEqual(p.get('a', 'one').targets, ['pi']);
+  assert.throws(() => p.set('a', 'one', {
+    mode: 'full', targets: ['server'], acknowledged: true,
+  }), { status: 400 });
+  for (const choice of ['similar', 'exact', '15m', '60m', 'full'])
+    assert.throws(() => p.remember('a', 'one', hostCommand, choice), { status: 400 });
 });

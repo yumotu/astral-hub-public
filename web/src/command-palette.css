@@ -26,8 +26,8 @@
   max-height: min(62vh, 520px, 100%);
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface-elevated);
+  border-radius: var(--radius-panel);
+  background: var(--surface-content);
   box-shadow: var(--shadow-lg);
   color: var(--text);
 }
@@ -110,7 +110,7 @@
   height: 36px;
   margin: 0 -6px;
   pointer-events: none;
-  background: linear-gradient(to bottom, transparent, var(--surface-elevated) 84%);
+  background: linear-gradient(to bottom, transparent, var(--surface-content) 84%);
 }
 
 .cmdk-group {
@@ -137,7 +137,7 @@
 }
 
 .cmdk-item[aria-selected='true'] {
-  background: var(--surface-active);
+  background: var(--surface-state);
 }
 
 .cmdk-item-icon {

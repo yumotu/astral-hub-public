@@ -50,9 +50,63 @@ const demo = {
   pet: { digest: { present: true, modifiedAt: new Date(0).toISOString() }, api: { ok: true, status: 200 }, counter: 12, petIds: ['whale-girl'], sectionNames: ['main'] },
 };
 
+const BRIDGE_MAX_RESPONSE_BYTES = 1024 * 1024;
+const BRIDGE_TIMEOUT_MS = 15_000;
+const BRIDGE_PER_ACCOUNT = 4;
+const BRIDGE_PER_PROCESS = 16;
+const bridgeRequestsByOwner = new Map();
+let bridgeRequests = 0;
+const bridgeBusy = Symbol('yushe bridge busy');
+
 function publicError(error) {
   if (error?.status) return error;
   return fail(502, '鱼社桥接暂时不可用，请检查桥接服务和网络。');
+}
+
+async function readBridgeJson(response, signal) {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    signal.throwIfAborted();
+    return {};
+  }
+
+  // Cancellation must unblock a pending read, even if transport cleanup is still running.
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
+  let finished = false;
+  try {
+    signal.throwIfAborted();
+    let bytes = Buffer.alloc(0);
+    let size = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) {
+        finished = true;
+        break;
+      }
+      // Fetch exposes decoded body bytes. Content-Length can describe a different size.
+      const nextSize = size + value.byteLength;
+      if (nextSize > BRIDGE_MAX_RESPONSE_BYTES) throw fail(502, '鱼社桥接响应过大。');
+      if (nextSize > bytes.length) {
+        const expanded = Buffer.allocUnsafe(Math.min(BRIDGE_MAX_RESPONSE_BYTES, Math.max(nextSize, bytes.length * 2, 4096)));
+        bytes.copy(expanded, 0, 0, size);
+        bytes = expanded;
+      }
+      bytes.set(value, size);
+      size = nextSize;
+    }
+    try {
+      return JSON.parse(new TextDecoder().decode(bytes.subarray(0, size)));
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      return {};
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    if (!finished) cancel();
+    reader.releaseLock();
+  }
 }
 
 export function createYushe(db, { token, fetch: request = fetch, now = Date.now } = {}) {
@@ -147,31 +201,47 @@ export function createYushe(db, { token, fetch: request = fetch, now = Date.now 
       if (path === '/control/qq/send') return { ok: true, delivery: 'demo', mode: 'demo' };
       throw fail(404, '演示模式暂不支持此操作。');
     }
-    const headers = { accept: 'application/json', 'content-type': 'application/json' };
-    if (secret.bridgeToken) headers.authorization = `Bearer ${secret.bridgeToken}`;
-    let response;
+    const activeForOwner = bridgeRequestsByOwner.get(owner) ?? 0;
+    if (activeForOwner >= BRIDGE_PER_ACCOUNT || bridgeRequests >= BRIDGE_PER_PROCESS)
+      throw Object.assign(fail(429, '鱼社桥接请求过多，请稍后重试。'), { code: bridgeBusy });
+
+    bridgeRequests += 1;
+    bridgeRequestsByOwner.set(owner, activeForOwner + 1);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = setTimeout(() => controller.abort(), BRIDGE_TIMEOUT_MS);
     try {
-      response = await request(item.endpoint + path, {
+      const headers = { accept: 'application/json', 'content-type': 'application/json' };
+      if (secret.bridgeToken) headers.authorization = `Bearer ${secret.bridgeToken}`;
+      const response = await request(item.endpoint + path, {
         method,
         headers,
         ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
-        signal: AbortSignal.timeout(15000),
+        signal,
         redirect: 'error',
       });
+      const value = await readBridgeJson(response, signal);
+      if (!response.ok) throw fail(response.status >= 500 ? 502 : response.status, String(value?.error || '鱼社桥接返回错误。').slice(0, 300));
+      return value;
     } catch (error) {
+      if (signal.aborted) throw fail(504, '鱼社桥接请求超时，请稍后重试。');
       throw publicError(error);
+    } finally {
+      clearTimeout(timer);
+      bridgeRequests -= 1;
+      const remaining = bridgeRequestsByOwner.get(owner) - 1;
+      if (remaining) bridgeRequestsByOwner.set(owner, remaining);
+      else bridgeRequestsByOwner.delete(owner);
     }
-    const value = await response.json().catch(() => ({}));
-    if (!response.ok) throw fail(response.status >= 500 ? 502 : response.status, String(value?.error || '鱼社桥接返回错误。').slice(0, 300));
-    return value;
   }
   async function probe(owner) {
-    const item = requireConfig(owner);
+    requireConfig(owner);
     try {
       const health = await remote(owner, '/health');
       db.prepare('UPDATE yushe_connections SET state=?,last_error=NULL,last_checked=?,updated_at=? WHERE owner=?').run('connected', now(), new Date(now()).toISOString(), owner);
       return { connection: view(row(owner)), health };
     } catch (error) {
+      if (error.code === bridgeBusy) throw error;
       db.prepare('UPDATE yushe_connections SET state=?,last_error=?,last_checked=?,updated_at=? WHERE owner=?').run('error', String(error.message).slice(0, 300), now(), new Date(now()).toISOString(), owner);
       throw error;
     }

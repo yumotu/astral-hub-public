@@ -60,24 +60,29 @@ export function createApprovalPolicy(db, now = Date.now) {
     const p = row
       ? JSON.parse(row.payload)
       : { mode: 'manual', targets: ['pi'], expiresAt: null, revision: null };
-    const expired = p.expiresAt !== null && p.expiresAt <= now();
+    const coversPi = p.targets.includes('pi');
+    const expired = coversPi && p.expiresAt !== null && p.expiresAt <= now();
     return {
       ...p,
-      mode: expired ? 'manual' : p.mode,
+      mode: expired || !coversPi ? 'manual' : p.mode,
+      targets: ['pi'],
+      expiresAt: coversPi ? p.expiresAt : null,
       expired,
       rules: db
         .prepare(
-          'SELECT id,target,kind,expires_at AS expiresAt FROM host_access_grants WHERE owner=? AND conversation=? AND (expires_at IS NULL OR expires_at>?)',
+          "SELECT id,target,kind,expires_at AS expiresAt FROM host_access_grants WHERE owner=? AND conversation=? AND target='pi' AND (expires_at IS NULL OR expires_at>?)",
         )
         .all(owner, conversation, now()),
     };
   };
   function set(owner, conversation, input) {
     const p = schema.parse(input);
+    if (p.mode !== 'manual' && p.targets.includes('server'))
+      throw fail(400, '服务器主机命令仅支持逐次确认。');
     if (p.mode === 'full' && !p.acknowledged) throw fail(400, '请明确确认所选环境的完全执行权限。');
     const value = {
       mode: p.mode,
-      targets: [...new Set(p.targets)],
+      targets: ['pi'],
       expiresAt: p.minutes === null ? null : now() + p.minutes * 60000,
       revision: randomUUID(),
     };
@@ -94,6 +99,9 @@ export function createApprovalPolicy(db, now = Date.now) {
     return get(owner, conversation);
   }
   function decide(owner, conversation, command) {
+    // The server terminal executes as root. Persisted policies and command families
+    // cannot stand in for consent to an individual invocation.
+    if (command.target === 'server') return null;
     const p = get(owner, conversation);
     const grant = db
       .prepare(
@@ -132,6 +140,7 @@ export function createApprovalPolicy(db, now = Date.now) {
   }
   function remember(owner, conversation, command, choice) {
     if (choice === 'once' || !choice) return;
+    if (command.target === 'server') throw fail(400, '服务器主机命令仅支持逐次确认。');
     if (['15m', '60m', 'full'].includes(choice)) {
       set(owner, conversation, {
         mode: 'full',

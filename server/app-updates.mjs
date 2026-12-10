@@ -3,8 +3,50 @@ import { createReadStream } from 'node:fs';
 import { resolve, join, sep } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { z } from 'zod';
-import { updateManifestSchema } from '../shared/app-updates.mjs';
+import {
+  resolvePlatformRelease,
+  updateManifestSchema,
+  updatePlatformSchema,
+} from '../shared/app-updates.mjs';
 import { fail } from './accounts.mjs';
+
+function legacyRelease(current, userAgent = '') {
+  if (!current) return null;
+  let { version, commit, assets, notes } = current;
+  const sameRelease = (asset) =>
+    (asset.version ?? current.version) === version && (asset.commit ?? current.commit) === commit;
+  if (!assets.every(sameRelease)) {
+    // Legacy clients have no platform parameter and strictly parse one release.
+    // Macintosh user agents do not reliably distinguish the two architectures.
+    const family = /\bAndroid\b/i.test(userAgent)
+      ? 'android'
+      : /\bWindows\b/i.test(userAgent)
+        ? 'win-'
+        : /\bMacintosh\b/i.test(userAgent)
+          ? 'mac-'
+          : null;
+    if (family) {
+      assets = assets.filter((asset) => asset.platform.startsWith(family));
+      const [first] = assets;
+      if (!first) return null;
+      version = first.version ?? version;
+      commit = first.commit ?? commit;
+      if (!assets.every(sameRelease)) return null;
+    } else {
+      assets = assets.filter(sameRelease);
+    }
+    if (version !== current.version || commit !== current.commit) notes = '';
+  }
+  if (!assets.length) return null;
+  return {
+    ...current,
+    version,
+    commit,
+    notes,
+    assets: assets.map(({ platform, name, bytes, sha256 }) => ({ platform, name, bytes, sha256 })),
+  };
+}
+
 export function createAppUpdates({ root, now = Date.now }) {
   root = resolve(root);
   const tickets = new Map(),
@@ -21,9 +63,9 @@ export function createAppUpdates({ root, now = Date.now }) {
   }
   async function asset(version, platform) {
     const current = await manifest();
-    const item =
-      current?.version === version && current.assets.find((a) => a.platform === platform);
-    if (!item) throw fail(404, '该版本或平台的安装包尚未准备完成。');
+    const item = current?.assets.find((a) => a.platform === platform);
+    if (!current || !item || (item.version ?? current.version) !== version)
+      throw fail(404, '该版本或平台的安装包尚未准备完成。');
     const path = join(root, version, item.name),
       info = await lstat(path);
     const actual = await realpath(path),
@@ -90,14 +132,26 @@ export function createAppUpdates({ root, now = Date.now }) {
       if (!url.pathname.startsWith('/api/updates')) return false;
       if (!actor?.id) throw fail(401, '请先登录后检查更新。');
       if (url.pathname === '/api/updates' && req.method === 'GET') {
-        json(200, { release: await manifest() });
+        const platforms = url.searchParams.getAll('platform');
+        const platform = updatePlatformSchema.safeParse(platforms[0]);
+        const all = platforms[0] === 'all';
+        if (platforms.length > 1 || (platforms.length === 1 && !all && !platform.success))
+          throw fail(400, '更新平台不正确。');
+        const current = await manifest();
+        json(200, {
+          release: all
+            ? current
+            : platform.success
+              ? resolvePlatformRelease(current, platform.data)
+              : legacyRelease(current, req.headers['user-agent']),
+        });
         return true;
       }
       if (url.pathname === '/api/updates/ticket' && req.method === 'POST') {
         const p = z
           .object({
             version: z.string().regex(/^\d+\.\d+\.\d+$/),
-            platform: z.enum(['mac-arm64', 'mac-x64', 'win-x64', 'android']),
+            platform: updatePlatformSchema,
           })
           .strict()
           .parse(await body(req));

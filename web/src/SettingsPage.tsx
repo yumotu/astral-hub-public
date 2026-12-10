@@ -411,9 +411,22 @@ export function SettingsPage({
                   <span className="tag">当前设备 · 立即生效</span>
                 </div>
                 <p className="field-help">
-                  打开星屿时，可以直接进入工作台查看邮箱事项，也可以回到上次的智能助手对话。
+                  选择打开星屿时进入的首页。
                 </p>
                 <div className="startup-page-options" role="group" aria-label="启动页选择">
+                  <button
+                    type="button"
+                    aria-pressed={startupPage === 'personal-agent'}
+                    onClick={() => setStartupPage('personal-agent')}
+                  >
+                    <span className="st-option-icon" aria-hidden="true">
+                      <Bot size={17} />
+                    </span>
+                    <span className="st-option-copy">
+                      <strong>Personal Agent</strong>
+                      <small>打开个人助理首页</small>
+                    </span>
+                  </button>
                   <button
                     type="button"
                     aria-pressed={startupPage === 'workspace'}

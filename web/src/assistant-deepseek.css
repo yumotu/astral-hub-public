@@ -24,13 +24,13 @@
 
 /* 顶栏高度与内边距统一在 style.css（引用 --topbar-height），这里只管表面色。 */
 .deepseek-shell .topbar {
-  background: var(--surface);
-  border-bottom-color: var(--border);
+  background: var(--surface-content);
+  border-bottom-color: transparent;
 }
 
 .deepseek-shell .sidebar {
-  background: var(--surface-soft);
-  border-right-color: var(--border);
+  background: var(--surface-canvas);
+  border-right-color: transparent;
   padding: 0 8px 8px;
 }
 
@@ -71,10 +71,10 @@
   min-height: 48px;
   padding: 5px 10px;
   gap: 10px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   color: var(--text-secondary);
   text-align: left;
-  transition: background-color var(--dur-fast) var(--ease-standard);
+  transition: background-color var(--dur-surface-feedback) var(--ease-standard);
 }
 
 .deepseek-shell .sidebar nav .nav-item > .lucide {
@@ -82,12 +82,12 @@
 }
 
 .deepseek-shell .sidebar nav .nav-item:hover {
-  background: var(--surface-active);
+  background: var(--surface-state);
 }
 
 .deepseek-shell .sidebar nav .nav-item.active,
 .deepseek-shell .sidebar nav .nav-item[aria-current='page'] {
-  background: var(--surface-active);
+  background: var(--surface-state);
   color: var(--text);
 }
 
@@ -398,12 +398,6 @@
   padding: 14px 4px;
 }
 
-:root[data-theme='dark'] .deepseek-shell .sidebar,
-:root[data-theme='dark'] .deepseek-shell .topbar {
-  background: var(--surface);
-  border-color: var(--border);
-}
-
 /* ---------- 插件区：一键折叠为图标网格 ---------- */
 .deepseek-shell
   .sidebar
@@ -505,13 +499,14 @@
 
   .deepseek-shell .sidebar nav {
     width: 100%;
+    grid-template-columns: minmax(0, 1fr);
     justify-items: center;
   }
 
   .deepseek-shell .sidebar nav .nav-item {
     flex-direction: column;
     gap: 2px;
-    width: 56px;
+    width: min(56px, 100%);
     min-height: 48px;
     margin: 0 auto;
     padding: 6px 2px;
@@ -543,7 +538,7 @@
 
   .deepseek-shell .sidebar nav .nav-item.active::before,
   .deepseek-shell .sidebar nav .nav-item[aria-current='page']::before {
-    left: -4px;
+    left: 0;
     top: 10px;
     bottom: 10px;
   }
@@ -588,6 +583,8 @@
   }
 
   .deepseek-shell .sidebar .sidebar-plugin-heading-actions {
+    max-width: 100%;
+    flex-wrap: wrap;
     justify-content: center;
   }
 
@@ -596,14 +593,14 @@
   }
 
   .deepseek-shell .sidebar .sidebar-plugin-shelf:not(.is-editing) .sidebar-plugin-list {
-    grid-template-columns: 44px;
+    grid-template-columns: minmax(0, 44px);
     justify-content: center;
     gap: 2px;
     padding: 0;
   }
 
   .deepseek-shell .sidebar .sidebar-plugin-shelf:not(.is-editing) .sidebar-plugin-entry {
-    width: 44px;
+    width: 100%;
     min-height: 36px;
     margin: 0 auto;
     padding: 0;

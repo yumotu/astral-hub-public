@@ -1,0 +1,400 @@
+.project-progress-panel,
+.project-progress-dialog {
+  color: var(--text);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.project-progress-panel {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+  margin-block: 14px;
+}
+.project-progress-panel h2,
+.project-progress-details h3,
+.project-progress-dialog h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 650;
+}
+.project-progress-panel p,
+.project-progress-dialog p {
+  margin: 0;
+}
+.project-progress-panel-heading,
+.project-progress-detail-heading,
+.project-progress-stage-heading,
+.project-progress-confirmation,
+.project-progress-actions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.project-progress-panel-heading {
+  align-items: center;
+  margin-bottom: 12px;
+}
+.project-progress-actions {
+  justify-content: flex-start;
+}
+.project-progress-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 4fr);
+  gap: 16px;
+}
+.project-progress-layout > *,
+.project-progress-details > *,
+.project-progress-detail-heading > *,
+.project-progress-stage-heading > *,
+.project-progress-confirmation > * {
+  min-width: 0;
+}
+.project-progress-list {
+  border-right: 1px solid var(--border);
+  padding-right: 12px;
+}
+.project-progress-list ul,
+.project-progress-stages,
+.project-progress-evidence ul,
+.project-progress-captures ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.project-progress-list ul {
+  display: grid;
+  gap: 4px;
+  max-height: 436px;
+  overflow-y: auto;
+  padding: 2px;
+}
+.project-progress-list button {
+  display: grid;
+  justify-items: start;
+  width: 100%;
+  min-width: 0;
+  gap: 3px;
+  text-align: left;
+  white-space: normal;
+  background: transparent;
+  color: var(--text);
+  border: 1px solid transparent;
+}
+.project-progress-list button[aria-pressed='true'] {
+  border-color: var(--border);
+  background: var(--surface-active);
+}
+.project-progress-list small,
+.project-progress-muted,
+.project-progress-identity,
+.project-progress-evidence li > span,
+.project-progress-captures time {
+  color: var(--muted);
+}
+.project-progress-identity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 3px;
+  font-size: var(--text-xs);
+}
+.project-progress-identity > span {
+  min-width: 0;
+}
+.project-progress-next {
+  margin-top: 10px;
+  padding: 9px 12px;
+  background: var(--accent-soft);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+}
+.project-progress-next p {
+  margin-top: 3px;
+  white-space: pre-wrap;
+}
+.project-progress-first-screen {
+  margin-bottom: 12px;
+}
+.project-progress-first-screen h3 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+.project-progress-first-action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+}
+.project-progress-first-action > :is(strong, p) {
+  grid-column: 1;
+}
+.project-progress-first-action > button {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+.project-progress-details h4,
+.project-progress-captures h4 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 650;
+}
+.project-progress-details-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  column-gap: 14px;
+}
+.project-progress-details-split > header {
+  grid-column: 1 / -1;
+  margin-bottom: 10px;
+}
+.project-progress-evidence-column {
+  padding-left: 14px;
+  border-left: 1px solid var(--border);
+}
+.project-progress-details-split .project-progress-detail-next,
+.project-progress-details-split .project-progress-stage-column > h4 {
+  margin-top: 0;
+}
+.project-progress-evidence-column .project-progress-evidence {
+  margin-top: 4px;
+  padding-top: 0;
+  border-top: 0;
+}
+.project-progress-details .project-progress-stages-title {
+  margin: 14px 0 7px;
+}
+.project-progress-stages {
+  display: grid;
+  gap: 8px;
+}
+.project-progress-stages > li,
+.project-progress-captures li {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+}
+.project-progress-stages p {
+  margin-top: 5px;
+  white-space: pre-wrap;
+}
+.project-progress-status {
+  border-radius: var(--radius-pill);
+  background: var(--surface-active);
+  padding: 2px 8px;
+  font-size: var(--text-xs);
+  color: var(--text);
+}
+.project-progress-status[data-status='running'],
+.project-progress-status[data-status='pending_review'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.project-progress-evidence,
+.project-progress-confirmation {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.project-progress-evidence li {
+  display: grid;
+  gap: 2px;
+  margin-block: 5px;
+}
+.project-progress-evidence code,
+.project-progress-identity code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.project-progress-mobile {
+  display: none;
+}
+.project-progress-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(88dvh, 900px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+.project-progress-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.project-progress-dialog::backdrop {
+  background: var(--scrim);
+}
+.project-progress-dialog-heading {
+  display: flex;
+  align-items: center;
+  padding: 10px 14px;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.project-progress-dialog-heading h3:focus {
+  outline: none;
+}
+.project-progress-dialog-body {
+  display: grid;
+  gap: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  padding: 14px;
+}
+.project-progress-form,
+.project-progress-form fieldset,
+.project-progress-form label,
+.project-progress-captures,
+.project-progress-captures ol {
+  display: grid;
+  gap: 9px;
+  justify-items: start;
+  min-width: 0;
+}
+.project-progress-form fieldset,
+.project-progress-form label,
+.project-progress-form-grid,
+.project-progress-form > *,
+.project-progress-captures ol {
+  width: 100%;
+}
+.project-progress-form fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.project-progress-form .project-progress-form-stage,
+.project-progress-form .project-progress-form-evidence {
+  padding: 8px 11px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.project-progress-form legend {
+  padding-inline: 4px;
+}
+.project-progress-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.project-progress-form input,
+.project-progress-form textarea,
+.project-progress-form select,
+.project-progress-mobile-controls select {
+  width: 100%;
+  min-width: 0;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 7px 9px;
+  font-size: max(16px, var(--text-sm));
+}
+.project-progress-form textarea {
+  resize: vertical;
+}
+.project-progress-panel button,
+.project-progress-dialog button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+}
+.project-progress-panel :is(button, select):focus-visible,
+.project-progress-dialog :is(button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.project-progress-list button {
+  display: grid;
+}
+.project-progress-message {
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  border-radius: var(--radius-sm);
+}
+.project-progress-message .project-progress-actions {
+  margin-block: 7px;
+}
+.project-progress-captures li {
+  width: 100%;
+}
+.project-progress-captures time {
+  display: block;
+  font-size: var(--text-xs);
+  margin-bottom: 4px;
+}
+.project-progress-captures summary,
+.project-progress-message summary {
+  cursor: pointer;
+}
+.project-progress-captures p {
+  white-space: pre-wrap;
+}
+@media (max-width: 768px) {
+  .project-progress-panel {
+    padding: 12px;
+  }
+  .project-progress-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .project-progress-desktop {
+    display: none;
+  }
+  .project-progress-mobile {
+    display: block;
+  }
+  .project-progress-mobile.project-progress-next {
+    margin-top: 0;
+  }
+  .project-progress-first-action {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .project-progress-first-action > button {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+    margin-top: 8px;
+  }
+  .project-progress-mobile-controls,
+  .project-progress-mobile-controls label {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+  }
+  .project-progress-mobile-controls label {
+    font-size: var(--text-xs);
+  }
+  .project-progress-mobile-controls > button {
+    justify-content: space-between;
+  }
+  .project-progress-dialog {
+    position: fixed;
+    inset: auto 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+    max-height: 88dvh;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom, 0px));
+  }
+  .project-progress-panel button,
+  .project-progress-dialog button {
+    min-height: 40px;
+  }
+  .project-progress-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

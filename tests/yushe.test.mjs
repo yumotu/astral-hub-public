@@ -68,7 +68,7 @@ test('yushe configuration and data are isolated per account and secrets stay enc
   assert.equal((await request('/yushe', owner.body.token)).body.connection.configured, false);
 });
 
-test('yushe bridge health uses the account-owned encrypted token', async (t) => {
+test('yushe bridge health authenticates, decodes streamed JSON, and recovers after a body error', async (t) => {
   const dir = await mkdtemp(join('/tmp', 'astral-yushe-fetch-'));
   const calls = [];
   const app = await createApp({
@@ -78,7 +78,17 @@ test('yushe bridge health uses the account-owned encrypted token', async (t) => 
     yushe: {
       fetch: async (url, init) => {
         calls.push({ url: String(url), authorization: init.headers.authorization });
-        return Response.json({ ok: true, relay: { relayEnabled: true } });
+        const bytes = new TextEncoder().encode('{"label":"鱼社","ok":true,"relay":{"relayEnabled":true}}');
+        return new Response(new ReadableStream({
+          start(controller) { controller.enqueue(bytes.subarray(0, 11)); },
+          pull(controller) {
+            if (calls.length === 2) controller.error(new Error('synthetic bridge body failure'));
+            else {
+              controller.enqueue(bytes.subarray(11));
+              controller.close();
+            }
+          },
+        }));
       },
     },
   });
@@ -104,6 +114,18 @@ test('yushe bridge health uses the account-owned encrypted token', async (t) => 
   });
   const result = await request('/yushe/health', owner.body.token, 'POST', {});
   assert.equal(result.status, 200);
+  assert.equal(result.body.connection.state, 'connected');
+  assert.deepEqual(result.body.health, { label: '鱼社', ok: true, relay: { relayEnabled: true } });
   assert.equal(calls[0].url, 'http://127.0.0.1:7790/health');
   assert.equal(calls[0].authorization, 'Bearer account-token');
+
+  const failed = await request('/yushe/health', owner.body.token, 'POST', {});
+  assert.equal(failed.status, 502);
+  assert.equal(failed.body.error, '鱼社桥接暂时不可用，请检查桥接服务和网络。');
+  assert.equal((await request('/yushe', owner.body.token)).body.connection.state, 'error');
+
+  const recovered = await request('/yushe/health', owner.body.token, 'POST', {});
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.body.connection.state, 'connected');
+  assert.deepEqual(recovered.body.health, result.body.health);
 });

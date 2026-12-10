@@ -12,6 +12,7 @@ COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/package.json ./package.json
 COPY --from=build --chown=node:node /app/server ./server
 COPY --from=build --chown=node:node /app/shared ./shared
+COPY --from=build --chown=node:node /app/integrations/dsh-app-tools ./integrations/dsh-app-tools
 COPY --from=build --chown=node:node /app/deploy/pi/concurrency.mjs ./deploy/pi/concurrency.mjs
 COPY --from=build --chown=node:node /app/deploy/pi/assistant-artifacts.mjs ./deploy/pi/assistant-artifacts.mjs
 COPY --from=build --chown=node:node /app/deploy/pi/attachment-limits.mjs ./deploy/pi/attachment-limits.mjs

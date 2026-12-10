@@ -9,6 +9,7 @@ import { questionEditSchema } from './learning.mjs';
 import { dshReadSchema } from './dsh-files.mjs';
 import { dshExtensionChatChange } from '../shared/dsh-extensions.mjs';
 import { assistanceSourceSchema } from './assistance-context.mjs';
+import { projectProgressId } from '../shared/project-progress.mjs';
 import { focusRadarCreateRuleSchema, focusRadarUpdateRuleSchema, focusRadarUpdateItemSchema } from './focus-radar.mjs';
 import { agendaArchiveSchema, agendaCalendarSchema, agendaCreateSchema, agendaListSchema, agendaUpdateSchema } from './personal-agenda.mjs';
 import { personalBriefingRunSchema, personalBriefingScheduleSchema } from './personal-briefings.mjs';
@@ -53,6 +54,7 @@ export function registerAppFeatures(
     dshRemote,
     unified,
     projectManagement,
+    projectProgress,
     domesticInvestment,
     focusRadar,
     personalAgenda,
@@ -62,6 +64,7 @@ export function registerAppFeatures(
   },
 ) {
   if (projectManagement) registerProjectManagementFeatures(engine, projectManagement);
+  if (projectProgress) registerProjectProgressFeatures(engine, projectProgress);
   if (personalSchedules) {
     engine.register({ name: 'cycles.list', description: '读取当前账号全部周期计划、模板、下一期时间、独立后台授权和最近报告。先查询再修改。', schema: empty,
       execute: ctx => personalSchedules.snapshot(ctx.owner) });
@@ -1076,6 +1079,29 @@ export function registerAppFeatures(
     },
     commit: (ctx, p) =>
       computer(ctx, '/api/relay/conversations/' + p.conversationId, undefined, 'DELETE'),
+  });
+}
+
+export function registerProjectProgressFeatures(engine, projectProgress) {
+  engine.register({
+    name: 'assistant.project_progress',
+    description: '只读查看当前账号登记的项目进度和下一步，指定项目可查看阶段、人工确认和证据版本。匹配仅表示证据登记的版本与提交一致。捕获正文不在此功能内。',
+    schema: z.object({ projectId: projectProgressId.optional() }).strict(),
+    execute: async (ctx, { projectId }) => {
+      const { projects } = await projectProgress.list(ctx.actor);
+      if (projectId) {
+        const project = projects.find(({ id }) => id === projectId);
+        if (!project) throw fail(404, '项目不存在或当前账号无法选择。');
+        return { project };
+      }
+      const configured = projects.filter(({ configured }) => configured);
+      return {
+        projects: configured.slice(0, 25).map(({ id, name, version, commit, nextStep }) => ({
+          id, name, version, commit, nextStep,
+        })),
+        total: configured.length,
+      };
+    },
   });
 }
 

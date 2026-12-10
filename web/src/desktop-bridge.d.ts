@@ -30,7 +30,7 @@ export type LocalComputerPermission =
   | 'dsh.workspace'
   | 'computer.background';
 export type LocalComputerIdentity = { server: string; owner: string };
-export type DesktopWindowState = { platform: string; fullScreen: boolean; revision: number };
+export type DesktopWindowState = { platform: string; fullScreen: boolean; visible?: boolean; revision: number };
 declare global {
   interface Window {
     astralDesktop?: {
@@ -65,17 +65,8 @@ declare global {
       };
       openMailLink?: (url: string) => Promise<{ opened: boolean }>;
       updates?: {
-        platform: () => Promise<string>;
-        status: () => Promise<{ state: string; received: number; total: number }>;
-        download: (value: {
-          url: string;
-          asset: { platform: string; name: string; bytes: number; sha256: string };
-        }) => Promise<{ ready: boolean }>;
-        cancel: () => Promise<void>;
-        install: () => Promise<{ opened: boolean }>;
-        onProgress: (
-          callback: (value: { state: string; received: number; total: number }) => void,
-        ) => () => void;
+        platform: () => Promise<string | null>;
+        openReleases: () => Promise<void>;
       };
       notifications: {
         supported: () => Promise<boolean>;

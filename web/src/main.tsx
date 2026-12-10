@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DesktopWindowBar } from './DesktopWindowBar';
 import { MobilePanelsProvider, useMobilePanels, useOptionalMobilePanels } from './MobilePanels';
@@ -100,7 +100,7 @@ import { isInvestmentDemo } from './investment-demo';
 import { saveUnifiedSelection, unifiedSelectionKey } from '../../shared/unified-selection.mjs';
 import { MailSchedulePage } from './MailSchedulePage';
 import { SuperAgentDphExecution } from './SuperAgentDphExecution';
-import { SuperAgentCaretaker, SuperAgentCaretakerDemo } from './SuperAgentCaretaker';
+import { SuperAgentCaretaker } from './SuperAgentCaretaker';
 import type { SuperAgentFollowRequest } from './SuperAgentPersonalPanel';
 import type { FocusRadarItem } from './FocusRadarPage';
 import { LearningPage } from './LearningPage';
@@ -136,6 +136,12 @@ import {
   type AppDestination,
 } from '../../shared/app-entry.mjs';
 import { appEntryInbox, listenAppEntry, type AppEntry, type EntryRejection } from './app-entry';
+import { CaptureInbox, CaptureInboxButton } from './CaptureInbox';
+import {
+  createCaptureDeliveries,
+  createCaptureInbox,
+  type CaptureEntry,
+} from '../../shared/capture-inbox.mjs';
 import type { ComposerPrefill } from './ComposerNotice';
 import { useUnread, UnreadBadge } from './unread';
 import './notifications.css';
@@ -290,6 +296,9 @@ function App() {
     </MobilePanelsProvider>
   );
 }
+const captureDeliveries = createCaptureDeliveries();
+let signedOutCapture: { server: string; capture: CaptureEntry } | null = null;
+
 function Workspace({
   scope,
   session,
@@ -315,7 +324,7 @@ function Workspace({
       if (demo === 'superagent') return 'superagent';
       if (demo === 'investment') return 'investment';
       if (demo === 'yushe') return 'yushe';
-      return loadStartupPage(scope) === 'workspace' ? 'workspace' : 'pi';
+      return startupPage === 'conversation' ? 'pi' : startupPage;
     })(),
   );
   const mobilePreview = new URLSearchParams(location.search).get('mobile') === '1';
@@ -345,6 +354,8 @@ function Workspace({
   entryIdentity.current = `${settings.url}\n${session?.user.id || ''}\n${settings.sessionToken || ''}`;
   const entrySession = useRef(session);
   entrySession.current = session;
+  const entryServer = useRef('');
+  entryServer.current = serverIdentity(settings);
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
   function applyDestination(destination: AppDestination) {
@@ -380,10 +391,11 @@ function Workspace({
     setPage('pi');
   }
   // Links, notification taps and other apps enter here. An entry only opens a page or fills the composer.
-  async function openEntry(entry: AppEntry | AppDestination) {
+  async function openEntry(entry: AppEntry | AppDestination, capture?: CaptureEntry) {
     if (entry.type === 'draft') {
       // The text belongs to the account that was signed in when it arrived.
-      setComposerPrefill({ ...entry, id: crypto.randomUUID(), owner: session?.user.id || '' });
+      setComposerPrefill({ ...entry, id: capture?.id ?? crypto.randomUUID(), owner: session?.user.id || '' });
+      if (capture && session) setIncomingCaptures((entries) => [capture, ...entries]);
       setPage('pi');
       return;
     }
@@ -405,6 +417,7 @@ function Workspace({
   const notifications = useNotifications(settings, session?.user.id, openEntry);
   const phoneCalendar = useAgendaCalendarSync(settings, session?.user.id);
   const [composerPrefill, setComposerPrefill] = useState<ComposerPrefill | null>(null);
+  const [incomingCaptures, setIncomingCaptures] = useState<CaptureEntry[]>([]);
   // Lets the sign-in page say that a shared text is waiting for the account.
   const [shareWaiting, setShareWaiting] = useState(false);
   useEffect(() => {
@@ -415,14 +428,25 @@ function Workspace({
   useEffect(
     () =>
       listenAppEntry(
-        (entry) => {
+        (entry, capture) => {
+          if (capture) {
+            if (!captureDeliveries.accept(capture.id)) return;
+            if (entrySession.current) {
+              try {
+                if (createCaptureInbox(localStorage, entryServer.current, entrySession.current.user.id).has(capture.id)) return;
+              } catch {
+                // The existing composer can still receive text when local storage fails.
+              }
+            }
+          }
           const ready = appEntryInbox.receive(entry, !!entrySession.current);
+          signedOutCapture = !ready && capture ? { server: entryServer.current, capture } : null;
           if (!ready) {
             setShareWaiting(appEntryInbox.waiting()?.type === 'draft');
             navigateRef.current('account');
             return;
           }
-          void openEntryRef.current(ready).catch(() => {});
+          void openEntryRef.current(ready, capture).catch(() => {});
         },
         undefined,
         (reason: EntryRejection) =>
@@ -437,11 +461,14 @@ function Workspace({
   useEffect(() => {
     if (!session) return;
     const entry = appEntryInbox.take();
+    const waiting = signedOutCapture;
+    signedOutCapture = null;
     if (entry) {
       setShareWaiting(false);
-      void openEntryRef.current(entry).catch(() => {});
+      if (entry.type === 'draft' && waiting?.server !== serverIdentity(settings)) return;
+      void openEntryRef.current(entry, waiting?.capture).catch(() => {});
     }
-  }, [session?.user.id]);
+  }, [session?.user.id, settings.url]);
   const { appearance, toggle: toggleTheme } = useTheme();
   const [deckTheme, setDeckTheme] = useState<DeckTheme>(() => {
     try {
@@ -711,6 +738,7 @@ function Workspace({
           {
             pi: '智能助手',
             superagent: 'SuperAgent',
+            'personal-agent': 'Personal Agent',
             workspace: '工作台',
             mail: '邮件',
             investment: '投资研究',
@@ -728,7 +756,7 @@ function Workspace({
     settings.aiMode === 'local' ? !!settings.apiKey.trim() : !!status?.aiConfigured;
   // 主导航四项：图标 + 名称 + 一行说明；图标栏形态只显示图标与短标签。
   const nav = [
-    { id: 'superagent' as Page, label: 'SuperAgent', rail: '管家', description: '总控与周期', icon: Bot },
+    { id: 'personal-agent' as Page, label: 'Personal Agent', rail: '管家', description: '对话与个人记录', icon: Sparkles },
     {
       id: 'pi' as Page,
       label: '智能助手',
@@ -764,6 +792,7 @@ function Workspace({
         </span>
       </button>
       <NotificationButton model={notifications} />
+      <CaptureInboxButton />
       <button
         className="global-theme-toggle"
         aria-label={appearance === 'dark' ? '切换为浅色主题' : '切换为深色主题'}
@@ -805,7 +834,7 @@ function Workspace({
       label: item.label,
       hint: item.description,
       icon: <item.icon size={16} />,
-      keywords: item.description,
+      keywords: item.id === 'personal-agent' ? '管家 SuperAgent PA Chronicle 记忆 关怀' : item.description,
       run: () => paletteActions.current.navigate(item.id),
     }));
     pageEntries.push(
@@ -901,7 +930,7 @@ function Workspace({
     ];
     return [...pageEntries, ...pluginEntries, ...conversationEntries, ...actionEntries];
   }, [plugins, recentConversations, appearance]);
-  return (
+  const view = (
     <DeckThemeContext.Provider value={deckTheme}>
       <div className={`shell deepseek-shell ${mobilePreview ? 'mobile-preview' : ''}`} data-mobile-panel={mobilePanel || undefined}>
         <aside className={`sidebar ${mobileNav ? 'open' : ''}`} aria-label="星屿导航">
@@ -1137,6 +1166,10 @@ function Workspace({
                 prefill={composerPrefill}
                 prefillShown={() => setComposerPrefill(null)}
               />
+            ) : page === 'personal-agent' ? (
+              <Suspense fallback={<p role="status">正在打开 Personal Agent…</p>}>
+                <PersonalAgentPage onAssistant={() => navigate('pi')} onLegacy={() => navigate('superagent')} />
+              </Suspense>
             ) : page === 'superagent' || page === 'focus-radar' ? (
               <SuperAgentCaretaker
                 key={`${page}:${scope}`}
@@ -1287,6 +1320,23 @@ function Workspace({
       </div>
     </DeckThemeContext.Provider>
   );
+  if (!session) return view;
+  return (
+    <CaptureInbox
+      key={JSON.stringify([serverIdentity(settings), session.user.id])}
+      server={serverIdentity(settings)}
+      owner={session.user.id}
+      incoming={incomingCaptures}
+      clearIncoming={(id) => setIncomingCaptures((entries) => entries.filter((entry) => entry.id !== id))}
+      request={(path, signal, body) => api(
+        { ...settings, token: '', sessionToken: session.token }, path, body,
+        body ? 'POST' : 'GET', false, { signal, fresh: true },
+      )}
+      agendaChanged={() => window.dispatchEvent(new Event('astral:agenda-changed'))}
+    >
+      {view}
+    </CaptureInbox>
+  );
 }
 
 function SidebarPluginShelf({
@@ -1367,7 +1417,6 @@ function SidebarPluginShelf({
             type="button"
             className="sidebar-plugin-collapse"
             aria-label={collapsed ? '展开插件入口' : '折叠插件入口'}
-            title={collapsed ? '展开插件入口' : '折叠插件入口'}
             aria-expanded={!collapsed}
             onClick={() => setCollapsed((value) => !value)}
           >
@@ -1377,12 +1426,11 @@ function SidebarPluginShelf({
             type="button"
             className={editing ? 'is-active' : ''}
             aria-label={editing ? '完成插件整理' : '整理插件入口'}
-            title={editing ? '完成整理' : '整理插件入口'}
             onClick={() => setEditing((value) => !value)}
           >
             {editing ? <Check size={15} /> : <Pencil size={14} />}
           </button>
-          <button type="button" aria-label="载入插件" title="载入插件" onClick={openManager}>
+          <button type="button" aria-label="载入插件" onClick={openManager}>
             <Plus size={16} />
           </button>
         </div>
@@ -1427,7 +1475,6 @@ function SidebarPluginShelf({
                 type="button"
                 className={`sidebar-plugin-button ${page === plugin.page && (plugin.builtin || activePluginId === plugin.id) ? 'active' : ''}`}
                 aria-label={`打开插件 ${plugin.name}`}
-                title={`打开插件 ${plugin.name}`}
                 aria-current={page === plugin.page && (plugin.builtin || activePluginId === plugin.id) ? 'page' : undefined}
                 onClick={() => openPlugin(plugin)}
               >
@@ -3217,9 +3264,18 @@ function Plugins({
     </>
   );
 }
+const PersonalAgentPage = lazy(() => import('./PersonalAgentPage'));
 async function mountApp() {
-  if (new URLSearchParams(location.search).get('demo') === 'personal-agent') {
-    createRoot(document.getElementById('root')!).render(<ThemeProvider><SuperAgentCaretakerDemo /></ThemeProvider>);
+  const params = new URLSearchParams(location.search);
+  const demo = params.get('demo');
+  if (demo === 'personal-agent' || (demo === 'superagent' && params.get('view') !== 'legacy')) {
+    createRoot(document.getElementById('root')!).render(
+      <ThemeProvider>
+        <Suspense fallback={<p role="status">正在打开 Personal Agent…</p>}>
+          <PersonalAgentPage demo />
+        </Suspense>
+      </ThemeProvider>,
+    );
     return;
   }
   if (isInvestmentDemo()) {

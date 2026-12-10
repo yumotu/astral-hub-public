@@ -5,6 +5,9 @@
 !server/**
 !shared/
 !shared/**
+!integrations/
+!integrations/dsh-app-tools/
+!integrations/dsh-app-tools/**
 !deploy/
 !deploy/pi/
 !deploy/pi/concurrency.mjs

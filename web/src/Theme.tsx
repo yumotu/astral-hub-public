@@ -63,9 +63,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     root.dataset.palette = palette;
     root.style.colorScheme = appearance;
     for (const [key, value] of Object.entries(colors)) root.style.setProperty('--' + key, value);
-    root.querySelector('meta[name="theme-color"]')?.setAttribute('content', colors.surface);
+    root.querySelector('meta[name="theme-color"]')?.setAttribute('content', colors['surface-canvas']);
     if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android')
-      void nativeAppearance.setTheme({ appearance, background: colors.surface }).catch(() => {});
+      void nativeAppearance.setTheme({ appearance, background: colors['surface-canvas'] }).catch(() => {});
     try {
       localStorage.setItem('astral.appearance', appearance);
       localStorage.setItem('astral.appearanceMode', mode);

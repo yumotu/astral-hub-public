@@ -7,9 +7,9 @@
   gap: 16px;
   padding: 0 12px;
   z-index: var(--z-desktop-bar);
-  background: var(--surface);
+  background: var(--surface-canvas);
   color: var(--muted);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid transparent;
   font-size: var(--text-xs);
   -webkit-app-region: drag;
 }
@@ -23,7 +23,7 @@
   height: 28px;
   display: grid;
   place-items: center;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
   -webkit-app-region: no-drag;
 }
 .desktop-window-bar button::before {

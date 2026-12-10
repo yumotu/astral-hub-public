@@ -2,18 +2,23 @@
 function createWindowControls(window, platform = process.platform) {
   let revision = 0,
     pending = false;
-  const status = () => ({
-    platform,
-    fullScreen: !window.isDestroyed() && window.isFullScreen(),
-    revision,
-  });
+  const windowEvents = ['enter-full-screen', 'leave-full-screen', 'minimize', 'restore', 'show', 'hide'];
+  const status = () => {
+    const available = !window.isDestroyed();
+    return {
+      platform,
+      fullScreen: available && window.isFullScreen(),
+      visible: available && window.isVisible() && !window.isMinimized(),
+      revision,
+    };
+  };
   const changed = () => {
     revision++;
     if (!window.isDestroyed()) window.webContents.send('astral:window:changed', status());
   };
-  for (const event of ['enter-full-screen', 'leave-full-screen']) window.on(event, changed);
+  for (const event of windowEvents) window.on(event, changed);
   const dispose = () => {
-    for (const event of ['enter-full-screen', 'leave-full-screen'])
+    for (const event of windowEvents)
       window.removeListener(event, changed);
   };
   window.once('closed', dispose);

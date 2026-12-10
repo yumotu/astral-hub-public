@@ -119,7 +119,7 @@ try {
       page.setDefaultTimeout(18000);
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
-      await page.goto(server + '/?demo=superagent');
+      await page.goto(server + '/?demo=superagent&view=legacy');
       // 手机宽度下管家页的页头由顶栏上的「个人助理」按钮代替，从那里打开跟进面板。
       if (width <= 768) await page.locator('.page-section-trigger').click();
       else await page.getByRole('button', { name: /^跟进/ }).click();
@@ -195,7 +195,7 @@ try {
   );
   const page = await context.newPage();
   page.setDefaultTimeout(18000);
-  await page.goto(server + '/?demo=superagent');
+  await page.goto(server + '/?demo=superagent&view=legacy');
   await page.getByRole('combobox', { name: '执行器', exact: true }).selectOption('Pi');
   const text = page.getByRole('textbox', { name: '和 SuperAgent 对话' });
   await text.fill('授权机制怎么配置');

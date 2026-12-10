@@ -191,6 +191,7 @@ export function createTerminals(
             type: 'extension_ui_request',
             id: 'access:' + id,
             method: 'confirm',
+            ...(p.target === 'server' ? { approvalScope: 'once' } : {}),
             title:
               p.target === 'server' ? '允许在服务器主机以 root 执行？' : '允许在 Pi 宿主联网执行？',
             message: `用途：${p.reason}\n环境：${p.target === 'server' ? '服务器主机 · root，整机权限' : 'Pi 宿主容器 · node，已挂载文件'}\n目录：${p.cwd || (p.target === 'server' ? '/opt/astral-hub' : 'Pi 插件目录')}\n网络：允许\n读写：继承该宿主账户权限\n命令：\n${p.command}\n\n仅批准本次命令，有效期 5 分钟。安装脚本若出现在命令中也会按展示内容执行；命令写入不经过文件工具备份。`,

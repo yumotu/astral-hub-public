@@ -10,6 +10,7 @@
   --dur-normal: 220ms;
   --dur-drawer: 260ms;
   --dur-exit: 140ms;
+  --dur-surface-feedback: var(--dur-fast);
 }
 /* 核心交互预设类（组件按需挂载，无全局污染） */
 .ui-page-enter {
@@ -120,6 +121,10 @@
   .ui-loop {
     animation: none !important;
   }
+}
+:root[data-motion='reduced'] { --dur-surface-feedback: 0ms; }
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-surface-feedback: 0ms; }
 }
 :root[data-motion='reduced'] *,
 :root[data-motion='reduced'] *::before,

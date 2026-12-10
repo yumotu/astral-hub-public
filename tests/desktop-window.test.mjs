@@ -10,9 +10,12 @@ function fixture(platform = 'darwin') {
     sent = [],
     calls = [];
   let full = true;
+  let minimized = false;
   Object.assign(window, {
     isDestroyed: () => false,
     isFullScreen: () => full,
+    isMinimized: () => minimized,
+    isVisible: () => !minimized,
     webContents: { send: (...args) => sent.push(args) },
     setFullScreen: (value) => {
       calls.push('leave');
@@ -21,7 +24,11 @@ function fixture(platform = 'darwin') {
         window.emit('leave-full-screen');
       });
     },
-    minimize: () => calls.push('minimize'),
+    minimize: () => {
+      calls.push('minimize');
+      minimized = true;
+      window.emit('minimize');
+    },
     close: () => calls.push('close'),
   });
   return { window, sent, calls, controls: createWindowControls(window, platform) };
@@ -35,10 +42,13 @@ test('Mac full screen controls wait for the native transition before minimizing 
   await pending;
   assert.deepEqual(f.calls, ['leave', 'minimize']);
   assert.equal(f.sent[0][1].fullScreen, false);
+  assert.equal(f.sent[1][1].visible, false);
+  assert.ok(f.sent[1][1].revision > f.sent[0][1].revision);
   await f.controls.action('close');
   assert.equal(f.calls.at(-1), 'close');
   f.window.emit('closed');
   assert.equal(f.window.listenerCount('enter-full-screen'), 0);
+  assert.equal(f.window.listenerCount('minimize'), 0);
 });
 test('window actions reject arbitrary commands and other platforms without affecting a window', async () => {
   const f = fixture();

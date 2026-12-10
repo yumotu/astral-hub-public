@@ -179,9 +179,8 @@ export function persistPluginLayout(scope: string, layout: PluginLayout) {
 }
 export function loadStartupPage(scope = 'legacy'): StartupPage {
   try {
-    return localStorage.getItem(scopedStorageKey('startup-page', scope)) === 'workspace'
-      ? 'workspace'
-      : 'conversation';
+    const saved = localStorage.getItem(scopedStorageKey('startup-page', scope));
+    return saved === 'workspace' || saved === 'conversation' ? saved : 'personal-agent';
   } catch {
     return 'conversation';
   }

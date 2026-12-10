@@ -465,15 +465,45 @@ test('a plugin that exhausts its heap crashes its own process, which the host re
 });
 
 test('a crashing plugin reports an unknown result and is paused when it keeps crashing', async (t) => {
-  const f = await fixture(t);
-  const pkg = await f.install([fn('crash')], {}, echoCode);
-  for (let i = 0; i < 3; i++)
-    await assert.rejects(
-      f.runner.invoke(pkg, f.fnOf(pkg, 'crash'), 'execute', {}, context('alice')),
-      (error) => error.status === 502 && /意外退出/.test(error.message),
-    );
+  const idleMs = 400;
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const f = await fixture(t, {
+    idleMs,
+    ai: async () => {
+      started.resolve();
+      return release.promise;
+    },
+  });
+  const pkg = await f.install(
+    [fn('crash', { input: object({ pause: { type: 'boolean' } }, []) })],
+    { ai: { calls: 1 } },
+    `export const functions = {
+      crash: {
+        async execute(input, ctx) {
+          if (input.pause) await ctx.ai.complete({ prompt: '等待测试放行' });
+          process.exit(7);
+        },
+      },
+    };`,
+  );
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const invoke = (input) =>
+    f.runner.invoke(pkg, f.fnOf(pkg, 'crash'), 'execute', input, context('alice'));
+  const unexpectedExit = (error) => error.status === 502 && /意外退出/.test(error.message);
+  await assert.rejects(invoke({}), unexpectedExit);
+  const pending = invoke({ pause: true });
+  await Promise.race([
+    started.promise,
+    pending.then(() => assert.fail('The second call exited before reaching the host.')),
+  ]);
+  // Advance past the previous process's idle deadline while its replacement is busy.
+  t.mock.timers.tick(idleMs);
+  release.resolve({ output: 'fixture' });
+  await assert.rejects(pending, unexpectedExit);
+  await assert.rejects(invoke({}), unexpectedExit);
   await assert.rejects(
-    f.runner.invoke(pkg, f.fnOf(pkg, 'crash'), 'execute', {}, context('alice')),
+    invoke({}),
     (error) => error.status === 503 && /反复崩溃/.test(error.message),
   );
 });

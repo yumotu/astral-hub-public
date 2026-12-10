@@ -404,10 +404,10 @@
   overflow-wrap: anywhere;
 }
 
-/* 启动页的两个选项 */
+/* 启动页选项 */
 .page-settings .startup-page-options {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
   gap: 10px;
 }
 .page-settings .startup-page-options button {

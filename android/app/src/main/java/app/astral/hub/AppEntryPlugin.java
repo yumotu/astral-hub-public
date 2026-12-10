@@ -5,6 +5,7 @@ import android.net.Uri;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.UUID;
 
 @CapacitorPlugin(name = "AstralEntry")
 public class AppEntryPlugin extends Plugin {
@@ -72,6 +73,9 @@ public class AppEntryPlugin extends Plugin {
         JSObject event = event(intent);
         if (event == null) return;
         intent.putExtra(CONSUMED, true);
+        // Retained listener replays carry the same ID. Separate intents get
+        // separate IDs even when their text is identical.
+        event.put("deliveryId", UUID.randomUUID().toString());
         // On a cold start the web layer attaches its listener later; keep the entry until then.
         notifyListeners("appEntry", event, true);
     }

@@ -143,7 +143,21 @@ export function themePreset(value) {
   return themePresets.find((p) => p.id === value) || themePresets[0];
 }
 export function themeColors(palette, appearance) {
-  return themePreset(palette)[appearance === 'dark' ? 'dark' : 'light'];
+  const preset = themePreset(palette);
+  const dark = appearance === 'dark';
+  const colors = preset[dark ? 'dark' : 'light'];
+  const tones = preset.id === 'blue'
+    ? dark ? ['#101318', '#171b22', '#202631', '#2b3445'] : ['#f4f7fc', '#ffffff', '#edf2f9', '#e4ebf8']
+    : [colors['surface-soft'], colors.surface, colors['surface-deep'], colors['surface-active']];
+  const [canvas, content, group, state] = tones;
+  return {
+    ...colors,
+    'surface-canvas': canvas,
+    'surface-content': content,
+    'surface-group': group,
+    'surface-state': state,
+    'focus-ring': colors.accent,
+  };
 }
 export function appearanceMode(value, fallback = 'dark') {
   return ['light', 'dark', 'system'].includes(value) ? value : fallback;

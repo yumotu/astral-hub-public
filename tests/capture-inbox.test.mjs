@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import {
+  captureRequest,
+  createCaptureDeliveries,
+  createCaptureInbox,
+} from '../shared/capture-inbox.mjs';
+
+function memoryStorage() {
+  const values = new Map();
+  return {
+    getItem(key) {
+      return values.get(key) ?? null;
+    },
+    setItem(key, value) {
+      values.set(key, value);
+    },
+  };
+}
+const capture = (text = '  https://example.invalid/raw\r\n下一行  ') => ({
+  id: randomUUID(),
+  text,
+  source: 'share',
+  truncated: false,
+});
+const project = { kind: 'project', projectId: 'current-project', title: '标题' };
+const agenda = { kind: 'agenda', date: '2099-12-09', time: '17:00', title: '提醒' };
+
+test('capture inbox is per account and server and preserves raw whitespace and independent deliveries', async () => {
+  const storage = memoryStorage();
+  const one = createCaptureInbox(storage, 'server-a', 'owner');
+  const entry = capture();
+  await one.save(entry);
+  await one.save(entry);
+  await one.save({ ...entry, id: randomUUID() });
+  assert.deepEqual(
+    one.read().map(({ text }) => text),
+    [entry.text, entry.text],
+  );
+  assert.deepEqual(createCaptureInbox(storage, 'server-a', 'other').read(), []);
+  assert.deepEqual(createCaptureInbox(storage, 'server-b', 'owner').read(), []);
+  assert.throws(() => createCaptureInbox(storage, 'server-a', ''), /登录/);
+  const deliveries = createCaptureDeliveries(() => storage);
+  assert.equal(deliveries.accept(entry.id), true);
+  assert.equal(deliveries.accept(entry.id), false);
+  assert.equal(deliveries.accept(randomUUID()), true);
+  assert.equal(createCaptureDeliveries(() => storage).accept(entry.id), false);
+});
+
+test('destination and exact request freeze before posting, retaining the original ID after refresh', async () => {
+  const storage = memoryStorage();
+  const inbox = createCaptureInbox(storage, 'server-a', 'owner');
+  const entry = await inbox.save(capture());
+  const selected = await inbox.prepare(entry.id, project);
+  const req = captureRequest(selected);
+  assert.deepEqual(req, {
+    path: '/assistant/project-progress/captures',
+    body: {
+      projectId: project.projectId,
+      captureId: entry.id,
+      title: project.title,
+      text: entry.text,
+    },
+  });
+  const resumed = createCaptureInbox(storage, 'server-a', 'owner');
+  await assert.rejects(resumed.prepare(entry.id, agenda), /已有提交记录/);
+  await assert.rejects(
+    resumed.prepare(entry.id, { ...project, projectId: 'another-project' }),
+    /已有提交记录/,
+  );
+  assert.deepEqual(captureRequest(await resumed.prepare(entry.id, project)), req);
+  await resumed.complete(entry.id, 'server-receipt');
+  assert.equal((await inbox.prepare(entry.id, project)).receipt, 'server-receipt');
+  await assert.rejects(inbox.complete(entry.id, 'different-receipt'), /不一致/);
+  assert.equal(await inbox.save(entry).then((item) => item.receipt), 'server-receipt');
+  await inbox.dismiss(entry.id);
+  assert.equal(await resumed.save(entry), null);
+  assert.equal(resumed.read().length, 0);
+});
+
+test('the agenda request reuses the capture ID and only sends bounded original notes after explicit confirmation', async () => {
+  const inbox = createCaptureInbox(memoryStorage(), 'server-a', 'owner');
+  const long = await inbox.save(capture('字'.repeat(4001)));
+  await assert.rejects(inbox.prepare(long.id, project), /4000/);
+  await assert.rejects(inbox.prepare(long.id, agenda), /2000/);
+  const partial = await inbox.save({ ...capture(), truncated: true });
+  await assert.rejects(inbox.prepare(partial.id, project), /未完整/);
+  const entry = await inbox.save(capture());
+  await assert.rejects(inbox.prepare(entry.id, { ...agenda, date: '2026-02-31' }));
+  assert.equal(
+    inbox.read().some((item) => item.operation),
+    false,
+  );
+  const item = await inbox.prepare(entry.id, agenda);
+  assert.deepEqual(captureRequest(item), {
+    path: '/superagent/agenda',
+    body: {
+      id: entry.id,
+      kind: 'event',
+      title: agenda.title,
+      date: agenda.date,
+      time: agenda.time,
+      notes: entry.text,
+    },
+  });
+  await assert.rejects(inbox.dismiss(entry.id), /核对提交结果/);
+});
+
+test('storage failure or corruption cannot erase the old journal or authorize a request', async () => {
+  const storage = memoryStorage();
+  const inbox = createCaptureInbox(storage, 'server-a', 'owner');
+  const entry = await inbox.save(capture());
+  const good = storage.getItem(inbox.key);
+  const write = storage.setItem;
+  storage.setItem = () => {
+    throw new Error('full');
+  };
+  await assert.rejects(inbox.prepare(entry.id, project), /full/);
+  assert.equal(storage.getItem(inbox.key), good);
+  storage.setItem = write;
+  storage.setItem(inbox.key, '{ corrupt');
+  await assert.rejects(inbox.save(capture()));
+  assert.equal(storage.getItem(inbox.key), '{ corrupt');
+});

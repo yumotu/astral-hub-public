@@ -1,0 +1,640 @@
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { ArrowLeft, ChevronRight, FolderPlus, Plus } from 'lucide-react';
+import { useBackLayer } from './back-navigation';
+import { api } from './data';
+import type { Settings } from './types';
+import './project-progress.css';
+
+const endpoint = '/assistant/project-progress';
+const limits = { title: 160, notes: 600, identity: 128, stages: 24, evidence: 6 };
+const statuses = { pending: '计划中', running: '进行中', blocked: '受阻', pending_review: '待验收', done: '已完成' };
+
+type EvidenceInput = { label: string; reference: string; version: string; commit: string };
+type StageInput = {
+  id: string;
+  title: string;
+  status: keyof typeof statuses;
+  blocker: string;
+  nextStep: string;
+  evidence: EvidenceInput[];
+};
+type Stage = Omit<StageInput, 'evidence'> & {
+  evidence: (EvidenceInput & { matchesCurrent: boolean })[];
+  verification: 'matched' | 'unverified';
+  confirmation: null | { at: string; version: string; commit: string; matchesCurrent: boolean };
+};
+type Project = {
+  id: string;
+  name: string;
+  source: 'manual' | 'existing';
+  configured: boolean;
+  revision: number;
+  version: string;
+  commit: string;
+  nextStep: string;
+  stages: Stage[];
+  captureCount: number;
+};
+type Draft = Pick<Project, 'revision' | 'version' | 'commit' | 'nextStep'> & { stages: StageInput[] };
+type Capture = { id: string; captureId: string; projectId: string; title: string; text: string; createdAt: string };
+type CapturePage = { items: Capture[]; nextCursor: string | null };
+type Screen = 'details' | 'create' | 'edit' | 'confirm' | 'captures';
+
+const projectPath = (id: string) => `${endpoint}/projects/${encodeURIComponent(id)}`;
+const emptyEvidence: EvidenceInput = { label: '', reference: '', version: '', commit: '' };
+
+function makeDraft({ revision, version, commit, nextStep, stages }: Project): Draft {
+  return {
+    revision, version, commit, nextStep,
+    stages: stages.map(({ id, title, status, blocker, nextStep, evidence }) => ({
+      id, title, status, blocker, nextStep,
+      evidence: evidence.map(({ label, reference, version, commit }) => ({ label, reference, version, commit })),
+    })),
+  };
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : '项目进度请求失败，请重试。';
+}
+
+function displayDate(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN');
+}
+
+function Identity({ version, commit }: { version: string; commit: string }) {
+  return <span className="project-progress-identity">
+    <span>版本 <b>{version || '未填写'}</b></span>
+    <span>提交 <code>{commit || '未填写'}</code></span>
+  </span>;
+}
+
+function StageEvidence({ stage }: { stage: Stage }) {
+  return <div className="project-progress-evidence">
+    <strong>证据 · {stage.verification === 'matched' ? '版本与提交匹配' : '未核验'}</strong>
+    {stage.evidence.length ? <ul>{stage.evidence.map((item, index) => <li key={index}>
+      <b>{item.label}</b>
+      <span>{item.matchesCurrent ? '匹配当前' : '未核验（未匹配当前版本与提交）'}</span>
+      <code>{item.reference}</code>
+      <Identity {...item} />
+    </li>)}</ul> : <p>暂无证据</p>}
+  </div>;
+}
+
+function ProjectDetails({ project, onEdit, onConfirm, onCaptures, readOnly = false, split = false, promoted = false }: {
+  project: Project;
+  onEdit?: (event: MouseEvent<HTMLButtonElement>) => void;
+  onConfirm?: (event: MouseEvent<HTMLButtonElement>, stageId: string) => void;
+  onCaptures?: (event: MouseEvent<HTMLButtonElement>) => void;
+  readOnly?: boolean;
+  split?: boolean;
+  promoted?: boolean;
+}) {
+  const nextStep = <div className="project-progress-next project-progress-detail-next">
+    <strong>下一步</strong>
+    <p>{project.nextStep || '还没有填写下一步。'}</p>
+  </div>;
+
+  return <div className={`project-progress-details${split ? ' project-progress-details-split' : ''}`}>
+    <header className="project-progress-detail-heading">
+      <div>
+        {!promoted && <h3>{project.name}</h3>}
+        <Identity {...project} />
+      </div>
+      {!readOnly && <div className="project-progress-actions">
+        <button type="button" className="secondary" data-progress-action="captures" onClick={onCaptures}>捕获内容（{project.captureCount}）</button>
+        <button type="button" className="secondary" data-progress-action="edit" onClick={onEdit}>{project.configured ? '编辑进度' : '维护进度'}</button>
+      </div>}
+    </header>
+    {!split && nextStep}
+    <section className="project-progress-stage-column" aria-label={split ? '阶段与人工确认' : '阶段与证据'}>
+      <h4 className="project-progress-stages-title">{split ? '阶段与人工确认' : '阶段与证据'}</h4>
+      {project.stages.length ? <ol className="project-progress-stages">
+        {project.stages.map(stage => <li key={stage.id}>
+          <div className="project-progress-stage-heading">
+            <h4>{stage.title}</h4>
+            <span className="project-progress-status" data-status={stage.status}>{statuses[stage.status]}</span>
+          </div>
+          {stage.blocker && <p><strong>阻塞依赖</strong> {stage.blocker}</p>}
+          {stage.nextStep && <p><strong>阶段下一步</strong> {stage.nextStep}</p>}
+          {!split && <StageEvidence stage={stage} />}
+          <div className="project-progress-confirmation">
+            <div>
+              <strong>{stage.confirmation?.matchesCurrent ? '已人工确认' : stage.confirmation ? '有历史确认 · 当前待确认' : '待人工确认'}</strong>
+              {stage.confirmation && <div>
+                <small>{displayDate(stage.confirmation.at)}</small>
+                <Identity {...stage.confirmation} />
+              </div>}
+            </div>
+            {!readOnly && !stage.confirmation?.matchesCurrent &&
+              <button type="button" className="secondary" data-progress-action={`confirm:${stage.id}`}
+                onClick={event => onConfirm?.(event, stage.id)} aria-label={`确认阶段 ${stage.title}`}>确认阶段</button>}
+          </div>
+        </li>)}
+      </ol> : <p className="project-progress-muted">{project.configured ? '暂无阶段。' : '选择维护进度后，可记录已有项目的阶段和证据。'}</p>}
+    </section>
+    {split && <aside className="project-progress-evidence-column" aria-label={promoted ? '验收证据' : '验收证据与下一步'}>
+      {!promoted && nextStep}
+      <h4 className="project-progress-stages-title">验收证据</h4>
+      {project.stages.length ? <ul className="project-progress-stages">
+        {project.stages.map(stage => <li key={stage.id}>
+          <h4>{stage.title}</h4>
+          <StageEvidence stage={stage} />
+        </li>)}
+      </ul> : <p className="project-progress-muted">暂无证据。</p>}
+    </aside>}
+  </div>;
+}
+
+const nextStepField = 'project-progress-edit-next-step';
+const stageField = (id: string, field: 'blocker' | 'next-step') => `project-progress-edit-${field}-${id}`;
+
+function ProjectFirstScreen({ project, onEdit }: {
+  project: Project;
+  onEdit: (event: MouseEvent<HTMLButtonElement>, field: string) => void;
+}) {
+  const blocked = project.stages.find(stage => stage.status === 'blocked' && stage.blocker);
+  const planned = project.stages.find(stage => stage.status !== 'done' && stage.nextStep);
+  const action = project.nextStep
+    ? { text: project.nextStep, field: nextStepField, blocked: false }
+    : blocked
+      ? { text: blocked.blocker, field: stageField(blocked.id, 'blocker'), blocked: true }
+      : planned && { text: planned.nextStep, field: stageField(planned.id, 'next-step'), blocked: false };
+
+  return <div className="project-progress-first-screen">
+    <h3>{project.name}</h3>
+    <section className="project-progress-next project-progress-first-action" aria-label="项目下一步">
+      <strong>{action?.blocked ? '当前阻塞' : '下一步'}</strong>
+      <p>{action?.text || '暂无下一步或阻塞。'}</p>
+      {action && <button type="button" className="secondary" onClick={event => onEdit(event, action.field)}>
+        {action.blocked ? '处理阻塞' : '编辑下一步'}
+      </button>}
+    </section>
+  </div>;
+}
+
+function DraftFields({ draft, onChange }: { draft: Draft; onChange: (draft: Draft) => void }) {
+  function updateStage(index: number, changes: Partial<StageInput>) {
+    onChange({ ...draft, stages: draft.stages.map((stage, i) => i === index ? { ...stage, ...changes } : stage) });
+  }
+  return <>
+    <div className="project-progress-form-grid">
+      <label>当前版本<input value={draft.version} maxLength={limits.identity} onChange={event => onChange({ ...draft, version: event.target.value })} /></label>
+      <label>当前提交<input value={draft.commit} maxLength={limits.identity} onChange={event => onChange({ ...draft, commit: event.target.value })} /></label>
+    </div>
+    <label>项目下一步<textarea id={nextStepField} rows={2} value={draft.nextStep} maxLength={limits.notes} onChange={event => onChange({ ...draft, nextStep: event.target.value })} /></label>
+    {draft.stages.map((stage, index) => <fieldset className="project-progress-form-stage" key={stage.id}>
+      <legend>阶段 {index + 1}</legend>
+      <div className="project-progress-form-grid">
+        <label>阶段标题<input required pattern=".*\S.*" maxLength={limits.title} value={stage.title} onChange={event => updateStage(index, { title: event.target.value })} /></label>
+        <label>运行状态<select value={stage.status} onChange={event => updateStage(index, { status: event.target.value as StageInput['status'] })}>
+          {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+      </div>
+        <label>阻塞依赖<textarea id={stageField(stage.id, 'blocker')} rows={2} maxLength={limits.notes} value={stage.blocker} onChange={event => updateStage(index, { blocker: event.target.value })} /></label>
+        <label>阶段下一步<textarea id={stageField(stage.id, 'next-step')} rows={2} maxLength={limits.notes} value={stage.nextStep} onChange={event => updateStage(index, { nextStep: event.target.value })} /></label>
+      {stage.evidence.map((item, evidenceIndex) => {
+        const fields = [
+          ['label', '证据名称', limits.title], ['reference', '证据引用', limits.notes],
+          ['version', '证据版本', limits.identity], ['commit', '证据提交', limits.identity],
+        ] as const;
+        return <fieldset className="project-progress-form-evidence" key={evidenceIndex}>
+          <legend>证据 {evidenceIndex + 1}</legend>
+          <div className="project-progress-form-grid">
+            {fields.map(([key, label, length]) => <label key={key}>{label}
+              <input required={key === 'label' || key === 'reference'}
+                pattern={key === 'label' || key === 'reference' ? '.*\\S.*' : undefined}
+                maxLength={length} value={item[key]}
+                onChange={event => updateStage(index, { evidence: stage.evidence.map((current, i) =>
+                  i === evidenceIndex ? { ...current, [key]: event.target.value } : current) })} />
+            </label>)}
+          </div>
+          <button type="button" className="secondary" onClick={() => updateStage(index, {
+            evidence: stage.evidence.filter((_, i) => i !== evidenceIndex),
+          })}>移除此证据</button>
+        </fieldset>;
+      })}
+      <div className="project-progress-actions">
+        <button type="button" className="secondary" disabled={stage.evidence.length >= limits.evidence}
+          onClick={() => updateStage(index, { evidence: [...stage.evidence, { ...emptyEvidence }] })}><Plus size={15} />添加证据</button>
+        <button type="button" className="secondary" onClick={() => onChange({
+          ...draft, stages: draft.stages.filter((item) => item.id !== stage.id),
+        })}>移除此阶段</button>
+      </div>
+    </fieldset>)}
+    <button type="button" className="secondary" disabled={draft.stages.length >= limits.stages}
+      onClick={() => onChange({ ...draft, stages: [...draft.stages, {
+        id: crypto.randomUUID(), title: '', status: 'pending', blocker: '', nextStep: '', evidence: [],
+      }] })}><Plus size={15} />添加阶段</button>
+  </>;
+}
+
+export function ProjectProgressPanel({ settings, compactFirstScreen }: { settings: Settings; compactFirstScreen: boolean }) {
+  const { url, sessionToken } = settings;
+  if (!sessionToken) return <section className="project-progress-panel" aria-label="项目进度">
+    <h2>项目进度</h2>
+    <p className="project-progress-muted">登录账号后即可查看和维护项目进度。</p>
+  </section>;
+  return <AccountProgress key={JSON.stringify([url, sessionToken])} settings={settings} compactFirstScreen={compactFirstScreen} />;
+}
+
+function AccountProgress({ settings, compactFirstScreen }: { settings: Settings; compactFirstScreen: boolean }) {
+  const [account] = useState(() => ({ ...settings, token: '' }));
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [selectedId, selectProject] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [screen, setScreen] = useState<Screen | null>(null);
+  const [returnTo, setReturnTo] = useState<'details' | null>(null);
+  const [editors, setEditors] = useState<Record<string, { draft: Draft; conflict: boolean }>>({});
+  const [stageId, setStageId] = useState('');
+  const [confirmRevision, setConfirmRevision] = useState<number | null>(null);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [captures, setCaptures] = useState<CapturePage | null>(null);
+  const [captureError, setCaptureError] = useState('');
+  const [captureBusy, setCaptureBusy] = useState(false);
+  const captureRequest = useRef<AbortController | null>(null);
+  const pending = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const dialogHeading = useRef<HTMLHeadingElement>(null);
+  const panelHeading = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const detailsAction = useRef<string | undefined>(undefined);
+  const editField = useRef<string | undefined>(undefined);
+
+  const project = projects?.find(item => item.id === selectedId) ?? projects?.[0];
+  const editor = project ? editors[project.id] : undefined;
+  const draft = editor?.draft;
+  const conflict = !!editor?.conflict;
+  const draftIsStale = !!draft && !!project && draft.revision !== project.revision;
+  const confirmStage = project?.stages.find(stage => stage.id === stageId);
+  const dialogOpen = screen !== null;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void api<{ projects: Project[] }>(account, endpoint, undefined, 'GET', false, { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setProjects(data.projects); })
+      .catch(error => { if (!controller.signal.aborted) setLoadError(errorMessage(error)); });
+    return () => controller.abort();
+  }, [account]);
+
+  useEffect(() => {
+    const node = dialog.current;
+    if (dialogOpen && node && !node.open) node.showModal();
+    if (!dialogOpen && node?.open) {
+      node.close();
+      const target = opener.current;
+      (target?.getClientRects().length ? target : panelHeading.current)?.focus({ preventScroll: true });
+      opener.current = null;
+    }
+  }, [dialogOpen]);
+
+  useEffect(() => {
+    if (!screen) return;
+    if (screen === 'edit' && editField.current) {
+      const field = document.getElementById(editField.current);
+      editField.current = undefined;
+      if (field) {
+        field.focus();
+        return;
+      }
+    }
+    const action = detailsAction.current;
+    const target = screen === 'details' && action
+      ? [...(dialog.current?.querySelectorAll<HTMLButtonElement>('button[data-progress-action]:enabled') ?? [])]
+        .find(button => button.dataset.progressAction === action)
+      : undefined;
+    (target ?? dialogHeading.current)?.focus({ preventScroll: true });
+    if (screen === 'details') detailsAction.current = undefined;
+  }, [screen]);
+
+  useEffect(() => () => captureRequest.current?.abort(), []);
+
+  function leaveScreen() {
+    if (pending.current) return;
+    captureRequest.current?.abort();
+    captureRequest.current = null;
+    setActionError('');
+    if (returnTo) {
+      setScreen(returnTo);
+      setReturnTo(null);
+    } else {
+      setScreen(null);
+    }
+  }
+
+  useBackLayer(dialogOpen, leaveScreen, 65);
+
+  function wrapDialogFocus(event: KeyboardEvent<HTMLDialogElement>) {
+    if (event.key !== 'Tab') return;
+    const controls = [...event.currentTarget.querySelectorAll<HTMLElement>(
+      'button:enabled, input:enabled, textarea:enabled, select:enabled, summary',
+    )].filter(node => node.getClientRects().length && node.tabIndex >= 0);
+    const first = controls[0];
+    const last = controls.at(-1);
+    if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  }
+
+  function openScreen(event: MouseEvent<HTMLButtonElement>, next: Screen) {
+    if (screen === 'details') {
+      detailsAction.current = event.currentTarget.dataset.progressAction;
+      setReturnTo('details');
+    } else {
+      opener.current = event.currentTarget;
+      detailsAction.current = undefined;
+      setReturnTo(null);
+    }
+    setNotice('');
+    setActionError('');
+    setScreen(next);
+  }
+
+  async function perform(action: () => Promise<void>, onError?: (error: unknown) => void) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setActionError('');
+    setNotice('');
+    try {
+      await action();
+    } catch (error) {
+      if (onError) onError(error);
+      else setActionError(errorMessage(error));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function loadProjects() {
+    const data = await api<{ projects: Project[] }>(account, endpoint, undefined, 'GET', false, { fresh: true });
+    setProjects(data.projects);
+    setLoadError('');
+    return data.projects;
+  }
+
+  function retry() {
+    void perform(async () => {
+      const latest = await loadProjects();
+      if (project && !latest.some(item => item.id === project.id)) closeUnavailableProject(project);
+    }, error => setLoadError(errorMessage(error)));
+  }
+
+  function closeUnavailableProject(unavailable: Project) {
+    setScreen(null);
+    setReturnTo(null);
+    selectProject('');
+    const retained = editors[unavailable.id] ? '。草稿已保留，项目重新可见后可继续编辑' : '';
+    setNotice(`「${unavailable.name}」已不在当前账号的项目列表中${retained}。`);
+  }
+
+  function setEditor(projectId: string, editor: { draft: Draft; conflict: boolean } | null) {
+    setEditors(current => {
+      const next = { ...current };
+      if (editor) next[projectId] = editor;
+      else delete next[projectId];
+      return next;
+    });
+  }
+
+  function updateProject(updated: Project) {
+    setProjects(items => {
+      const list = items ?? [];
+      return list.some(item => item.id === updated.id)
+        ? list.map(item => item.id === updated.id ? updated : item) : [...list, updated];
+    });
+    selectProject(updated.id);
+  }
+
+  function finish(updated: Project, message: string) {
+    updateProject(updated);
+    setScreen(returnTo);
+    setReturnTo(null);
+    setNotice(message);
+  }
+
+  function createProject(event: FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) return;
+    void perform(async () => {
+      const { project: created } = await api<{ project: Project }>(account, endpoint + '/projects', { name: name.trim() }, 'POST');
+      setName('');
+      finish(created, '项目已创建。');
+    });
+  }
+
+  function startEdit(event: MouseEvent<HTMLButtonElement>, field?: string) {
+    if (!project) return;
+    if (!editor) setEditor(project.id, { draft: makeDraft(project), conflict: false });
+    editField.current = field;
+    openScreen(event, 'edit');
+  }
+
+  function saveDraft(event: FormEvent) {
+    event.preventDefault();
+    if (!project || !draft || conflict || draftIsStale) return;
+    void perform(async () => {
+      const { project: updated } = await api<{ project: Project }>(account, projectPath(project.id), draft, 'PATCH');
+      setEditor(project.id, null);
+      finish(updated, '项目进度已保存。');
+    }, error => {
+      const status = (error as { status?: number })?.status;
+      if (status === 409 || status === 404) {
+        setEditor(project.id, { draft, conflict: true });
+        setActionError(status === 404 ? '项目暂不可见，草稿已保留。请刷新项目列表。'
+          : '项目已被更新，草稿已保留。请刷新并核对服务器进度。');
+      } else setActionError(errorMessage(error));
+    });
+  }
+
+  function refreshConflict() {
+    if (!project) return;
+    void perform(async () => {
+      const latest = (await loadProjects()).find(item => item.id === project.id);
+      if (!latest) closeUnavailableProject(project);
+      else if (draft?.revision === latest.revision) {
+        setEditor(project.id, { draft, conflict: false });
+        setNotice('项目已恢复可见，草稿可以继续编辑。');
+      } else setNotice('已读取服务器进度，可展开核对。');
+    });
+  }
+
+  function beginConfirm(event: MouseEvent<HTMLButtonElement>, id: string) {
+    if (!project) return;
+    setStageId(id);
+    setConfirmRevision(project.revision);
+    openScreen(event, 'confirm');
+  }
+
+  function confirm() {
+    if (!project || !confirmStage || confirmRevision !== project.revision) return;
+    void perform(async () => {
+      const { project: updated } = await api<{ project: Project }>(
+        account, projectPath(project.id) + '/confirm', { revision: confirmRevision, stageId }, 'POST',
+      );
+      finish(updated, '人工确认已记录。');
+    }, error => {
+      const status = (error as { status?: number })?.status;
+      if (status === 409 || status === 404) {
+        setConfirmRevision(null);
+        setActionError(status === 404 ? '项目暂不可见，请刷新项目列表。' : '项目已被更新。请刷新，核对阶段后再确认。');
+      } else setActionError(errorMessage(error));
+    });
+  }
+
+  async function loadCaptures(id: string, before?: string) {
+    if (captureRequest.current) return;
+    const controller = new AbortController();
+    captureRequest.current = controller;
+    setCaptureBusy(true);
+    setCaptureError('');
+    try {
+      const data = await api<CapturePage>(
+        account, projectPath(id) + '/captures' + (before ? '?before=' + encodeURIComponent(before) : ''),
+        undefined, 'GET', false, { signal: controller.signal },
+      );
+      if (!controller.signal.aborted) {
+        setCaptures(current => ({
+          items: before ? [...(current?.items ?? []), ...data.items] : data.items,
+          nextCursor: data.nextCursor,
+        }));
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setCaptureError(errorMessage(error));
+    } finally {
+      if (captureRequest.current === controller) {
+        captureRequest.current = null;
+        setCaptureBusy(false);
+      }
+    }
+  }
+
+  function openCaptures(event: MouseEvent<HTMLButtonElement>) {
+    if (!project) return;
+    setCaptures(null);
+    openScreen(event, 'captures');
+    void loadCaptures(project.id);
+  }
+
+  const detailActions = { onEdit: startEdit, onConfirm: beginConfirm, onCaptures: openCaptures };
+  const screenTitle = screen === 'create' ? '新建项目' : screen === 'edit' ? '编辑项目进度'
+    : screen === 'confirm' ? '人工确认阶段' : screen === 'captures' ? '捕获内容' : '项目详情';
+
+  return <section className="project-progress-panel" aria-labelledby="project-progress-title">
+    <header className="project-progress-panel-heading">
+      <h2 id="project-progress-title" tabIndex={-1} ref={panelHeading}>项目进度</h2>
+      {projects && <div className="project-progress-actions">
+        <button type="button" className="secondary" disabled={busy} onClick={retry}>刷新项目</button>
+        <button type="button" className="secondary" onClick={event => openScreen(event, 'create')}>
+        <FolderPlus size={17} />新建项目
+        </button>
+      </div>}
+    </header>
+    {loadError ? <div className="project-progress-message" role="alert">
+      <p>{loadError}</p><button type="button" className="secondary" disabled={busy} onClick={retry}>重试读取项目</button>
+    </div> : !projects ? <p className="project-progress-muted" role="status">正在读取项目…</p>
+      : !project ? <p className="project-progress-muted">暂无项目。新建项目后即可记录下一步、阶段和证据。</p>
+        : <>
+          {compactFirstScreen && <ProjectFirstScreen project={project} onEdit={startEdit} />}
+          <div className="project-progress-layout">
+            {!compactFirstScreen && <div className="project-progress-mobile project-progress-next">
+              <strong>下一步</strong><p>{project.nextStep || '还没有填写下一步。'}</p>
+            </div>}
+            <div className="project-progress-mobile project-progress-mobile-controls">
+              <label>选择项目<select value={project.id} onChange={event => selectProject(event.target.value)}>
+                {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select></label>
+              <button type="button" className="secondary" onClick={event => openScreen(event, 'details')}>项目详情 <ChevronRight size={16} /></button>
+            </div>
+            <div className="project-progress-desktop project-progress-list" role="group" aria-label="项目列表">
+              <ul>{projects.map(item => <li key={item.id}>
+                <button type="button" aria-pressed={project.id === item.id} onClick={() => selectProject(item.id)}>
+                  <strong>{item.name}</strong><small>{item.source === 'manual' ? '手工项目' : '已有项目'}{!item.configured && ' · 待维护'}</small>
+                </button>
+              </li>)}</ul>
+            </div>
+            <div className="project-progress-desktop">
+              <ProjectDetails project={project} split promoted={compactFirstScreen} {...detailActions} />
+            </div>
+          </div>
+        </>}
+    {notice && !screen && <p className="project-progress-message" role="status">{notice}</p>}
+    <dialog className="project-progress-dialog" ref={dialog} aria-labelledby="project-progress-dialog-title" aria-modal="true"
+      onCancel={event => { event.preventDefault(); leaveScreen(); }} onKeyDown={wrapDialogFocus}>
+      <header className="project-progress-dialog-heading">
+        <button type="button" className="secondary" onClick={leaveScreen} disabled={busy}><ArrowLeft size={16} />返回</button>
+        <h3 id="project-progress-dialog-title" tabIndex={-1} ref={dialogHeading}>{screenTitle}</h3>
+      </header>
+      <div className="project-progress-dialog-body" key={screen}>
+        {actionError && <p className="project-progress-message" role="alert">{actionError}</p>}
+        {notice && screen && <p className="project-progress-message" role="status">{notice}</p>}
+        {screen === 'details' && project && <ProjectDetails project={project} {...detailActions} />}
+        {screen === 'create' && <form className="project-progress-form" onSubmit={createProject}>
+          <fieldset disabled={busy}>
+            <label>项目名称<input required pattern=".*\S.*" maxLength={limits.title} value={name} onChange={event => setName(event.target.value)} /></label>
+            <button type="submit" className="primary">{busy ? '正在创建…' : '创建项目'}</button>
+          </fieldset>
+        </form>}
+        {screen === 'edit' && draft && project && <form className="project-progress-form" onSubmit={saveDraft}>
+          <p className="project-progress-muted">{project.name}</p>
+          {(conflict || draftIsStale) && <div className="project-progress-message">
+            <strong>修订冲突 · 草稿已保留</strong>
+            <div className="project-progress-actions">
+              <button type="button" className="secondary" disabled={busy} onClick={refreshConflict}>刷新服务器进度</button>
+              {draftIsStale && <button type="button" className="secondary" disabled={busy} onClick={() => {
+                setEditor(project.id, { draft: { ...draft, revision: project.revision }, conflict: false });
+                setActionError('');
+                setNotice('草稿已采用最新修订号。保存会用草稿替换当前进度。');
+              }}>保留草稿并采用最新修订</button>}
+            </div>
+            {draftIsStale && <details><summary>查看服务器当前进度（修订 {project.revision}）</summary>
+              <ProjectDetails project={project} readOnly />
+            </details>}
+          </div>}
+          <fieldset disabled={busy}>
+            <DraftFields draft={draft} onChange={next => setEditor(project.id, { draft: next, conflict })} />
+            <div className="project-progress-actions">
+              <button type="submit" className="primary" disabled={conflict || draftIsStale}>{busy ? '正在处理…' : '保存进度'}</button>
+              <button type="button" className="secondary" onClick={() => { setEditor(project.id, null); leaveScreen(); }}>放弃草稿</button>
+            </div>
+          </fieldset>
+        </form>}
+        {screen === 'confirm' && project && <div className="project-progress-form">
+          {confirmStage ? <>
+            <p><strong>{confirmStage.title}</strong> · {statuses[confirmStage.status]}</p>
+            <Identity {...project} />
+            <p className="project-progress-muted">确认将记录人工核对结果。阶段运行状态与证据匹配状态各自保留。</p>
+          </> : <p className="project-progress-muted">服务器当前进度中已没有这个阶段。</p>}
+          {confirmRevision !== project.revision ? <button type="button" className="secondary" disabled={busy} onClick={() => {
+            void perform(async () => {
+              const updated = (await loadProjects()).find(item => item.id === project.id);
+              if (!updated) closeUnavailableProject(project);
+              else setConfirmRevision(updated.revision);
+            });
+          }}>刷新阶段</button> : <button type="button" className="primary" disabled={busy || !confirmStage || confirmStage.confirmation?.matchesCurrent}
+            onClick={confirm}>{busy ? '正在确认…' : confirmStage?.confirmation?.matchesCurrent ? '当前已确认' : '记录人工确认'}</button>}
+        </div>}
+        {screen === 'captures' && project && <div className="project-progress-captures">
+          <h4>{project.name}</h4>
+          {captureError && <p className="project-progress-message" role="alert">{captureError}</p>}
+          {captureBusy && <p className="project-progress-muted" role="status">正在读取捕获内容…</p>}
+          {captures?.items.length === 0 && <p className="project-progress-muted">暂无捕获内容。</p>}
+          {captures && captures.items.length > 0 && <ol>{captures.items.map(item => <li key={item.id}>
+            <h4>{item.title}</h4>
+            <time dateTime={item.createdAt}>{displayDate(item.createdAt)}</time>
+            <details><summary>查看正文</summary><p>{item.text}</p></details>
+          </li>)}</ol>}
+          {(captures?.nextCursor || (!captures && captureError)) && <button type="button" className="secondary"
+            disabled={captureBusy} onClick={() => void loadCaptures(project.id, captures?.nextCursor ?? undefined)}>
+            {captureError ? '重试读取捕获' : '加载更早的捕获'}
+          </button>}
+        </div>}
+      </div>
+    </dialog>
+  </section>;
+}

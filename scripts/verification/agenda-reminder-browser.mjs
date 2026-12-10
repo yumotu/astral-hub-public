@@ -283,7 +283,7 @@ try {
       if (text.includes("font-src 'self'") && text.includes('data:font/woff2')) knownWarnings.add('CSP blocked an embedded data:font/woff2 font.');
       else if (!/ERR_INTERNET_DISCONNECTED|net::ERR_FAILED/i.test(text)) runtimeErrors.push(text);
     });
-    await page.goto(server + '/?demo=superagent');
+    await page.goto(server + '/?demo=superagent&view=legacy');
     return { context, page, runtimeErrors };
   };
   const runCase = async (name, body) => {

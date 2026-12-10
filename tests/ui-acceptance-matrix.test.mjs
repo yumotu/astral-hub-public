@@ -8,11 +8,11 @@ const source = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8'
 test('the shell acceptance visits eleven pages and fills the three content pages with seeded data', async () => {
   const shell = await script('shell-ui-browser.mjs');
   const pages = /const PAGES = \[([\s\S]*?)\n\];/.exec(shell)?.[1] ?? '';
-  const ids = [...pages.matchAll(/\{ id: '([a-z]+)'/g)].map((match) => match[1]);
+  const ids = [...pages.matchAll(/\{ id: '([a-z-]+)'/g)].map((match) => match[1]);
   // 十一个页面 × 五种视口 × 浅深两套主题，共 110 个组合。
   assert.deepEqual(ids, [
     'pi',
-    'superagent',
+    'personal-agent',
     'workspace',
     'social',
     'mail',

@@ -1,0 +1,459 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
+import {
+  captureAgendaNotesLimit,
+  captureProjectPath,
+  captureProjectTextLimit,
+  captureRequest,
+  captureTitleLimit,
+  createCaptureInbox,
+  type CaptureEntry,
+  type CaptureItem,
+  type CaptureOperation,
+} from '../../shared/capture-inbox.mjs';
+import { useBackLayer } from './back-navigation';
+import './capture-inbox.css';
+
+type Project = { id: string; name: string };
+export type CaptureRequest = (
+  path: string,
+  signal: AbortSignal,
+  body?: Record<string, string | undefined>,
+) => Promise<unknown>;
+type Props = {
+  server: string;
+  owner: string;
+  incoming: CaptureEntry[];
+  clearIncoming: (id: string) => void;
+  request: CaptureRequest;
+  agendaChanged?: () => void;
+  children?: ReactNode;
+};
+const InboxControls = createContext<{ open: boolean; hasNew: boolean; show: () => void } | null>(
+  null,
+);
+
+export function CaptureInboxButton() {
+  const controls = useContext(InboxControls);
+  if (!controls) return null;
+  return (
+    <button
+      type="button"
+      className="capture-inbox-trigger"
+      title="待整理"
+      aria-label="待整理"
+      aria-haspopup="dialog"
+      aria-expanded={controls.open}
+      onClick={controls.show}
+    >
+      待整理
+      {controls.hasNew && <span className="capture-inbox-indicator" aria-hidden="true" />}
+    </button>
+  );
+}
+
+const sourceLabel = { share: '系统分享', selection: '划词', link: '链接' };
+const operationLabel = { project: '写入项目', agenda: '创建日程提醒' };
+const failure = (cause: unknown) =>
+  cause instanceof Error ? cause.message : '操作未完成，请重试。';
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object';
+const isProject = (value: unknown): value is Project =>
+  isObject(value) &&
+  typeof value.id === 'string' &&
+  !!value.id &&
+  typeof value.name === 'string' &&
+  !!value.name;
+const suggestedTitle = (text: string) =>
+  text
+    .trim()
+    .split(/\r?\n/, 1)[0]
+    .slice(0, captureTitleLimit)
+    .replace(/[\uD800-\uDBFF]$/u, '');
+
+export function CaptureInbox({
+  server,
+  owner,
+  incoming,
+  clearIncoming,
+  request,
+  agendaChanged,
+  children,
+}: Props) {
+  const store = useRef(createCaptureInbox(localStorage, server, owner)).current;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const submit = useRef<AbortController | null>(null);
+  const directory = useRef<AbortController | null>(null);
+  const alive = useRef(false);
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<CaptureItem[]>([]);
+  const [storageError, setStorageError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const [online, setOnline] = useState(navigator.onLine);
+  const [busy, setBusy] = useState(false);
+  const [removeId, setRemoveId] = useState('');
+  const [form, setForm] = useState<{ id: string; kind: CaptureOperation['kind'] } | null>(null);
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  function reload() {
+    try {
+      setItems(store.read());
+      setStorageError('');
+    } catch {
+      setItems([]);
+      setStorageError('本机待整理记录无法读取。');
+    }
+  }
+  useEffect(() => {
+    alive.current = true;
+    reload();
+    const sync = (event: StorageEvent) => {
+      if (!event.key || event.key === store.key) reload();
+    };
+    const connectivity = () => setOnline(navigator.onLine);
+    window.addEventListener('storage', sync);
+    window.addEventListener('online', connectivity);
+    window.addEventListener('offline', connectivity);
+    return () => {
+      alive.current = false;
+      submit.current?.abort();
+      directory.current?.abort();
+      window.removeEventListener('storage', sync);
+      window.removeEventListener('online', connectivity);
+      window.removeEventListener('offline', connectivity);
+    };
+  }, [store]);
+  useEffect(() => {
+    const node = dialog.current;
+    if (!node) return;
+    if (open && !node.open) node.showModal();
+    if (!open && node.open) node.close();
+  }, [open]);
+  useBackLayer(open, () => setOpen(false), 110);
+
+  async function save(entry: CaptureEntry) {
+    setNotice('');
+    setError('');
+    try {
+      const result = await store.save(entry);
+      if (!alive.current) return;
+      clearIncoming(entry.id);
+      reload();
+      setNotice(result ? '已保存到本机待整理。' : '该分享已在此设备上移除。');
+    } catch {
+      if (alive.current) setError('无法保存到本机，原文仍在，可重试。');
+    }
+  }
+  async function loadProjects() {
+    directory.current?.abort();
+    const controller = new AbortController();
+    directory.current = controller;
+    setProjects(null);
+    setLoading(true);
+    setError('');
+    try {
+      const result = await request(captureProjectPath, controller.signal);
+      if (!isObject(result) || !Array.isArray(result.projects) || !result.projects.every(isProject))
+        throw new Error('项目列表无法识别，请重试。');
+      if (!controller.signal.aborted) setProjects(result.projects);
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(failure(cause));
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }
+  function choose(item: CaptureItem, kind: CaptureOperation['kind']) {
+    setForm({ id: item.id, kind });
+    setError('');
+    setNotice('');
+    if (kind === 'project') void loadProjects();
+  }
+  async function send(item: CaptureItem, operation: CaptureOperation) {
+    if (submit.current) return;
+    const controller = new AbortController();
+    submit.current = controller;
+    setBusy(true);
+    setNotice('');
+    setError('');
+    try {
+      // Persist the exact payload before making a request. A lost response, process
+      // restart or account switch can only replay this original operation.
+      const prepared = await store.prepare(item.id, operation);
+      if (controller.signal.aborted) return;
+      setForm(null);
+      reload();
+      if (prepared.receipt) return;
+      if (!navigator.onLine) throw new Error('当前离线，联网后可重试原请求。');
+      const { path, body } = captureRequest(prepared);
+      const result = await request(path, controller.signal, body);
+      if (controller.signal.aborted) return;
+      if (!isObject(result) || !isObject(result.item) || typeof result.item.id !== 'string')
+        throw new Error('服务器回执无法识别，请重试原请求。');
+      await store.complete(item.id, result.item.id);
+      if (controller.signal.aborted) return;
+      if (operation.kind === 'agenda') agendaChanged?.();
+      reload();
+      setNotice(operation.kind === 'project' ? '已写入项目。' : '已创建日程提醒。');
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(failure(cause));
+    } finally {
+      if (submit.current === controller) submit.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+  function confirm(
+    event: FormEvent<HTMLFormElement>,
+    item: CaptureItem,
+    kind: CaptureOperation['kind'],
+  ) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const title = String(fields.get('title') ?? '');
+    void send(
+      item,
+      kind === 'project'
+        ? {
+            kind,
+            title,
+            projectId: String(fields.get('projectId') ?? ''),
+          }
+        : {
+            kind,
+            title,
+            date: String(fields.get('date') ?? ''),
+            time: String(fields.get('time') ?? ''),
+          },
+    );
+  }
+  async function remove(id: string) {
+    try {
+      await store.dismiss(id);
+      if (!alive.current) return;
+      setRemoveId('');
+      setError('');
+      setNotice('已从本机移除。');
+      reload();
+    } catch (cause) {
+      if (alive.current) setError(failure(cause));
+    }
+  }
+
+  const hasNew = incoming.length > 0 || items.some((item) => !item.receipt);
+  return (
+    <InboxControls.Provider value={{ open, hasNew, show: () => setOpen(true) }}>
+      {children ?? <CaptureInboxButton />}
+      {createPortal(
+        <dialog
+          ref={dialog}
+          className="capture-inbox"
+          aria-label="待整理"
+          onCancel={(event) => {
+            event.preventDefault();
+            setOpen(false);
+          }}
+        >
+          {open && (
+            <>
+              <header className="capture-inbox-heading">
+                <h2>待整理</h2>
+                <button type="button" aria-label="关闭待整理" onClick={() => setOpen(false)}>
+                  <X size={18} />
+                </button>
+              </header>
+              {!online && <p role="status">当前离线，可继续保存到本机。</p>}
+              {storageError && <p role="alert">{storageError}</p>}
+              {error && <p role="alert">{error}</p>}
+              {notice && <p role="status">{notice}</p>}
+              {incoming.map((entry) => (
+                <section key={entry.id} className="capture-inbox-card" aria-label="刚带入的内容">
+                  <h3>{sourceLabel[entry.source]} · 待保存</h3>
+                  <p className="capture-inbox-text">{entry.text}</p>
+                  {entry.truncated && <p>原文带入时已截断，保存后可查看已收到的部分。</p>}
+                  <button
+                    type="button"
+                    className="capture-inbox-primary"
+                    onClick={() => void save(entry)}
+                  >
+                    保存到待整理
+                  </button>
+                </section>
+              ))}
+              {!items.length && !incoming.length && !storageError && (
+                <p>本机暂无待整理内容。从系统分享或划词带入文字后，可在这里保存。</p>
+              )}
+              {items.map((item) => {
+                const editing = form?.id === item.id ? form.kind : null;
+                const complete = !!item.receipt;
+                const staged = item.operation;
+                return (
+                  <article key={item.id} className="capture-inbox-card">
+                    <h3>
+                      {sourceLabel[item.source]} ·{' '}
+                      {complete ? '已完成' : staged ? '待确认提交结果' : '本机已保存'}
+                    </h3>
+                    <p className="capture-inbox-text">{item.text}</p>
+                    {complete ? (
+                      <p>{staged?.kind === 'agenda' ? '已创建日程提醒' : '已写入项目'}</p>
+                    ) : staged ? (
+                      <div className="capture-inbox-actions">
+                        <span>
+                          {staged.title} · {operationLabel[staged.kind]}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void send(item, staged)}
+                        >
+                          重试原请求
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="capture-inbox-actions">
+                          <button
+                            type="button"
+                            disabled={
+                              busy || item.truncated || item.text.length > captureProjectTextLimit
+                            }
+                            onClick={() => choose(item, 'project')}
+                          >
+                            写入项目
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              busy || item.truncated || item.text.length > captureAgendaNotesLimit
+                            }
+                            onClick={() => choose(item, 'agenda')}
+                          >
+                            转成提醒
+                          </button>
+                        </div>
+                        {item.truncated ? (
+                          <p>原文未完整带入，请分段重新分享后再提交。</p>
+                        ) : (
+                          item.text.length > captureAgendaNotesLimit && (
+                            <p>
+                              {item.text.length > captureProjectTextLimit
+                                ? '项目条目最多 4000 字符，'
+                                : ''}
+                              日程备注最多 2000 字符。可分段重新分享。
+                            </p>
+                          )
+                        )}
+                        {editing && (
+                          <form
+                            key={editing}
+                            className="capture-inbox-form"
+                            onSubmit={(event) => confirm(event, item, editing)}
+                          >
+                            {editing === 'project' && (
+                              <>
+                                {loading ? (
+                                  <p role="status">正在读取项目…</p>
+                                ) : projects?.length ? (
+                                  <label>
+                                    目标项目
+                                    <select name="projectId" required defaultValue="">
+                                      <option value="" disabled>
+                                        请选择项目
+                                      </option>
+                                      {projects.map((project) => (
+                                        <option key={project.id} value={project.id}>
+                                          {project.name}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                ) : (
+                                  <div>
+                                    <p>
+                                      {projects ? '当前账号暂无可选项目。' : '项目列表未加载。'}
+                                    </p>
+                                    <button type="button" onClick={() => void loadProjects()}>
+                                      重试加载项目
+                                    </button>
+                                  </div>
+                                )}
+                              </>
+                            )}
+                            <label>
+                              标题
+                              <input
+                                name="title"
+                                maxLength={captureTitleLimit}
+                                required
+                                defaultValue={suggestedTitle(item.text)}
+                              />
+                            </label>
+                            {editing === 'agenda' && (
+                              <>
+                                <label>
+                                  日期
+                                  <input name="date" type="date" required />
+                                </label>
+                                <label>
+                                  时间
+                                  <input name="time" type="time" required />
+                                </label>
+                                <p>创建带时间的日程，沿用此设备已设置的提醒权限。</p>
+                              </>
+                            )}
+                            <div className="capture-inbox-actions">
+                              <button
+                                type="submit"
+                                className="capture-inbox-primary"
+                                disabled={busy || (editing === 'project' && !projects?.length)}
+                              >
+                                {editing === 'project' ? '确认写入项目' : '确认创建提醒'}
+                              </button>
+                              <button type="button" onClick={() => setForm(null)}>
+                                取消
+                              </button>
+                            </div>
+                          </form>
+                        )}
+                      </>
+                    )}
+                    {(!staged || complete) &&
+                      (removeId === item.id ? (
+                        <div className="capture-inbox-actions">
+                          <span>从本机移除这条内容{complete ? '，保留服务器记录' : ''}。</span>
+                          <button type="button" onClick={() => void remove(item.id)}>
+                            确认移除
+                          </button>
+                          <button type="button" onClick={() => setRemoveId('')}>
+                            取消移除
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="capture-inbox-remove"
+                          onClick={() => setRemoveId(item.id)}
+                        >
+                          从本机移除
+                        </button>
+                      ))}
+                  </article>
+                );
+              })}
+            </>
+          )}
+        </dialog>,
+        document.body,
+      )}
+    </InboxControls.Provider>
+  );
+}

@@ -110,7 +110,7 @@ try {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(server + '/?demo=superagent');
+    await page.goto(server + '/?demo=superagent&view=legacy');
     const bubble = page
       .locator('.superagent-chat-bubble')
       .filter({ hasText: /CORAL-42/ })

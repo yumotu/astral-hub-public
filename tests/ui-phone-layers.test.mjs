@@ -85,7 +85,7 @@ test('the caretaker page uses the section drawer inside the app and keeps its ow
   const page = await read('web/src/SuperAgentCaretaker.tsx');
   const personal = await read('web/src/SuperAgentPersonalPanel.tsx');
   const css = await read('web/src/superagent-caretaker.css');
-  // 应用里的演示模式（?demo=superagent）同样在壳层里，也走栏目面板；独立演示页没有壳层，取不到它。
+  // 应用里的演示模式（?demo=superagent&view=legacy）同样在壳层里，也走栏目面板；独立演示页没有壳层，取不到它。
   has(page, /const sectionDrawer = compactLayout && !!mobilePanels;/, '手机布局下有壳层就使用栏目面板');
   // 「关注雷达」是带着个人助理面板打开的管家页。
   has(page, /if \(sectionDrawer && initialFollowOpen\) setShellPanel\?\.\('sections'\);/, '进入「关注雷达」时打开栏目面板');

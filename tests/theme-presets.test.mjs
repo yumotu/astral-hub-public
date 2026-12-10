@@ -29,6 +29,12 @@ test('all presets provide complete light/dark palettes with legible text and but
           contrast(colors.text, colors[surface]) >= 4.5,
           p.id + ' ' + appearance + ' ' + surface,
         );
+      const tones = ['surface-canvas', 'surface-content', 'surface-group', 'surface-state'];
+      assert.equal(new Set(tones.map((tone) => colors[tone])).size, 4);
+      for (const tone of tones) {
+        assert.ok(contrast(colors.text, colors[tone]) >= 4.5, `${p.id} ${appearance} text ${tone}`);
+        assert.ok(contrast(colors['focus-ring'], colors[tone]) >= 3, `${p.id} ${appearance} focus ${tone}`);
+      }
       assert.ok(
         contrast(colors['on-accent'], colors.accent) >= 4.5,
         p.id + ' ' + appearance + ' button',

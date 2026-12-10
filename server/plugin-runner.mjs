@@ -121,7 +121,12 @@ export function createPluginRunner({
 
   function armIdle(entry) {
     clearTimeout(entry.idle);
-    entry.idle = setTimeout(() => stop(entry.id), idleMs);
+    if (entry.state !== 'ready' || processes.get(entry.id) !== entry || entry.calls.size) return;
+    entry.idle = setTimeout(() => {
+      // The plugin ID can already belong to a replacement process.
+      if (processes.get(entry.id) === entry && entry.state === 'ready' && !entry.calls.size)
+        stop(entry.id);
+    }, idleMs);
   }
 
   function kill(entry, graceful) {

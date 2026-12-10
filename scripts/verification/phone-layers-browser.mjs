@@ -187,7 +187,9 @@ try {
 
     // ── 个人助理 ──
     await section('个人助理：整段检查没能执行', async () => {
-    await openPage(/^SuperAgent/);
+    await nav.getByRole('button', { name: /^Personal Agent/ }).click();
+    await page.getByRole('button', { name: '查看个人计划' }).click();
+    await trigger.waitFor({ state: 'attached' });
     const caretakerHeader = await hidden('.superagent-caretaker.is-page .superagent-chat-header');
     const caretakerTrigger = (await state()).trigger;
     await shot('caretaker-closed');
@@ -336,7 +338,12 @@ try {
 
     // ── 浮层打开时不触发滑动 ──
     await section('浮层保护：整段检查没能执行', async () => {
-    const bell = page.locator('details.notification-center > summary').first();
+    const drawer = page.locator('.page-section-panel.is-open');
+    if (await drawer.isVisible()) {
+      await drawer.getByRole('button', { name: '收起栏目面板' }).tap();
+    }
+    await drawer.waitFor({ state: 'detached' });
+    const bell = page.locator('details.notification-center > summary:visible').first();
     await bell.tap();
     await page.waitForTimeout(450);
     const menuOpen = await page.evaluate(() => document.querySelector('details.notification-center')?.open === true);
@@ -344,8 +351,10 @@ try {
     const guardedByMenu = await state();
     // 480px 以下通知是从上方滑下的面板，点遮罩关闭；更宽时是下拉气泡，再点一次铃铛收起。
     const bellScrim = page.locator('.notification-scrim');
-    if (await bellScrim.isVisible()) await bellScrim.tap({ position: { x: 8, y: 8 } });
-    else await bell.tap();
+    if (await page.locator('details.notification-center[open]').count()) {
+      if (await bellScrim.isVisible()) await bellScrim.tap({ position: { x: 8, y: 8 } });
+      else await bell.tap();
+    }
     await page.waitForTimeout(450);
     await page.evaluate(() => {
       const backdrop = document.createElement('div');

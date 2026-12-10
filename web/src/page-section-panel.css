@@ -21,7 +21,7 @@
     width: min(340px, calc(100vw - 36px));
     height: calc(var(--app-viewport-height, 100dvh) - var(--bottom-nav-space));
     box-sizing: border-box;
-    background: var(--surface);
+    background: var(--surface-content);
     color: var(--text);
     border-left: 1px solid var(--border);
     box-shadow: -8px 0 32px var(--shadow);
@@ -79,8 +79,8 @@
     margin: 0 0 8px;
     padding: 10px 12px 10px 10px;
     border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface-soft);
+    border-radius: var(--radius-card);
+    background: var(--surface-group);
     color: var(--text);
     text-align: left;
   }

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>发布验收</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script defer src="./evidence.js"></script>
+    <script defer src="./receipts.js"></script>
+    <script defer src="./app.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>发布验收</h1>
+        <p>选择本地 JSON，核对版本、安装包和各次 CI 运行的验收证据。</p>
+        <div class="actions">
+          <label class="file-action">
+            <span>选择本地 JSON</span>
+            <input id="file" type="file" accept=".json,application/json" />
+          </label>
+          <button id="receipt-sample" type="button">载入合成回执</button>
+          <button id="sample" type="button">载入合成样例</button>
+          <button id="mismatch" type="button">查看不匹配样例</button>
+          <button id="clear" type="button" hidden>清空</button>
+        </div>
+        <p id="notice" role="status" aria-live="polite">
+          尚未导入摘要。请选择本地文件或载入合成样例。
+        </p>
+      </header>
+
+      <section id="receipt" aria-labelledby="receipt-heading" hidden>
+        <h2 id="receipt-heading">CI 回执</h2>
+        <div class="receipt-selectors">
+          <label
+            ><span>仓库与 run</span
+            ><select id="run"></select
+          ></label>
+          <label
+            ><span>Attempt</span
+            ><select id="attempt"></select
+          ></label>
+        </div>
+        <p id="run-scope" class="receipt-context"></p>
+        <p id="run-commit" class="receipt-context"></p>
+        <p id="attempt-notice" class="receipt-context" aria-live="polite"></p>
+        <ul id="receipt-evidence"></ul>
+      </section>
+
+      <section id="target" aria-labelledby="target-heading" hidden>
+        <h2 id="target-heading">验收目标</h2>
+        <dl>
+          <dt>版本</dt>
+          <dd id="version"></dd>
+          <dt>Git commit</dt>
+          <dd><code id="commit"></code></dd>
+          <dt>安装包</dt>
+          <dd id="artifact-name"></dd>
+          <dt>安装包 SHA-256</dt>
+          <dd><code id="artifact-digest"></code></dd>
+          <dt>预期签名证书 SHA-256</dt>
+          <dd><code id="signer"></code></dd>
+        </dl>
+      </section>
+
+      <section aria-labelledby="stages-heading">
+        <div class="section-heading">
+          <h2 id="stages-heading">验收阶段</h2>
+          <p id="total" hidden></p>
+        </div>
+        <ul id="stages"></ul>
+      </section>
+    </main>
+  </body>
+</html>

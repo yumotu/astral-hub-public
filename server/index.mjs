@@ -15,6 +15,7 @@ import { createUsage } from './usage.mjs';
 import { createUnifiedConversations, conversationCreateSchema } from './unified-conversations.mjs';
 import { unifiedAdapters } from './unified-adapters.mjs';
 import { createProjectManagement } from './project-management.mjs';
+import { createProjectProgress } from './project-progress.mjs';
 import { createCommunity } from './community.mjs';
 import { createRelay } from './relay.mjs';
 import { createMail } from './mail.mjs';
@@ -312,6 +313,12 @@ export async function createApp(options = {}) {
   });
   const managedTargets = async (actor, read) =>
     projectManagement.filterTargets(actor, await read(actor));
+  const projectProgress = createProjectProgress(store.db, {
+    // Recheck directory access independently of the assistant's display cache.
+    targets: async (actor) =>
+      projectManagement.filterTargets(actor, await adapters.targets(actor, { fresh: true })),
+    now: options.now,
+  });
   unified = createUnifiedConversations(store.db, {
     ...adapters,
     targets: (actor) => managedTargets(actor, adapters.targets),
@@ -386,6 +393,7 @@ export async function createApp(options = {}) {
     } else unifiedRate.set(key, { until: time + 60000, n: 1 });
     if (unifiedRate.size > 2000)
       for (const [k, v] of unifiedRate) if (v.until <= time) unifiedRate.delete(k);
+    if (await projectProgress.handle(req, url, json, actor, body)) return true;
     if (url.pathname === '/api/assistant/project-management' && req.method === 'GET') {
       json(200, projectManagement.list(actor));
       return true;
@@ -662,6 +670,7 @@ export async function createApp(options = {}) {
     dshRemote,
     unified,
     projectManagement,
+    projectProgress,
     domesticInvestment,
     focusRadar,
     personalAgenda,

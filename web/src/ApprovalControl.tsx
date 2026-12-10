@@ -29,7 +29,6 @@ export function ApprovalControl({
   const [policy, setPolicy] = useState<Policy | null>(null),
     [open, setOpen] = useState(false),
     [mode, setMode] = useState<Mode>('manual'),
-    [targets, setTargets] = useState<('pi' | 'server')[]>(['pi']),
     [minutes, setMinutes] = useState(
       () => readOperationPreferences(localStorage, preferenceKey).approvalMinutes || '15',
     ),
@@ -56,7 +55,6 @@ export function ApprovalControl({
           setPolicy(p);
           if (!edited.current) {
             setMode(p.mode);
-            setTargets(p.targets);
             if (
               !readOperationPreferences(localStorage, preferenceKey).approvalMinutes &&
               p.mode !== 'manual' &&
@@ -95,7 +93,7 @@ export function ApprovalControl({
         `/pi/approval-policies/${conversation}`,
         {
           mode: revoke ? 'manual' : mode,
-          targets: revoke ? ['pi'] : targets,
+          targets: ['pi'],
           minutes: revoke || minutes === 'always' ? null : Number(minutes),
           acknowledged: ack,
         },
@@ -150,8 +148,8 @@ export function ApprovalControl({
               </button>
             </header>
             <p className="field-help">
-              仅应用于此对话申请的宿主命令。Bash 沙箱的联网在「Bash
-              联网」中单独授权；已加载原生插件的进程权限保持原有行为。
+              下列规则仅应用于此对话的 Pi 宿主命令。服务器主机以 root 执行，每条命令都须单独确认。
+              Bash 沙箱的联网在「Bash 联网」中单独授权。
             </p>
             <label>
               审核方式
@@ -177,26 +175,8 @@ export function ApprovalControl({
                   ? '仅你明确记住的原样命令或只读同类命令自动通过，其余仍需确认。'
                   : mode === 'assist'
                     ? '自动通过受限语法中的只读检查。脚本、写入与复合命令仍需你审核，记录中保留判断依据。'
-                    : '所选环境内的宿主命令无需逐条审核，继承该环境账户的文件与网络权限。'}
+                    : 'Pi 宿主命令无需逐条审核，继承 Pi 宿主账户的文件与网络权限。'}
             </p>
-            <fieldset>
-              <legend>执行环境</legend>
-              {(['pi', 'server'] as const).map((t) => (
-                <label key={t}>
-                  <input
-                    type="checkbox"
-                    checked={targets.includes(t)}
-                    onChange={(e) => {
-                      edited.current = true;
-                      setTargets(
-                        e.target.checked ? [...targets, t] : targets.filter((x) => x !== t),
-                      );
-                    }}
-                  />
-                  {t === 'pi' ? 'Pi 宿主' : '服务器主机'}
-                </label>
-              ))}
-            </fieldset>
             <label>
               有效期
               <select
@@ -225,7 +205,7 @@ export function ApprovalControl({
             {mode === 'full' && (
               <label className="approval-ack">
                 <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
-                我确认允许此对话在所选环境中执行命令
+                我确认允许此对话在 Pi 宿主执行命令
               </label>
             )}
             {error && (
@@ -239,7 +219,7 @@ export function ApprovalControl({
               </button>
               <button
                 className="primary"
-                disabled={busy || !targets.length || (mode === 'full' && !ack)}
+                disabled={busy || (mode === 'full' && !ack)}
                 onClick={() => void save()}
               >
                 {busy && <LoaderCircle size={14} className="spin" />}应用设置

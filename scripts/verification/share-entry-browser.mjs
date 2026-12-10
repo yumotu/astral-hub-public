@@ -600,6 +600,129 @@ try {
     await context.close();
   }
 
+  // The inbox shares the composer entry, but neither saving nor selection submits anything.
+  const captureContext = await browser.newContext({ viewport: { width: 320, height: 760 } });
+  await enterPage(captureContext, { account: { ...owner, server }, theme: 'dark' });
+  const capturePage = await captureContext.newPage();
+  capturePage.setDefaultTimeout(12000);
+  const captureErrors = [];
+  capturePage.on('pageerror', (error) => captureErrors.push(error.message));
+  const projectId = randomUUID();
+  const projectWrites = [];
+  await capturePage.route('**/api/assistant/project-progress**', async (route) => {
+    assert.equal(route.request().headers().authorization, 'Bearer ' + owner.token);
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: { projects: [{ id: projectId, name: '合成项目' }] } });
+    projectWrites.push(route.request().postDataJSON());
+    return route.fulfill({ json: { item: { id: projectWrites[0].captureId } } });
+  });
+  const reminderWrites = [];
+  await capturePage.route('**/api/superagent/agenda', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    reminderWrites.push(route.request().postDataJSON());
+    if (reminderWrites.length > 1) return route.continue();
+    const committed = await route.fetch();
+    assert.ok(committed.ok(), 'the first request reached the real isolated agenda server');
+    await route.abort('failed');
+  });
+  await capturePage.goto(server + '/');
+  // Draft preparation and its underlying conversation briefly render separate
+  // shell headers. Select the actionable header after that transition.
+  const captureOpen = capturePage.locator('button.capture-inbox-trigger:visible');
+  const captureDialog = capturePage.getByRole('dialog', { name: '待整理' });
+  const captureClose = () => captureDialog.getByRole('button', { name: '关闭待整理' }).click();
+  await captureOpen.click();
+  await captureDialog.getByText('本机暂无待整理内容', { exact: false }).waitFor();
+  await captureClose();
+  const deliveryId = randomUUID();
+  const raw = ' https://example.invalid/raw\r\n待整理正文 ';
+  const event = { deliveryId, draft: { source: 'share', text: raw } };
+  await emit(capturePage, event);
+  await waitNotice(capturePage, noticeText.share);
+  assert.equal((await read(capturePage)).value, raw.replace('\r\n', '\n'));
+  await captureOpen.click();
+  await captureDialog.getByRole('button', { name: '保存到待整理' }).click();
+  await captureDialog.getByText('已保存到本机待整理。').waitFor();
+  assert.deepEqual(projectWrites, []);
+  assert.deepEqual(reminderWrites, []);
+  await captureClose();
+  await emit(capturePage, event);
+  await captureOpen.click();
+  assert.equal(await captureDialog.getByRole('button', { name: '保存到待整理' }).count(), 0);
+  let captureRow = captureDialog.locator('article').first();
+  await captureRow.getByRole('button', { name: '写入项目', exact: true }).click();
+  await captureRow.getByLabel('目标项目').selectOption(projectId);
+  assert.deepEqual(projectWrites, []);
+  await captureRow.getByRole('button', { name: '确认写入项目' }).click();
+  await captureRow.getByText('已写入项目', { exact: true }).waitFor();
+  assert.equal(projectWrites.length, 1);
+  assert.equal(projectWrites[0].captureId, deliveryId);
+  assert.equal(projectWrites[0].text, raw);
+  const reminderId = randomUUID();
+  await emit(capturePage, { ...event, deliveryId: reminderId });
+  // Another share may replace the assistant header while the inbox is open.
+  // The account-scoped dialog stays open and receives that independent delivery.
+  await captureDialog.getByRole('button', { name: '保存到待整理' }).click();
+  await captureDialog.locator('article').nth(1).waitFor();
+  captureRow = captureDialog.locator('article').first();
+  await captureRow.getByRole('button', { name: '转成提醒' }).click();
+  await captureRow.getByLabel('日期').fill('2099-12-09');
+  await captureRow.getByLabel('时间').fill('16:30');
+  await captureRow.getByRole('button', { name: '确认创建提醒' }).click();
+  await captureDialog.getByText('无法连接服务器', { exact: false }).waitFor();
+  await capturePage.reload();
+  await captureOpen.click();
+  await captureDialog.getByRole('button', { name: '重试原请求' }).click();
+  await captureDialog.locator('article').first().getByText('已创建日程提醒').waitFor();
+  assert.equal(reminderWrites.length, 2);
+  assert.deepEqual(reminderWrites[1], reminderWrites[0]);
+  assert.equal(reminderWrites[0].id, reminderId);
+  const agendaRows = (await req('/superagent/agenda', owner.token)).items;
+  const committedRows = agendaRows.filter((item) => item.id === reminderId);
+  assert.equal(committedRows.length, 1);
+  assert.equal(committedRows[0].date, '2099-12-09');
+  assert.equal(committedRows[0].time, '16:30');
+  assert.equal(committedRows[0].notes, raw.trim());
+  assert.equal(
+    (await req('/superagent/agenda', fresh.token)).items.some((item) => item.id === reminderId),
+    false,
+  );
+  assert.equal(
+    await capturePage.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+    false,
+  );
+  assert.deepEqual(captureErrors, []);
+  await capturePage.screenshot({ path: join(output, 'capture-inbox-320-dark.png') });
+  const storageState = await captureContext.storageState();
+  await captureContext.close();
+
+  const otherCaptureContext = await browser.newContext({
+    viewport: { width: 320, height: 760 },
+    storageState,
+  });
+  await enterPage(otherCaptureContext, { account: { ...fresh, server }, theme: 'dark', kept: [event] });
+  const otherCapturePage = await otherCaptureContext.newPage();
+  await otherCapturePage.goto(server + '/');
+  await otherCapturePage.getByRole('button', { name: '待整理', exact: true }).click();
+  const otherCaptureDialog = otherCapturePage.getByRole('dialog', { name: '待整理' });
+  await otherCaptureDialog.getByText('本机暂无待整理内容', { exact: false }).waitFor();
+  assert.equal(await otherCaptureDialog.getByRole('button', { name: '保存到待整理' }).count(), 0);
+  await otherCaptureContext.close();
+  results.push({
+    width: 320,
+    theme: 'dark',
+    checks: [
+      'capture-entry',
+      'capture-local-save',
+      'capture-deduplication',
+      'capture-project-contract',
+      'capture-real-agenda-lost-response',
+      'capture-account-isolation',
+    ],
+    errors: captureErrors,
+    overflow: false,
+  });
+
   await writeFile(
     join(output, 'results.json'),
     JSON.stringify(

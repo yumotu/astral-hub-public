@@ -15,7 +15,7 @@ test('shell mounts motion.css before style.css and keeps the four-tab navigation
   assert.match(main, /<CommandPalette\b/);
   assert.match(main, /superagent: caretakerUnread/);
   // 主导航四项带副标题、短标签、aria-current 与可访问名称。
-  for (const label of ['SuperAgent', '智能助手', '工作台', '联系人'])
+  for (const label of ['Personal Agent', '智能助手', '工作台', '联系人'])
     assert.ok(main.includes(`label: '${label}'`), `missing nav label ${label}`);
   assert.match(main, /rail: '管家'/);
   assert.match(main, /aria-current=\{page === n\.id \? 'page' : undefined\}/);
@@ -74,7 +74,8 @@ test('sidebar plugin shelf collapses to an icon grid with a per-account preferen
   assert.match(main, /aria-expanded=\{!collapsed\}/);
   assert.match(main, /data-collapsed=\{collapsed \? 'true' : 'false'\}/);
   assert.match(main, /scopedStorageKey\('plugin-shelf', scope\)/);
-  assert.match(main, /title=\{`打开插件 \$\{plugin\.name\}`\}/);
+  assert.match(main, /aria-label=\{`打开插件 \$\{plugin\.name\}`\}/);
+  assert.doesNotMatch(main, /title=\{`打开插件 \$\{plugin\.name\}`\}/);
   assert.match(css, /\[data-collapsed='true'\]/);
   assert.match(css, /\.nav-item\[aria-current='page'\]/);
   assert.match(css, /\.nav-rail-label/);

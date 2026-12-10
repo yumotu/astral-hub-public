@@ -4,11 +4,12 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promis
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { expectedReleaseAssets } from '../shared/release-assets.mjs';
 import { prepareRelease } from '../scripts/prepare-release.mjs';
 import { buildAgent } from '../scripts/package-agent.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { publishUpdates } from '../scripts/publish-updates.mjs';
 
 test('0.8.3 update source requires real computer runtime checks on all three operating systems', async (t) => {
@@ -298,4 +299,103 @@ test('public release requires commit-bound Android signing evidence and refuses 
   await assert.rejects(prepareRelease({ root, commit }), /Android release signature provenance/);
   assert.equal(await readFile(join(to, 'manifest.json'), 'utf8'), originalFeed);
   await assert.rejects(readFile(join(from, 'build-info.json')), { code: 'ENOENT' });
+});
+
+test('platform-only publication preserves other installers, versions and commits across incremental releases', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'astral-platform-release-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const to = join(root, 'updates');
+  const manifestPath = join(to, 'manifest.json');
+  const desktop = ['mac-arm64.dmg', 'mac-x64.dmg', 'win-x64.exe'];
+  const apk = 'android-debug.apk';
+  const digest = (content) => createHash('sha256').update(content).digest('hex');
+  async function source(label, version, commit, suffixes, variant = '') {
+    const from = join(root, label);
+    await mkdir(from);
+    const sums = [];
+    const verifiedJobs = ['web-and-tests', 'pi-runtime', 'computer-runtime-linux'];
+    if (suffixes.some((suffix) => suffix.startsWith('mac-')))
+      verifiedJobs.push('desktop-macOS', 'computer-runtime-macOS');
+    if (suffixes.includes('win-x64.exe'))
+      verifiedJobs.push('desktop-Windows', 'computer-runtime-Windows');
+    const info = { version, commit, verifiedJobs };
+    for (const suffix of suffixes) {
+      const name = `Astral-Hub-${version}-${suffix}`;
+      const content = name + variant;
+      await writeFile(join(from, name), content);
+      sums.push(`${digest(content)}  ${name}`);
+      if (suffix === apk) {
+        verifiedJobs.push('android', 'source-audit', 'android-sign');
+        info.androidVerification = {
+          version,
+          commit,
+          integrity: true,
+          certificateSha256: 'd'.repeat(64),
+          schemes: ['v2'],
+          apkSha256: digest(content),
+        };
+      }
+    }
+    await writeFile(join(from, 'build-info.json'), JSON.stringify(info));
+    await writeFile(join(from, 'SHA256SUMS.txt'), sums.join('\n'));
+    return from;
+  }
+
+  const original = await publishUpdates(
+    await source('full', '0.10.0', 'a'.repeat(40), [...desktop, apk]),
+    to,
+  );
+  assert.equal(original.assets.length, 4);
+  assert.ok(original.assets.every((asset) => !('version' in asset) && !('commit' in asset)));
+  const android = await source('android', '0.11.0', 'b'.repeat(40), [apk]);
+  const mergeAndroid = { platforms: ['android'], merge: true };
+  const mixed = await publishUpdates(android, to, mergeAndroid);
+  assert.deepEqual(JSON.parse(await readFile(manifestPath, 'utf8')), mixed);
+  assert.equal(mixed.version, '0.11.0');
+  assert.equal(mixed.commit, 'b'.repeat(40));
+  const unchanged = original.assets.filter((asset) => asset.platform !== 'android');
+  assert.deepEqual(
+    mixed.assets.filter((asset) => asset.platform !== 'android'),
+    unchanged.map((asset) => ({ ...asset, version: original.version, commit: original.commit })),
+  );
+  for (const asset of original.assets)
+    assert.equal(digest(await readFile(join(to, original.version, asset.name))), asset.sha256);
+  const updated = mixed.assets.find((asset) => asset.platform === 'android');
+  assert.equal(digest(await readFile(join(to, mixed.version, updated.name))), updated.sha256);
+
+  const feed = await readFile(manifestPath, 'utf8');
+  const conflicting = await source('conflict', '0.11.0', 'c'.repeat(40), [apk], 'different bytes');
+  await assert.rejects(publishUpdates(conflicting, to, mergeAndroid), /同名但内容不同/);
+  assert.equal(await readFile(manifestPath, 'utf8'), feed);
+  assert.equal(digest(await readFile(join(to, mixed.version, updated.name))), updated.sha256);
+  await writeFile(join(android, updated.name), 'corrupt source');
+  await assert.rejects(publishUpdates(android, to, mergeAndroid), /安装包校验失败/);
+  assert.equal(await readFile(manifestPath, 'utf8'), feed);
+
+  const desktopSource = await source('desktop', '0.12.0', 'c'.repeat(40), desktop);
+  execFileSync(process.execPath, [
+    fileURLToPath(new URL('../scripts/publish-updates.mjs', import.meta.url)),
+    desktopSource,
+    to,
+    '--platform',
+    'mac-arm64,mac-x64',
+    '--platform',
+    'win-x64',
+  ]);
+  const latest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  assert.equal(latest.version, '0.12.0');
+  assert.equal(latest.assets.length, 4);
+  assert.deepEqual(
+    latest.assets.find((asset) => asset.platform === 'android'),
+    {
+      ...updated,
+      version: mixed.version,
+      commit: mixed.commit,
+    },
+  );
+  assert.ok(
+    latest.assets
+      .filter((asset) => asset.platform !== 'android')
+      .every((asset) => asset.name.startsWith('Astral-Hub-0.12.0-')),
+  );
 });

@@ -12,6 +12,7 @@ export type PluginRequest = {
   prefill?: string;
   options?: string[];
   source?: 'ask_user';
+  approvalScope?: 'once';
   questionId?: string;
   toolCallId?: string;
   status: 'pending' | 'responding' | 'resolved';
@@ -43,6 +44,7 @@ function Request({
     (resuming || request.source === 'ask_user');
   const waiting = busy || answered || request.status === 'responding';
   const hostApproval = request.id.startsWith('access:');
+  const reusableApproval = hostApproval && request.approvalScope !== 'once';
   const mailApproval = request.id.startsWith('mail:');
   const tone = hostApproval || mailApproval ? 'warning' : 'info';
   async function answer(response: object) {
@@ -72,7 +74,7 @@ function Request({
         e.preventDefault();
         void answer(
           request.method === 'confirm'
-            ? { confirmed: true, ...(hostApproval ? { approval } : {}) }
+            ? { confirmed: true, ...(reusableApproval ? { approval } : {}) }
             : { value: needsOtherAnswer ? otherAnswer : value },
         );
       }}
@@ -153,7 +155,7 @@ function Request({
           autoFocus
         />
       ) : null}
-      {hostApproval && (
+      {reusableApproval && (
         <label className="approval-choice">
           此次授权范围
           <select value={approval} onChange={(e) => setApproval(e.target.value)} disabled={waiting}>
@@ -201,7 +203,7 @@ function Request({
           {resuming
             ? '回答并继续'
             : hostApproval
-              ? approval === 'once'
+              ? !reusableApproval || approval === 'once'
                 ? '允许本次执行'
                 : '授权并执行'
               : mailApproval

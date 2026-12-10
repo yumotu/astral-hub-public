@@ -66,6 +66,9 @@ const measure = `(() => {
   for (const el of document.querySelectorAll('.page-settings *')) {
     if (el.scrollWidth > el.clientWidth + 1) {
       const cs = getComputedStyle(el);
+      // This fixed full-screen drawer viewport intentionally clips its oversized child panel;
+      // the document root overflow assertion below still catches any page-level horizontal bleed.
+      if (el.matches('.page-section-viewport') && cs.overflowX === 'clip') continue;
       if (cs.overflowX === 'auto' || cs.overflowX === 'scroll') continue;
       if (cs.overflowX !== 'visible' && cs.textOverflow !== 'ellipsis')
         clipped.push(label(el) + ' ' + el.scrollWidth + '>' + el.clientWidth);
@@ -113,6 +116,18 @@ try {
     });
     const record = { combo: name };
     const evaluate = (expression) => page.evaluate(expression);
+    const openConnectionSettings = async () => {
+      const pill = page.locator('.connection-pill:visible').first();
+      if (await pill.count()) {
+        await pill.click();
+        return;
+      }
+      await page.keyboard.press('Control+k');
+      await page.getByRole('combobox', { name: '搜索命令' }).fill('打开连接与设置');
+      await page.locator('.cmdk-item').filter({
+        has: page.locator('.cmdk-label').getByText('打开连接与设置', { exact: true }),
+      }).click();
+    };
     const navClick = async (id) => {
       if (width <= 768) {
         const labels = { appearance: '外观与操作', assistant: '助手与记忆', connection: '连接与服务', notifications: '通知', account: '账号与管理', usage: '更新与用量' };
@@ -132,7 +147,7 @@ try {
       await page.waitForSelector('.workspace', { timeout: 20000 });
       await page.waitForTimeout(800);
       // 1. 从顶栏的连接状态进入设置页：应当直接停在「连接与服务」。
-      await page.locator('.connection-pill').first().click();
+      await openConnectionSettings();
       await page.waitForSelector('.page-settings', { timeout: 10000 });
       await page.waitForTimeout(1800);
       record.deepLink = await evaluate(`({ page: !!document.querySelector('.page-settings'), active: ${ACTIVE}, offset: ${offset('connection')} })`);
@@ -191,7 +206,7 @@ try {
       await page.screenshot({ path: resolve(outputDir, `feedback-${name}.png`) });
 
       // 6. 已在设置页时再点顶栏的连接状态：重新定位到「连接与服务」。
-      await page.locator('.connection-pill').first().click();
+      await openConnectionSettings();
       await page.waitForTimeout(1800);
       record.retarget = await evaluate(`({ active: ${ACTIVE}, offset: ${offset('connection')} })`);
 

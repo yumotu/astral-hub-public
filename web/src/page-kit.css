@@ -4,7 +4,7 @@
   min-width: 0;
 }
 .page-kit :is(button, a, input, textarea, summary):focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -21,11 +21,11 @@
 }
 .page-kit .secondary {
   border-color: transparent;
-  background: var(--surface-active);
+  background: var(--surface-group);
   color: var(--text);
 }
 .page-kit .secondary:hover:not(:disabled) {
-  background: var(--surface-deep);
+  background: var(--surface-state);
 }
 .page-kit :is(.primary, .secondary) > svg {
   width: 16px;
@@ -85,8 +85,8 @@
   min-height: 36px;
   padding: 7px 12px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  border-radius: var(--radius-control);
+  background: var(--surface-content);
   font: inherit;
   font-size: var(--text-md);
   color: var(--text);

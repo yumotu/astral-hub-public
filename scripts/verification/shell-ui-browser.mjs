@@ -1,6 +1,6 @@
 // 壳层界面验收：进程内启动应用（临时数据目录 + 合成管理员 + 合成 Pi 响应），
 // 用无头 Chrome 按视口 × 主题矩阵逐页真实点击导航，截图并记录客观度量。
-// 导航：桌面点侧栏；窄屏（侧栏不可见）优先用可见的底部导航（SuperAgent/助手/工作台直达标签，
+// 导航：桌面点侧栏；窄屏（侧栏不可见）优先用可见的底部导航（PA/助手/工作台直达标签，
 //      其余页面经「更多」打开侧栏抽屉），没有底部导航时回退到顶栏汉堡按钮——是否窄屏按可见性判断。
 // 用法：node scripts/verification/shell-ui-browser.mjs [dist目录] [输出目录]
 // 环境变量：ASTRAL_PLAYWRIGHT_MODULE 指向 playwright-core 入口（工作树未安装该依赖）；
@@ -9,7 +9,7 @@
 //          ASTRAL_SHELL_SEED=1 用合成业务数据（日程、目标、计划、邮件、持仓、管家任务、联系人对话、学习记录、塔罗手记）
 //          代替空数据，塔罗页停在「手记」标签；ASTRAL_SHELL_SEED=dense 进一步加长各列表（持仓 60 行等）。
 //          数据由 workbench-fixture.mjs 与 pages-fixture.mjs 经真实接口写入。
-// 退出码：0 正常；1 存在页面脚本异常或外部网络请求；2 启动失败。
+// 退出码：0 正常；1 页面验收失败、脚本异常或外部网络请求；2 启动失败。
 // 不读取 .env、不访问外网，应用与静态服务只监听 127.0.0.1；凭据全部为随机合成值。
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
@@ -34,7 +34,7 @@ const THEMES = ['light', 'dark'];
 // 十一个页面。label 是全局顶栏面包屑显示的页面名，用来确认目标页面已切换完成。
 const PAGES = [
   { id: 'pi', label: '智能助手' },
-  { id: 'superagent', label: '智能管家' },
+  { id: 'personal-agent', label: 'Personal Agent' },
   { id: 'workspace', label: '工作台', crumb: true },
   { id: 'social', label: '联系人', crumb: true },
   { id: 'mail', label: '邮件', crumb: true },
@@ -45,9 +45,10 @@ const PAGES = [
   { id: 'learning', label: '学习', crumb: true },
   { id: 'tarot', label: '塔罗', crumb: true },
 ];
+const STARTUP_PAGE = PAGES.find((spec) => spec.id === 'personal-agent');
 // 窄屏底部导航的直达标签（其余页面经「更多」打开侧栏抽屉）。
 const DIRECT_TABS = {
-  superagent: /^SuperAgent$/,
+  'personal-agent': /^Personal Agent/,
   pi: /^助手$/,
   workspace: /^工作台$/,
 };
@@ -145,8 +146,8 @@ function setupFailure(message) {
 function pageLanded(spec) {
   const crumb = document.querySelector('header.topbar .crumb b')?.textContent;
   if (spec.crumb) return crumb === spec.label;
-  if (spec.id === 'superagent') return !!document.querySelector('section.superagent-caretaker.is-page');
-  return !!document.querySelector('main.assistant-main') && !document.querySelector('header.topbar');
+  if (spec.id === 'personal-agent') return !!document.querySelector('section.pa-page')?.getClientRects().length;
+  return !!document.querySelector('main.assistant-main .assistant-layout')?.getClientRects().length;
 }
 
 // 读取壳层几何与页面状态，数值保留一位小数，便于两次运行比对。
@@ -410,8 +411,8 @@ function navLocator(sidebar, spec) {
       return nav.getByRole('button', { name: /^工作台/ });
     case 'social':
       return nav.getByRole('button', { name: /^联系人/ });
-    case 'superagent':
-      return sidebar.locator('button.superagent-caretaker-trigger');
+    case 'personal-agent':
+      return nav.getByRole('button', { name: 'Personal Agent', exact: true });
     case 'mail':
       return nav.getByRole('button', { name: '打开插件 邮件', exact: true });
     case 'plugins':
@@ -457,7 +458,7 @@ async function navigateTo(page, spec) {
   let directDone = false;
   if (!onScreen) {
     const bar = await bottomNavBar(page);
-    // 底部导航自带的直达标签：SuperAgent / 助手 / 工作台。
+    // 底部导航自带的直达标签：PA / 助手 / 工作台。
     if (bar && DIRECT_TABS[spec.id]) {
       const tab = await visibleFirst(bar.getByRole('button', { name: DIRECT_TABS[spec.id], exact: true }));
       if (tab) {
@@ -549,7 +550,12 @@ async function runCombination(page, base, tracker) {
     tracker.current().consoleErrors.push({ text, resource: /^Failed to load resource/.test(text) });
   });
   await page.goto(base.server + '/', { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(pageLanded, PAGES[0], { timeout: 20000 });
+  // 新账号不预设启动页。先等真实默认页，之后仍从导航进入助手和 PA。
+  try {
+    await page.waitForFunction(pageLanded, STARTUP_PAGE, { timeout: 10000 });
+  } catch (error) {
+    throw new Error('默认启动页未就绪（应进入 Personal Agent）：' + firstLine(error), { cause: error });
+  }
   const records = [];
   for (const spec of PAGES) {
     tracker.page = spec.id;
@@ -576,8 +582,12 @@ async function runCombination(page, base, tracker) {
     // 失败的组合也留下现场截图，便于判断是白屏还是布局问题。
     await page
       .screenshot({ path: resolve(outputDir, record.screenshot), fullPage: true, animations: 'disabled' })
-      .catch(() => {
+      .catch((error) => {
         record.screenshot = null;
+        if (record.status === 'ok') {
+          record.status = 'error';
+          record.error = '截图失败：' + firstLine(error);
+        }
       });
     lap('screenshot');
     record.timing = Object.fromEntries(laps.map(([name, at], i) => [name, at - (laps[i - 1]?.[1] || 0)]));
@@ -723,6 +733,9 @@ function summarize(results) {
     httpErrors: count('httpErrors'),
     httpErrorGroups: [...groups].sort().map(([key, n]) => ({ key, count: n })),
     requestFailures: count('requestFailures'),
+    layoutFailures: runs
+      .filter((r) => r.metrics && (r.metrics.overflowX || r.metrics.theme.actual !== r.theme))
+      .map((r) => `${r.width}x${r.height}/${r.theme}/${r.page}`),
     abortedRequests: runs.reduce((n, r) => n + r.abortedRequests, 0),
     averageMsPerPage: timing,
     bottomNav: runs.some((r) => r.metrics?.bottomNav?.rect?.visible),
@@ -763,6 +776,11 @@ try {
     dataDir,
     startBriefings: false,
     startInvestmentScheduler: false,
+    startFocusRadar: false,
+    startPersonalSchedules: false,
+    startSuperagentDph: false,
+    aiConfig: { apiKey: '', model: 'synthetic-fixture-model' },
+    dshRemote: { enabled: false, chatEnabled: false },
     notifications: { start: false },
     ...(fixture ? fixture.workbenchAppOptions({ dense: seedMode === 'dense' }) : {}),
     piConfig: {
@@ -868,12 +886,13 @@ try {
       locale: 'zh-CN',
       timezoneId: 'Asia/Shanghai',
       colorScheme: theme,
+      serviceWorkers: 'block',
     });
     // 每个页面一个事件桶；tracker.page 决定新事件记到哪个页面，inflight 记录在途的本机请求。
     const buckets = Object.fromEntries(PAGES.map((p) => [p.id, freshBucket()]));
     const inflight = new Map();
     const tracker = {
-      page: PAGES[0].id,
+      page: STARTUP_PAGE.id,
       // 发起不足 1.2 秒且尚未完成的请求；常驻的长轮询请求超过 1.2 秒后不再阻止稳定判定。
       recentPending: () => [...inflight.values()].filter((t) => Date.now() - t < 1200).length,
       inflightPaths: () => [...inflight.keys()].map((url) => new URL(url).pathname),
@@ -895,6 +914,9 @@ try {
           if (autoSync) localStorage.setItem('astral.settings', JSON.stringify({ autoSync: true }));
         },
         { account: { ...owner, server }, theme, autoSync: !!seedMode },
+      );
+      await context.route(/^https?:/, (route) =>
+        new URL(route.request().url()).origin === server ? route.continue() : route.abort(),
       );
       context.on('request', (r) => {
         const raw = r.url();
@@ -924,7 +946,7 @@ try {
       pageRef = page;
       runs.push(...(await runCombination(page, base, tracker)));
     } catch (error) {
-      // 整个组合失败（多半是首屏没有渲染）：所有页面都记为错误，脚本异常只记在失败时的页面上。
+      // 首屏失败时整组无法验收，浏览器事件只归到发生异常的页面。
       // 首屏现场也要留一张截图，便于判断是白屏还是应用没启动。
       let landingShot = null;
       if (pageRef) {
@@ -944,7 +966,7 @@ try {
             label: spec.label,
             error: firstLine(error),
             ...(spec.id === failed ? tracker.snapshot(failed) : {}),
-            ...(spec.id === PAGES[0].id && landingShot ? { screenshot: landingShot, note: '首屏未渲染，截图为失败现场' } : {}),
+            ...(spec.id === STARTUP_PAGE.id && landingShot ? { screenshot: landingShot, note: '首屏未渲染，截图为失败现场' } : {}),
             digest: sha256(JSON.stringify(['error', null, firstLine(error)])),
           }),
         ),
@@ -979,7 +1001,7 @@ const results = {
   pages: PAGES,
   notes: {
     breakpoint:
-      '宽于 1100px 是完整侧栏，769–1100px 是图标栏，两种布局都直接点侧栏导航；不宽于 768px 时侧栏是抽屉，SuperAgent、助手、工作台走底部导航的直达标签，其余页面经「更多」打开侧栏。',
+      '宽于 1100px 是完整侧栏，769–1100px 是图标栏，两种布局都直接点侧栏导航；不宽于 768px 时侧栏是抽屉，PA、助手、工作台走底部导航的直达标签，其余页面经「更多」打开侧栏。',
     fixture:
       '进程内 createApp + 合成管理员 + 合成 Pi（/projects、/sessions/context 等确定性响应）；' +
       (seedSummary
@@ -989,8 +1011,8 @@ const results = {
   runs,
 };
 results.summary = summarize(results);
-// 只有页面脚本异常或外部请求让脚本失败；未找到入口、超时与个别 4xx 只记录。
-const exitCode = results.summary.scriptErrors || results.summary.externalRequests ? 1 : 0;
+const { ok, scriptErrors, externalRequests, layoutFailures } = results.summary;
+const exitCode = ok !== combos.length * PAGES.length || scriptErrors || externalRequests || layoutFailures.length ? 1 : 0;
 results.exitCode = exitCode;
 await writeFile(resolve(outputDir, 'results.json'), JSON.stringify(results, null, 2) + '\n');
 await writeGallery(results);
@@ -1007,6 +1029,7 @@ console.log(
 console.log(
   `  平均每页耗时：导航 ${results.summary.averageMsPerPage.navigate}ms，等待稳定 ${results.summary.averageMsPerPage.settle}ms，截图 ${results.summary.averageMsPerPage.screenshot}ms`,
 );
+if (layoutFailures.length) console.log('  布局断言失败（横向溢出或主题不符）：' + layoutFailures.join('，'));
 if (results.summary.navMissing.length) console.log('  未找到入口：' + results.summary.navMissing.join('，'));
 if (results.summary.timeouts.length) console.log('  超时：' + results.summary.timeouts.join('，'));
 if (results.summary.errors.length) console.log('  其他错误：' + results.summary.errors.join('；'));

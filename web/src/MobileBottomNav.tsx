@@ -1,4 +1,4 @@
-import { Bot, CalendarDays, Ellipsis, MessageSquare, type LucideIcon } from 'lucide-react';
+import { Sparkles, CalendarDays, Ellipsis, MessageSquare, type LucideIcon } from 'lucide-react';
 import type { CSSProperties, JSX } from 'react';
 import type { Page } from './types';
 
@@ -14,7 +14,7 @@ type Tab = { page: Page; label: string; icon: LucideIcon };
 
 /** The three pinned tabs. Every other page is reached through 「更多」. */
 const TABS: readonly Tab[] = [
-  { page: 'superagent', label: 'SuperAgent', icon: Bot },
+  { page: 'personal-agent', label: 'PA', icon: Sparkles },
   { page: 'pi', label: '助手', icon: MessageSquare },
   { page: 'workspace', label: '工作台', icon: CalendarDays },
 ];
@@ -22,7 +22,7 @@ const MORE = TABS.length;
 
 /** The tab that stands for `page`: a pinned tab, or 「更多」 for everything else. */
 function pageTab(page: Page): number {
-  const index = TABS.findIndex((tab) => tab.page === page);
+  const index = TABS.findIndex((tab) => tab.page === page || (page === 'superagent' && tab.page === 'personal-agent'));
   return index < 0 ? MORE : index;
 }
 
@@ -74,8 +74,8 @@ export function MobileBottomNav({
           className="tab ui-pressable"
           aria-current={index === current ? 'page' : undefined}
           aria-label={
-            index === 0 && superagentUnread
-              ? `SuperAgent，${superagentCount > 99 ? '99+' : superagentCount} 条未读`
+            index === 0
+              ? superagentUnread ? `Personal Agent，${superagentCount > 99 ? '99+' : superagentCount} 条未读` : 'Personal Agent'
               : undefined
           }
           data-active={index === highlighted ? '' : undefined}

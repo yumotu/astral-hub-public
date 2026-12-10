@@ -124,6 +124,7 @@ function measurePage() {
     }
   }
   const sidebar = document.querySelector('aside.sidebar');
+  const sidebarNav = sidebar?.querySelector('nav[aria-label="主导航"]');
   const nav = document.querySelector('nav.mobile-bottom-nav');
   return {
     viewport: { width: innerWidth, height: innerHeight, scrollWidth: html.scrollWidth },
@@ -134,7 +135,13 @@ function measurePage() {
     topbar: rect(document.querySelector('header.topbar')),
     crumb: document.querySelector('header.topbar .crumb b')?.textContent ?? null,
     actions: rect(document.querySelector('.topbar-actions')),
-    sidebar: { rect: rect(sidebar), shown: shown(sidebar), open: sidebar?.classList.contains('open') ?? false },
+    sidebar: {
+      rect: rect(sidebar),
+      shown: shown(sidebar),
+      open: sidebar?.classList.contains('open') ?? false,
+      overflowX: !!sidebarNav && sidebarNav.scrollWidth > sidebarNav.clientWidth,
+      pluginTitles: sidebarNav?.querySelectorAll('.sidebar-plugin-shelf button[title]').length ?? 0,
+    },
     bottomNav: { rect: rect(nav), shown: shown(nav) },
     bridge: !!window.astralDesktop,
     palette: rect(document.querySelector('[role="dialog"][aria-label="命令面板"]')),
@@ -269,6 +276,7 @@ try {
 
       expect(view.bridge, '窗口里没有桌面桥接（预加载脚本没有生效）');
       expect(!view.overflowX, '页面出现横向溢出');
+      expect(view.sidebar.pluginTitles === 0, '插件入口显示原生悬浮提示');
       expect(view.smallFonts === 0, `可见文字小于 12px：${view.smallSamples.join('，')}`);
       // 顶栏从侧栏右缘铺到内容区右缘；桌面端为桌宠留出的右侧区域不算在内。
       expect(
@@ -293,6 +301,7 @@ try {
         expect(view.bottomNav.shown, '窄窗口下没有底部导航');
       } else {
         expect(view.sidebar.shown, '侧栏没有显示');
+        expect(!view.sidebar.overflowX, '侧栏内部出现横向溢出');
         expect(!view.bottomNav.shown, '宽窗口下不应该出现底部导航');
         // 侧栏占去的位置从顶栏里扣除，操作区不与侧栏重叠。
         expect(view.actions?.x >= view.sidebar.rect.right, '顶栏操作区与侧栏重叠');
