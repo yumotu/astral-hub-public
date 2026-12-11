@@ -417,6 +417,8 @@ try {
       page.setDefaultTimeout(9000);
       const { traffic, errors } = await attachDemoGuards(page, 'null');
       await page.context().addInitScript(installCounters);
+      // A fresh profile now opens the signed-out account page, so enter the local demo explicitly.
+      await page.goto('astral://app/?demo=personal-agent');
       await page.getByRole('heading', { name: '今天，从哪里开始？' }).waitFor();
       for (const [width, height] of [
         [1024, 640],

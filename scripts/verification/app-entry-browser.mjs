@@ -14,6 +14,11 @@ await mkdir(output, { recursive: true });
 const root = await mkdtemp(join(tmpdir(), 'astral-app-entry-ui-'));
 let app, browser;
 const results = [];
+const reports = [];
+const delegatedInput = '合流验收：委派一次合成任务';
+const delegatedReport = '合流验收：合成执行器已完成';
+const ownerAgenda = '合流验收：账号一专属待办';
+const otherAgenda = '合流验收：账号二专属待办';
 try {
   const admin = 'entry-ui-isolated-admin-' + randomUUID();
   app = await createApp({
@@ -21,6 +26,17 @@ try {
     dataDir: root,
     startBriefings: false,
     startPersonalSchedules: false,
+    startFocusRadar: false,
+    startInvestmentScheduler: false,
+    startSuperagentDph: false,
+    subagentAdapters: {
+      Pi: {
+        async start({ task }) {
+          reports.push(task.id);
+          return { status: 'succeeded', report: delegatedReport };
+        },
+      },
+    },
     notifications: { start: false },
     piConfig: { url: 'http://fixture-pi', token: 'fixture', fetch: async () => Response.json({ ok: true }) },
   });
@@ -49,6 +65,10 @@ try {
   const other = await req('/auth/register', owner.token, {
     username: 'entryother', displayName: '第二账号', password: 'isolated-ui-password', invite,
   });
+  const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  for (const [account, title] of [[owner, ownerAgenda], [other, otherAgenda]]) {
+    await req('/superagent/agenda', account.token, { id: randomUUID(), kind: 'todo', title, date });
+  }
   const userId = owner.user.id;
   const conversation = randomUUID();
   await req('/pi/conversations', owner.token, { id: conversation, projectId: null, access: 'read' });
@@ -193,16 +213,15 @@ try {
         [briefing, briefingRun, 'briefing', '入口验收旧简报正文'],
         [cycle, cycleRun, 'cycles', '入口验收周期正文'],
       ]) {
-        state = await launch(`?notification=${id}`);
-        assert.equal(state.at, 'Personal Agent');
-        await page.locator('.pa-page').waitFor();
-        assert.equal((await where()).overflow, false);
         const report = page.waitForResponse((res) =>
           res.url() === `${server}/api/superagent/${endpoint}?run=${runId}` && res.ok());
-        // Phase 1 accepts the shell props but only exposes the legacy CTA.
-        await page.getByRole('button', { name: '查看个人计划' }).click();
-        await report;
-        await page.locator('.sa-personal-panel').getByText(body, { exact: true }).waitFor();
+        [state] = await Promise.all([launch(`?notification=${id}`), report]);
+        assert.equal(state.at, 'Personal Agent');
+        await page.locator('.pa-page').waitFor();
+        const dialog = page.getByRole('dialog', { name: endpoint === 'briefing' ? '简报' : '周期计划' });
+        await dialog.getByText(body, { exact: true }).waitFor();
+        assert.equal(await page.locator('.superagent-caretaker.is-page').count(), 0);
+        assert.equal((await where()).overflow, false);
         await page.screenshot({ path: join(output, `entry-${endpoint}-${width}-${theme}.png`) });
         checks.push('notification-run-' + endpoint);
       }
@@ -309,7 +328,37 @@ try {
   await nativePage.locator('.focus-radar').waitFor();
   await sendNative({ url: 'astralhub://page?page=superagent' });
   await nativePage.locator('.pa-page').waitFor();
-  await nativePage.getByRole('button', { name: '打开智能助手' }).click();
+  const paCard = (title) => nativePage.getByRole('button', { name: '打开原记录：' + title, exact: true });
+  await paCard(ownerAgenda).waitFor();
+  assert.equal(await paCard(otherAgenda).count(), 0);
+  const ownHome = await req('/personal-agent/home', owner.token);
+  const agendaCard = ownHome.cards.find((card) => card.title === ownerAgenda);
+  assert.equal(agendaCard?.sourceRef.type, 'agenda');
+  assert.equal(agendaCard?.action.type, 'open-agenda');
+  await nativePage.getByRole('button', { name: 'Chronicle', exact: true }).click();
+  await paCard(ownerAgenda).waitFor();
+  assert.equal(await paCard(otherAgenda).count(), 0);
+  await nativePage.getByRole('button', { name: '今日', exact: true }).click();
+
+  await nativePage.getByRole('textbox', { name: '给 Personal Agent 写消息' }).fill(delegatedInput);
+  const [receipt] = await Promise.all([
+    nativePage.waitForResponse((response) =>
+      response.url() === server + '/api/superagent/tasks' && response.request().method() === 'POST'),
+    nativePage.getByRole('button', { name: '发送消息', exact: true }).click(),
+  ]);
+  assert.equal(receipt.status(), 202);
+  const { task: delegated } = await receipt.json();
+  await nativePage.getByText('委派历史', { exact: true }).click();
+  await nativePage.locator('[aria-label="委派记录"]').getByText(delegatedReport, { exact: true }).waitFor();
+  assert.deepEqual(reports, [delegated.id]);
+  assert.equal((await req('/superagent/tasks/' + delegated.id, owner.token)).task.status, 'succeeded');
+  assert.deepEqual(
+    await req('/superagent/tasks/' + delegated.id, other.token),
+    { task: null },
+  );
+  nativeChecks.push('live-pa-home-timeline-and-delegation');
+  await nativePage.getByRole('navigation', { name: '主导航' })
+    .getByRole('button', { name: '智能助手', exact: true }).click();
   await nativePage.locator('.assistant-main').waitFor();
   nativeChecks.push('legacy-mode-focus-radar-return-to-pa', 'pa-opens-pi');
 
@@ -349,10 +398,15 @@ try {
   await nativePage.locator('.pa-page').waitFor();
   releaseNotice.resolve();
   await finishedNotice.promise;
-  await nativePage.getByRole('button', { name: '查看个人计划' }).click();
-  await nativePage.locator('.superagent-caretaker.is-page').waitFor();
-  assert.equal(await nativePage.locator('.sa-briefings').count(), 0);
+  await paCard(otherAgenda).waitFor();
+  assert.equal(await paCard(ownerAgenda).count(), 0);
+  assert.equal(await nativePage.getByRole('dialog', { name: '简报', exact: true }).count(), 0);
   assert.equal(await nativePage.locator('nav[aria-label="主导航"] .unread-count').count(), 0);
+  assert.equal(await nativePage.getByText(delegatedInput, { exact: true }).count(), 0);
+  await nativePage.getByRole('button', { name: 'Chronicle', exact: true }).click();
+  await paCard(otherAgenda).waitFor();
+  assert.equal(await paCard(ownerAgenda).count(), 0);
+  nativeChecks.push('live-pa-home-and-timeline-isolated-after-switch');
   nativeChecks.push('account-switch-discards-old-notice-and-badge');
   await native.close();
 

@@ -195,14 +195,16 @@ test('PA timeline applies the authenticated cursor, total order and live scope o
           ['task', id(2)],
         ],
       );
-      assert.ok(
-        items.every(
-          (item) =>
-            item.occurredAt === stamp &&
-            item.id === item.sourceRef.id &&
-            item.action.type === 'open-' + item.sourceRef.type,
-        ),
+      assert.deepEqual(
+        new Set(items.map((item) => item.sourceRef.type)),
+        new Set(['task', 'agenda', 'briefing', 'radar', 'memory', 'cycle']),
       );
+      for (const item of items) {
+        const source = item.kind === 'attention' ? 'task' : item.kind;
+        assert.equal(item.occurredAt, stamp);
+        assert.deepEqual(item.sourceRef, { type: source, id: item.id });
+        assert.deepEqual(item.action, { type: 'open-' + source });
+      }
       assert.doesNotMatch(JSON.stringify(items), /private|第二账号|已删除|无本地权限证据|首屏之后/);
       assert.equal((await timeline()).body.items[0].id, id(9));
 
