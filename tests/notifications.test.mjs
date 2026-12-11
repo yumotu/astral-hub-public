@@ -49,6 +49,23 @@ test('notifications persist, deduplicate per owner and only mark that owner reco
   assert.equal(notices.inbox(owner).unread, 0);
   assert.equal(notices.since(owner, 0).notifications[0].id, first.id);
 });
+test('both briefing notification kinds keep their exact owner and run target on read', async (t) => {
+  const { notices } = await fixture(t);
+  for (const type of ['superagent-briefing', 'superagent-cycle']) {
+    const target = { type, runId: randomUUID() };
+    const raw = { kind: 'briefing', title: type, body: '正文', target };
+    const notice = notices.publish(owner, raw);
+    assert.deepEqual(notices.inbox(owner).notifications.find((row) => row.id === notice.id).target, target);
+    assert.throws(() => notices.read(other, notice.id), { status: 404 });
+    notices.read(owner, notice.id);
+    const read = notices.inbox(owner).notifications.find((row) => row.id === notice.id);
+    assert.deepEqual(read.target, target);
+    assert.ok(read.readAt);
+    for (const invalid of [{ ...target, runId: '/path' }, { ...target, page: 'settings' }])
+      assert.throws(() => notices.publish(owner, { ...raw, target: invalid }));
+  }
+});
+
 test('bulk read acknowledges only the observed owner cursor and preserves newer notifications', async (t) => {
   const { notices } = await fixture(t);
   for (let i = 0; i < 55; i++)

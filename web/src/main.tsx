@@ -135,6 +135,7 @@ import {
   destinationFromNotification,
   type AppDestination,
 } from '../../shared/app-entry.mjs';
+import { briefingFollowRequest } from '../../shared/notification-target.mjs';
 import { appEntryInbox, listenAppEntry, type AppEntry, type EntryRejection } from './app-entry';
 import { CaptureInbox, CaptureInboxButton } from './CaptureInbox';
 import {
@@ -297,7 +298,7 @@ function App() {
   );
 }
 const captureDeliveries = createCaptureDeliveries();
-let signedOutCapture: { server: string; capture: CaptureEntry } | null = null;
+let signedOutEntry: { server: string; capture?: CaptureEntry } | null = null;
 
 function Workspace({
   scope,
@@ -324,7 +325,8 @@ function Workspace({
       if (demo === 'superagent') return 'superagent';
       if (demo === 'investment') return 'investment';
       if (demo === 'yushe') return 'yushe';
-      return startupPage === 'conversation' ? 'pi' : startupPage;
+      if (startupPage === 'conversation') return 'pi';
+      return startupPage === 'personal-agent' && !session ? 'account' : startupPage;
     })(),
   );
   const mobilePreview = new URLSearchParams(location.search).get('mobile') === '1';
@@ -358,27 +360,31 @@ function Workspace({
   entryServer.current = serverIdentity(settings);
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
-  function applyDestination(destination: AppDestination) {
+  function applyDestination(destination: AppDestination, briefingsPage: 'personal-agent' | 'superagent' = 'personal-agent') {
     if (destination.type === 'page') {
-      navigate(destination.page);
+      navigate(destination.page === 'superagent' && destination.view !== 'legacy'
+        ? 'personal-agent'
+        : destination.page);
       return;
     }
     if (destination.type === 'target') {
       const { target, noticeId } = destination;
-      if (target.type === 'superagent-briefing' || target.type === 'superagent-cycle') {
-        openPersonal({ tab: 'briefings', reportId: target.runId, legacyReport: target.type === 'superagent-briefing' });
+      const briefing = briefingFollowRequest(target);
+      if (briefing) {
+        openPersonal(briefing, briefingsPage);
         return;
       }
       if (target.type === 'mail') {
+        navigate('mail');
         setMailNotice({ id: noticeId, ...target });
-        setPage('mail');
         return;
       }
+      if (target.type !== 'contact' && target.type !== 'contacts') return;
+      navigate('social');
       setContactNotice({
         id: noticeId,
         ...(target.type === 'contact' ? { contactId: target.contactId } : {}),
       });
-      setPage('social');
       return;
     }
     localStorage.setItem(
@@ -388,7 +394,7 @@ function Workspace({
     window.dispatchEvent(
       new CustomEvent('astral-open-pi', { detail: { conversationId: destination.id } }),
     );
-    setPage('pi');
+    navigate('pi');
   }
   // Links, notification taps and other apps enter here. An entry only opens a page or fills the composer.
   async function openEntry(entry: AppEntry | AppDestination, capture?: CaptureEntry) {
@@ -440,7 +446,7 @@ function Workspace({
             }
           }
           const ready = appEntryInbox.receive(entry, !!entrySession.current);
-          signedOutCapture = !ready && capture ? { server: entryServer.current, capture } : null;
+          signedOutEntry = !ready ? { server: entryServer.current, capture } : null;
           if (!ready) {
             setShareWaiting(appEntryInbox.waiting()?.type === 'draft');
             navigateRef.current('account');
@@ -461,11 +467,11 @@ function Workspace({
   useEffect(() => {
     if (!session) return;
     const entry = appEntryInbox.take();
-    const waiting = signedOutCapture;
-    signedOutCapture = null;
+    const waiting = signedOutEntry;
+    signedOutEntry = null;
     if (entry) {
       setShareWaiting(false);
-      if (entry.type === 'draft' && waiting?.server !== serverIdentity(settings)) return;
+      if (waiting?.server !== serverIdentity(settings)) return;
       void openEntryRef.current(entry, waiting?.capture).catch(() => {});
     }
   }, [session?.user.id, settings.url]);
@@ -496,6 +502,46 @@ function Workspace({
   const [pluginLayout, setPluginLayout] = useState<PluginLayout>(() => loadPluginLayout(scope));
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [caretakerUnread, setCaretakerUnread] = useState(0);
+  const legacyCaretaker = page === 'superagent' || page === 'focus-radar';
+  useEffect(() => {
+    // The visible legacy page supplies the same badge while it owns the subscription.
+    if (!session || legacyCaretaker) return;
+    const controller = new AbortController();
+    let refreshing = false;
+    let queued = false;
+    const refresh = async () => {
+      if (controller.signal.aborted || document.hidden) return;
+      if (refreshing) {
+        queued = true;
+        return;
+      }
+      refreshing = true;
+      try {
+        const { unreadCount } = await api<{ unreadCount: number }>(
+          settings, '/focus-radar/unread', undefined, 'GET', false,
+          { fresh: true, signal: controller.signal, timeout: 15000 },
+        );
+        if (!controller.signal.aborted) setCaretakerUnread(unreadCount);
+      } catch {
+      } finally {
+        refreshing = false;
+        if (queued) {
+          queued = false;
+          void refresh();
+        }
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 12000);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('astral:unread-change', refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('astral:unread-change', refresh);
+    };
+  }, [legacyCaretaker, session, settings]);
   const [recentConversations, setRecentConversations] = useState<PaletteConversation[]>([]);
   const entriesRef = useRef(entries);
   const syncLock = useRef(false);
@@ -654,9 +700,10 @@ function Workspace({
     setNotice('本机设置已保存，AI 密钥不会同步。');
   }
   function navigate(p: Page, group?: SettingsGroup) {
+    if (!session && (p === 'personal-agent' || p === 'superagent' || p === 'focus-radar')) p = 'account';
     if (p === 'mail') setMailNotice(null);
     if (p === 'social') setContactNotice(null);
-    if (p === 'superagent') setFollowRequest(undefined);
+    if (p === 'superagent' || p === 'personal-agent') setFollowRequest(undefined);
     if (p !== page) pageHistory.current = [...pageHistory.current.slice(-19), page];
     if (p === 'settings' && group) {
       settingsGroupSeq.current += 1;
@@ -667,30 +714,42 @@ function Workspace({
     // 定位到分组时由设置页自己滚动到目标，不再先滚回页面顶部。
     if (p !== 'settings' || !group) window.scrollTo({ top: 0, behavior: 'smooth' });
   }
-  function openPersonal(request: SuperAgentFollowRequest) {
-    navigate('superagent');
+  function openPersonal(request: SuperAgentFollowRequest, destination: 'personal-agent' | 'superagent' = 'superagent') {
+    navigate(destination);
     setFollowRequest(request);
   }
+  const personalAgentProps = {
+    scope,
+    settings,
+    connected: !!status,
+    followRequest,
+    onAssistant: () => navigate('pi'),
+    onLegacy: () => {
+      navigate('superagent');
+      setFollowRequest(followRequest);
+    },
+    onNavigate: navigate,
+    onNotice: setNotice,
+    onOpenSource: openFocusRadarSource,
+    onOpenTask: openSubagentConversation,
+    onOpenNavigation: () => setMobileNav(true),
+  };
   function openPlugin(id: string) {
     setActivePluginId(id);
     navigate('plugins');
   }
   function openFocusRadarSource(item: FocusRadarItem) {
     if (!item.target) return;
-    pageHistory.current = [...pageHistory.current.slice(-19), page];
-    setMobileNav(false);
     const target = item.target;
     const destination = appDestinationSchema.safeParse(
       target.type === 'assistant'
         ? { type: 'conversation', id: target.conversationId, taskId: target.taskId }
         : { type: 'target', target, noticeId: item.noticeId },
     );
-    if (destination.success) applyDestination(destination.data);
+    if (destination.success) applyDestination(destination.data, 'superagent');
   }
   function openSubagentConversation(conversationId: string, origin: 'server' | 'computer' | 'remote' | 'dph' = 'server') {
     if(origin==='dph'){setDphExecutionId(conversationId);return;}
-    pageHistory.current = [...pageHistory.current.slice(-19), page];
-    setMobileNav(false);
     if (session) {
       const key = unifiedSelectionKey(serverIdentity(settings), session.user.id);
       if (!saveUnifiedSelection(localStorage, key, { origin, nativeId: conversationId })) {
@@ -699,7 +758,7 @@ function Workspace({
       }
       localStorage.removeItem(key + ':preparation-selection');
     }
-    if (origin !== 'server') { setPage('pi'); return; }
+    if (origin !== 'server') { navigate('pi'); return; }
     applyDestination({ type: 'conversation', id: conversationId });
   }
   const sidebarPlugins: SidebarPlugin[] = [
@@ -941,7 +1000,6 @@ function Workspace({
           >
             <X size={19} />
           </button>
-          <SuperAgentCaretaker connected={!!status} key={scope} scope={scope} settings={settings} onNavigate={navigate} onNotice={setNotice} onUnreadChange={setCaretakerUnread} />
           <a
             href="#"
             className="brand"
@@ -964,7 +1022,9 @@ function Workspace({
                 key={n.id}
                 type="button"
                 className={`nav-item ${page === n.id ? 'active' : ''}`}
-                aria-label={n.label}
+                aria-label={n.id === 'personal-agent' && caretakerUnread
+                  ? `${n.label}，${caretakerUnread > 99 ? '99+' : caretakerUnread} 条未读`
+                  : n.label}
                 aria-current={page === n.id ? 'page' : undefined}
                 onClick={() => navigate(n.id)}
               >
@@ -981,6 +1041,9 @@ function Workspace({
                     count={(unread.social?.messages || 0) + (unread.social?.requests || 0)}
                     label="条未读消息或联系人申请"
                   />
+                )}
+                {n.id === 'personal-agent' && (
+                  <UnreadBadge count={caretakerUnread} label="条未读动态" />
                 )}
                 {n.id === 'pi' && <span className="nav-dot" />}
               </button>
@@ -1168,20 +1231,20 @@ function Workspace({
               />
             ) : page === 'personal-agent' ? (
               <Suspense fallback={<p role="status">正在打开 Personal Agent…</p>}>
-                <PersonalAgentPage onAssistant={() => navigate('pi')} onLegacy={() => navigate('superagent')} />
+                <PersonalAgentPage key={scope} {...personalAgentProps} />
               </Suspense>
-            ) : page === 'superagent' || page === 'focus-radar' ? (
-              <SuperAgentCaretaker
+            ) : legacyCaretaker ? (
+              <SuperAgentCaretaker connected={!!status}
                 key={`${page}:${scope}`}
                 fullPage
                 initialFollowOpen={page === 'focus-radar'}
                 followRequest={page === 'superagent' ? followRequest : undefined}
-                connected={!!status}
                 scope={scope}
                 settings={settings}
                 onNavigate={navigate}
                 onNotice={setNotice}
                 onOpenSource={openFocusRadarSource}
+                onUnreadChange={setCaretakerUnread}
                 onOpenTask={openSubagentConversation}
                 onOpenNavigation={() => setMobileNav(true)}
               />

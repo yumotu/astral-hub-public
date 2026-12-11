@@ -3,7 +3,7 @@ import { notificationTargetSchema } from './notification-target.mjs';
 
 export const appEntryScheme = 'astralhub';
 export const appEntryUrlLimit = 4096;
-const id = z.string().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
+const id = z.uuid().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
 const isId = (value) => id.safeParse(value).success;
 
 export const appEntryPages = /** @type {const} */ ([
@@ -22,7 +22,10 @@ export const appEntryPages = /** @type {const} */ ([
   'history',
   'plugins',
 ]);
-const page = z.object({ type: z.literal('page'), page: z.enum(appEntryPages) }).strict();
+const page = z
+  .object({ type: z.literal('page'), page: z.enum(appEntryPages), view: z.literal('legacy').optional() })
+  .strict()
+  .refine((entry) => entry.view === undefined || entry.page === 'superagent');
 const conversation = z
   .object({ type: z.literal('conversation'), id, taskId: id.optional() })
   .strict();
@@ -68,7 +71,13 @@ export function parseAppEntry(value) {
 
 /** @param {unknown} value @returns {AppEntry|null} */
 export function parseAppEntryUrl(value) {
-  if (typeof value !== 'string' || !value || value.length > appEntryUrlLimit) return null;
+  if (
+    typeof value !== 'string' ||
+    !value ||
+    value.length > appEntryUrlLimit ||
+    value !== value.trim() ||
+    /[\x00-\x1f\x7f]|%(?![a-f0-9]{2})/i.test(value)
+  ) return null;
   let url;
   try {
     url = new URL(value);
@@ -84,7 +93,7 @@ export function parseAppEntryUrl(value) {
     url.pathname !== ''
   )
     return null;
-  const input = { type: url.hostname.toLowerCase() };
+  const input = Object.assign(Object.create(null), { type: url.hostname.toLowerCase() });
   for (const key of url.searchParams.keys()) {
     if (Object.hasOwn(input, key)) return null;
     input[key] = url.searchParams.get(key);
@@ -108,16 +117,23 @@ export function appEntryUrl(entry) {
       ([key, value]) => key !== 'type' && key !== 'truncated' && value !== undefined,
     ),
   );
-  return `${appEntryScheme}://${parsed.type}${query.size ? '?' + query : ''}`;
+  const url = `${appEntryScheme}://${parsed.type}${query.size ? '?' + query : ''}`;
+  return url.length <= appEntryUrlLimit ? url : '';
 }
 
 /** @param {unknown} search @returns {AppEntry|null} */
 export function appEntryFromLaunchSearch(search) {
-  const params = new URLSearchParams(typeof search === 'string' ? search : '');
-  const notification = params.get('notification');
-  if (isId(notification)) return { type: 'notification', id: notification };
-  const conversation = params.get('piConversation');
-  return isId(conversation) ? { type: 'conversation', id: conversation } : null;
+  if (typeof search !== 'string') return null;
+  const params = new URLSearchParams(search);
+  const notifications = params.getAll('notification');
+  const conversations = params.getAll('piConversation');
+  if (notifications.length > 1 || conversations.length > 1) return null;
+  const [notification] = notifications;
+  const [conversation] = conversations;
+  if (notification !== undefined && !isId(notification)) return null;
+  if (conversation !== undefined && !isId(conversation)) return null;
+  if (notification) return { type: 'notification', id: notification };
+  return conversation ? { type: 'conversation', id: conversation } : null;
 }
 
 /** @typedef {Extract<AppEntry, { type: 'draft' }>} AppDraftEntry */
@@ -199,7 +215,7 @@ function contentDestination(value) {
 export function destinationFromNotificationRef(value) {
   if (!value || typeof value !== 'object') return null;
   // A reference carrying an id is resolved by the server, which only returns the owner's notices.
-  if (isId(value.id)) return { type: 'notification', id: value.id };
+  if (!absent(value.id)) return isId(value.id) ? { type: 'notification', id: value.id } : null;
   return contentDestination(value);
 }
 
@@ -219,7 +235,9 @@ export function createAppEntryInbox() {
     receive(entry, signedIn) {
       pending = null;
       if (!entry) return null;
-      if (signedIn || entry.type === 'page') return entry;
+      if (signedIn) return entry;
+      if (entry.type === 'page' && entry.page !== 'superagent' && entry.page !== 'focus-radar')
+        return entry;
       pending = entry;
       return null;
     },

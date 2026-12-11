@@ -14,3 +14,15 @@ export const notificationTargetSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('superagent-briefing'), runId: z.string().uuid() }).strict(),
   z.object({ type: z.literal('superagent-cycle'), runId: z.string().uuid() }).strict(),
 ]);
+
+/** @typedef {import('zod').infer<typeof notificationTargetSchema>} NotificationTarget */
+
+/** @param {NotificationTarget} target */
+export function briefingFollowRequest(target) {
+  if (target.type !== 'superagent-briefing' && target.type !== 'superagent-cycle') return undefined;
+  return {
+    tab: /** @type {const} */ ('briefings'),
+    reportId: target.runId,
+    legacyReport: target.type === 'superagent-briefing',
+  };
+}
