@@ -1,4 +1,13 @@
-import { Fragment, useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react';
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent,
+} from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -17,7 +26,56 @@ import {
 import { paStates } from '../../shared/pa-motion.mjs';
 import PaParticles, { type PaVisualState } from './PaParticles';
 import { useTheme } from './Theme';
+import { useBackLayer } from './back-navigation';
+import type { FocusRadarItem } from './FocusRadarPage';
+import type { SuperAgentFollowRequest } from './SuperAgentPersonalPanel';
+import type { Page, Settings } from './types';
 import './personal-agent.css';
+
+export type PersonalAgentPageProps = {
+  demo?: boolean;
+  scope?: string;
+  settings?: Settings;
+  connected?: boolean;
+  followRequest?: SuperAgentFollowRequest;
+  onAssistant: () => void;
+  onLegacy: () => void;
+  onNavigate?: (page: Page) => void;
+  onNotice?: (message: string) => void;
+  onOpenSource?: (item: FocusRadarItem) => void;
+  onOpenTask?: (conversationId: string, origin?: 'server' | 'computer' | 'remote' | 'dph') => void;
+  onOpenNavigation?: () => void;
+};
+
+export type PaRequest = <T>(
+  path: string,
+  body?: unknown,
+  method?: string,
+  signal?: AbortSignal,
+) => Promise<T>;
+
+const ConnectedPersonalAgent = lazy(() => import('./pa-client'));
+
+export default function PersonalAgentPage(props: PersonalAgentPageProps | { demo: true }) {
+  if (props.demo) return <PersonalAgentDemo />;
+  if (props.settings?.sessionToken && props.scope) {
+    const key = JSON.stringify([props.scope, props.settings.url, props.settings.sessionToken]);
+    return (
+      <Suspense fallback={<p role="status">正在打开 Personal Agent…</p>}>
+        <ConnectedPersonalAgent
+          key={key}
+          {...props}
+          settings={props.settings}
+          scope={props.scope}
+        />
+      </Suspense>
+    );
+  }
+  // The shell can open the landing page before sign-in or while the old route is mounted.
+  return (
+    <PersonalAgentDemo demo={false} onAssistant={props.onAssistant} onLegacy={props.onLegacy} />
+  );
+}
 
 const scenarios = {
   normal: '正常',
@@ -90,15 +148,15 @@ function trackSpotlight(event: PointerEvent<HTMLElement>) {
   el.style.setProperty('--my', `${event.clientY - r.top}px`);
 }
 
-export default function PersonalAgentPage({
-  demo = false,
+function PersonalAgentDemo({
+  demo = true,
   onAssistant,
   onLegacy,
 }: {
   demo?: boolean;
   onAssistant?: () => void;
   onLegacy?: () => void;
-}) {
+} = {}) {
   const { appearance, toggle } = useTheme();
   const [scenario, setScenario] = useState(initialScenario);
   const [visual, setVisual] = useState<PaVisualState>('idle');
@@ -508,4 +566,299 @@ export default function PersonalAgentPage({
       </dialog>
     </section>
   );
+}
+
+export function MemoryRecord({
+  id,
+  request,
+  onUpdated,
+}: {
+  id: string;
+  request: PaRequest;
+  onUpdated: () => void;
+}) {
+  type Memory = { id: string; key: string; content: string; kind: string; revision: number };
+  const [record, setRecord] = useState<Memory | null>(null);
+  const [content, setContent] = useState('');
+  const [error, setError] = useState('');
+  const [deleted, setDeleted] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const mounted = useRef<AbortController | null>(null);
+  const path = '/memory/' + encodeURIComponent(id);
+
+  async function run(action: 'GET' | 'PATCH' | 'DELETE') {
+    const controller = mounted.current;
+    if (!controller || controller.signal.aborted || (action !== 'GET' && !record)) return;
+    setError('');
+    setBusy(true);
+    try {
+      const result = await request<{ memory: Memory }>(
+        path,
+        action === 'GET'
+          ? undefined
+          : {
+              revision: record!.revision,
+              ...(action === 'PATCH' ? { key: record!.key, content, kind: record!.kind } : {}),
+            },
+        action,
+        controller.signal,
+      );
+      controller.signal.throwIfAborted();
+      if (action === 'DELETE') {
+        setDeleted(true);
+        setRecord(null);
+      } else {
+        if (result.memory?.id !== id) throw new Error('此记忆已不可见。');
+        setRecord(result.memory);
+        setContent(result.memory.content);
+      }
+      if (action !== 'GET') onUpdated();
+    } catch (error) {
+      if (!controller.signal.aborted)
+        setError(
+          (error as { status?: number })?.status === 409
+            ? '记忆版本已变化。请重新读取再确认修改。'
+            : error instanceof Error
+              ? error.message
+              : '无法读取记忆。',
+        );
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    mounted.current = controller;
+    void run('GET');
+    return () => controller.abort();
+  }, [id]);
+
+  if (deleted) return <p role="status">记忆已删除。</p>;
+  return (
+    <>
+      {error && (
+        <div className="pa-notice" role="status">
+          {error}
+          <button type="button" onClick={() => void run('GET')} disabled={busy}>
+            重新读取
+          </button>
+        </div>
+      )}
+      {!record && busy && <p role="status">正在打开…</p>}
+      {record && (
+        <>
+          <label>
+            {record.key}
+            <textarea
+              aria-label="记忆内容"
+              rows={4}
+              maxLength={2000}
+              value={content}
+              onChange={(event) => setContent(event.target.value)}
+            />
+          </label>
+          <div className="pa-ideas">
+            <button
+              type="button"
+              onClick={() => void run('PATCH')}
+              disabled={busy || !content.trim() || content === record.content}
+            >
+              保存修改
+            </button>
+            {removing ? (
+              <>
+                <button type="button" onClick={() => void run('DELETE')} disabled={busy}>
+                  确认删除记忆
+                </button>
+                <button type="button" onClick={() => setRemoving(false)} disabled={busy}>
+                  保留记忆
+                </button>
+              </>
+            ) : (
+              <button type="button" onClick={() => setRemoving(true)} disabled={busy}>
+                删除记忆
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+type PaSource = 'task' | 'agenda' | 'briefing' | 'radar' | 'memory' | 'cycle';
+export type PaTimelineItem = {
+  id: string;
+  kind: PaSource | 'attention';
+  occurredAt: string;
+  title: string;
+  reason: string;
+  sourceRef: { type: PaSource; id: string };
+  action: { type: `open-${PaSource}` };
+};
+const dayFormat = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+});
+const timeFormat = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+export function TimelineList({
+  items,
+  labels,
+  open,
+}: {
+  items: PaTimelineItem[];
+  labels: Record<PaTimelineItem['kind'], string>;
+  open: (item: PaTimelineItem, trigger: HTMLButtonElement) => void;
+}) {
+  const days = new Map<string, PaTimelineItem[]>();
+  for (const item of items) {
+    const day = dayFormat.format(new Date(item.occurredAt));
+    const list = days.get(day);
+    if (list) list.push(item);
+    else days.set(day, [item]);
+  }
+  return [...days].map(([day, entries]) => (
+    <Fragment key={day}>
+      <h2 className="pa-day">{day}</h2>
+      <ol className="pa-timeline" aria-label={day}>
+        {entries.map((item) => (
+          <li
+            key={JSON.stringify([item.kind, item.id])}
+            data-kind={item.kind === 'attention' ? 'review' : item.kind}
+          >
+            <div className="pa-timeline-body">
+              <small>
+                <time dateTime={item.occurredAt}>
+                  {timeFormat.format(new Date(item.occurredAt))}
+                </time>
+                {' · '}
+                {labels[item.kind]}
+              </small>
+              <strong>{item.title}</strong>
+              <span>{item.reason}</span>
+            </div>
+            <button
+              type="button"
+              aria-label={'打开原记录：' + item.title}
+              onClick={(event) => open(item, event.currentTarget)}
+            >
+              <ArrowRight size={17} aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ol>
+    </Fragment>
+  ));
+}
+
+export function useVoice(writable: boolean, insert: (text: string) => void) {
+  const [status, setStatus] = useState<'idle' | 'starting' | 'listening' | 'stopping'>('idle');
+  const [error, setError] = useState('');
+  type SpeechAttempt = {
+    controller: AbortController;
+    speech?: Awaited<ReturnType<(typeof import('./speech-input'))['beginSpeech']>>;
+    timeout?: number;
+    stopping?: boolean;
+  };
+  const attempt = useRef<SpeechAttempt | null>(null);
+  function cancel() {
+    const current = attempt.current;
+    attempt.current = null;
+    if (!current) return;
+    window.clearTimeout(current.timeout);
+    if (current.speech) current.speech.abort();
+    else current.controller.abort();
+    setStatus('idle');
+  }
+  useEffect(() => {
+    const hidden = () => {
+      if (document.hidden) cancel();
+    };
+    document.addEventListener('visibilitychange', hidden);
+    window.addEventListener('pagehide', cancel);
+    window.addEventListener('astral:account-reset', cancel);
+    if (!writable) cancel();
+    return () => {
+      document.removeEventListener('visibilitychange', hidden);
+      window.removeEventListener('pagehide', cancel);
+      window.removeEventListener('astral:account-reset', cancel);
+      cancel();
+    };
+  }, [writable]);
+  useBackLayer(status !== 'idle', cancel, 110);
+
+  async function stop() {
+    const current = attempt.current;
+    if (!current?.speech) return cancel();
+    current.stopping = true;
+    setStatus('stopping');
+    window.clearTimeout(current.timeout);
+    current.timeout = window.setTimeout(() => {
+      if (attempt.current !== current) return;
+      cancel();
+      setError('语音服务未返回结果。可以继续键入，现有草稿已保留。');
+    }, 10000);
+    try {
+      await current.speech.stop();
+    } catch (error) {
+      if (attempt.current === current) {
+        cancel();
+        setError(error instanceof Error ? error.message : '语音输入暂不可用。');
+      }
+    }
+  }
+
+  async function start() {
+    if (!writable || document.hidden || attempt.current) return;
+    const current: SpeechAttempt = { controller: new AbortController() };
+    attempt.current = current;
+    setError('');
+    setStatus('starting');
+    const live = () => attempt.current === current && !current.controller.signal.aborted;
+    try {
+      const { beginSpeech } = await import('./speech-input');
+      if (!live()) return;
+      const speech = await beginSpeech(
+        {
+          // The shared transport acknowledges the start request before browser permission
+          // resolves. A recognition event is evidence the service actually started.
+          partial: () => {
+            if (live() && !current.stopping) setStatus('listening');
+          },
+          result: (text) => {
+            if (live()) insert(text);
+          },
+          error: (message) => {
+            if (live()) setError(message);
+          },
+          end: () => {
+            if (live()) cancel();
+          },
+        },
+        current.controller.signal,
+      );
+      if (!live()) {
+        speech.abort();
+        return;
+      }
+      current.speech = speech;
+      current.timeout = window.setTimeout(() => {
+        if (live()) void stop();
+      }, 60000);
+    } catch (error) {
+      if (live()) {
+        cancel();
+        setError(error instanceof Error ? error.message : '语音输入暂不可用。');
+      }
+    }
+  }
+  return { status, error, activate: () => void (attempt.current ? stop() : start()) };
 }

@@ -79,3 +79,7 @@
   .pa-card { min-height: 96px; padding: 12px; }
   .pa-care { margin-top: 14px; }
 }
+.pa-page select, .pa-source textarea { max-width: 100%; }
+.pa-page .pa-exchange [data-role='user'] { justify-self: end; }
+.pa-source textarea { display: block; width: 100%; }
+.pa-page button.pa-identity { padding: 0; }
