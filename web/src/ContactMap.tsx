@@ -2,6 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { LocationShare } from './types';
+
+// Leaflet creates these elements itself. Supply the geometry of the matching Lucide icons.
+function mapIcon(name: string, paths: string, size = 16) {
+  return `<svg class="lucide lucide-${name}" width="${size}" height="${size}" viewBox="0 0 24 24"
+    fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"
+    aria-hidden="true">${paths}</svg>`;
+}
+
+const locationIcon = mapIcon(
+  'map-pin',
+  '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+  18,
+);
 export function ContactMap({
   locations,
   names,
@@ -25,6 +38,19 @@ export function ContactMap({
       .on('tileerror', () => setTileError(true))
       .addTo(instance);
     map.current = instance;
+    instance.zoomControl.remove();
+    L.control.zoom({
+      zoomInText: mapIcon('plus', '<path d="M5 12h14M12 5v14"/>'),
+      zoomInTitle: '放大地图',
+      zoomOutText: mapIcon('minus', '<path d="M5 12h14"/>'),
+      zoomOutTitle: '缩小地图',
+    }).addTo(instance);
+    instance.on('popupopen', ({ popup }: L.PopupEvent) => {
+      const close = popup.getElement()?.querySelector('.leaflet-popup-close-button');
+      if (!close) return;
+      close.setAttribute('aria-label', '关闭位置详情');
+      close.innerHTML = mapIcon('x', '<path d="M18 6 6 18M6 6l12 12"/>');
+    });
     markers.current = L.layerGroup().addTo(instance);
     const resize = new ResizeObserver(() => instance.invalidateSize());
     resize.observe(container.current);
@@ -47,7 +73,8 @@ export function ContactMap({
       bounds.push(coords);
       const label = document.createElement('div');
       const title = document.createElement('strong');
-      title.textContent = names[point.userId] || '联系人';
+      const name = names[point.userId] || '联系人';
+      title.textContent = name;
       label.append(title);
       const detail = document.createElement('p');
       detail.textContent = `约 ${Math.round(point.accuracy)} 米范围 · ${new Date(point.updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} 更新`;
@@ -58,15 +85,17 @@ export function ContactMap({
         color: '#668a75',
         fillOpacity: 0.1,
       }).addTo(group);
-      L.marker(coords, {
+      const marker = L.marker(coords, {
         icon: L.divIcon({
           className: 'contact-map-pin',
-          html: '<span>✦</span>',
+          html: locationIcon,
           iconSize: [32, 32],
           iconAnchor: [16, 16],
         }),
-      })
-        .bindPopup(label)
+      });
+      marker.on('add', () => marker.getElement()?.setAttribute('aria-label', `查看${name}的位置`));
+      marker
+        .bindPopup(label, { autoPanPaddingTopLeft: [44, 12], autoPanPaddingBottomRight: [12, 12] })
         .addTo(group);
     }
     if (bounds.length) instance.fitBounds(bounds, { padding: [48, 48], maxZoom: 13 });

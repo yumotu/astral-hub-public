@@ -1619,21 +1619,21 @@ footer {
   z-index: var(--z-base);
 }
 .contact-map-pin {
-  background: none;
-  border: 0;
-}
-.contact-map-pin span {
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
   background: var(--accent);
-  border: 3px solid white;
+  border: 3px solid var(--surface);
   border-radius: 50%;
-  color: white;
+  color: var(--on-accent);
   box-shadow: 0 3px 9px var(--shadow);
-  font-size: 20px;
+}
+.contact-map :is(.contact-map-pin, .leaflet-control-zoom a, .leaflet-popup-close-button):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.contact-map :is(.leaflet-control-zoom a, a.leaflet-popup-close-button) {
+  display: grid;
+  place-items: center;
 }
 .leaflet-container {
   font: 12px inherit;
