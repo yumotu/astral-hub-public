@@ -286,24 +286,28 @@ function PersonalAgentDemo({
                         ? '目前没有需要你处理的关怀事项。'
                         : '我在。这里有几条合成记录，可以打开看看。'}
                     </p>
+                    {care.length > 0 && (
+                      <div className="pa-messages">
+                        {care.map((item) => (
+                          <button
+                            type="button"
+                            className="pa-inline"
+                            data-kind={item.id === 'review' ? 'attention' : item.id}
+                            key={item.id}
+                            aria-label={item.action}
+                            onClick={(event) => openSource(item, event.currentTarget)}
+                          >
+                            <small>
+                              {item.source} · {item.time}
+                            </small>
+                            <strong>{titleOf(item)}</strong>
+                            <span>{item.detail}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
-                {care.map((item) => (
-                  <button
-                    type="button"
-                    className="pa-inline"
-                    data-kind={item.id === 'review' ? 'attention' : item.id}
-                    key={item.id}
-                    aria-label={item.action}
-                    onClick={(event) => openSource(item, event.currentTarget)}
-                  >
-                    <small>
-                      {item.source} · {item.time}
-                    </small>
-                    <strong>{titleOf(item)}</strong>
-                    <span>{item.detail}</span>
-                  </button>
-                ))}
                 {exchanges.map((turn, index) => (
                   <article className="pa-messages" key={index}>
                     <div className="pa-message" data-role="user">

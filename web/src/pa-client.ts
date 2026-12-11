@@ -1628,10 +1628,15 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           view === 'home' &&
             projection.error &&
             notice(projection.error, button('重试', projection.reload)),
-          projection.home?.cards.map(contextCard),
+          !!projection.home?.cards.length &&
+            message(
+              'assistant',
+              '今天的安排和待确认事项',
+              h('div', { className: 'pa-messages' }, projection.home.cards.map(contextCard)),
+            ),
           history,
-          memory && contextCard(memory),
-          taskCard,
+          memory && message('assistant', '', contextCard(memory)),
+          taskCard && message('assistant', '', taskCard),
           mode === 'delegate' &&
             delegation.error &&
             notice(delegation.error, button('刷新任务', delegation.refresh)),

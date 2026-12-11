@@ -64,14 +64,50 @@ async function walk(page, result, mobile) {
   await page.goto(origin + start);
   const pa = page.locator('.pa-page');
   result.stage = 'PA';
-  await visible(pa.getByText('今天，从哪里开始？', { exact: true }));
-  await button(pa, /整理演示项目文档/).click();
+  await visible(pa.locator('.pa-stream'));
+  assert.equal(await pa.locator('.pa-care').count(), 0);
+  assert.equal(await pa.getByRole('heading', { name: '今天，从哪里开始？', exact: true }).count(), 0);
+  assert.equal(await pa.getByRole('combobox', { name: /发送方式|执行器/ }).count(), 0);
+  assert.equal(await pa.getByRole('button', { name: '原管家与计划' }).count(), 0);
+
+  const assistantMessages = pa.locator('.pa-message[data-role="assistant"]');
+  await button(assistantMessages, '打开原记录：整理演示项目文档').click();
   const current = pa.locator('#pa-current-task');
   await button(current, '授权 30 分钟').click();
   await visible(current.getByText('已完成', { exact: true }));
-  await button(pa, 'Chronicle').click();
-  await visible(pa.getByText('项目回顾偏好', { exact: true }));
+
+  const draft = pa.getByRole('textbox', { name: '给 Personal Agent 写消息' });
+  await draft.fill('确认对话优先模式能够连续回复。');
+  await button(pa, '发送消息').click();
+  await visible(pa.locator('.pa-stream').getByText(/如果需要深入比较/));
   await screenshot(page, result, 'personal-agent');
+
+  await button(pa, /^日程$/).click();
+  const agenda = page.getByRole('dialog', { name: '日程与待办' });
+  await button(agenda, /^待办$/).click();
+  await button(agenda, '编辑 核对项目材料').click();
+  const editor = agenda.getByRole('form', { name: '编辑事项' });
+  const fields = await editor.evaluate((node) => {
+    const name = node.querySelector('input:not([type])').getBoundingClientRect();
+    const date = node.querySelector('input[type=date]').getBoundingClientRect();
+    const notes = node.querySelector('textarea').getBoundingClientRect();
+    return {
+      display: getComputedStyle(node).display,
+      stacked: name.top < date.top && date.top < notes.top,
+      fits: node.scrollWidth === node.clientWidth && date.width >= 120,
+    };
+  });
+  assert.deepEqual(fields, { display: 'grid', stacked: true, fits: true });
+  await editor.getByLabel('备注').fill('核对了会议纪要与演示回归结果。');
+  await button(editor, /^保存$/).click();
+  await visible(agenda.getByText('核对了会议纪要与演示回归结果。', { exact: true }));
+  await page.keyboard.press('Escape');
+  await agenda.waitFor({ state: 'hidden' });
+  await button(pa, /^回忆$/).click();
+  const recall = page.getByRole('dialog', { name: '回忆', exact: true });
+  await visible(recall.getByText('项目回顾偏好', { exact: true }));
+  await page.keyboard.press('Escape');
+  await recall.waitFor({ state: 'hidden' });
 
   result.stage = 'Pi';
   await open(page, mobile, mobile ? /^助手$/ : /^智能助手$/, true);
@@ -95,7 +131,7 @@ async function walk(page, result, mobile) {
   await visible(explore.locator('.explore-card[data-role="parent"]'));
   const passage = active.getByText(/把空间想象成一张绷紧的弹性薄膜/).first();
   await passage.scrollIntoViewIfNeeded();
-  await passage.evaluate((node, mobile) => {
+  const exactQuote = await passage.evaluate((node, mobile) => {
     const range = document.createRange();
     range.selectNodeContents(node);
     const selection = window.getSelection();
@@ -103,25 +139,28 @@ async function walk(page, result, mobile) {
     selection.addRange(range);
     document.dispatchEvent(new Event('selectionchange'));
     node.dispatchEvent(new Event(mobile ? 'touchend' : 'pointerup', { bubbles: true }));
+    return selection.toString();
   }, mobile);
-  await button(explore.getByRole('group', { name: '划词操作' }), /^深挖$/).click();
-  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '探索问题');
+  const selection = explore.getByRole('form', { name: '划词提问' });
+  const beforeAsk = await page.evaluate(() => window.fullDemoRequests.filter(({ method, path }) => method === 'POST' && path === '/api/explore/chat').length);
   const prompt = '这个锚点怎样影响光的传播？';
-  await active.getByRole('textbox', { name: '探索问题' }).fill(prompt);
-  await button(active, '发送探索问题').click();
+  await selection.getByRole('textbox', { name: '选区问题' }).fill(prompt);
+  assert.equal(await page.evaluate(() => window.fullDemoRequests.filter(({ method, path }) => method === 'POST' && path === '/api/explore/chat').length), beforeAsk);
+  await button(selection, '开卡提问').click();
   await visible(active.getByText(/针对「这个锚点怎样影响光的传播？/));
-  if (mobile) await button(explore, '打开知识树与待消化').click();
+  assert.equal(await active.locator('.explore-anchor blockquote').textContent(), exactQuote);
+  assert.equal(await explore.getByRole('button', { name: /^(思维宇宙|打开思维宇宙|费曼复述|用自己的话复述)$/ }).count(), 0);
+  const expandTree = explore.getByRole('button', { name: /打开知识树/ }).filter({ visible: true }).first();
+  if (await expandTree.isVisible()) await expandTree.click();
   const rail = explore.getByRole('complementary', { name: '探索导航' });
-  await rail.getByRole('tab', { name: /待消化/ }).click();
-  await button(rail, '用自己的话复述').click();
-  const feynman = page.getByRole('dialog', { name: '费曼复述' });
-  await feynman.getByRole('textbox').fill('事件视界是一条只能单向穿越的边界。可以把它类比成瀑布上游的临界线：越过后水流比船更快，哪怕船用最大的力向上划，也只能继续到下游。黑洞里面的光同样无法向外传播。');
-  await button(feynman, '提交校验').click();
-  await feynman.waitFor({ state: 'hidden' });
-  const universe = explore.getByRole('region', { name: '思维宇宙' });
-  await visible(universe.locator('canvas'));
-  await visible(universe.getByText('刚刚点亮', { exact: true }));
+  await visible(rail.getByRole('list', { name: '知识树卡片' }));
+  assert.equal((await page.evaluate(() => window.fullDemoRequests)).some(({ path }) => path.endsWith('/feynman-verify')), false);
+  const pausedChunks = await page.evaluate(() => performance.getEntriesByType('resource')
+    .map(({ name }) => name).filter((name) => /MindUniverseCanvas|FeynmanModal/.test(name)));
+  assert.deepEqual(pausedChunks, []);
   await screenshot(page, result, 'explore');
+  const closeTree = rail.getByRole('button', { name: '收起探索导航' });
+  if (await closeTree.isVisible()) await closeTree.click();
 
   result.stage = 'Workbench';
   await open(page, mobile, /^工作台$/, true);
@@ -201,8 +240,8 @@ async function walk(page, result, mobile) {
     page.waitForNavigation(),
     button(page, '演示模式 · 重置仿真数据').click(),
   ]);
-  await visible(pa.getByText('今天，从哪里开始？', { exact: true }));
-  await button(pa, /整理演示项目文档/).click();
+  await visible(pa.locator('.pa-stream'));
+  await button(pa, '打开原记录：整理演示项目文档').click();
   await button(current, '停止任务').click();
   await visible(current.getByText('已停止', { exact: true }));
   result.stage = 'complete';

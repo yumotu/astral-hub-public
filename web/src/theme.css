@@ -1020,6 +1020,7 @@ main:has(> .pa-conversation) > footer { display: none; }
   line-height: 1.65;
 }
 .pa-message p, .pa-inline p { margin: 0; white-space: pre-wrap; }
+.pa-message > .pa-messages { margin-top: 8px; }
 .pa-message:empty, .pa-messages:empty { display: none; }
 .pa-message[data-role='user'] {
   justify-self: end;
