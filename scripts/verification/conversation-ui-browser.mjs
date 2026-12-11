@@ -1200,7 +1200,16 @@ async function bottomNavBar(page) {
   });
   return visible ? bar.first() : null;
 }
-// 进入管家页：桌面直接点侧栏的管家入口；窄屏优先点底部导航的 SuperAgent 标签，否则经「更多」或汉堡按钮打开抽屉。
+async function reachAssistant(page) {
+  const spec = { id: 'pi' };
+  await page.locator('.workspace').waitFor({ state: 'visible', timeout: 20000 });
+  if (await page.evaluate(pageLanded, spec)) return;
+  const bar = await bottomNavBar(page);
+  if (bar) await bar.getByRole('button', { name: '助手', exact: true }).click();
+  else await page.locator('aside.sidebar').getByRole('button', { name: /^智能助手/ }).click();
+}
+
+// 通过 Personal Agent 入口进入旧管家，保留窄屏底部导航与抽屉路径覆盖。
 async function openSuperAgent(page) {
   if (await page.evaluate(pageLanded, SUPERAGENT_PAGE)) return { path: 'landing' };
   const sidebar = page.locator('aside.sidebar');
@@ -1208,12 +1217,11 @@ async function openSuperAgent(page) {
     const r = el.getBoundingClientRect();
     return getComputedStyle(el).visibility !== 'hidden' && r.width > 0 && r.right > 0 && r.left >= 0;
   });
-  const previous = await page.evaluateHandle(() => document.querySelector('main'));
   let via = null;
   let directDone = false;
   if (!onScreen) {
     const bar = await bottomNavBar(page);
-    const tab = bar ? await visibleFirst(bar.getByRole('button', { name: 'SuperAgent', exact: true })) : null;
+    const tab = bar ? await visibleFirst(bar.getByRole('button', { name: /^Personal Agent/ })) : null;
     if (tab) {
       await tab.click();
       via = 'bottom-nav';
@@ -1228,7 +1236,7 @@ async function openSuperAgent(page) {
       }
       if (!opened) {
         const hamburger = await visibleFirst(page.getByRole('button', { name: '打开导航', exact: true }));
-        if (!hamburger) throw navMissing('没有可见的底部导航 SuperAgent 标签，也没有可见的「打开导航」按钮');
+        if (!hamburger) throw navMissing('没有可见的底部导航 Personal Agent 标签，也没有可见的「打开导航」按钮');
         await hamburger.click();
         via = 'hamburger';
         opened = true;
@@ -1237,18 +1245,12 @@ async function openSuperAgent(page) {
     }
   }
   if (!directDone) {
-    const entry = await visibleFirst(sidebar.locator('button.superagent-caretaker-trigger'));
-    if (!entry) throw navMissing('侧栏里没有可见的管家入口');
+    const entry = await visibleFirst(sidebar.getByRole('button', { name: /^Personal Agent/ }));
+    if (!entry) throw navMissing('侧栏里没有可见的 Personal Agent 入口');
     await entry.click();
     await page.waitForFunction(() => !document.querySelector('aside.sidebar')?.classList.contains('open'));
   }
-  await page.waitForFunction(
-    (prev) => {
-      const current = document.querySelector('main');
-      return !!current && current !== prev;
-    },
-    previous,
-  );
+  await page.getByRole('button', { name: '原管家与计划', exact: true }).click();
   await page.waitForFunction(pageLanded, SUPERAGENT_PAGE, { timeout: 15000 });
   return { path: onScreen ? 'sidebar' : directDone ? 'bottom-nav' : 'drawer', via };
 }
@@ -1280,6 +1282,7 @@ async function settle(page, tracker) {
 async function openConversation(page, conversationId) {
   await page.evaluate((id) => sessionStorage.setItem('astral.conv.target', id), conversationId);
   await page.reload({ waitUntil: 'domcontentloaded' });
+  await reachAssistant(page);
   await page.waitForFunction(pageLanded, { id: 'pi' }, { timeout: 20000 }).catch((error) => {
     throw new Error('重新载入后助手页没有就绪：' + firstLine(error));
   });
@@ -1747,6 +1750,7 @@ try {
         tracker.current().consoleErrors.push({ text, resource: /^Failed to load resource/.test(text) });
       });
       await page.goto(server + '/', { waitUntil: 'domcontentloaded' });
+      await reachAssistant(page);
       await page.waitForFunction(pageLanded, { id: 'pi' }, { timeout: 20000 });
       await page.waitForFunction(
         (count) => document.querySelectorAll('.pi-turn').length >= count,

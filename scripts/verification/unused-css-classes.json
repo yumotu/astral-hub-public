@@ -1,5 +1,10 @@
 {
-  "names": [],
+  "names": [
+    {
+      "name": "xterm-helper-textarea",
+      "reason": "xterm.js 生成的终端输入控件，不应用移动端普通输入框样式"
+    }
+  ],
   "prefixes": [
     {
       "prefix": "lucide",

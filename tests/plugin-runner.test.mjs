@@ -426,9 +426,9 @@ export const functions = {
   hog: {
     async execute(input) {
       for (;;) {
-        // Zero-filled buffers that are never written do not count as resident memory.
-        // Large steps keep the time this takes from depending on how busy the machine is.
-        held.push(input.heap ? 'x'.repeat(16 << 20) : Buffer.alloc(16 << 20).fill(1));
+        // Use a dense array for V8 heap pressure: repeated strings may share backing storage.
+        // Write the buffers for the separate resident-memory test.
+        held.push(input.heap ? new Array(2 ** 21).fill(1) : Buffer.alloc(16 << 20).fill(1));
         await new Promise((resolve) => setImmediate(resolve));
       }
     },

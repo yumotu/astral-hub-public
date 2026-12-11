@@ -407,9 +407,21 @@ test('PA timeline applies the authenticated cursor, total order and live scope o
 
   await t.test(
     'one unavailable source does not expose its error or invalidate a timeline',
-    async () => {
-      db.exec('ALTER TABLE account_memories RENAME TO timeline_fixture_unavailable');
-      try {
+    async (sourceTest) => {
+      const prepare = db.prepare;
+      // Fail only the projection read, leaving tables available to background jobs.
+      async function withUnavailableSource(table, read) {
+        const query = new RegExp('\\bFROM\\s+' + table + '\\b', 'i');
+        const mock = sourceTest.mock.method(db, 'prepare', function (sql) {
+          return prepare.call(this, query.test(sql) ? 'SELECT 1 FROM timeline_fixture_unavailable' : sql);
+        });
+        try {
+          await read();
+        } finally {
+          mock.mock.restore();
+        }
+      }
+      await withUnavailableSource('account_memories', async () => {
         const all = await timeline();
         assert.equal(all.status, 200);
         assert.equal(all.body.sources.memory, 'unavailable');
@@ -422,19 +434,14 @@ test('PA timeline applies the authenticated cursor, total order and live scope o
           asOf: new Date(now).toISOString(),
           sources: { memory: 'unavailable' },
         });
-      } finally {
-        db.exec('ALTER TABLE timeline_fixture_unavailable RENAME TO account_memories');
-      }
-      db.exec('ALTER TABLE superagent_tasks RENAME TO timeline_fixture_tasks');
-      try {
+      });
+      await withUnavailableSource('superagent_tasks', async () => {
         const all = await timeline();
         assert.equal(all.body.sources.task, 'unavailable');
         assert.equal(all.body.sources.cycle, 'ok');
         assert.equal(all.body.sources.radar, 'ok');
         assert.ok(all.body.items.some(({ title }) => title === '周期回执'));
-      } finally {
-        db.exec('ALTER TABLE timeline_fixture_tasks RENAME TO superagent_tasks');
-      }
+      });
       const logout = await request('auth/logout', memberLogin.body.token, undefined, 'POST');
       assert.equal(logout.status, 200);
       assert.equal((await timeline('', memberLogin.body.token)).status, 401);

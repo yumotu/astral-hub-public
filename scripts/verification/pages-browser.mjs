@@ -77,6 +77,12 @@ const LAYOUT = `(() => {
     const names = String(el.className?.baseVal ?? el.className).split(' ');
     if (names.some((name) => ${INTENTIONAL_CLIP.toString()}.test(name))) continue;
     const cs = getComputedStyle(el);
+    // The viewport must clip the closed, inert drawer translated fully offscreen.
+    // Inspect open drawers and every other clipped element normally.
+    if (cs.overflowX === 'clip' && el.classList.contains('page-section-viewport')) {
+      const drawer = el.querySelector(':scope > .page-section-panel[aria-hidden="true"][inert]');
+      if (drawer && drawer.getBoundingClientRect().left >= el.getBoundingClientRect().right - 1) continue;
+    }
     if (cs.overflowX === 'auto' || cs.overflowX === 'scroll') continue;
     if (cs.overflowX !== 'visible' && cs.textOverflow !== 'ellipsis')
       clipped.push(label(el) + ' ' + el.scrollWidth + '>' + el.clientWidth);
@@ -244,6 +250,26 @@ async function tabKeys(page, from, to) {
 
 const text = (selector) => `document.querySelector(${JSON.stringify(selector)})?.textContent.trim() ?? null`;
 
+// Sample the layout in the same frame in which the sliding pane and its scroll
+// bounds have settled. Chromium counts the transformed pane in scrollWidth during the slide.
+async function settledSocialDetail(page) {
+  const measurement = await page.waitForFunction(`(() => {
+    const chat = document.querySelector('.social-chat[data-view="detail"]:not([data-anim])');
+    const detail = chat?.querySelector('.social-detail');
+    if (!detail || detail.getAnimations().some((animation) => animation.pending || animation.playState === 'running')) return false;
+    const pane = detail.getBoundingClientRect();
+    const bounds = chat.getBoundingClientRect();
+    if (!pane.width || pane.left < bounds.left - 1 || pane.right > bounds.right + 1 ||
+        Math.abs(chat.scrollLeft) > 1 || chat.scrollWidth > chat.clientWidth + 1) return false;
+    return ${LAYOUT};
+  })()`, null, { timeout: 5000 });
+  try {
+    return await measurement.jsonValue();
+  } finally {
+    await measurement.dispose();
+  }
+}
+
 // ---------- 联系人 ----------
 async function social(page, ctx) {
   const out = ctx.out;
@@ -308,7 +334,7 @@ async function social(page, ctx) {
     ctx.expect(out.detail.view === 'detail', `打开对话后 ${out.detail.view}`);
     if (ctx.phone)
       ctx.expect(out.detail.listInert === true && out.detail.listHidden === 'true', '聊天详情打开时列表仍可操作');
-    out.after = await page.evaluate(LAYOUT);
+    out.after = ctx.phone ? await settledSocialDetail(page) : await page.evaluate(LAYOUT);
     return out;
   }
   // 1. 打开第一段对话：出现消息，未读数减少；手机上详情滑入、列表隐藏，返回后焦点回到原来的对话。
@@ -344,15 +370,7 @@ async function social(page, ctx) {
     );
     out.backFocus = await page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
     ctx.expect(out.backFocus === '返回联系人列表', `打开详情后焦点在 ${out.backFocus}`);
-    // 等入场和滚动带起的过渡结束再读布局，避免在动画进行中读到被裁切的内容。
-    await page
-      .waitForFunction(
-        () => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity),
-        null,
-        { timeout: 3000 },
-      )
-      .catch(() => {});
-    out.during = await page.evaluate(LAYOUT);
+    out.during = await settledSocialDetail(page);
     ctx.expect(out.during.overflow <= 1, `聊天详情横向溢出 ${out.during.overflow}px`);
   }
   // 2. 回车发送，Shift+回车换行。
