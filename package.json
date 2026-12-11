@@ -13,6 +13,8 @@
     "dev:server": "node --env-file-if-exists=.env --watch server/index.mjs",
     "agent:demo": "node scripts/agent-workbench-demo.mjs",
     "build": "tsc --noEmit && vite build",
+    "prebuild:demo": "npm run prebuild",
+    "build:demo": "VITE_FORCE_FULL_DEMO=1 vite build --outDir ../dist-demo",
     "start": "node --env-file-if-exists=.env server/index.mjs",
     "pretest": "node scripts/package-agent.mjs",
     "test": "node --test tests/*.test.mjs",

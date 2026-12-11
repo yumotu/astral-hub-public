@@ -1,0 +1,249 @@
+import type { DemoBody } from './full-demo-runtime.ts';
+import type { PiTurn } from './types';
+import type { PiTask } from './pi-tasks';
+import type { UnifiedConversation } from './UnifiedConversations';
+
+const workspace = { id: 'demo-workspace', name: '星屿演示工作区', path: '/demo/astral-hub' };
+const target = { origin: 'server', projectId: workspace.id, projectName: workspace.name, label: workspace.name, online: true };
+const text = (value: unknown, fallback = '') => typeof value === 'string' ? value : fallback;
+const stamp = () => new Date().toISOString();
+const lines = new TextEncoder();
+const json = (body: unknown, status = 200) => Response.json(body, { status });
+const missing = () => json({ error: '此演示对话或任务不存在。' }, 404);
+
+function wait(ms: number, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    function abort() {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    }
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
+export function createDemoPi() {
+  const conversations = new Map<string, UnifiedConversation>();
+  const histories = new Map<string, PiTurn[]>();
+  const tasks = new Map<string, PiTask>();
+  const events: { seq: number; taskId: string; event: { type: 'task'; task: PiTask } }[] = [];
+  const pending = new Map<string, ReturnType<typeof setTimeout>>();
+  let cursor = 0;
+  let defaultProjectId: string | null = workspace.id;
+
+  function createConversation(body: DemoBody) {
+    const id = text(body.id) || crypto.randomUUID();
+    const existing = conversations.get(id);
+    if (existing) return existing;
+    const selected = body.target as { projectId?: string | null } | undefined;
+    const projectId = selected?.projectId ?? (text(body.projectId) || defaultProjectId);
+    const access = body.access === 'edit' ? 'edit' : 'read';
+    const active: UnifiedConversation['active'] = {
+      origin: 'server',
+      nativeId: id,
+      runtime: { backend: 'pi', location: 'server', deviceId: null, connectionId: null, projectId, sessionKey: id },
+    };
+    const value: UnifiedConversation = {
+      id, title: text(body.title, '新对话'), updatedAt: stamp(), projectId, access,
+      active, segments: [active], runState: { busy: false, label: '' },
+    };
+    conversations.set(id, value);
+    histories.set(id, []);
+    return value;
+  }
+
+  const seeded = createConversation({ id: 'demo-pi-project', title: '星屿演示项目回顾' });
+  histories.get(seeded.id)?.push({
+    id: 'demo-pi-first-turn',
+    seq: 1,
+    input: '用三句话介绍这个演示工作区。',
+    output: '这里可以使用助手整理资料，并在探索里分支追问。工作台汇总任务与日程。你可以创建一个新对话试试流式回复。',
+    createdAt: seeded.updatedAt,
+    access: 'read',
+    projectId: workspace.id,
+    attachments: [], artifacts: [], tools: [], timeline: [],
+  });
+
+  function publish(task: PiTask) {
+    tasks.set(task.id, task);
+    events.push({ seq: ++cursor, taskId: task.id, event: { type: 'task', task } });
+    if (events.length > 400) events.shift();
+  }
+
+  function start(body: DemoBody) {
+    const conversation = createConversation({ id: body.conversationId, projectId: body.projectId, access: body.access });
+    const id = text(body.id) || crypto.randomUUID();
+    const previous = tasks.get(id);
+    if (previous) return previous;
+    const now = stamp();
+    const task: PiTask = {
+      id, conversationId: conversation.id, input: text(body.input), projectId: conversation.projectId ?? null,
+      access: conversation.access ?? 'read', attachments: [], mode: 'queue', parentId: null,
+      status: 'running', revision: 1, createdAt: now, startedAt: now, lastActivityAt: now,
+      output: '', thinking: '', tools: [], timeline: [], phase: '正在回复', compacting: false,
+    };
+    conversation.runState = { busy: true, label: '正在回复' };
+    publish(task);
+    pending.set(id, setTimeout(() => advance(id, false), 160));
+    return task;
+  }
+
+  function answer(input: string) {
+    return `已收到「${input}」。我会把问题拆成目标、已有证据和下一步。如果需要深入比较，打开「探索」并将关键句加入待消化。`;
+  }
+
+  function advance(id: string, done: boolean) {
+    const task = tasks.get(id);
+    if (!task || task.status !== 'running') return;
+    const value = answer(task.input);
+    if (!done) {
+      publish({ ...task, output: value.slice(0, Math.ceil(value.length / 2)), revision: task.revision + 1, lastActivityAt: stamp() });
+      pending.set(id, setTimeout(() => advance(id, true), 210));
+      return;
+    }
+    pending.delete(id);
+    const conversation = conversations.get(task.conversationId);
+    if (!conversation) return;
+    const turns = histories.get(task.conversationId)!;
+    const finishedAt = stamp();
+    turns.push({
+      id, seq: turns.length + 1, input: task.input, output: value, createdAt: task.createdAt,
+      projectId: task.projectId, access: task.access, attachments: [], artifacts: [], tools: [], timeline: [],
+    });
+    conversation.updatedAt = finishedAt;
+    conversation.runState = { busy: false, label: '' };
+    if (conversation.title === '新对话' && task.input) conversation.title = task.input.slice(0, 38);
+    publish({ ...task, output: value, status: 'done', phase: '', revision: task.revision + 1, finishedAt, lastActivityAt: finishedAt });
+  }
+
+  function cancel(id: string) {
+    const task = tasks.get(id);
+    if (!task) return;
+    if (task.status !== 'running') return task;
+    clearTimeout(pending.get(id));
+    pending.delete(id);
+    const conversation = conversations.get(task.conversationId);
+    if (conversation) conversation.runState = { busy: false, label: '' };
+    const stopped = { ...task, status: 'cancelled', revision: task.revision + 1, phase: '', finishedAt: stamp() };
+    publish(stopped);
+    return stopped;
+  }
+
+  function stream(task: PiTask, signal?: AbortSignal) {
+    let cancelled = false;
+    return new Response(new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (event: unknown) => controller.enqueue(lines.encode(JSON.stringify(event) + '\n'));
+        try {
+          send({ type: 'response_start' });
+          let offset = 0;
+          while (!cancelled) {
+            const entry = tasks.get(task.id);
+            if (!entry) break;
+            if (entry.output.length > offset) {
+              send({ type: 'text_delta', delta: entry.output.slice(offset) });
+              offset = entry.output.length;
+            }
+            if (entry.status === 'done') {
+              send({ type: 'done', turn: histories.get(task.conversationId)?.find(({ id }) => id === task.id), task: entry });
+              break;
+            }
+            if (entry.status !== 'running') {
+              send({ type: 'error', error: '演示任务已停止。' });
+              break;
+            }
+            await wait(55, signal);
+          }
+          if (!cancelled) controller.close();
+        } catch (error) {
+          if (!cancelled) controller.error(error);
+        }
+      },
+      cancel() { cancelled = true; },
+    }), { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' } });
+  }
+
+  const list = (archived = false) => [...conversations.values()]
+    .filter((item) => archived || !item.archivedAt)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+  return (path: string, method: string, body: DemoBody, url: URL, signal?: AbortSignal): Response | Promise<Response> | undefined => {
+    if (path === '/api/pi/status') return json({ available: true, model: 'astral-demo', nativeSessions: true, streaming: true, attachments: false });
+    if (path === '/api/pi/projects') return json({ projects: [workspace] });
+    if (path === '/api/pi/skills') return json({ skills: [] });
+    if (path === '/api/pi/preferences' || path === '/api/assistant/preferences') {
+      if (method !== 'GET' && Object.hasOwn(body, 'defaultProjectId'))
+        defaultProjectId = typeof body.defaultProjectId === 'string' ? body.defaultProjectId : null;
+      return json({ preferences: { defaultProjectId } });
+    }
+    if (path === '/api/assistant/targets') return json({ targets: [target] });
+    if (path === '/api/assistant/project-management') return json({ projects: [], computers: [] });
+    if (path === '/api/agent/remote/status') return json({ available: false, chatAvailable: false, connections: [] });
+    if (path === '/api/agent/remote/connections') return json({ connections: [] });
+    if (path === '/api/relay/devices') return json({ devices: [] });
+    if (path === '/api/relay/projects') return json({ projects: [], devices: [] });
+    if (path === '/api/relay/jobs') return json({ jobs: [], cursor: 0 });
+
+    if (path === '/api/pi/conversations' || path === '/api/assistant/conversations') {
+      if (method === 'POST') return json({ conversation: createConversation(body) }, 201);
+      return json({ conversations: list(url.searchParams.get('archived') === 'include'), targets: [target] });
+    }
+    if (path === '/api/pi/tasks' && method === 'GET') return json({ tasks: [...tasks.values()], cursor });
+    if (path === '/api/pi/tasks/updates') {
+      const after = Number(url.searchParams.get('after') ?? 0);
+      return wait(cursor > after ? 20 : 650, signal).then(() =>
+        json({ events: events.filter((event) => event.seq > after), cursor }));
+    }
+    if (method === 'POST' && ['/api/pi/submissions', '/api/pi/tasks', '/api/pi/message'].includes(path)) {
+      if (!text(body.input).trim()) return json({ error: '请输入要发送的消息。' }, 400);
+      const task = start(body);
+      return path.endsWith('/message') ? stream(task, signal) : json({ task }, 202);
+    }
+    const taskRoute = /^\/api\/pi\/tasks\/([^/]+)$/.exec(path);
+    if (taskRoute) {
+      const task = method === 'DELETE' ? cancel(taskRoute[1]) : tasks.get(taskRoute[1]);
+      return task ? json({ task }) : missing();
+    }
+    const route = /^\/api\/(?:pi|assistant)\/conversations\/([^/]+)(?:\/([^/]+))?$/.exec(path);
+    if (!route) return;
+    const [, id, action] = route;
+    const conversation = conversations.get(id);
+    if (action === 'context') return json({ context: null });
+    if (!conversation && path.startsWith('/api/pi/') && !action && method === 'GET')
+      return json({ conversation: null, turns: [], hasMore: false, sessionContext: null });
+    if (!conversation) return missing();
+    const turns = histories.get(id) ?? [];
+    if (action === 'cancel') {
+      for (const task of tasks.values()) if (task.conversationId === id) cancel(task.id);
+      return json({ ok: true });
+    }
+    if (action === 'inspect' || action === 'compact') return json({ conversation, turns, sessionContext: null });
+    if (action === 'fork' && method === 'POST') {
+      const branch = createConversation({ ...body, id: body.id || body.newConversationId, title: '对话分支 · ' + conversation.title, projectId: conversation.projectId });
+      const position = turns.findIndex(({ id: turnId }) => turnId === body.turnId);
+      const selected = position < 0 ? turns : turns.slice(0, position + (body.position === 'before' ? 0 : 1));
+      histories.set(branch.id, structuredClone(selected));
+      return json({ conversation: branch, turns: selected }, 201);
+    }
+    if (action) return;
+    if (method === 'PATCH') {
+      if (typeof body.title === 'string') conversation.title = body.title;
+      if (typeof body.pinned === 'boolean') conversation.pinnedAt = body.pinned ? stamp() : null;
+      if (typeof body.archived === 'boolean') conversation.archivedAt = body.archived ? stamp() : null;
+      conversation.updatedAt = stamp();
+      return json({ conversation });
+    }
+    if (method === 'DELETE') {
+      for (const task of tasks.values()) if (task.conversationId === id) cancel(task.id);
+      conversations.delete(id);
+      histories.delete(id);
+      return json({ ok: true });
+    }
+    const before = Number(url.searchParams.get('before') ?? Infinity);
+    return json({ conversation, turns: turns.filter((turn) => (turn.seq ?? 0) < before), hasMore: false, sessionContext: null });
+  };
+}

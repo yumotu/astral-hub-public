@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createFullDemoRouter, DEMO_USER } from '../web/src/full-demo-runtime.ts';
+
+function session() {
+  const route = createFullDemoRouter('https://demo.astral.invalid');
+  return async (path, method = 'GET', data) => {
+    const response = await route(new Request('https://demo.astral.invalid/api' + path, {
+      method,
+      ...(data && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+    }));
+    return { status: response.status, data: await (path === '/pi/message' ? response.text() : response.json()) };
+  };
+}
+
+test('PA projections reflect a revision-checked approval, decline and reset', async () => {
+  const ask = session();
+  const home = (await ask('/personal-agent/home')).data;
+  const source = home.cards.find((item) => item.kind === 'attention').sourceRef;
+  assert.equal(source.type, 'task');
+  const { task } = (await ask('/superagent/tasks/' + source.id)).data;
+  const approve = { id: crypto.randomUUID(), taskId: task.id, revision: task.revision, text: '授权30分钟' };
+  const before = (await ask('/personal-agent/timeline?limit=2')).data;
+  assert.equal(before.items.length, 2);
+  const more = (await ask('/personal-agent/timeline?limit=2&before=' + encodeURIComponent(before.next))).data;
+  assert.ok(more.items.every((item) => !before.items.some(({ id }) => id === item.id)));
+  const result = (await ask('/superagent/computer/authorize', 'POST', approve)).data;
+  assert.equal(result.task.status, 'running');
+  assert.deepEqual((await ask('/superagent/computer/authorize', 'POST', approve)).data, result);
+  assert.equal((await ask('/superagent/computer/authorize', 'POST', { ...approve, id: crypto.randomUUID() })).status, 409);
+  assert.ok(!(await ask('/personal-agent/home')).data.cards.some((item) => item.sourceRef.id === task.id));
+  const fresh = session();
+  assert.equal((await fresh('/superagent/tasks/' + source.id)).data.task.status, 'waiting_user');
+  const declined = await fresh('/superagent/computer/authorize', 'POST', { ...approve, text: '拒绝授权' });
+  assert.equal(declined.data.task.status, 'cancelled');
+  assert.equal((await fresh('/superagent/tasks/' + source.id)).data.task.authorizationRequest, undefined);
+});
+
+test('Explore preserves selected text and lights a reusable knowledge anchor', async () => {
+  const ask = session();
+  const seed = (await ask('/explore')).data;
+  const root = seed.conversations.find(({ relation }) => relation === 'root');
+  const parent = seed.conversations.find(({ parentId }) => parentId === root.id);
+  const pending = seed.highlights.find(({ status }) => status === 'pending');
+  assert.equal(seed.mindNodes.length, 3);
+  const anchor = '  黑洞🪐与弯曲时空\r\n测地线完整原文。  ';
+  const created = await ask('/explore/conversations', 'POST', {
+    relation: 'child', sourceConversationId: parent.id, title: '测试子卡', anchor,
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  assert.equal(created.data.conversation.anchor, anchor);
+  const attempt = await ask('/explore/feynman-verify', 'POST', { highlightId: pending.id, explanation: '还不明白。' });
+  assert.equal(attempt.data.passed, false);
+  const explanation = '事件视界是一条只能单向穿越的边界。可以把它类比成瀑布上游的临界线：越过后水流比船更快，哪怕船用最大的力向上划，也只能继续到下游。黑洞里面的光同样无法向外传播。';
+  const checked = await ask('/explore/feynman-verify', 'POST', { highlightId: pending.id, explanation });
+  assert.equal(checked.data.passed, true);
+  const reply = await ask('/explore/chat', 'POST', { conversationId: created.data.conversation.id, text: '事件视界为什么是单向的？' });
+  assert.ok(reply.data.anchorIds.includes(checked.data.node.id));
+  assert.equal((await ask('/explore')).data.mindNodes.length, 4);
+  assert.equal((await session()('/explore')).data.mindNodes.length, 3);
+});
+
+test('Pi yields ordered NDJSON and stores a completed turn in the real conversation shape', async () => {
+  const ask = session();
+  const { conversation } = (await ask('/assistant/conversations', 'POST', { id: crypto.randomUUID(), title: '演示消息验收' })).data;
+  const id = crypto.randomUUID();
+  const sent = await ask('/pi/message', 'POST', { id, conversationId: conversation.active.nativeId, input: '请给出下一步。' });
+  const events = sent.data.trim().split('\n').map(JSON.parse);
+  assert.equal(events[0].type, 'response_start');
+  assert.equal(events.at(-1).type, 'done');
+  assert.ok(events.filter((event) => event.type === 'text_delta').length >= 2);
+  const snapshot = (await ask('/pi/conversations/' + conversation.active.nativeId)).data;
+  assert.equal(snapshot.turns[0].id, id);
+  assert.match(snapshot.turns[0].output, /请给出下一步/);
+  const retry = await ask('/pi/submissions', 'POST', { id, conversationId: conversation.active.nativeId, input: '请给出下一步。' });
+  assert.equal(retry.data.task.status, 'done');
+  assert.equal((await ask('/pi/conversations/' + conversation.active.nativeId)).data.turns.length, 1);
+});
+
+test('real workbench, mail, investment, learning and social contracts provide populated state', async () => {
+  const ask = session();
+  assert.equal((await ask('/auth/me')).data.user.id, DEMO_USER.id);
+  const routes = [
+    ['/assistant/project-progress', 'projects'],
+    ['/superagent/agenda', 'items'],
+    ['/mail/messages?mailbox=INBOX', 'messages'],
+    ['/investment/holdings', 'holdings'],
+    ['/learning/lessons', 'lessons'],
+    ['/social/overview', 'contacts'],
+  ];
+  for (const [path, collection] of routes) {
+    const response = await ask(path);
+    assert.equal(response.status, 200, path);
+    assert.ok(response.data[collection]?.length > 0, path + ' ' + collection);
+  }
+  assert.equal((await ask('/not-a-demo-route', 'POST', {})).status, 501);
+});

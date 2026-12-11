@@ -6,17 +6,11 @@ import {
   type CaptureEntry,
 } from '../../shared/capture-inbox.mjs';
 import { CaptureInbox, type CaptureRequest } from './CaptureInbox';
+import { captureDemoEntry as original } from './capture-inbox-fixture';
 import { ThemeProvider } from './Theme';
 import './theme.css';
 
 const server = 'https://demo.astral.invalid';
-const text = '  https://example.invalid/meeting\r\n整理会议记录。  ';
-const original = {
-  id: 'edb76cf5-4242-4000-8000-e76ca236d667',
-  source: 'share',
-  text,
-  truncated: false,
-} as const;
 const records = new Map<string, string>();
 const requestLog: { owner: string; path: string; body?: Record<string, string | undefined> }[] = [];
 

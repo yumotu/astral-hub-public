@@ -191,11 +191,13 @@ export function SocialPage({
   login,
   notify,
   openTarget,
+  offlineDemo = false,
 }: {
   settings: Settings;
   session: AuthSession | null;
   login: () => void;
   notify: (s: string) => void;
+  offlineDemo?: boolean;
   openTarget?: { id: string; contactId?: string } | null;
 }) {
   const mobilePanels = useOptionalMobilePanels();
@@ -420,7 +422,9 @@ export function SocialPage({
       // 仅由“分享此刻位置”按钮触发一次权限请求，不启动后台追踪。
       let coords: { latitude: number; longitude: number; accuracy: number };
       try {
-        if (Capacitor.isNativePlatform()) {
+        if (offlineDemo) {
+          coords = { latitude: 31.23, longitude: 121.47, accuracy: 800 };
+        } else if (Capacitor.isNativePlatform()) {
           await Geolocation.requestPermissions({ permissions: ['coarseLocation'] });
           coords = (
             await Geolocation.getCurrentPosition({
@@ -1147,7 +1151,7 @@ export function SocialPage({
             <section className="page-card social-map" aria-label="联系人分享的位置">
               {loadMap ? (
                 <Suspense fallback={<div className="social-inline-empty">正在准备地图…</div>}>
-                  <ContactMap locations={liveLocations} names={names} />
+                  <ContactMap locations={liveLocations} names={names} offlineDemo={offlineDemo} />
                 </Suspense>
               ) : (
                 <div className="social-map-placeholder">
@@ -1156,7 +1160,7 @@ export function SocialPage({
                   </span>
                   <strong>看看朋友分享的位置</strong>
                   <p>
-                    地图由 OpenStreetMap 提供。加载后会向地图服务请求当前视野的底图，分享位置无需先加载地图。
+                    {offlineDemo ? '演示地图使用合成坐标。' : '地图由 OpenStreetMap 提供。加载后会向地图服务请求当前视野的底图，分享位置无需先加载地图。'}
                   </p>
                   <button type="button" className="secondary" onClick={() => setLoadMap(true)}>
                     加载地图

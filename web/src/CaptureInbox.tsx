@@ -203,6 +203,7 @@ export function CaptureInbox({
       await store.complete(item.id, result.item.id);
       if (controller.signal.aborted) return;
       if (operation.kind === 'agenda') agendaChanged?.();
+      else window.dispatchEvent(new Event('astral:project-capture-changed'));
       reload();
       setNotice(operation.kind === 'project' ? '已写入项目。' : '已创建日程提醒。');
     } catch (cause) {

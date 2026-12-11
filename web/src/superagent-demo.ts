@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import dataset from '../../demo/superagent/dataset.json';
+import dataset from '../../demo/superagent/dataset.json' with { type: 'json' };
 import { createPersonalDemoState, reducePersonalDemo } from '../../shared/superagent-demo.mjs';
 export const superagentDemoData = dataset;
 let state = createPersonalDemoState(dataset);

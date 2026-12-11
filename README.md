@@ -119,6 +119,18 @@ npm start
 
 本地 Pi 集成需要独立运行 `deploy/pi` 中的服务，并在应用环境设置 `PI_BRIDGE_URL`、`PI_BRIDGE_TOKEN`。普通本地开发没有 Pi 服务时，塔罗、本机 AI 与账户/社交功能仍可单独使用。
 
+## 离线全站演示
+
+需要 Node.js 24。构建后，将 \`dist-demo/\` 原样放到任意静态 HTTP 服务，无需运行星屿后端。
+
+\`\`\`sh
+npm ci
+npm run build:demo
+python3 -m http.server 4173 --bind 127.0.0.1 --directory dist-demo
+\`\`\`
+
+打开 \`http://127.0.0.1:4173/\`。普通网页构建也可以通过 \`?demo=full\` 启动演示。管家、助手、探索、工作台、邮件、投资研究、学习和联系人使用正常页面与合成数据。侧栏的「演示模式 · 重置仿真数据」恢复初始状态，手机端通过底部「更多」打开侧栏。演示数据随页面刷新重置。
+
 ## Android
 
 ```sh

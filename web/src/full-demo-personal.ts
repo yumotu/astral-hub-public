@@ -1,0 +1,278 @@
+import dataset from '../../demo/superagent/dataset.json' with { type: 'json' };
+import { parseComputerAuthorization } from '../../shared/computer-authorization.mjs';
+import type { FocusRadarSnapshot } from './FocusRadarPage';
+import type { DelegatedTask } from './SuperAgentCaretaker';
+import type { PaTimelineItem } from './PersonalAgentPage';
+import type { DemoBody } from './full-demo-runtime.ts';
+
+type Route = (path: string, method: string, body: DemoBody, url: URL) => Response | undefined;
+type DemoTask = DelegatedTask & { input: string };
+type Source = PaTimelineItem['sourceRef']['type'];
+const now = () => new Date().toISOString();
+const json = (body: unknown, status = 200) => Response.json(body, { status });
+const fail = (status: number, error: string) => json({ error }, status);
+const text = (input: unknown) => typeof input === 'string' ? input : '';
+
+export function createDemoPersonal(modules: Route) {
+  const computer = dataset.computer;
+  const original = dataset.tasks.find((entry) => entry.authorizationRequest)!;
+  const approval = original.authorizationRequest!;
+  const startedAt = now();
+  const today = new Intl.DateTimeFormat('sv-SE').format(new Date());
+  const agendaItems = new Map(dataset.agenda.map((item) => [
+    item.id, { ...item, date: item.date ? today : null, createdAt: startedAt, updatedAt: startedAt },
+  ]));
+  const agendaRequests = new Map<string, string>();
+  const briefingId = '0c42d7ec-3576-4a33-8f7f-1f73dc5749b8';
+  const briefings = [{
+    id: briefingId, kind: 'scheduled', status: 'succeeded', startedAt, finishedAt: startedAt,
+    report: '今天先核对项目材料，再参加同步会，并为三处引用补充证据。',
+  }];
+  let schedule = { cadence: 'daily', weekday: 1, time: '08:30', timezone: 'Asia/Shanghai',
+    enabled: false, revision: 1, nextRunAt: null as string | null };
+
+  const tasks = new Map<string, DemoTask>(dataset.tasks
+    .filter((entry) => !entry.authorizationRequest)
+    .map((entry) => [entry.id, {
+      ...entry, origin: entry.origin as DelegatedTask['origin'], runtime: entry.runtime as DelegatedTask['runtime'],
+      updatedAt: startedAt, createdAt: startedAt,
+    }]));
+  tasks.set(original.id, {
+    ...original,
+    origin: 'computer',
+    runtime: 'Remote',
+    conversationId: null,
+    attention: '查看授权范围后，可批准任务或选择停止。',
+    authorizationRequest: { ...approval, backgroundPlanId: null },
+    updatedAt: startedAt,
+  });
+  const receipts = new Map<string, { input: string; task: DelegatedTask }>();
+  let memoryEnabled = true;
+  const memories = [{
+    id: 'demo-memory-review',
+    key: '项目回顾偏好',
+    kind: 'preference',
+    content: '先列风险与下一步，再补充完整背景。',
+    source: { origin: 'manual' },
+    scope: 'personal',
+    revision: 1,
+    createdAt: startedAt,
+    updatedAt: startedAt,
+  }];
+
+  function finish(id: string) {
+    const task = tasks.get(id);
+    if (task?.status !== 'running') return;
+    tasks.set(id, { ...task, status: 'succeeded', revision: (task.revision ?? 0) + 1, progress: 100,
+      report: '演示任务已完成。下一步可在工作台核对结果。', updatedAt: now() });
+  }
+
+  function begin(path: string, body: DemoBody) {
+    const id = text(body.id);
+    const input = text(body.input).trim();
+    if (!id || !input) return fail(400, '请输入要委派的任务。');
+    const previous = tasks.get(id);
+    if (previous) return previous.input === input ? json({ task: previous }) : fail(409, '任务编号已被使用。');
+    const remote = path.endsWith('/computer/tasks');
+    const task: DemoTask = {
+      id, input, title: text(body.title) || input.slice(0, 120), origin: remote ? 'computer' : 'server',
+      runtime: remote ? 'Remote' : 'Pi', status: remote ? 'waiting_user' : 'running',
+      revision: 1, progress: 0, createdAt: now(), updatedAt: now(), report: '',
+      attention: remote ? '查看范围后选择批准或停止。' : '',
+      ...(remote ? {
+        deviceId: computer.deviceId, projectId: computer.projectId,
+        authorizationRequest: { taskId: id, deviceId: computer.deviceId, projectId: computer.projectId, access: 'read', execute: false, reason: '只读查看演示工作区。' },
+      } : {}),
+    };
+    tasks.set(id, task);
+    if (!remote) setTimeout(() => finish(id), 440);
+    return json({ task }, 202);
+  }
+
+  function decide(body: DemoBody) {
+    const id = text(body.id);
+    const taskId = text(body.taskId);
+    const words = text(body.text);
+    const decision = parseComputerAuthorization(words);
+    const decline = /^(拒绝|拒绝授权)$/.test(words.trim());
+    const input = JSON.stringify([taskId, body.revision, words]);
+    const previous = receipts.get(id);
+    if (previous) return previous.input === input ? json({ task: previous.task }) : fail(409, '回执编号已被使用。');
+    const task = tasks.get(taskId);
+    if (!task) return fail(404, '演示任务不存在。');
+    if (!id || (!decision && !decline)) return fail(400, '请选择是否授权。');
+    const revoke = decision?.action === 'revoke';
+    if (task.revision !== body.revision || (revoke ? !task.authorization?.active : !task.authorizationRequest))
+      return fail(409, '授权或任务版本已经变化。');
+    const stop = revoke || decline;
+    const next: DemoTask = {
+      ...task, status: stop ? 'cancelled' : 'running', progress: 0, attention: '',
+      report: stop ? '已拒绝或撤销演示授权。' : '已批准演示授权，正在整理结果。',
+      updatedAt: now(), revision: (task.revision ?? 0) + 1,
+      authorizationRequest: undefined,
+      authorization: stop ? null : { grantId: id, expiresAt: new Date(Date.now() + (decision?.minutes ?? 30) * 60_000).toISOString(), active: true },
+    };
+    tasks.set(task.id, next);
+    receipts.set(id, { input, task: next });
+    if (!stop) setTimeout(() => finish(task.id), 440);
+    return json({ task: next });
+  }
+
+  function project(type: Source, id: string, title: string, reason: string, occurredAt: string, attention = false): PaTimelineItem {
+    return { id: type + ':' + id, kind: attention ? 'attention' : type, title, reason, occurredAt,
+      sourceRef: { type, id }, action: { type: `open-${type}` } };
+  }
+
+  return (path: string, method: string, body: DemoBody, url: URL): Response | Promise<Response> | undefined => {
+    if (method === 'GET' && /^\/api\/personal-agent\/(home|timeline)$/.test(path)) {
+      return (async () => {
+        const asOf = now();
+        const radar = await modules('/api/focus-radar', 'GET', {}, url)?.json() as FocusRadarSnapshot | undefined;
+        const taskItems = [...tasks.values()].map((task) => project('task', task.id, task.title,
+          task.attention || task.report || '演示任务已加入队列。', task.updatedAt ?? startedAt, task.status === 'waiting_user'));
+        const agenda = [...agendaItems.values()].filter((item) => !item.done).map((item) =>
+          project('agenda', item.id, item.title, item.notes || '查看日程详情。', item.updatedAt));
+        const radarItems = (radar?.items ?? []).filter((item) => !item.readAt).map((item) =>
+          project('radar', item.id, item.title, item.summary, item.observedAt));
+        const reports = briefings.map((item) => project('briefing', item.id, '项目简报', item.report, item.startedAt));
+        const sources = { task: 'ok', agenda: 'ok', briefing: 'ok', radar: 'ok', memory: 'ok', cycle: 'ok' };
+        if (path.endsWith('/home')) return json({ asOf, sources, cards: [
+          ...taskItems.filter((item) => item.kind === 'attention'), ...agenda, ...reports, ...radarItems,
+        ].slice(0, 3) });
+        const kind = url.searchParams.get('kind');
+        const before = url.searchParams.get('before');
+        const size = Number(url.searchParams.get('limit') || 20);
+        if (!Number.isInteger(size) || size < 1) return fail(400, '分页大小无效。');
+        const limit = Math.min(50, size);
+        const items = [...taskItems, ...agenda, ...reports, ...radarItems, ...memories.map((memory) =>
+          project('memory', memory.id, memory.key, memory.content, memory.updatedAt))]
+          .filter((item) => !kind || kind === 'all' || item.kind === kind)
+          .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || a.id.localeCompare(b.id));
+        const start = before ? items.findIndex((item) => (kind ?? '') + '|' + item.id === before) + 1 : 0;
+        if (before && !start) return fail(400, '分页游标无效。');
+        const page = items.slice(start, start + limit);
+        return json({ asOf, sources, items: page,
+          next: start + limit < items.length ? (kind ?? '') + '|' + page.at(-1)!.id : null });
+      })();
+    }
+    if (path === '/api/superagent/tasks' && method === 'GET') return json({
+      tasks: [...tasks.values()], runtimes: ['Pi', 'Remote'], attachmentRuntimes: [], computers: [computer],
+    });
+    if (method === 'POST' && (path === '/api/superagent/tasks' || path === '/api/superagent/computer/tasks'))
+      return begin(path, body);
+    if (path === '/api/superagent/computer/authorize' && method === 'POST') return decide(body);
+    if (path === '/api/superagent/computer/targets') return json({ computers: [computer] });
+    const taskMatch = /^\/api\/superagent\/tasks\/([^/]+)$/.exec(path);
+    if (taskMatch) {
+      const task = tasks.get(taskMatch[1]);
+      if (method === 'GET') return json({ task: task ?? null });
+      if (!task) return fail(404, '演示任务不存在。');
+      if (method === 'DELETE') {
+        if (task.revision !== body.revision || !['waiting_user', 'running', 'queued'].includes(task.status))
+          return fail(409, '任务状态已经变化。');
+        const next = { ...task, status: 'cancelled', attention: '', authorizationRequest: undefined,
+          authorization: null, revision: task.revision! + 1, updatedAt: now(), report: '已停止演示任务。' };
+        tasks.set(task.id, next);
+        return json({ task: next });
+      }
+    }
+    if (path === '/api/memory/settings' && method === 'PATCH') {
+      memoryEnabled = body.enabled === true;
+      return json({ enabled: memoryEnabled });
+    }
+    if (path === '/api/memory' && method === 'GET') return json({
+      enabled: memoryEnabled, items: memories.filter((item) =>
+        !url.searchParams.get('query') || (item.key + item.content).includes(url.searchParams.get('query')!)), next: null,
+    });
+    const memoryMatch = /^\/api\/memory\/([^/]+)$/.exec(path);
+    if (memoryMatch || (path === '/api/memory' && method === 'POST')) {
+      const index = memoryMatch ? memories.findIndex((item) => item.id === memoryMatch[1]) : -1;
+      const record = memories[index];
+      if (memoryMatch && !record) return fail(404, '此记忆不存在。');
+      if (method === 'GET') return json({ memory: record });
+      if (record && body.revision !== record.revision) return fail(409, '记忆版本已经变化。');
+      if (method === 'DELETE') {
+        memories.splice(index, 1);
+        return json({ memory: record });
+      }
+      if (method === 'POST' || method === 'PATCH') {
+        const key = text(body.key).trim();
+        const content = text(body.content).trim();
+        if (!key || !content) return fail(400, '请填写记忆标题与内容。');
+        const memory = { id: record?.id ?? crypto.randomUUID(), key, content, kind: text(body.kind) || 'preference',
+          source: { origin: 'manual' }, scope: 'personal', createdAt: record?.createdAt ?? now(), updatedAt: now(), revision: (record?.revision ?? 0) + 1 };
+        if (record) memories[index] = memory;
+        else memories.unshift(memory);
+        return json({ memory }, record ? 200 : 201);
+      }
+    }
+    if (path === '/api/superagent/agenda') {
+      if (method === 'GET') {
+        const from = url.searchParams.get('from');
+        const to = url.searchParams.get('to');
+        return json({ items: [...agendaItems.values()].filter((item) =>
+          !item.date || ((!from || item.date >= from) && (!to || item.date <= to))) });
+      }
+      if (method === 'POST') {
+        const id = text(body.id);
+        const title = text(body.title).trim();
+        const date = text(body.date) || null;
+        const time = text(body.time) || null;
+        const kind = body.kind;
+        if (!id || !title || (kind !== 'todo' && kind !== 'event') || ((kind === 'event' || time) && !date))
+          return fail(400, '请填写有效的日程或待办。');
+        const normalized = { id, title, kind, date, time, notes: text(body.notes) };
+        const previous = agendaItems.get(id);
+        const receipt = JSON.stringify(normalized);
+        if (previous) return agendaRequests.get(id) === receipt ? json({ item: previous })
+          : fail(409, '此事项编号已使用。');
+        const item = { ...normalized, kind, done: false, revision: 1, createdAt: now(), updatedAt: now() };
+        agendaItems.set(id, item);
+        agendaRequests.set(id, receipt);
+        return json({ item }, 201);
+      }
+    }
+    const agendaMatch = /^\/api\/superagent\/agenda\/([^/]+)$/.exec(path);
+    if (agendaMatch && (method === 'PATCH' || method === 'DELETE')) {
+      const item = agendaItems.get(agendaMatch[1]);
+      if (!item) return fail(404, '此事项不存在。');
+      if (body.revision !== item.revision) return fail(409, '此事项版本已经变化。');
+      if (method === 'DELETE') {
+        agendaItems.delete(item.id);
+        return json({ item });
+      }
+      const title = typeof body.title === 'string' ? body.title.trim() : item.title;
+      const date = body.date === undefined ? item.date : text(body.date) || null;
+      const time = body.time === undefined ? item.time : text(body.time) || null;
+      if (!title || ((item.kind === 'event' || time) && !date)) return fail(400, '请填写有效的事项。');
+      const updated = { ...item, title, date, time, notes: typeof body.notes === 'string' ? body.notes : item.notes,
+        done: typeof body.done === 'boolean' ? body.done : item.done, revision: item.revision + 1, updatedAt: now() };
+      agendaItems.set(item.id, updated);
+      return json({ item: updated });
+    }
+    if (path === '/api/superagent/briefing') {
+      if (method === 'GET') return json({ schedule, runs: briefings });
+      if (method === 'PUT') {
+        if (body.revision !== schedule.revision) return fail(409, '简报设置已经变化。');
+        schedule = { cadence: body.cadence === 'weekly' ? 'weekly' : 'daily',
+          weekday: Number(body.weekday) || 1, time: text(body.time) || '08:30',
+          timezone: text(body.timezone) || 'Asia/Shanghai', enabled: body.enabled === true,
+          revision: schedule.revision + 1, nextRunAt: body.enabled ? new Date(Date.now() + 86_400_000).toISOString() : null };
+        return json({ schedule });
+      }
+    }
+    if (path === '/api/superagent/briefing/run' && method === 'POST') {
+      const id = text(body.id);
+      if (!id) return fail(400, '缺少简报编号。');
+      const existing = briefings.find((item) => item.id === id);
+      if (existing) return json({ run: existing });
+      const run = { id, kind: 'manual', status: 'succeeded', startedAt: now(), finishedAt: now(),
+        report: [...agendaItems.values()].filter((item) => !item.done).map((item) => '• ' + item.title).join('\n') || '暂无待处理日程。' };
+      briefings.unshift(run);
+      return json({ run });
+    }
+    if (path === '/api/superagent/cycles' && method === 'GET')
+      return json({ templates: dataset.templates, plans: dataset.plans, runs: dataset.runs });
+    return undefined;
+  };
+}

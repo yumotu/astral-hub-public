@@ -1,0 +1,163 @@
+import { createCaptureInbox } from '../../shared/capture-inbox.mjs';
+import { captureDemoEntry } from './capture-inbox-fixture.ts';
+import { createDemoExplore } from './full-demo-explore.ts';
+import { createDemoModules } from './full-demo-modules.ts';
+import { createDemoPi } from './full-demo-pi.ts';
+import { createDemoPersonal } from './full-demo-personal.ts';
+
+export type DemoBody = Record<string, unknown>;
+export const DEMO_USER = {
+  id: '41cf9f23-2540-45ae-b8fd-07b91a899141',
+  username: 'astral-demo',
+  displayName: '演示访客',
+  role: 'member',
+  avatar: '',
+  bio: '此账号的数据仅用于演示。',
+  createdAt: '2026-01-01T00:00:00.000Z',
+} as const;
+const DEMO_TOKEN = 'astral-full-demo-in-memory-session-only';
+
+function memoryStorage(): Storage {
+  const values = new Map<string, string>();
+  return {
+    get length() { return values.size; },
+    clear: () => values.clear(),
+    getItem: (key) => values.get(String(key)) ?? null,
+    key: (index) => [...values.keys()][index] ?? null,
+    removeItem: (key) => { values.delete(String(key)); },
+    setItem: (key, value) => { values.set(String(key), String(value)); },
+  };
+}
+
+function demoSession(origin: string) {
+  return {
+    server: origin,
+    token: DEMO_TOKEN,
+    user: DEMO_USER,
+    remember: false,
+    expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+  };
+}
+
+function json(body: unknown, status = 200) {
+  return Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
+}
+
+function delay(ms: number, signal?: AbortSignal | null): Promise<void> {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    function abort() {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    }
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
+export function createFullDemoRouter(origin = 'http://localhost') {
+  const explore = createDemoExplore();
+  const pi = createDemoPi();
+  const modules = createDemoModules(DEMO_USER);
+  const personal = createDemoPersonal(modules);
+  const notices = [{
+    id: 'demo-notice-review',
+    title: '项目简报已就绪',
+    body: '可以在 Personal Agent 查看今天的演示简报。',
+    seq: 1,
+    kind: 'assistant',
+    createdAt: new Date().toISOString(),
+    readAt: null as string | null,
+  }];
+  let notificationCursor = 1;
+  const homeStatus = {
+    syncReady: true,
+    aiRequests: 'server',
+    aiConfigured: true,
+    model: 'astral-demo',
+    chatSync: true,
+    accounts: true,
+    piConfigured: true,
+    version: '0.11.1',
+  };
+
+  return async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    const { pathname: path } = url;
+    const method = request.method;
+    const signal = request.signal;
+    signal.throwIfAborted();
+    let body: DemoBody = {};
+    if (!['GET', 'HEAD'].includes(method) && request.headers.get('Content-Type')?.includes('json')) {
+      try {
+        const parsed: unknown = await request.json();
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed as DemoBody;
+      } catch {
+        return json({ error: '演示请求格式不正确。' }, 400);
+      }
+    }
+    if (path === '/api/status') return json(homeStatus);
+    if (path === '/api/health') return json({ ok: true, service: 'astral-hub', version: homeStatus.version });
+    if (path === '/api/auth/me' || path === '/api/account/me') return json({ user: DEMO_USER });
+    if (path === '/api/auth/login' || path === '/api/auth/register' || path === '/api/auth/bootstrap')
+      return json(demoSession(origin), path === '/api/auth/login' ? 200 : 201);
+    if (path === '/api/auth/logout') return json({ ok: true });
+    if (path === '/api/sync') return json({ entries: Array.isArray(body.entries) ? body.entries : [] });
+    if (path === '/api/app-functions/requests' && method === 'GET') return json({ requests: [] });
+    if (path === '/api/plugins') return json({ plugins: [] });
+    if (path === '/api/plugin-packages') return json({ packages: [] });
+    if (path === '/api/notifications/status') return json({ scope: 'demo', publicKey: '', webPush: false, androidRemotePush: false, devices: [] });
+    if (path === '/api/notifications') return json({ notifications: notices, cursor: notificationCursor, unread: notices.filter((notice) => !notice.readAt).length });
+    if (path === '/api/notifications/updates') {
+      await delay(1200, signal);
+      return json({ notifications: notices.filter((notice) => notice.seq > Number(url.searchParams.get('after') ?? 0)), cursor: notificationCursor });
+    }
+    if (method === 'POST' && /^\/api\/notifications\/(?:read-all|[^/]+\/read)$/.test(path)) {
+      for (const item of notices) {
+        if (path.endsWith('/read-all') || path.includes('/' + item.id + '/')) item.readAt = new Date().toISOString();
+      }
+      notificationCursor++;
+      return json({ ok: true, notifications: notices });
+    }
+    const response = explore(path, method, body, url)
+      ?? personal(path, method, body, url)
+      ?? pi(path, method, body, url, signal)
+      ?? modules(path, method, body, url);
+    return response ?? json({ error: '此操作暂无演示数据。' }, 501);
+  };
+}
+
+let installed = false;
+
+export async function installFullDemoRuntime(): Promise<void> {
+  if (installed) return;
+  installed = true;
+  // Keep the real site's session, credentials, appearance and cached preferences untouched.
+  // Each demo document starts with new in-memory Storage instances.
+  Object.defineProperties(window, {
+    localStorage: { configurable: true, value: memoryStorage() },
+    sessionStorage: { configurable: true, value: memoryStorage() },
+    // The optional mail archive shares an IndexedDB database with normal sessions.
+    indexedDB: { configurable: true, value: undefined },
+  });
+  sessionStorage.setItem('astral.account', JSON.stringify(demoSession(location.origin)));
+  await createCaptureInbox(localStorage, location.origin, DEMO_USER.id).save(captureDemoEntry);
+  const route = createFullDemoRouter(location.origin);
+  const fetchAsset = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const request = new Request(typeof input === 'string' ? new URL(input, location.href) : input, init);
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/')) return route(request);
+    if (url.origin !== location.origin && !['blob:', 'data:'].includes(url.protocol))
+      return json({ error: '静态演示不连接外部服务。' }, 403);
+    return fetchAsset(request);
+  };
+}
+
+export function resetFullDemo(): void {
+  // Reloading the demo document also cancels the app's pending streams and long polls.
+  window.location.reload();
+}

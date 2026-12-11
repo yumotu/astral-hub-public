@@ -243,7 +243,7 @@ function FaceCard({ card, index }: { card: Reading['cards'][number]; index: numb
     </div>
   );
 }
-function App() {
+function App({ resetDemo }: { resetDemo?: () => void }) {
   const [connection, setConnection] = useState<Settings>(() => {
     const s = loadSettings();
     return { ...s, ...loadScopedAI(accountScope(s, loadSession(s))) };
@@ -296,6 +296,7 @@ function App() {
         <Workspace
           key={scope}
           scope={scope}
+          resetDemo={resetDemo}
           session={session}
           settings={{ ...connection, sessionToken: session?.token }}
           changeSession={changeSession}
@@ -310,12 +311,14 @@ let signedOutEntry: { server: string; capture?: CaptureEntry } | null = null;
 
 function Workspace({
   scope,
+  resetDemo,
   session,
   settings,
   changeSession,
   saveConnection,
 }: {
   scope: string;
+  resetDemo?: () => void;
   session: AuthSession | null;
   settings: Settings;
   changeSession: (s: AuthSession | null) => void;
@@ -1087,6 +1090,12 @@ function Workspace({
             />
           </nav>
           <div className="sidebar-bottom">
+            {resetDemo && (
+              <button type="button" className="full-demo-reset" aria-label="演示模式 · 重置仿真数据" onClick={resetDemo}>
+                <RefreshCw size={16} aria-hidden="true" />
+                <span>演示模式 · 重置仿真数据</span>
+              </button>
+            )}
             <button
               className={page === 'settings' ? 'active' : ''}
               title="连接与设置"
@@ -1230,6 +1239,7 @@ function Workspace({
               />
             ) : page === 'social' ? (
               <SocialPage
+                offlineDemo={!!resetDemo}
                 openTarget={contactNotice}
                 key={`${serverIdentity(settings)}:${session?.user.id || 'guest'}`}
                 settings={settings}
@@ -3379,7 +3389,11 @@ const ExplorePage = lazy(async () => {
 async function mountApp() {
   const params = new URLSearchParams(location.search);
   const demo = params.get('demo');
-  if (demo === 'personal-agent' || (demo === 'superagent' && params.get('view') !== 'legacy')) {
+  const fullDemo = demo === 'full' || import.meta.env.VITE_FORCE_FULL_DEMO === '1'
+    ? (await Promise.all([import('./full-demo-runtime'), import('./full-demo.css')]))[0]
+    : null;
+  await fullDemo?.installFullDemoRuntime();
+  if (!fullDemo && (demo === 'personal-agent' || (demo === 'superagent' && params.get('view') !== 'legacy'))) {
     createRoot(document.getElementById('root')!).render(
       <ThemeProvider>
         <Suspense fallback={<p role="status">正在打开 Personal Agent…</p>}>
@@ -3389,7 +3403,7 @@ async function mountApp() {
     );
     return;
   }
-  if (isInvestmentDemo()) {
+  if (!fullDemo && isInvestmentDemo()) {
     createRoot(document.getElementById('root')!).render(<ThemeProvider><InvestmentDemoPreview /></ThemeProvider>);
     return;
   }
@@ -3402,7 +3416,7 @@ async function mountApp() {
   createRoot(document.getElementById('root')!).render(
     <ThemeProvider>
       <DesktopWindowBar />
-      <App />
+      <App resetDemo={fullDemo?.resetFullDemo} />
     </ThemeProvider>,
   );
 }

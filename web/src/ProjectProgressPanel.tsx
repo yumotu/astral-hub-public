@@ -281,6 +281,30 @@ function AccountProgress({ settings, compactFirstScreen }: { settings: Settings;
   }, [account]);
 
   useEffect(() => {
+    let request: AbortController | undefined;
+    function syncCaptureCounts() {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      void api<{ projects: Project[] }>(account, endpoint, undefined, 'GET', false, { fresh: true, signal: controller.signal })
+        .then(({ projects: latest }) => {
+          if (controller.signal.aborted) return;
+          const counts = new Map(latest.map(({ id, captureCount }) => [id, captureCount]));
+          // Capture counts update independently of project revisions and in-flight edits.
+          setProjects(current => current?.map(project => ({
+            ...project, captureCount: Math.max(project.captureCount, counts.get(project.id) ?? 0),
+          })) ?? latest);
+        })
+        .catch(() => { /* The capture is saved; the existing project refresh stays available. */ });
+    }
+    window.addEventListener('astral:project-capture-changed', syncCaptureCounts);
+    return () => {
+      window.removeEventListener('astral:project-capture-changed', syncCaptureCounts);
+      request?.abort();
+    };
+  }, [account]);
+
+  useEffect(() => {
     const node = dialog.current;
     if (dialogOpen && node && !node.open) node.showModal();
     if (!dialogOpen && node?.open) {

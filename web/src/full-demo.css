@@ -1,0 +1,13 @@
+.full-demo-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+@media (min-width: 769px) and (max-width: 1100px) {
+  .sidebar .full-demo-reset span {
+    display: none;
+  }
+}

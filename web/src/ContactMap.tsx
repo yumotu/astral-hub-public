@@ -5,9 +5,11 @@ import type { LocationShare } from './types';
 export function ContactMap({
   locations,
   names,
+  offlineDemo = false,
 }: {
   locations: LocationShare[];
   names: Record<string, string>;
+  offlineDemo?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null),
     map = useRef<L.Map | null>(null),
@@ -16,7 +18,7 @@ export function ContactMap({
   useEffect(() => {
     if (!container.current) return;
     const instance = L.map(container.current, { scrollWheelZoom: false }).setView([34, 105], 4);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    if (!offlineDemo) L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 18,
       attribution:
         '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors',
@@ -34,7 +36,7 @@ export function ContactMap({
       map.current = null;
       markers.current = null;
     };
-  }, []);
+  }, [offlineDemo]);
   const fingerprint = JSON.stringify(locations);
   useEffect(() => {
     const instance = map.current,
@@ -74,7 +76,8 @@ export function ContactMap({
   return (
     <>
       <div ref={container} className="contact-map" aria-label="联系人共享位置地图" />
-      {tileError && (
+      {offlineDemo && <p className="field-help">演示地图 · 仅显示合成位置标记</p>}
+      {tileError && !offlineDemo && (
         <p className="field-help">
           底图暂未能加载。下方坐标列表仍可查看；地图需要设备能访问 OpenStreetMap。
         </p>

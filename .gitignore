@@ -4,6 +4,7 @@ desktop/runtime/
 web/public/pdfjs/
 web/public/downloads/Astral-Remote-Pi-Agent-*.zip
 dist/
+dist-demo/
 .env
 data/
 release/
