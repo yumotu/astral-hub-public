@@ -1,0 +1,59 @@
+.yushe-page :is(.yushe-hero, .yushe-connection-card, .yushe-tools-card, .yushe-capability) {
+  min-width: 0;
+  background: var(--surface-content);
+}
+
+.yushe-page :is(.yushe-hero-icon, .yushe-mode-options button, .yushe-empty, .yushe-memory-list, .yushe-json, .yushe-chat-message) {
+  background: var(--surface-group);
+}
+
+.yushe-page :is(.yushe-mode-options button[aria-pressed='true'], .yushe-chat-message.user) {
+  background: var(--surface-state);
+}
+
+.yushe-page .yushe-mode-options button[aria-pressed='true'] {
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+
+.yushe-connection-fields {
+  display: grid;
+  min-inline-size: 0;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.yushe-read-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-md);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.yushe-read-error p {
+  flex: 1 1 180px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.yushe-page .yushe-chat-message span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.yushe-page :is(.yushe-tool-actions, .yushe-chat-compose > div) {
+  flex-wrap: wrap;
+}
+
+.yushe-page .yushe-tool-actions .standard-input {
+  min-width: min(140px, 100%);
+}

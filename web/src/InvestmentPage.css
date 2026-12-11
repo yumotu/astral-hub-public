@@ -1,0 +1,40 @@
+.investment-page :is(.investment-card, .investment-summary, .investment-allocation),
+.investment-page .investment-detail-drawer {
+  background: var(--surface-content);
+}
+
+.investment-page .investment-detail-drawer .investment-asset-detail {
+  background: transparent;
+}
+
+.investment-page :is(.investment-tabs, .investment-detail-window, .investment-detail-grid > div) {
+  background: var(--surface-group);
+}
+
+.investment-page .investment-tabs {
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.investment-page .investment-tabs button {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.investment-page :is(.investment-tabs, .investment-period-tabs) button:is([aria-pressed='true'], [aria-selected='true']) {
+  border-color: var(--border-strong);
+  background: var(--surface-state);
+  color: var(--text);
+}
+
+.investment-page :is(.investment-holding-row-button, .investment-holding-card, .investment-table tr[tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.investment-page :is(.investment-portfolio-empty, .investment-detail-empty, .investment-loading) {
+  background: var(--surface-group);
+  border-radius: var(--radius-md);
+}

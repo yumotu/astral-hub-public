@@ -119,6 +119,7 @@ export function FocusRadarPage({ settings, onOpenSource, onUnreadChange, demo = 
   const [busy, setBusy] = useState<string | null>(null);
   const [loading, setLoading] = useState(!demo);
   const [loaded, setLoaded] = useState(demo);
+  const [readAttempt, setReadAttempt] = useState(0);
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [formError, setFormError] = useState('');
@@ -169,7 +170,7 @@ export function FocusRadarPage({ settings, onOpenSource, onUnreadChange, demo = 
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [demo, settings]);
+  }, [demo, settings, readAttempt]);
   const unread = snapshot.items.filter((item) => !item.readAt).length;
   const saved = snapshot.items.filter((item) => item.savedAt).length;
   const enabled = snapshot.rules.filter((rule) => rule.enabled).length;
@@ -288,7 +289,7 @@ export function FocusRadarPage({ settings, onOpenSource, onUnreadChange, demo = 
         <span><Radio size={14} aria-hidden="true" />{loaded ? `${enabled} 条规则启用` : '规则状态待同步'}</span>
         {loaded && <span>{latestCheck ? <>上次检查 <time dateTime={latestCheck}>{timeLabel(latestCheck)}</time></> : '尚未检查'}</span>}
       </div>
-      {(error || loadError) && <p className="focus-radar-error" role="alert">{error || loadError}</p>}
+      {error && <p className="focus-radar-error" role="alert">{error}</p>}
       <p className="focus-radar-announcement" role="status">{announcement}</p>
 
       <div className="focus-radar-layout">
@@ -306,7 +307,12 @@ export function FocusRadarPage({ settings, onOpenSource, onUnreadChange, demo = 
             </div>
           </div>
           {loading ? <p className="focus-radar-empty" role="status">正在读取关注动态…</p>
-            : !loaded ? <p className="focus-radar-empty">请检查更新以重新读取动态。</p>
+            : !loaded ? (
+              <div className="focus-radar-empty">
+                <strong role="alert">读取关注动态失败{loadError ? `：${loadError}` : '。'}</strong>
+                <button className="focus-radar-outline" type="button" disabled={!!busy} onClick={() => setReadAttempt((attempt) => attempt + 1)}>重新读取</button>
+              </div>
+            )
             : visible.length ? (
               <ul className="focus-radar-items">
                 {visible.map((item) => (

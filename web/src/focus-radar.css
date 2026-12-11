@@ -40,7 +40,7 @@
 .focus-radar input:focus-visible,
 .focus-radar textarea:focus-visible,
 .focus-radar select:focus-visible {
-  outline: 2px solid var(--radar-accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .focus-radar button:disabled { opacity: .6; cursor: not-allowed; }
@@ -74,13 +74,13 @@
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--surface-group);
   color: var(--muted);
   font-size: 12px;
 }
 .focus-radar-status > span { display: inline-flex; align-items: center; gap: 6px; }
 .focus-radar-status svg { color: var(--radar-accent); }
-.focus-radar-error { margin: 6px 0 12px; padding: 9px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--danger); font-size: 13px; }
+.focus-radar-error { margin: 6px 0 12px; padding: 9px 12px; background: var(--danger-bg); border: 1px solid var(--danger-border); border-radius: var(--radius-sm); color: var(--danger); font-size: 13px; }
 .focus-radar-announcement { min-height: 19px; margin: 0 0 8px; color: var(--radar-accent); font-size: 12px; }
 .focus-radar-announcement:empty { min-height: 0; margin: 0; }
 
@@ -89,7 +89,7 @@
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--surface-content);
 }
 .focus-radar-feed-header, .focus-radar-rules-header {
   display: flex;
@@ -101,7 +101,7 @@
   border-bottom: 1px solid var(--border);
 }
 .focus-radar-feed-header h2, .focus-radar-rules-header h2 { margin: 0; font-size: 16px; }
-.focus-radar-filters { display: flex; flex-wrap: wrap; gap: 3px; }
+.focus-radar-filters { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: var(--radius-md); background: var(--surface-group); }
 .focus-radar-filters button {
   display: inline-flex;
   align-items: center;
@@ -117,7 +117,7 @@
   cursor: pointer;
 }
 .focus-radar-filters button:hover { background: var(--surface-active); color: var(--text); }
-.focus-radar-filters button[aria-pressed='true'] { background: var(--radar-tint); color: var(--radar-accent); font-weight: 650; }
+.focus-radar-filters button[aria-pressed='true'] { background: var(--surface-state); border-color: var(--border-strong); color: var(--text); font-weight: 650; }
 .focus-radar-filters button span { font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 
 .focus-radar-items, .focus-radar-rule-list { margin: 0; padding: 0; list-style: none; }
@@ -174,9 +174,9 @@
 .focus-radar-item-actions button:hover:not(:disabled), .focus-radar-rule-actions button:hover:not(:disabled) { color: var(--text); background: var(--surface-active); }
 .focus-radar-item-actions button.focus-radar-link, .focus-radar-item-actions button[aria-pressed='true'] { color: var(--radar-accent); }
 .focus-radar-source-preview { margin-top: 8px; padding: 9px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-soft); font-size: 12px; }
-.focus-radar-empty { display: grid; min-height: 155px; justify-items: center; align-content: center; gap: 7px; margin: 0; padding: 18px; color: var(--muted); font-size: 13px; text-align: center; }
+.focus-radar-empty { display: grid; min-height: 155px; justify-items: center; align-content: center; gap: 7px; margin: 0; padding: 18px; background: var(--surface-group); border-radius: 0 0 var(--radius-md) var(--radius-md); color: var(--muted); font-size: 13px; text-align: center; }
 .focus-radar-empty svg { color: var(--radar-accent); }
-.focus-radar-empty strong { color: var(--text); }
+.focus-radar-empty strong { color: var(--text); overflow-wrap: anywhere; }
 
 .focus-radar-rule-list li { padding: 12px 14px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .focus-radar-rule-title { display: flex; align-items: start; justify-content: space-between; gap: 8px; }

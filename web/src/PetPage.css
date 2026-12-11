@@ -1,0 +1,27 @@
+.pet-page :is(.pet-action, .pet-chat) {
+  background: var(--surface-content);
+}
+
+.pet-page :is(.pet-action:hover, .pet-message) {
+  background: var(--surface-group);
+}
+
+.pet-page .pet-message.user {
+  background: var(--surface-state);
+}
+
+.pet-page .pet-action:focus-visible,
+.pet-overlay :is(.pet-overlay-sprite, .pet-grip):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.pet-overlay .pet-overlay-sprite:focus-visible .pet-whale-sprite {
+  filter: drop-shadow(0 0 2px var(--focus-ring)) drop-shadow(0 0 4px var(--focus-ring));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-page .pet-action:hover {
+    transform: none;
+  }
+}

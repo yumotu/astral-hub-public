@@ -1,0 +1,20 @@
+.social-page :is(.social-tabbar, .social-pane-head, .social-detail-head) {
+  background: var(--surface-group);
+}
+
+.social-page :is(.social-tab-pill, .social-conv[aria-current='true']) {
+  background: var(--surface-state);
+}
+
+.social-page :is(.social-tab[aria-selected='true'], .social-conv[aria-current='true']) {
+  color: var(--text);
+}
+
+.social-page :is(.social-pane, .social-map, .social-share, .social-sharing) {
+  background: var(--surface-content);
+}
+
+.social-page .social-conv:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}

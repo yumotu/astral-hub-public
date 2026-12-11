@@ -1,3 +1,4 @@
+import './SocialPage.css';
 import { useBackLayer } from './back-navigation';
 import {
   lazy,
