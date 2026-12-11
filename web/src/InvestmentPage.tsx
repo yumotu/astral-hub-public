@@ -1,3 +1,4 @@
+import './InvestmentPage.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Activity, AlertTriangle, BarChart3, BookOpen, ChevronRight, ExternalLink, FileText, LineChart, LoaderCircle, MessageSquareText, Plus, Radar, RefreshCw, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, TrendingUp, Wallet, X } from 'lucide-react';
@@ -193,6 +194,10 @@ const regimeLabel: Record<string, string> = {
 
 function percent(value: unknown) {
   return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(2)}%` : '—';
+}
+
+function signedPercent(value: number | null) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? `+${percent(value)}` : percent(value);
 }
 
 function score(value: unknown) {
@@ -493,7 +498,7 @@ function CategoryDetail({ assetType, holdings, onClose, onSelectHolding }: { ass
         {matching.map((holding) => {
           const gain = holdingDayGain(holding);
           const ratio = holdingDayGainPercent(holding);
-          return <button className="investment-holding-row investment-holding-row-button" type="button" key={holding.id} onClick={() => onSelectHolding(holding)}><div className="investment-holding-main"><strong>{holding.name}</strong><small>{holding.symbol || '无代码'} · 份额 {holding.quantity}</small><small>成本 {money(holding.cost_basis)} · 现价 {money(holding.current_price)} · 来源 {holding.source}</small></div><div className="investment-holding-value"><strong>{money(holding.value)} {holding.currency}</strong><small className={gainTone(gain)}>较上一交易日 {signedMoney(gain)}{ratio === null ? '' : ` (${percent(ratio)})`}</small></div><ChevronRight size={16} aria-hidden="true" /></button>;
+          return <button className="investment-holding-row investment-holding-row-button" type="button" key={holding.id} onClick={() => onSelectHolding(holding)}><div className="investment-holding-main"><strong>{holding.name}</strong><small>{holding.symbol || '无代码'} · 份额 {holding.quantity}</small><small>成本 {money(holding.cost_basis)} · 现价 {money(holding.current_price)} · 来源 {holding.source}</small></div><div className="investment-holding-value"><strong>{money(holding.value)} {holding.currency}</strong><small className={gainTone(gain)}>较上一交易日 {signedMoney(gain)}{ratio === null ? '' : ` (${signedPercent(ratio)})`}</small></div><ChevronRight size={16} aria-hidden="true" /></button>;
         })}
       </div>
     </section>
@@ -606,7 +611,7 @@ function AssetDetailPanel({ selection, holdings, settings, demo, onOpenResearch,
   const details: { label: string; content: string; tone?: string }[] = holding
     ? [
         { label: '市值', content: value === null ? '待补价格' : `${money(value)} ${holding.currency}` },
-        { label: '较上一交易日', content: dayGain === null ? '待补充' : `${signedMoney(dayGain)}${dayGainPercent === null ? '' : ` (${percent(dayGainPercent)})`}`, tone: gainTone(dayGain) },
+        { label: '较上一交易日', content: dayGain === null ? '待补充' : `${signedMoney(dayGain)}${dayGainPercent === null ? '' : ` (${signedPercent(dayGainPercent)})`}`, tone: gainTone(dayGain) },
         { label: '累计盈亏', content: totalGain === null ? '待补充' : `${totalGain >= 0 ? '+' : ''}${money(totalGain)} (${totalGainPercent ?? '—'}%)`, tone: gainTone(totalGain) },
         { label: '组合占比', content: total > 0 && value !== null ? `${((value / total) * 100).toFixed(1)}%` : '—' },
         { label: '数量', content: String(holding.quantity) },
@@ -614,12 +619,12 @@ function AssetDetailPanel({ selection, holdings, settings, demo, onOpenResearch,
       ]
     : ranking?.band === '行情观察' ? [
         { label: '现价', content: money(metric(ranking.metrics, 'price')) },
-        { label: '相对前收盘', content: percent(metric(ranking.metrics, 'change_1d')), tone: gainTone(metric(ranking.metrics, 'change_1d')) },
+        { label: '相对前收盘', content: signedPercent(metric(ranking.metrics, 'change_1d')), tone: gainTone(metric(ranking.metrics, 'change_1d')) },
         { label: '行情日期', content: String(ranking.metrics?.data_as_of || '—') },
       ] : [
         { label: '研究评分', content: score(ranking?.score) },
-        { label: '近 3 年年化', content: percent(metric(ranking?.metrics, 'annualized_return_3y')), tone: gainTone(metric(ranking?.metrics, 'annualized_return_3y')) },
-        { label: '近 3 年最大回撤', content: percent(metric(ranking?.metrics, 'max_drawdown_3y')), tone: gainTone(metric(ranking?.metrics, 'max_drawdown_3y')) },
+        { label: '近 3 年年化', content: signedPercent(metric(ranking?.metrics, 'annualized_return_3y')), tone: gainTone(metric(ranking?.metrics, 'annualized_return_3y')) },
+        { label: '近 3 年最大回撤', content: signedPercent(metric(ranking?.metrics, 'max_drawdown_3y')), tone: gainTone(metric(ranking?.metrics, 'max_drawdown_3y')) },
         { label: '研究区间', content: ranking?.band || '—' },
         { label: '置信度', content: percent(ranking?.confidence) },
         { label: '标的类型', content: assetTypeLabels[assetType] || '股票' },
@@ -905,7 +910,7 @@ function HoldingsPanel({
                 return <tr key={holding.id} role="button" tabIndex={0} aria-label={`查看 ${holding.name} 详情`} onClick={() => onSelectHolding(holding)} onKeyDown={(event) => openOnActivate(event, () => onSelectHolding(holding))}>
                   <td className="investment-col-name"><b>{holding.name}</b><small>{assetTypeLabels[holding.asset_type]} · {holding.symbol || '无代码'}</small></td>
                   <td className="investment-col-num">{nav(holding.current_price)}</td>
-                  <td className={`investment-col-num ${gainTone(dayPercent) ?? ''}`}>{percent(dayPercent)}</td>
+                  <td className={`investment-col-num ${gainTone(dayPercent) ?? ''}`}>{signedPercent(dayPercent)}</td>
                   <td className="investment-col-num">{holding.value === null ? '待补价格' : `${money(holding.value)} ${holding.currency}`}</td>
                   <td className="investment-col-share"><span className="investment-share-bar"><span style={shareStyle(share)} /></span><b>{share.toFixed(1)}%</b></td>
                   <td className="investment-col-status"><span className="investment-status-pill" data-tone={status.tone}>{status.label}</span></td>
@@ -925,7 +930,7 @@ function HoldingsPanel({
               <small>{assetTypeLabels[holding.asset_type]} · {holding.symbol || '无代码'} · 份额 {holding.quantity}</small>
               <div className="investment-holding-card-nums">
                 <span><small>净值</small><b>{nav(holding.current_price)}</b></span>
-                <span><small>涨跌幅</small><b className={gainTone(dayPercent)}>{percent(dayPercent)}</b></span>
+                <span><small>涨跌幅</small><b className={gainTone(dayPercent)}>{signedPercent(dayPercent)}</b></span>
                 <span><small>持有金额</small><b>{holding.value === null ? '待补' : money(holding.value)}</b></span>
               </div>
               <div className="investment-holding-card-share"><span className="investment-share-bar"><span style={shareStyle(share)} /></span><b>{share.toFixed(1)}%</b></div>
@@ -953,8 +958,8 @@ function RankingList({ items, kind, onSelectItem }: { items: Ranking[]; kind: Ra
           </div>
           <div className="investment-ranking-metrics">
             {item.band === '行情观察' ? <span>现价 <b>{money(metric(item.metrics, 'price'))}</b></span> : <span>评分 <b>{score(item.score)}</b></span>}
-            {kind === 'fund' && <span>近3年 <b className={gainTone(metric(item.metrics, 'annualized_return_3y'))}>{percent(metric(item.metrics, 'annualized_return_3y'))}</b></span>}
-            {kind === 'fund' && <span>回撤 <b className={gainTone(metric(item.metrics, 'max_drawdown_3y'))}>{percent(metric(item.metrics, 'max_drawdown_3y'))}</b></span>}
+            {kind === 'fund' && <span>近3年 <b className={gainTone(metric(item.metrics, 'annualized_return_3y'))}>{signedPercent(metric(item.metrics, 'annualized_return_3y'))}</b></span>}
+            {kind === 'fund' && <span>回撤 <b className={gainTone(metric(item.metrics, 'max_drawdown_3y'))}>{signedPercent(metric(item.metrics, 'max_drawdown_3y'))}</b></span>}
             {kind === 'stock' && <span>{item.band || '研究区间'}</span>}
           </div>
         </article>
@@ -1080,7 +1085,7 @@ export function InvestmentPage({ settings, scope = 'demo', onOpenResearch, previ
       </nav>
       {demoMode && <div className="investment-demo-banner" role="status"><strong>演示数据</strong><span>合成持仓、行情与查证资料，不会读取或写入真实账号。</span></div>}
       {error && <div className="error investment-error investment-error-banner" role="alert"><AlertTriangle size={18} aria-hidden="true" /><div><strong>行情加载失败</strong><p>{error}</p></div><button className="secondary" type="button" onClick={() => void load()} disabled={busy}><RefreshCw size={14} className={busy ? 'spin' : ''} />重试</button></div>}
-      {busy && !dashboard ? <div className="investment-loading"><LoaderCircle className="spin" /><span>正在读取公开市场数据…</span></div> : dashboard && (
+      {busy && !dashboard ? <div className="investment-loading" role="status"><LoaderCircle className="spin" aria-hidden="true" /><span>正在读取公开市场数据…</span></div> : dashboard && (
         <div className="investment-content">
           {(view === 'funds' || view === 'stocks') && <AssetLookup key={view} kind={view === 'funds' ? 'fund' : 'stock'} candidates={view === 'funds' ? dashboard.funds.rankings : dashboard.stocks.rankings} demo={demoMode} onSelect={(item) => setSelectedAsset({ kind: view === 'funds' ? 'fund' : 'stock', item })} />}
           {selectedAsset && <AssetDetailPanel key={`${scope}:${selectedAsset.kind}:${selectedAsset.kind === 'holding' ? selectedAsset.item.id : selectedAsset.item.code}`} selection={selectedAsset} holdings={holdings} settings={settings} demo={demoMode} onOpenResearch={onOpenResearch} onClose={() => setSelectedAsset(null)} />}

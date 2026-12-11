@@ -55,7 +55,7 @@
   display: flex;
   margin: 0 -20px;
   padding: 0 20px;
-  background: var(--surface-soft);
+  background: var(--surface-group);
   border-bottom: 1px solid var(--border);
 }
 .learning-tab {
@@ -76,6 +76,8 @@
   height: 16px;
 }
 .learning-tab[aria-selected='true'] {
+  background: var(--surface-state);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   color: var(--text);
   font-weight: 600;
 }
@@ -1085,4 +1087,18 @@
   .learning-q-head {
     flex-wrap: wrap;
   }
+}
+
+.learning-page .learning-card {
+  background: var(--surface-content);
+}
+
+.learning-page .learning-card .page-empty {
+  background: var(--surface-group);
+  border-radius: var(--radius-md);
+}
+
+.learning-page .learning-record-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }

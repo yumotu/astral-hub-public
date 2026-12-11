@@ -1,3 +1,4 @@
+import './PetPage.css';
 import {
   useEffect,
   useLayoutEffect,
@@ -906,7 +907,6 @@ export function PetPage({
           <div className="pet-shadow" />
         </div>
         <div className="pet-copy">
-          <span className="eyebrow">YOUR LITTLE COMPANION</span>
           <h1>{pet.name}</h1>
           <p className="pet-status-line">
             今天心情 <b>{mood.label}</b>，亲密度 <b>{pet.bond}</b>
