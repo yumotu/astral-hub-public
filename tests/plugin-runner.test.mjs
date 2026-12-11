@@ -568,6 +568,19 @@ test('calls are bounded per plugin and oversized results are refused', async (t)
 
 test('an idle plugin process exits after its deactivate hook, and tampered packages are not run', async (t) => {
   const f = await fixture(t, { idleMs: 300 });
+  const startInterval = globalThis.setInterval;
+  const clearInterval = globalThis.clearInterval;
+  let memoryWatch;
+  const cleared = new Set();
+  t.mock.method(globalThis, 'setInterval', (callback, delay, ...args) => {
+    const timer = startInterval(callback, delay, ...args);
+    if (delay === 1000) memoryWatch = timer;
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearInterval', (timer) => {
+    cleared.add(timer);
+    clearInterval(timer);
+  });
   const pkg = await f.install(
     [fn('echo', { input: object({ text }, ['text']) })],
     {},
@@ -575,8 +588,10 @@ test('an idle plugin process exits after its deactivate hook, and tampered packa
       '\nexport async function activate(ctx) { ctx.log.info("activated"); }\nexport async function deactivate(ctx) { ctx.log.info("deactivated"); }\n',
   );
   await f.runner.invoke(pkg, f.fnOf(pkg, 'echo'), 'execute', { text: 'hi' }, context('alice'));
+  assert.equal(memoryWatch?.hasRef(), false);
   assert.equal(f.runner.status(pkg.id).log.some((line) => line.message === 'activated'), true);
   await waitFor(() => f.runner.status(pkg.id).state === 'stopped');
+  assert.equal(cleared.has(memoryWatch), true);
   const stopped = f.runner.status(pkg.id);
   // An idle exit is a normal stop, so the plugin is not shown as having failed.
   assert.equal(stopped.error, null);

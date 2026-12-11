@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 export function createStore(path) {
   const db = new DatabaseSync(path);
-  db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+  db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,data TEXT,deleted INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS chat_messages(id TEXT PRIMARY KEY,data TEXT,deleted INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS plugins(id TEXT PRIMARY KEY,manifest TEXT NOT NULL);

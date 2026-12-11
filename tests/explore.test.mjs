@@ -486,6 +486,74 @@ test('verified Feynman nodes only, deterministic owner-scoped knowledge anchors,
   assert.equal((await f.delete('highlights', highlight.id)).status, 200);
 });
 
+test('BYOK defaults to official bases only when the operator has not set an allowlist', async (t) => {
+  const official = ['https://api.openai.com/v1', 'https://api.deepseek.com'];
+  const legacyDeepSeek = 'https://api.deepseek.com/v1';
+  const custom = 'https://models.example.test/v2';
+  const candidates = [
+    ...official,
+    custom,
+    legacyDeepSeek,
+    'https://api.openai.com',
+    official[0] + '/other',
+  ];
+  const envName = 'EXPLORE_BYOK_BASE_URLS';
+  const original = process.env[envName];
+  t.after(() => {
+    if (original === undefined) delete process.env[envName];
+    else process.env[envName] = original;
+  });
+
+  for (const { name, env, baseUrls, approved } of [
+    { name: 'unset uses official defaults', approved: official },
+    {
+      name: 'environment replaces defaults and can approve a legacy base',
+      env: ' ' + custom + '/ , ' + legacyDeepSeek,
+      approved: [custom, legacyDeepSeek],
+    },
+    { name: 'empty environment disables BYOK', env: '', approved: [] },
+    { name: 'empty injected list disables BYOK', baseUrls: [], approved: [] },
+  ]) {
+    await t.test(name, async (t) => {
+      if (env === undefined) delete process.env[envName];
+      else process.env[envName] = env;
+      const lookedUp = [];
+      const requested = [];
+      const f = await fixture(t, {
+        aiConfig: { apiKey: '' },
+        exploreByok: {
+          baseUrls,
+          async lookup(hostname) {
+            lookedUp.push(hostname);
+            return [{ address: '1.1.1.1', family: 4 }];
+          },
+          request(url, _options, callback) {
+            requested.push(url.href);
+            const outgoing = new EventEmitter();
+            outgoing.end = () => {
+              const response = Readable.from([Buffer.from(JSON.stringify(wrap('合成 BYOK 回答')))]);
+              response.statusCode = 200;
+              queueMicrotask(() => callback(response));
+            };
+            return outgoing;
+          },
+        },
+      });
+      const { id } = (await f.create()).body.conversation;
+      for (const baseUrl of candidates) {
+        const response = await f.chat(id, '测试批准的基址', {}, {
+          baseUrl,
+          apiKey: 'synthetic-byok-key',
+          model: 'test-chat',
+        });
+        assert.equal(response.status, approved.includes(baseUrl) ? 200 : 403, baseUrl);
+      }
+      assert.deepEqual(lookedUp, approved.map((baseUrl) => new URL(baseUrl).hostname));
+      assert.deepEqual(requested, approved.map((baseUrl) => baseUrl + '/chat/completions'));
+    });
+  }
+});
+
 test('BYOK only reaches an approved provider with pinned public addresses, bounded responses and safe failures', async (t) => {
   const baseUrl = 'https://models.example.test/openai/v1';
   const apiKey = 'synthetic-byok-secret-1234567890';

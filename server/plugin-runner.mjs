@@ -382,6 +382,7 @@ export function createPluginRunner({
             stopWith(entry, fail(502, '插件内存超出上限，已停止它的进程，结果未知。'), false);
         });
       }, 1000);
+      entry.watch.unref();
       const options = {
         canary,
         packageDir: directory,
