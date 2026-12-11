@@ -1,0 +1,22 @@
+.assistant-workspace .server-chat-panel.surface {
+  background: var(--surface-content);
+}
+
+.assistant-workspace .server-chat-panel > :is(.assistant-toolbar, .assistant-composer) {
+  background: var(--surface-group);
+}
+
+.assistant-workspace .server-chat-panel :is(.assistant-composer:focus-within, .pi-command-menu button.selected) {
+  background: var(--surface-state);
+}
+
+.assistant-workspace .server-chat-panel :is(button, textarea, summary):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+@media (max-width: 768px) {
+  html[data-keyboard='open'] .server-chat-panel:has(.assistant-composer:focus-within) .assistant-statusbar {
+    display: none;
+  }
+}

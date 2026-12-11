@@ -5,6 +5,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { ChevronDown, Plus, Square, TerminalSquare, X } from 'lucide-react';
 import '@xterm/xterm/css/xterm.css';
 import './terminal.css';
+import './TerminalPanel.css';
 import { api } from './data';
 import type { Settings } from './types';
 import { useTheme } from './Theme';
@@ -41,6 +42,7 @@ export function TerminalPanel({
     [busy, setBusy] = useState(false),
     [connected, setConnected] = useState(false);
   const [status, setStatus] = useState<{ pi: boolean; server: boolean } | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
   const box = useRef<HTMLDivElement>(null),
     terminal = useRef<Terminal | null>(null);
   const { appearance } = useTheme();
@@ -52,6 +54,7 @@ export function TerminalPanel({
     setSessions([]);
     setError('');
     setConnected(false);
+    setStatusLoading(true);
     localStorage.setItem(key + ':target', target);
     void api<{ pi: boolean; server: boolean }>(settings, '/terminals/status')
       .then((value) => {
@@ -59,6 +62,9 @@ export function TerminalPanel({
       })
       .catch((e) => {
         if (live) setError(e.message);
+      })
+      .finally(() => {
+        if (live) setStatusLoading(false);
       });
     void api<{ sessions: Session[] }>(settings, `/terminals/${target}`)
       .then((value) => {
@@ -85,7 +91,7 @@ export function TerminalPanel({
       fontSize: 12,
       lineHeight: 1.3,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      cursorBlink: true,
+      cursorBlink: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       scrollback: 2000,
       convertEol: false,
       allowProposedApi: false,
@@ -186,7 +192,7 @@ export function TerminalPanel({
     const style = getComputedStyle(document.documentElement);
     if (terminal.current)
       terminal.current.options.theme = {
-        background: style.getPropertyValue('--surface').trim() || '#fff',
+        background: style.getPropertyValue('--surface-content').trim() || '#fff',
         foreground: style.getPropertyValue('--text').trim() || '#222',
         cursor: style.getPropertyValue('--accent').trim() || '#6160ff',
         selectionBackground: appearance === 'dark' ? '#58587f' : '#d9d9ff',
@@ -224,7 +230,7 @@ export function TerminalPanel({
     }
   }
   return (
-    <section className="chat-terminal" aria-label="服务器终端">
+    <section className="chat-terminal terminal-panel" aria-label="服务器终端">
       <div className="terminal-heading">
         <div className="terminal-targets" role="tablist" aria-label="终端环境">
           <button
@@ -295,7 +301,11 @@ export function TerminalPanel({
             ))}
           </select>
         )}
-        {id && <i className={connected ? 'connected' : ''}>{connected ? '已连接' : '重连中'}</i>}
+        {id && (
+          <i className={connected ? 'connected' : ''} role="status">
+            {selected?.closed ? '已结束' : connected ? '已连接' : '重连中'}
+          </i>
+        )}
       </div>
       {error && (
         <p className="terminal-error" role="alert">
@@ -310,10 +320,12 @@ export function TerminalPanel({
         />
       ) : (
         <div className="terminal-empty">
-          <p>
-            {status?.[target]
-              ? '切换对话或收起面板会保留会话；空闲 15 分钟后自动关闭。'
-              : '此终端服务尚未连接。'}
+          <p role="status">
+            {statusLoading
+              ? '正在检查终端连接…'
+              : status?.[target]
+                ? '切换对话或收起面板会保留会话；空闲 15 分钟后自动关闭。'
+                : '此终端服务尚未连接。'}
           </p>
           <button
             type="button"

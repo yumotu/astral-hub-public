@@ -6,6 +6,7 @@ import {
   Suspense,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -30,6 +31,7 @@ import { AssistantReply, PiMarkdown } from './PiMarkdown';
 import { ProjectBrowser, type ServerProject } from './ProjectBrowser';
 import type { CodeSelection } from './CodeEditor';
 import './file-workbench.css';
+import './FileWorkbench.css';
 import { loadSession, serverIdentity } from './session';
 import {
   temporaryChatDraftKey,
@@ -704,15 +706,53 @@ function TemporaryChat({ quote, onClose }: { quote: Quote; onClose: () => void }
 export function FileWorkbenchPanel({
   browserProject,
   onCloseBrowser,
+  browserTrigger,
   suspended = false,
 }: {
   browserProject: ServerProject | null;
   onCloseBrowser: () => void;
+  browserTrigger?: { readonly current: HTMLElement | null };
   suspended?: boolean;
 }) {
   const wb = useFileWorkbench()!;
   const { target, quote, settings } = wb;
   const [directory, setDirectory] = useState<ServerProject | null>(null);
+  const [listedProjectId, setListedProjectId] = useState<string | null>(null);
+  const project =
+    wb.projects.find((p) => p.id === target?.projectId) || directory || browserProject;
+  const heading = useRef<HTMLElement>(null);
+  const projectList = useRef<HTMLDivElement>(null);
+  const listReturn = useRef<{ button: HTMLButtonElement; top: number } | null>(null);
+  const panelReturn = useRef<HTMLElement | null>(null);
+  const fileVisible = !suspended && !!(target || project);
+  useEffect(() => {
+    if (!target) setListedProjectId(project?.id || null);
+  }, [target, project?.id]);
+  useLayoutEffect(() => {
+    if (!fileVisible) {
+      const origin = panelReturn.current;
+      panelReturn.current = null;
+      if (origin?.isConnected && !suspended && document.activeElement === document.body)
+        origin.focus({ preventScroll: true });
+      return;
+    }
+    if (!panelReturn.current && document.activeElement instanceof HTMLElement) {
+      panelReturn.current =
+        document.activeElement === document.body && browserProject
+          ? browserTrigger?.current || null
+          : document.activeElement;
+    }
+    const previous = listReturn.current;
+    if (!target && previous) {
+      listReturn.current = null;
+      if (projectList.current) projectList.current.scrollTop = previous.top;
+      if (previous.button.isConnected) {
+        previous.button.focus({ preventScroll: true });
+        return;
+      }
+    }
+    heading.current?.focus({ preventScroll: true });
+  }, [fileVisible, suspended, target, browserProject?.id, browserTrigger]);
   useEffect(() => {
     if (target?.projectId) {
       const project = wb.projects.find((p) => p.id === target.projectId);
@@ -827,6 +867,7 @@ export function FileWorkbenchPanel({
   const close = () => {
     wb.guard.current(() => {
       controller.current?.abort();
+      listReturn.current = null;
       wb.setTarget(null);
       setDirectory(null);
       wb.setQuote(null);
@@ -885,8 +926,6 @@ export function FileWorkbenchPanel({
       setSaving(false);
     }
   }
-  const project =
-    wb.projects.find((p) => p.id === target?.projectId) || directory || browserProject;
   return (
     <aside
       className={`file-workbench ${quote ? 'with-temporary-chat' : ''} ${!target && !browserProject && !directory ? 'only-temporary' : ''} mobile-${mobileTab}`}
@@ -895,7 +934,7 @@ export function FileWorkbenchPanel({
       hidden={suspended}
       inert={suspended}
     >
-      <header className="workbench-heading">
+      <header className="workbench-heading" ref={heading} tabIndex={-1}>
         <FileCode2 size={17} />
         <div>
           <strong title={target?.path}>
@@ -996,7 +1035,7 @@ export function FileWorkbenchPanel({
             <MessageSquarePlus size={14} />
             询问所选
           </button>
-          {mode === 'edit' && (
+          {target && mode === 'edit' && (
             <button disabled={!dirty || busy} onClick={() => void save()}>
               <Save size={14} />
               保存
@@ -1032,17 +1071,33 @@ export function FileWorkbenchPanel({
             </button>
           </div>
         )}
-        {!target && project && (
-          <ProjectBrowser
+        {project && (!target || project.id === listedProjectId) && (
+          <div
             key={project.id}
-            settings={settings}
-            project={project}
-            openFile={(path) => wb.openFile({ projectId: project.id, path })}
-            ask={(text) => wb.openQuote({ text, projectId: project.id })}
-          />
+            className="workbench-project-list"
+            ref={projectList}
+            hidden={!!target}
+            inert={!!target}
+            onClickCapture={(event) => {
+              const button =
+                event.target instanceof Element
+                  ? event.target.closest<HTMLButtonElement>('.project-files button')
+                  : null;
+              if (button) listReturn.current = { button, top: event.currentTarget.scrollTop };
+            }}
+          >
+            <ProjectBrowser
+              settings={settings}
+              project={project}
+              openFile={(path) => wb.openFile({ projectId: project.id, path })}
+              ask={(text) => wb.openQuote({ text, projectId: project.id })}
+            />
+          </div>
         )}
         <div
           className="workbench-document"
+          hidden={!target}
+          data-mode={mode}
           onMouseUp={() => {
             const s = window.getSelection()?.toString();
             if (s?.trim() && mode === 'preview')

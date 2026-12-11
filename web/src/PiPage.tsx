@@ -39,6 +39,7 @@ import {
 } from './PreparingConversation';
 import { AssistantUserMessage } from './AssistantUserMessage';
 import './message-actions.css';
+import './PiPage.css';
 import { api, dateLabel } from './data';
 import { peekAPI } from './resource-cache';
 import type { Settings, AuthSession, PiTurn, PiContext, PiSessionContext, TodoItem } from './types';
@@ -645,6 +646,7 @@ function ServerPiPage({
     [sessionContext, setSessionContext] = useState<PiSessionContext | null>(null);
   const [manualCompacting, setCompacting] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const browserTrigger = useRef<HTMLButtonElement>(null);
   const { displayPanel: mobilePanel, setPanel: setMobilePanel } = useMobilePanels();
   const navigationOpen = mobilePanel === 'conversations';
   const setNavigationOpen = (open: boolean) => setMobilePanel(open ? 'conversations' : null);
@@ -2283,9 +2285,8 @@ function ServerPiPage({
                   {project.name}
                 </span>
                 <button
-                  onClick={() => {
-                    setBrowse(!browse);
-                  }}
+                  ref={browserTrigger}
+                  onClick={() => setBrowse(!browse)}
                 >
                   <FolderOpen size={15} />
                   文件
@@ -2920,6 +2921,7 @@ function ServerPiPage({
         )}
         <FileWorkbenchPanel
           browserProject={browse ? project || null : null}
+          browserTrigger={browserTrigger}
           onCloseBrowser={() => setBrowse(false)}
           suspended={!!computerTarget || driver !== 'pi'}
         />

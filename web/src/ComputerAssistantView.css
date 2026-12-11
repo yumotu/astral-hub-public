@@ -1,0 +1,28 @@
+.assistant-workspace .assistant-computer-view.surface {
+  background: var(--surface-content);
+}
+
+.assistant-computer-view > .assistant-toolbar,
+.assistant-computer-view .computer-unified-panel .workbench-heading {
+  background: var(--surface-group);
+}
+
+.assistant-computer-view .assistant-toolbar button[aria-pressed='true'] {
+  background: var(--surface-state);
+}
+
+.assistant-computer-view :is(.assistant-toolbar button, .workbench-heading button):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+@media (max-width: 768px) {
+  .assistant-computer-view .computer-unified-panel
+    :is(input:not([type]), input[type='text'], input[type='search'], textarea:not(.xterm-helper-textarea)) {
+    font-size: 16px;
+  }
+
+  html[data-keyboard='open'] .assistant-computer-view .computer-unified-panel .workbench-heading {
+    position: static;
+  }
+}
