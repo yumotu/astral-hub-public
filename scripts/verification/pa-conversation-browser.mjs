@@ -1,0 +1,372 @@
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { resolve, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { chromePath, loadChromium, signInContext, startOfflineApp } from './offline-app.mjs';
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const distDir = resolve(process.argv[2] || join(repoRoot, 'dist'));
+const output = resolve(process.argv[3] || '/tmp/astral-pa-conversation-browser');
+await mkdir(output, { recursive: true });
+const app = await startOfflineApp({ repoRoot, distDir, tag: 'pa-companion' });
+const chromium = await loadChromium();
+const evidence = [];
+let browser;
+
+async function visibleInside(locator, limit) {
+  await locator.waitFor();
+  const box = await locator.boundingBox();
+  assert.ok(box.x >= 0 && box.y >= 0, JSON.stringify(box));
+  assert.ok(
+    box.x + box.width <= limit.width && box.y + box.height <= limit.height,
+    JSON.stringify({ box, limit }),
+  );
+}
+
+try {
+  browser = await chromium.launch({ executablePath: chromePath, headless: true });
+  for (const [width, height, theme] of [
+    [1024, 640, 'light'],
+    [320, 568, 'dark'],
+  ]) {
+    const viewport = { width, height };
+    const tag = width + 'x' + height;
+    const context = await browser.newContext({
+      viewport,
+      isMobile: width < 600,
+      hasTouch: width < 600,
+      colorScheme: theme,
+    });
+    await signInContext(context, { ...app, theme });
+    const errors = [];
+    const requests = [];
+    const tasks = [];
+    const turns = [];
+    const received = [];
+    const uploads = [];
+    const external = [];
+    let interruptedList = true;
+    let rejectSecondUpload = true;
+    let unavailableHome = true;
+    let delegated = null;
+    const decisions = [];
+    const computer = {
+      deviceId: randomUUID(),
+      projectId: randomUUID(),
+      deviceName: '合成电脑',
+      projectName: '合成项目',
+      online: true,
+    };
+    const reply = '已按你的问题梳理出两项。\n\n这条是合成回复。';
+    const page = await context.newPage();
+    page.setDefaultTimeout(9000);
+    page.on('pageerror', (error) => errors.push(error.message));
+    const memoryId = randomUUID();
+    const now = new Date().toISOString();
+    const memory = {
+      id: 'fixture-memory',
+      kind: 'memory',
+      title: '合成记忆记录',
+      reason: '来自当前账号的记忆',
+      occurredAt: now,
+      sourceRef: { type: 'memory', id: memoryId },
+      action: { type: 'open-memory' },
+    };
+    await page.route(/^https?:/, async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (url.origin !== app.server) {
+        external.push(url.origin);
+        return route.abort();
+      }
+      const { pathname } = url;
+      const json = (body, status = 200) => route.fulfill({ json: body, status });
+      const method = req.method();
+      if (pathname === '/api/assistant/conversations' && method === 'POST') {
+        requests.push(req.postDataJSON());
+        return route.continue();
+      }
+      if (
+        pathname === '/api/assistant/conversations' &&
+        method === 'GET' &&
+        interruptedList &&
+        requests.length > 0
+      ) {
+        interruptedList = false;
+        return json({ error: '合成列表故障' }, 503);
+      }
+      if (pathname === '/api/superagent/tasks') {
+        return json({
+          tasks: delegated ? [delegated] : [],
+          runtimes: ['Remote'],
+          computers: [computer],
+        });
+      }
+      if (pathname === '/api/superagent/computer/tasks' && method === 'POST') {
+        const data = req.postDataJSON();
+        assert.equal(data.deviceId, computer.deviceId);
+        assert.equal(data.projectId, computer.projectId);
+        delegated = {
+          ...data,
+          ...computer,
+          runtime: 'Remote',
+          origin: 'computer',
+          status: 'waiting_user',
+          createdAt: new Date().toISOString(),
+          revision: 1,
+          authorizationRequest: {
+            ...computer,
+            taskId: data.id,
+            access: 'edit',
+            execute: false,
+            reason: '合成授权理由',
+          },
+        };
+        return json({ task: delegated }, 201);
+      }
+      if (pathname === '/api/superagent/computer/authorize' && method === 'POST') {
+        const data = req.postDataJSON();
+        assert.equal(data.taskId, delegated.id);
+        assert.equal(data.revision, delegated.revision);
+        decisions.push(data.text);
+        const grant = data.text === '授权30分钟';
+        delegated = {
+          ...delegated,
+          status: 'waiting_user',
+          revision: delegated.revision + 1,
+          authorizationRequest: null,
+          authorization: { grantId: delegated.id, active: grant, revoked: !grant },
+        };
+        return json({ task: delegated });
+      }
+      if (delegated && pathname === '/api/superagent/tasks/' + delegated.id) {
+        if (method === 'DELETE') {
+          assert.equal(req.postDataJSON().revision, delegated.revision);
+          delegated = { ...delegated, status: 'stopped', revision: delegated.revision + 1 };
+        }
+        return json({ task: delegated });
+      }
+      if (pathname === '/api/personal-agent/home') {
+        if (unavailableHome) {
+          unavailableHome = false;
+          return json({ error: '合成读取故障' }, 503);
+        }
+        return json({ asOf: now, cards: [], sources: {} });
+      }
+      if (pathname === '/api/personal-agent/timeline')
+        return json({ asOf: now, items: [memory], next: null, sources: { memory: 'ok' } });
+      if (pathname === '/api/memory/' + memoryId)
+        return json({
+          memory: { id: memoryId, key: '合成记忆', content: '合成内容', kind: 'fact', revision: 1 },
+        });
+      if (pathname === '/api/pi/tasks') return json({ tasks, cursor: tasks.length });
+      if (pathname === '/api/pi/tasks/updates') {
+        await delay(180);
+        const after = Number(url.searchParams.get('after'));
+        return json({
+          cursor: tasks.length,
+          events: tasks.slice(after).map((task, index) => ({
+            seq: after + index + 1,
+            taskId: task.id,
+            event: { type: 'task', task },
+          })),
+        });
+      }
+      if (/^\/api\/pi\/conversations\/[^/]+$/.test(pathname))
+        return json({
+          turns: turns.filter((turn) => turn.conversationId === pathname.split('/').at(-1)),
+        });
+      if (pathname.endsWith('/files') && pathname.startsWith('/api/pi/conversations/')) {
+        const name = url.searchParams.get('name');
+        uploads.push(name);
+        if (name === 'second.txt' && rejectSecondUpload) {
+          rejectSecondUpload = false;
+          return json({ error: '合成上传故障' }, 503);
+        }
+        const file = { id: randomUUID(), name, bytes: req.postDataBuffer().length };
+        received.push(file);
+        return json({ file });
+      }
+      if (pathname === '/api/pi/submissions') {
+        const data = req.postDataJSON();
+        const task = {
+          ...data,
+          status: 'done',
+          revision: 1,
+          createdAt: new Date().toISOString(),
+          attachmentFiles: data.attachments.map((id) => received.find((file) => file.id === id)),
+          thinking: '',
+          output: reply,
+          tools: [],
+          timeline: [],
+          phase: '',
+          compacting: false,
+        };
+        tasks.push(task);
+        turns.push({ ...task, attachments: task.attachmentFiles });
+        return json({ task }, 202);
+      }
+      return route.continue();
+    });
+
+    try {
+      await page.goto(app.server);
+      const root = page.locator('.pa-conversation');
+      const input = root.getByRole('textbox', { name: '给 Personal Agent 写消息' });
+      const send = root.getByRole('button', { name: '发送消息' });
+      const preferences = root.getByRole('button', { name: '偏好设置' });
+      const stream = root.getByRole('region', { name: '对话' });
+      await visibleInside(root.locator('.pa-composer'), viewport);
+      assert.equal(await root.locator('.pa-preferences').count(), 0);
+      await stream.getByText('合成读取故障').waitFor();
+      await stream.getByRole('button', { name: '重试', exact: true }).click();
+      await stream.getByText('合成读取故障').waitFor({ state: 'hidden' });
+      await page.screenshot({ path: join(output, 'empty-' + tag + '.png') });
+      await preferences.click();
+      const modes = root.getByRole('combobox', { name: '发送方式' });
+      assert.equal(await modes.inputValue(), 'conversation');
+      await root.getByRole('combobox', { name: '执行偏好' }).selectOption('high');
+      const popoverBox = await root.locator('.pa-preferences').boundingBox();
+      const composerBox = await root.locator('.pa-composer').boundingBox();
+      assert.ok(popoverBox.y + popoverBox.height < composerBox.y);
+      await page.screenshot({ path: join(output, 'preferences-' + tag + '.png') });
+      await page.keyboard.press('Escape');
+      await preferences.evaluate((el) => {
+        if (document.activeElement !== el) throw new Error('焦点未恢复');
+      });
+      await root.getByRole('button', { name: '梳理今天的安排' }).click();
+      assert.equal(await input.inputValue(), '梳理今天的安排');
+      await input.fill('第一句合成消息');
+      await input.evaluate((el) =>
+        el.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+            isComposing: true,
+          }),
+        ),
+      );
+      assert.equal(requests.length, 0);
+      await input.press('Enter');
+      await stream.getByText('这条是合成回复。', { exact: false }).waitFor();
+      assert.equal(requests.length, 1);
+      assert.deepEqual(requests[0].target, { origin: 'server', projectId: null });
+      assert.equal(tasks[0].thinkingLevel, 'high');
+      assert.equal(tasks[0].mode, 'queue');
+      const native = tasks[0].conversationId;
+
+      await page.reload();
+      await stream.getByText('暂时无法读取会话列表。').waitFor();
+      await input.fill('恢复时保留草稿');
+      assert.equal(await send.isDisabled(), true);
+      await stream.getByRole('button', { name: '重试', exact: true }).click();
+      await stream.getByText('第一句合成消息', { exact: true }).waitFor();
+      assert.equal(await input.inputValue(), '恢复时保留草稿');
+      await root.locator('input[type=file]').setInputFiles([
+        { name: 'first.txt', mimeType: 'text/plain', buffer: Buffer.from('合成 A') },
+        { name: 'second.txt', mimeType: 'text/plain', buffer: Buffer.from('合成 B') },
+      ]);
+      await send.click();
+      await root.getByText('合成上传故障').waitFor();
+      assert.equal(await input.inputValue(), '恢复时保留草稿');
+      assert.equal(await root.getByRole('button', { name: '移除 first.txt' }).count(), 1);
+      await page.screenshot({ path: join(output, 'retry-' + tag + '.png') });
+      await send.click();
+      await stream.locator('[data-turn]').nth(1).waitFor();
+      assert.deepEqual(uploads, ['first.txt', 'second.txt', 'second.txt']);
+      assert.equal(tasks[1].conversationId, native);
+      assert.deepEqual(
+        tasks[1].attachments,
+        received.map((file) => file.id),
+      );
+      assert.equal(requests.length, 1);
+      await visibleInside(send, viewport);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      await page.screenshot({ path: join(output, 'chat-' + tag + '.png') });
+
+      const recall = root.getByRole('button', { name: '回忆', exact: true });
+      await recall.click();
+      const recallPanel = page.getByRole('dialog', { name: '回忆' });
+      const memoryButton = recallPanel.getByRole('button', { name: '打开原记录：合成记忆记录' });
+      await memoryButton.click();
+      const memoryPanel = page.getByRole('dialog', { name: '合成记忆记录' });
+      const memoryText = memoryPanel.getByRole('textbox', { name: '记忆内容' });
+      await memoryText.waitFor();
+      assert.equal(await memoryText.inputValue(), '合成内容');
+      await page.keyboard.press('Escape');
+      await memoryPanel.waitFor({ state: 'hidden' });
+      await memoryButton.evaluate((el) => {
+        if (document.activeElement !== el) throw new Error('焦点未恢复');
+      });
+      await page.keyboard.press('Escape');
+      await recall.evaluate((el) => {
+        if (document.activeElement !== el) throw new Error('焦点未恢复');
+      });
+
+      const agenda = root.getByRole('button', { name: '日程', exact: true });
+      await agenda.click();
+      const agendaPanel = page.getByRole('dialog', { name: '日程与待办' });
+      await agendaPanel.getByRole('button', { name: '新增待办' }).click();
+      const form = agendaPanel.getByRole('form', { name: '新增事项' });
+      const name = '合成待办 ' + tag;
+      await form.getByLabel('名称').fill(name);
+      assert.match(await form.locator('input[type=date]').inputValue(), /^\d{4}-\d{2}-\d{2}$/);
+      await form.locator('input[type=time]').fill('14:35');
+      const formBounds = await form.boundingBox();
+      for (const field of await form.locator('input, textarea').all()) {
+        const bounds = await field.boundingBox();
+        assert.ok(
+          bounds.x >= formBounds.x && bounds.x + bounds.width <= formBounds.x + formBounds.width,
+        );
+      }
+      await page.screenshot({ path: join(output, 'agenda-' + tag + '.png') });
+      await form.getByRole('button', { name: '保存' }).click();
+      await agendaPanel.getByRole('button', { name: '编辑 ' + name }).waitFor();
+      await page.keyboard.press('Escape');
+      await agenda.evaluate((el) => {
+        if (document.activeElement !== el) throw new Error('焦点未恢复');
+      });
+      await preferences.click();
+      await modes.selectOption('delegate');
+      const executor = root.getByRole('combobox', { name: '执行器' });
+      assert.equal(await executor.inputValue(), 'Remote');
+      await root
+        .getByRole('combobox', { name: '电脑项目' })
+        .selectOption(computer.deviceId + ':' + computer.projectId);
+      await page.keyboard.press('Escape');
+      await input.fill('整理合成项目材料');
+      await send.click();
+      const taskCard = stream.getByRole('article', { name: '委派任务' });
+      await taskCard.getByText(/合成授权理由/).waitFor();
+      await page.screenshot({ path: join(output, 'authorization-' + tag + '.png') });
+      await taskCard.getByRole('button', { name: '授权 30 分钟' }).click();
+      await taskCard.getByRole('button', { name: '撤销授权' }).click();
+      await taskCard.getByRole('button', { name: '撤销授权' }).waitFor({ state: 'hidden' });
+      await taskCard.getByRole('button', { name: '停止任务' }).click();
+      await taskCard.getByRole('button', { name: '停止任务' }).waitFor({ state: 'hidden' });
+      assert.deepEqual(decisions, ['授权30分钟', '撤销授权']);
+      assert.equal(delegated.status, 'stopped');
+      assert.deepEqual(errors, []);
+      assert.deepEqual(external, []);
+      evidence.push({
+        viewport,
+        theme,
+        conversationsCreated: requests.length,
+        turns: tasks.length,
+        uploads,
+        decisions,
+        errors,
+        external,
+      });
+    } finally {
+      await context.close();
+    }
+  }
+} finally {
+  await browser?.close();
+  await app.close();
+  await writeFile(join(output, 'results.json'), JSON.stringify(evidence, null, 2));
+}
+console.log(JSON.stringify(evidence, null, 2));

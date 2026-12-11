@@ -10,10 +10,19 @@ import {
   type ChangeEvent,
   type FormEvent,
   type KeyboardEvent,
-  type PointerEvent,
   type ReactNode,
 } from 'react';
-import { ArrowRight, ArrowUp, Mic, Moon, Paperclip, Sparkles, Sun, X } from 'lucide-react';
+import {
+  ArrowUp,
+  CalendarDays,
+  History,
+  Mic,
+  Moon,
+  Paperclip,
+  SlidersHorizontal,
+  Sun,
+  X,
+} from 'lucide-react';
 import {
   computerAccess,
   computerAuthorizationActive,
@@ -43,6 +52,10 @@ import type { UnifiedConversation } from './UnifiedConversations';
 import type { FocusRadarSnapshot } from './FocusRadarPage';
 import type { PiTurn, Settings } from './types';
 
+const Preferences = lazy(() => import('./PaPreferences'));
+const ChatFiles = lazy(() =>
+  import('./ChatFiles').then(({ ChatFiles }) => ({ default: ChatFiles })),
+);
 const MemorySettings = lazy(() =>
   import('./MemorySettings').then((module) => ({ default: module.MemorySettings })),
 );
@@ -76,8 +89,8 @@ const sourceTypes = new Set<string>(['task', 'agenda', 'briefing', 'radar', 'mem
 type Sources = Partial<Record<Source, 'ok' | 'unavailable'>>;
 type Home = { asOf: string; cards: Item[]; sources: Sources };
 type Timeline = { asOf: string; items: Item[]; next: string | null; sources: Sources };
-type Runtime = 'Pi' | 'DPH' | 'Remote';
-type Computer = {
+export type Runtime = 'Pi' | 'DPH' | 'Remote';
+export type Computer = {
   deviceId: string;
   projectId: string;
   deviceName: string;
@@ -415,6 +428,7 @@ function useDelegation(scope: string, request: Request, live: () => boolean, ena
     error,
     receive,
     selectTask,
+    selectedId: latestId,
     current: tasks.find((task) => task.id === (latestId || recorded)),
     refresh: () => setRefresh((value) => value + 1),
   };
@@ -437,22 +451,6 @@ function useTextPulse(key: string, text: string, running: boolean) {
   return running && pulse === key;
 }
 
-function pivot(kind: Kind, item: Item) {
-  return h(
-    'span',
-    { className: 'pa-card-meta' },
-    kinds[kind],
-    h('time', { dateTime: item.occurredAt }, timeOf(item.occurredAt)),
-  );
-}
-
-function spotlight(event: PointerEvent<HTMLButtonElement>) {
-  const { currentTarget: el, clientX, clientY } = event;
-  const rect = el.getBoundingClientRect();
-  el.style.setProperty('--mx', `${clientX - rect.left}px`);
-  el.style.setProperty('--my', `${clientY - rect.top}px`);
-}
-
 function SourcesNotice({ sources }: { sources?: Sources }) {
   const missing = Object.entries(sources ?? {}).filter(([, state]) => state === 'unavailable');
   return missing.length
@@ -464,10 +462,12 @@ function PaDialog({
   title,
   children,
   onClose,
+  priority = 105,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
+  priority?: number;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -477,12 +477,12 @@ function PaDialog({
     ref.current?.close();
     onClose();
   }
-  useBackLayer(true, dismiss, 105);
+  useBackLayer(true, dismiss, priority);
   return h(
     'dialog',
     {
       ref,
-      className: 'pa-source',
+      className: 'pa-source pa-panel',
       'aria-label': title,
       onCancel: (event: React.SyntheticEvent) => {
         event.preventDefault();
@@ -490,15 +490,20 @@ function PaDialog({
       },
     },
     h(
-      'form',
-      null,
+      'header',
+      { className: 'pa-source-header' },
+      h('h2', null, title),
       h(
         'button',
-        { type: 'button', 'aria-label': '关闭详情', onClick: dismiss },
+        {
+          className: 'pa-source-close',
+          type: 'button',
+          'aria-label': '关闭详情',
+          onClick: dismiss,
+        },
         h(X, { size: 18, 'aria-hidden': true }),
       ),
     ),
-    h('h2', null, title),
     h(Suspense, { fallback: fallback() }, children),
   );
 }
@@ -512,7 +517,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const available = !!owner && props.connected !== false;
   const [view, setView] = useState<'home' | 'chronicle'>('home');
   const [kind, setKind] = useState<Kind | ''>('');
-  const [mode, setMode] = useState<'delegate' | 'conversation'>('delegate');
+  const [mode, setMode] = useState<'delegate' | 'conversation'>('conversation');
+  const [thinking, setThinking] = useState<'off' | 'high'>('off');
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState('');
@@ -523,11 +530,24 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const [proactive, setProactive] = useState(false);
   const [detail, setDetail] = useState<{ title: string; body: ReactNode } | null>(null);
   const [catalogue, setCatalogue] = useState<UnifiedConversation[]>([]);
-  const [selected, setSelected] = useState('');
+  const [catalogueState, setCatalogueState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [catalogueRefresh, refreshCatalogue] = useState(0);
+  const selectionKey = 'astral.pa.conversation:' + scope;
+  const [selected, setSelected] = useState(() => {
+    try {
+      return localStorage.getItem(selectionKey) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [memory, setMemory] = useState<Item | null>(null);
   const [historySnapshot, setHistorySnapshot] = useState<{ id: string; turns: PiTurn[] } | null>(
     null,
   );
   const submitting = useRef(false);
+  const preparedFiles = useRef<{ id: string; files: import('./ChatFiles').ChatFile[] } | null>(
+    null,
+  );
   const pending = useRef<{
     id: string;
     files: File[];
@@ -537,16 +557,19 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   } | null>(null);
   const approval = useRef<Approval | null>(null);
   const creating = useRef<string | null>(null);
+  const addedConversations = useRef<UnifiedConversation[]>([]);
   const priorCards = useRef(new Set<string>());
   const sourceTrigger = useRef<HTMLButtonElement | null>(null);
+  const recallTrigger = useRef<HTMLButtonElement>(null);
+  const prefsTrigger = useRef<HTMLButtonElement>(null);
+  const prefsPanel = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const stream = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
   const picker = useRef<HTMLInputElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const projection = useProjection(request, view, kind, available);
-  const delegation = useDelegation(
-    scope,
-    request,
-    live,
-    available && view === 'home' && mode === 'delegate',
-  );
+  const delegation = useDelegation(scope, request, live, available);
   const { tasks: piTasks } = usePiTasks(settings, available);
   const { manager: outbox, rows } = useMessageOutbox(settings, owner || 'guest');
   const voice = useVoice(available && view === 'home', (text) =>
@@ -561,7 +584,19 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const canSendToConversation =
     choice?.active.origin === 'server' && choice.active.runtime.backend === 'pi';
   const currentNative = canSendToConversation ? choice.active.nativeId : undefined;
-  const conversationTasks = piTasks.filter((task) => task.conversationId === currentNative);
+  const sendingRows = rows.filter(
+    ({ payload }) => currentNative && payload.conversationId === currentNative,
+  );
+  const taskSnapshots = new Map(
+    piTasks
+      .filter((task) => currentNative && task.conversationId === currentNative)
+      .map((task) => [task.id, task]),
+  );
+  for (const { receipt } of sendingRows) {
+    if (receipt?.task && !taskSnapshots.has(receipt.task.id))
+      taskSnapshots.set(receipt.task.id, receipt.task);
+  }
+  const conversationTasks = [...taskSnapshots.values()];
   const currentTurn = conversationTasks.filter(taskPending).at(-1) ?? conversationTasks.at(-1);
   const turns = (
     currentNative
@@ -572,9 +607,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         )
       : []
   ) as { turn: PiTurn; task: PiTask | null }[];
-  const sendingRows = rows.filter(
-    ({ payload }) => currentNative && payload.conversationId === currentNative,
-  );
+  const represented = new Set(turns.map(({ turn }) => turn.id));
+  const remainingTasks = conversationTasks.filter(({ id }) => !represented.has(id));
   const task = delegation.current;
   const piDelegation =
     task?.runtime === 'Pi'
@@ -591,21 +625,16 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const target = snapshot?.computers?.find(
     (item) => item.deviceId + ':' + item.projectId === computer,
   );
+  const restoring = !!selected && !choice;
   const canAttach =
     mode === 'conversation'
-      ? canSendToConversation
+      ? !selected || canSendToConversation
       : !!executor && !!snapshot?.attachmentRuntimes?.includes(executor);
-  const unknown = [...delegation.messages]
-    .reverse()
-    .find((item) => item.state === 'unknown' && item.role === 'user');
   const unknownDraft = delegation.messages.some(
     (item) =>
       item.state === 'unknown' &&
       item.role === 'user' &&
       item.text === (draft.trim() || '请处理附件'),
-  );
-  const uncertainTurn = sendingRows.find(
-    (row) => row.status === 'unknown' || row.status === 'rejected',
   );
 
   const currentText =
@@ -712,8 +741,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   }, [rows, piTasks, currentNative]);
 
   useEffect(() => {
-    if (!available || mode !== 'conversation') return;
+    if (!available) return;
     const controller = new AbortController();
+    setCatalogueState('loading');
     void request<{ conversations: UnifiedConversation[] }>(
       '/assistant/conversations?targets=deferred',
       undefined,
@@ -721,14 +751,26 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       controller.signal,
     )
       .then(({ conversations }) => {
-        if (!controller.signal.aborted)
-          setCatalogue(conversations.filter((item) => !item.archivedAt));
+        if (controller.signal.aborted) return;
+        const existing = conversations.filter((item) => !item.archivedAt);
+        const loaded = new Set(existing.map(({ id }) => id));
+        const next = [
+          ...addedConversations.current.filter(({ id }) => !loaded.has(id)),
+          ...existing,
+        ];
+        setCatalogue(next);
+        setCatalogueState('ready');
+        addedConversations.current = [];
       })
-      .catch((error) => {
-        if (!controller.signal.aborted && live()) setError(messageOf(error));
+      .catch(() => {
+        if (!controller.signal.aborted && live()) setCatalogueState('error');
       });
     return () => controller.abort();
-  }, [available, mode]);
+  }, [available, catalogueRefresh]);
+
+  useEffect(() => {
+    if (restoring && catalogueState === 'ready') selectConversation('');
+  }, [restoring, catalogueState]);
 
   useEffect(() => {
     if (!available || mode !== 'conversation' || !currentNative) return;
@@ -768,6 +810,27 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     setDraft('');
     setFiles([]);
     pending.current = null;
+    preparedFiles.current = null;
+  }
+
+  async function prepareConversationFiles(
+    conversationId: string,
+    attempt: { id: string; files: File[] },
+  ) {
+    if (!attempt.files.length) return [];
+    const { uploadChatFile } = await import('./chat-file-transport');
+    if (preparedFiles.current?.id !== attempt.id)
+      preparedFiles.current = { id: attempt.id, files: [] };
+    const staged = preparedFiles.current.files;
+    for (const file of attempt.files.slice(staged.length)) {
+      if (!live()) return staged;
+      staged.push(
+        await uploadChatFile(settings, conversationId, file, {
+          signal: scopeSignal.current?.signal,
+        }),
+      );
+    }
+    return staged;
   }
 
   async function upload(id: string, chosen: File[], staged: string[], signal?: AbortSignal) {
@@ -836,34 +899,39 @@ export default function ConnectedPersonalAgent(props: PaProps) {
 
   function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current || !available || (!draft.trim() && !files.length)) return;
+    if (submitting.current || sendDisabled) return;
     const input = draft.trim() || '请处理附件';
-    if (mode === 'conversation') {
-      if (!choice || choice.active.origin !== 'server' || choice.active.runtime.backend !== 'pi')
+    if (!files.length && parseComputerAuthorization(input)) {
+      const decision = resolveComputerAuthorization(input, delegation.tasks, Date.now());
+      if (decision?.candidates.length !== 1) {
+        setError('请在对应任务上确认授权或撤销。');
         return;
+      }
+      void authorize(decision.candidates[0], input);
+      return;
+    }
+    pinned.current = true;
+    if (mode === 'conversation') {
       void work('发送', async () => {
-        const id = crypto.randomUUID();
-        const { uploadChatFile } = files.length
-          ? await import('./chat-file-transport')
-          : { uploadChatFile: null };
-        const attached = [];
-        for (const file of files) {
-          if (!live() || !uploadChatFile) return;
-          attached.push(
-            await uploadChatFile(settings, choice.active.nativeId, file, {
-              signal: scopeSignal.current?.signal,
-            }),
-          );
-        }
+        const conversation = choice ?? (await ensureConversation());
+        if (!live()) return;
+        const nativeId = conversation.active.nativeId;
+        const old = pending.current;
+        const attempt =
+          old?.target === nativeId && old.files === files && old.text === input
+            ? old
+            : { id: crypto.randomUUID(), files, attachments: [], text: input, target: nativeId };
+        pending.current = attempt;
+        const attached = await prepareConversationFiles(nativeId, attempt);
         if (!live()) return;
         outbox.add(
           {
-            id,
-            conversationId: choice.active.nativeId,
+            id: attempt.id,
+            conversationId: nativeId,
             input,
-            projectId: choice.active.runtime.projectId,
+            projectId: conversation.active.runtime.projectId,
             access: 'read',
-            thinkingLevel: 'off',
+            thinkingLevel: thinking,
             attachments: attached.map((file) => file.id),
             parentId: null,
             mode: 'queue',
@@ -873,15 +941,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         );
         clearDraft();
       });
-      return;
-    }
-    if (!files.length && parseComputerAuthorization(input)) {
-      const decision = resolveComputerAuthorization(input, delegation.tasks, Date.now());
-      if (decision?.candidates.length !== 1) {
-        setError('请在对应任务上确认授权或撤销。');
-        return;
-      }
-      void authorize(decision.candidates[0], input);
       return;
     }
     if (
@@ -980,22 +1039,99 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     });
   }
 
-  function createConversation() {
-    void work('新建对话', async () => {
-      creating.current ??= crypto.randomUUID();
-      const result = await request<{ conversation: UnifiedConversation }>(
-        '/assistant/conversations',
-        {
-          id: creating.current,
-          target: { origin: 'server', projectId: null },
-        },
-      );
-      const conversation = result.conversation;
-      creating.current = null;
-      setCatalogue((old) => [conversation, ...old.filter((item) => item.id !== conversation.id)]);
-      setSelected(conversation.id);
-    });
+  function selectConversation(id: string) {
+    setSelected(id);
+    creating.current = null;
+    try {
+      if (id) localStorage.setItem(selectionKey, id);
+      else localStorage.removeItem(selectionKey);
+    } catch {}
   }
+
+  async function ensureConversation() {
+    creating.current ??= crypto.randomUUID();
+    const { conversation } = await request<{ conversation: UnifiedConversation }>(
+      '/assistant/conversations',
+      { id: creating.current, target: { origin: 'server', projectId: null } },
+    );
+    if (conversation.active.origin !== 'server' || conversation.active.runtime.backend !== 'pi')
+      throw new Error('新建对话未返回可用的服务器 Pi 会话。');
+    creating.current = null;
+    addedConversations.current.unshift(conversation);
+    setCatalogue((old) => [conversation, ...old.filter((item) => item.id !== conversation.id)]);
+    selectConversation(conversation.id);
+    return conversation;
+  }
+
+  function closePreferences(restore = false) {
+    setPreferencesOpen(false);
+    if (restore) prefsTrigger.current?.focus();
+  }
+
+  useBackLayer(preferencesOpen, () => closePreferences(true), 104);
+  useEffect(() => {
+    if (!preferencesOpen) return;
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!prefsPanel.current?.contains(target) && !prefsTrigger.current?.contains(target))
+        closePreferences();
+    };
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      event.preventDefault();
+      closePreferences(true);
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [preferencesOpen]);
+
+  useLayoutEffect(() => {
+    pinned.current = true;
+    if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+  }, [mode, currentNative]);
+
+  useLayoutEffect(() => {
+    const viewport = scroll.current;
+    const content = stream.current;
+    if (!viewport || !content) return;
+    const keepAtEnd = () => {
+      if (pinned.current) viewport.scrollTop = viewport.scrollHeight;
+    };
+    const observer = new ResizeObserver(keepAtEnd);
+    observer.observe(viewport);
+    observer.observe(content);
+    keepAtEnd();
+    return () => observer.disconnect();
+  }, []);
+
+  const latestTurn = turns.at(-1)?.turn;
+  useEffect(() => {
+    setMemory(null);
+    if (!available || !latestTurn?.output || isRunning || mode !== 'conversation') return;
+    const controller = new AbortController();
+    void request<Timeline>(
+      '/personal-agent/timeline?kind=memory&limit=1',
+      undefined,
+      'GET',
+      controller.signal,
+    )
+      .then(({ items }) => {
+        const item = items[0];
+        // Account-level memory feedback carries its own source, without attributing it to this turn.
+        if (
+          !controller.signal.aborted &&
+          validItem(item) &&
+          Date.parse(item.occurredAt) >= Date.parse(latestTurn.createdAt)
+        )
+          setMemory(item);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [available, currentNative, latestTurn?.id, !!latestTurn?.output, isRunning, mode]);
 
   function closeDetail() {
     setDetail(null);
@@ -1006,8 +1142,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   function openFollow(follow: NonNullable<PaProps['followRequest']>) {
     if (follow.tab === 'agenda') {
       setDetail({
-        title: '日程',
-        body: h(Agenda, { settings, active: true, focusId: follow.agendaItemId }),
+        title: '日程与待办',
+        body: h(Agenda, { settings, active: true, embedded: true, focusId: follow.agendaItemId }),
       });
     } else if (follow.tab === 'briefings') {
       const body = follow.legacyReport
@@ -1050,12 +1186,19 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     if (!validItem(item) || !available) return;
     const id = item.sourceRef.id;
     const lookupId = encodeURIComponent(id);
-    sourceTrigger.current = trigger;
+    if (item.sourceRef.type !== 'task') sourceTrigger.current = trigger;
     switch (item.sourceRef.type) {
       case 'memory':
         setDetail({
           title: item.title,
-          body: h(MemoryRecord, { id, request, onUpdated: projection.reload }),
+          body: h(MemoryRecord, {
+            id,
+            request,
+            onUpdated: () => {
+              if (memory?.sourceRef.id === id) setMemory(null);
+              projection.reload();
+            },
+          }),
         });
         break;
       case 'agenda':
@@ -1075,7 +1218,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           if (!result.task || result.task.id !== id) throw new Error('此任务已不可见。');
           delegation.receive(result.task);
           setView('home');
-          setMode('delegate');
           window.setTimeout(() => {
             if (live()) document.getElementById('pa-current-task')?.focus();
           }, 0);
@@ -1105,23 +1247,31 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   function changeView(next: typeof view) {
     setError('');
     setView(next);
+    if (next === 'home') recallTrigger.current?.focus();
+    else closePreferences();
   }
 
   function selectFiles(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
     const chosen = Array.from(input.files ?? []);
     input.value = '';
-    if (chosen.some((file) => file.size > attachmentMaxBytes)) setError(attachmentSizeMessage);
-    setFiles((previous) =>
-      [...previous, ...chosen.filter((file) => file.size <= attachmentMaxBytes)].slice(0, 5),
+    const accepted = chosen.filter((file) => file.size <= attachmentMaxBytes);
+    if (!chosen.length) return;
+    setError(
+      chosen.length !== accepted.length
+        ? attachmentSizeMessage
+        : files.length + accepted.length > 5
+          ? '一次最多发送 5 个附件。'
+          : '',
     );
+    if (accepted.length && files.length < 5) setFiles([...files, ...accepted].slice(0, 5));
   }
 
   const openCurrent =
     !!task &&
     !!props.onOpenTask &&
     (task.origin === 'dph' || task.runtime === 'DPH' || !!task.conversationId);
-  const latestText = mode === 'delegate' ? currentText : currentTurn?.output;
+
   const taskStatus =
     task?.status === 'unknown' ? '执行结果待核对' : task && executionStatusLabel(task.status);
   const status =
@@ -1136,163 +1286,252 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             : visual === 'thinking'
               ? '正在处理'
               : '空闲';
-  const label = mode === 'delegate' ? '发送委派' : '发送到所选对话';
+  const isAuthorization = !files.length && !!parseComputerAuthorization(draft.trim());
+  const label = mode === 'delegate' ? '发送委派' : '发送到持续对话';
   const sendDisabled =
     !available ||
     !!busy ||
+    voice.status !== 'idle' ||
     (!draft.trim() && !files.length) ||
     (!!files.length && !canAttach) ||
-    (mode === 'delegate'
-      ? !!unknownDraft || !executor || (executor === 'Remote' && !target?.online)
-      : !canSendToConversation);
+    (!isAuthorization &&
+      (mode === 'delegate'
+        ? !!unknownDraft || !executor || (executor === 'Remote' && !target?.online)
+        : !!selected && !canSendToConversation));
+
+  const hasConversation = !!(turns.length || remainingTasks.length || sendingRows.length);
+  const visibleTask =
+    task &&
+    (mode === 'delegate' ||
+      active(task) ||
+      task.status === 'unknown' ||
+      delegation.selectedId === task.id);
+
+  const message = (role: 'user' | 'assistant', text: string, ...children: ReactNode[]) =>
+    h(
+      'div',
+      { className: 'pa-message', 'data-role': role },
+      text && h('p', null, text),
+      ...children,
+    );
+  const contextCard = (item: Item) =>
+    h(
+      'button',
+      {
+        key: itemKey(item),
+        type: 'button',
+        className: 'pa-inline',
+        'data-kind': item.kind,
+        'aria-label': '打开原记录：' + item.title,
+        onClick: (event: React.MouseEvent<HTMLButtonElement>) =>
+          openSource(item, event.currentTarget),
+      },
+      h('small', null, kinds[item.kind], ' · ', timeOf(item.occurredAt)),
+      h('strong', null, item.title),
+      h('span', null, item.reason),
+    );
+
+  const taskCard =
+    visibleTask &&
+    h(
+      'article',
+      { id: 'pa-current-task', tabIndex: -1, className: 'pa-inline', 'aria-label': '委派任务' },
+      h('small', { role: 'status' }, taskStatus),
+      h('strong', null, task.title),
+      task.attention && h('p', null, task.attention),
+      task.status === 'running' &&
+        (piDelegation?.output || (reply?.id === task.id && reply.text)) &&
+        h('p', null, piDelegation?.output || reply?.text),
+      task.authorizationRequest &&
+        !task.authorizationRequest.backgroundPlanId &&
+        h(
+          'p',
+          null,
+          task.authorizationRequest.reason,
+          ' · ',
+          task.authorizationRequest.access === 'edit' ? '允许编辑' : '只读',
+          task.authorizationRequest.execute ? ' · 可执行命令' : '',
+          ' · ',
+          task.authorizationRequest.deviceId,
+          ' / ',
+          task.authorizationRequest.projectId,
+        ),
+      actions(
+        openCurrent && button('打开执行记录', () => openTask(task)),
+        active(task) &&
+          !!task.revision &&
+          button('停止任务', () => stopTask(task), { disabled: !!busy }),
+        task.authorizationRequest &&
+          !task.authorizationRequest.backgroundPlanId &&
+          button('授权 30 分钟', () => void authorize(task, '授权30分钟'), { disabled: !!busy }),
+        !!task.revision &&
+          computerAuthorizationActive(task, Date.now()) &&
+          !task.authorization?.backgroundPlanId &&
+          button('撤销授权', () => void authorize(task, '撤销授权'), { disabled: !!busy }),
+      ),
+    );
+
+  function attachments(items: PiTurn['attachments']) {
+    return items?.length && currentNative
+      ? h(
+          Suspense,
+          { fallback: h('small', null, items.map((item) => item.name).join('、')) },
+          h(ChatFiles, { files: items, settings, conversation: currentNative }),
+        )
+      : null;
+  }
 
   const history =
     mode === 'delegate'
       ? h(
           'div',
-          { className: 'pa-exchange', 'aria-label': '委派记录' },
+          { className: 'pa-messages', 'aria-label': '委派记录' },
           delegation.messages.map((item) =>
             h(
-              'p',
-              { key: item.id, 'data-role': item.role },
-              h('span', null, item.text),
-              item.attachments?.length
-                ? h('small', null, ' · ' + item.attachments.join('、'))
-                : null,
-              item.state === 'unknown' &&
-                button('核对原回执', () => checkReceipt(item), { disabled: !!busy }),
-              item.taskId &&
-                delegation.tasks.some((task) => task.id === item.taskId) &&
-                button('查看任务', () => delegation.selectTask(item.taskId!), { disabled: !!busy }),
+              Fragment,
+              { key: item.id },
+              message(
+                item.role,
+                item.text,
+                item.attachments?.length ? h('small', null, item.attachments.join('、')) : null,
+                item.state === 'unknown' &&
+                  actions(button('核对原回执', () => checkReceipt(item), { disabled: !!busy })),
+                item.taskId &&
+                  delegation.tasks.some(({ id }) => id === item.taskId) &&
+                  actions(
+                    button('查看任务', () => {
+                      delegation.selectTask(item.taskId!);
+                      requestAnimationFrame(() =>
+                        document.getElementById('pa-current-task')?.focus(),
+                      );
+                    }),
+                  ),
+              ),
             ),
           ),
         )
       : h(
           'div',
-          { className: 'pa-exchange', 'aria-label': '持续对话记录' },
-          turns.map(({ turn, task }) =>
+          { className: 'pa-messages', 'aria-label': '持续对话记录' },
+          turns.map(({ turn, task: run }) =>
             h(
               'article',
-              { key: turn.id },
-              h('p', null, turn.input),
-              h('p', null, turn.output || (task && taskLabel(task))),
+              { key: turn.id, className: 'pa-messages', 'data-turn': turn.id },
+              message('user', turn.input, attachments(turn.attachments)),
+              message(
+                'assistant',
+                turn.output,
+                attachments(turn.artifacts),
+                run && run.status !== 'done' && h('small', { role: 'status' }, taskLabel(run)),
+                run?.status === 'error' && run.error && h('small', null, run.error),
+              ),
             ),
           ),
-          conversationTasks
-            .filter((task) => task.status === 'queued')
-            .map((task) => h('p', { key: task.id }, task.input, ' · 排队中')),
-          sendingRows.map((row) =>
+          remainingTasks.map((item) =>
             h(
-              'p',
-              { key: row.payload.id },
-              row.payload.input,
-              ' · ',
-              row.status === 'unknown' ? '发送结果待核对' : row.error || '等待回执',
-              row.status === 'unknown' &&
-                button('核对发送结果', () => void outbox.reconcile(row.payload.id)),
-              row.status === 'rejected' &&
-                button('重试发送', () => void outbox.retry(row.payload.id)),
+              'article',
+              { key: item.id, className: 'pa-messages' },
+              message('user', item.input, attachments(item.attachmentFiles)),
+              message('assistant', '', h('small', { role: 'status' }, taskLabel(item))),
             ),
           ),
+          sendingRows
+            .filter((row) => !taskSnapshots.has(row.payload.id))
+            .map((row) =>
+              h(
+                'article',
+                { key: row.payload.id, className: 'pa-messages' },
+                message('user', row.payload.input, attachments(row.files)),
+                message(
+                  'assistant',
+                  '',
+                  h(
+                    'small',
+                    { role: 'status' },
+                    row.status === 'unknown' ? '发送结果待核对' : row.error || '等待回执',
+                  ),
+                  row.status === 'unknown' &&
+                    actions(button('核对发送结果', () => void outbox.reconcile(row.payload.id))),
+                  row.status === 'rejected' &&
+                    actions(button('重试发送', () => void outbox.retry(row.payload.id))),
+                ),
+              ),
+            ),
         );
 
-  const controls = actions(
+  const openComplete = () => {
+    if (choice && props.onOpenTask) props.onOpenTask(choice.active.nativeId, choice.active.origin);
+    else props.onAssistant();
+  };
+
+  const iconButton = (
+    Icon: typeof Mic,
+    label: string,
+    onClick: () => void,
+    extra: Record<string, unknown> = {},
+  ) =>
     h(
-      'label',
-      null,
-      '发送方式 ',
-      h(
-        'select',
-        {
-          value: mode,
-          'aria-label': '发送方式',
-          disabled: !!busy || !!files.length,
-          onChange: (event: ChangeEvent<HTMLSelectElement>) => {
-            setError('');
-            setMode(event.target.value === 'conversation' ? 'conversation' : 'delegate');
-          },
-        },
-        h('option', { value: 'delegate' }, '独立委派'),
-        h('option', { value: 'conversation' }, '持续对话'),
-      ),
-    ),
-    mode === 'delegate' &&
-      h(
-        'label',
-        null,
-        '执行器 ',
+      'button',
+      {
+        type: 'button',
+        className: 'pa-theme',
+        'aria-label': label,
+        title: label,
+        onClick,
+        ...extra,
+      },
+      h(Icon, { size: 17, 'aria-hidden': true }),
+    );
+
+  const recall =
+    view === 'chronicle' &&
+    h(PaDialog, {
+      title: '回忆',
+      onClose: () => changeView('home'),
+      priority: 105,
+      children: h(
+        'section',
+        { className: 'pa-chronicle', 'aria-label': '时间线' },
         h(
-          'select',
-          {
-            value: executor || '',
-            'aria-label': '执行器',
-            disabled: !!busy || !runtimes.length,
-            onChange: (event: ChangeEvent<HTMLSelectElement>) =>
-              setRuntime(event.target.value as Runtime),
-          },
-          !runtimes.length && h('option', { value: '' }, '暂无可用执行器'),
-          runtimes.map((value) => h('option', { key: value, value }, value)),
-        ),
-      ),
-    mode === 'delegate' &&
-      executor === 'Remote' &&
-      h(
-        'label',
-        null,
-        '电脑项目 ',
-        h(
-          'select',
-          {
-            value: computer,
-            'aria-label': '电脑项目',
-            disabled: !!busy,
-            onChange: (event: ChangeEvent<HTMLSelectElement>) => setComputer(event.target.value),
-          },
-          h('option', { value: '' }, '选择电脑项目'),
-          snapshot?.computers?.map((value) =>
-            h(
-              'option',
-              {
-                key: value.deviceId + ':' + value.projectId,
-                value: value.deviceId + ':' + value.projectId,
-                disabled: !value.online,
-              },
-              value.deviceName + ' · ' + value.projectName,
-            ),
+          'div',
+          { className: 'pa-filters', role: 'group', 'aria-label': '筛选时间线' },
+          button('全部', () => setKind(''), { 'aria-pressed': !kind }),
+          ...Object.entries(kinds).map(([id, name]) =>
+            button(name, () => setKind(id as Kind), { key: id, 'aria-pressed': kind === id }),
           ),
         ),
-      ),
-    mode === 'conversation' &&
-      h(
-        'label',
-        null,
-        '持续对话 ',
-        h(
-          'select',
-          {
-            value: selected,
-            'aria-label': '持续对话',
-            disabled: !!busy || !!files.length,
-            onChange: (event: ChangeEvent<HTMLSelectElement>) => setSelected(event.target.value),
-          },
-          h('option', { value: '' }, '请选择对话'),
-          catalogue.map((item) => h('option', { key: item.id, value: item.id }, item.title)),
+        actions(
+          button('刷新', projection.reload, { disabled: !available || projection.loading }),
+          button(
+            '管理记忆',
+            () =>
+              setDetail({
+                title: '管理记忆',
+                body: h(MemorySettings, { settings }),
+              }),
+            { disabled: !available },
+          ),
         ),
+        h(SourcesNotice, { sources: projection.timeline?.sources }),
+        projection.error && notice(projection.error, button('重试', projection.reload)),
+        projection.loading && fallback(),
+        !available && notice('连接服务器后可查看回忆。'),
+        projection.timeline &&
+          (projection.timeline.items.length
+            ? h(TimelineList, { items: projection.timeline.items, labels: kinds, open: openSource })
+            : notice('这个时间线里还没有记录。')),
+        projection.timeline?.next &&
+          actions(
+            button('加载更多', () => void projection.load(projection.timeline!.next!), {
+              disabled: projection.loading,
+            }),
+          ),
       ),
-    mode === 'conversation' &&
-      button('新建 Pi 对话', createConversation, { disabled: !!busy || !available }),
-    mode === 'conversation' &&
-      button('打开完整对话', () => {
-        if (choice && props.onOpenTask)
-          props.onOpenTask(choice.active.nativeId, choice.active.origin);
-        else props.onAssistant();
-      }),
-    button('原管家与计划', props.onLegacy),
-  );
+    });
 
   return h(
     'section',
-    { className: 'pa-page', 'aria-label': 'Personal Agent', 'data-view': view },
+    { className: 'pa-page pa-conversation', 'aria-label': 'Personal Agent', 'data-view': view },
     h(
       'div',
       { className: 'pa-layout' },
@@ -1307,317 +1546,263 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               ? { type: 'button', onClick: props.onOpenNavigation, 'aria-label': '打开导航' }
               : {}),
           },
-          h(Sparkles, { size: 18, 'aria-hidden': true }),
-          h('span', null, 'Personal Agent'),
+          h(PaParticles, { state: visual, foreground: available }),
+          h('span', null, '星屿'),
+        ),
+        h(
+          'span',
+          { className: 'pa-status', role: 'status', 'data-state': visual },
+          status !== '空闲' ? status : mode === 'delegate' ? '独立委派' : '',
         ),
         h(
           'nav',
           { className: 'pa-tabs', 'aria-label': '个人助理栏目' },
-          button('今日', () => changeView('home'), {
-            'aria-current': view === 'home' ? 'page' : undefined,
-          }),
-          button('Chronicle', () => changeView('chronicle'), {
-            'aria-current': view === 'chronicle' ? 'page' : undefined,
-          }),
+          h(
+            'button',
+            {
+              type: 'button',
+              'aria-haspopup': 'dialog',
+              onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
+                sourceTrigger.current = event.currentTarget;
+                closePreferences();
+                openFollow({ tab: 'agenda' });
+              },
+            },
+            h(CalendarDays, { size: 15, 'aria-hidden': true }),
+            '日程',
+          ),
+          h(
+            'button',
+            {
+              ref: recallTrigger,
+              type: 'button',
+              'aria-haspopup': 'dialog',
+              onClick: () => changeView('chronicle'),
+            },
+            h(History, { size: 15, 'aria-hidden': true }),
+            '回忆',
+          ),
         ),
+        iconButton(appearance === 'dark' ? Sun : Moon, '切换外观', toggle),
+      ),
+      h(
+        'div',
+        {
+          className: 'pa-stream',
+          ref: scroll,
+          tabIndex: 0,
+          role: 'region',
+          'aria-label': '对话',
+          onScroll: () => {
+            const el = scroll.current;
+            if (el) pinned.current = el.scrollHeight - el.clientHeight - el.scrollTop < 48;
+          },
+        },
         h(
-          'button',
-          { type: 'button', className: 'pa-theme', 'aria-label': '切换外观', onClick: toggle },
-          h(appearance === 'dark' ? Sun : Moon, { size: 17, 'aria-hidden': true }),
+          'div',
+          { className: 'pa-stream-content', ref: stream },
+          !available &&
+            notice(
+              owner ? '服务器尚未连接，草稿仍可编辑。' : '请登录账号后查看个人记录。',
+              !owner && props.onNavigate
+                ? button('登录', () => props.onNavigate?.('account'))
+                : undefined,
+            ),
+          mode === 'conversation' &&
+            ((restoring && catalogueState === 'loading' && notice('正在恢复对话…')) ||
+              (catalogueState === 'error' &&
+                notice(
+                  '暂时无法读取会话列表。',
+                  button('重试', () => refreshCatalogue((value) => value + 1)),
+                )) ||
+              (choice &&
+                !canSendToConversation &&
+                notice('此会话使用其他执行器。', button('打开完整对话', openComplete)))),
+          available &&
+            !hasConversation &&
+            !restoring &&
+            mode === 'conversation' &&
+            (!choice || (canSendToConversation && historySnapshot?.id === currentNative)) &&
+            message('assistant', '我在。想聊聊，还是先看看今天的安排？'),
+          h(SourcesNotice, { sources: projection.home?.sources }),
+          view === 'home' &&
+            projection.error &&
+            notice(projection.error, button('重试', projection.reload)),
+          projection.home?.cards.map(contextCard),
+          history,
+          memory && contextCard(memory),
+          taskCard,
+          mode === 'delegate' &&
+            delegation.error &&
+            notice(delegation.error, button('刷新任务', delegation.refresh)),
+          delegation.messages
+            .filter((item) => mode === 'conversation' && item.state === 'unknown')
+            .map((item) =>
+              h(
+                Fragment,
+                { key: item.id },
+                notice(
+                  '有委派结果待核对。',
+                  button('核对原回执', () => checkReceipt(item), { disabled: !!busy }),
+                ),
+              ),
+            ),
+
+          mode === 'conversation' &&
+            currentTurn &&
+            taskPending(currentTurn) &&
+            actions(
+              button(
+                '停止对话任务',
+                () =>
+                  void work('停止', async () => {
+                    await request(
+                      '/pi/tasks/' + encodeURIComponent(currentTurn.id),
+                      undefined,
+                      'DELETE',
+                    );
+                  }),
+                { disabled: !!busy || currentTurn.status === 'stopping' },
+              ),
+            ),
         ),
       ),
-      !available &&
-        notice(
-          owner ? '服务器尚未连接，草稿仍可编辑。' : '请登录账号后查看个人记录。',
-          !owner && props.onNavigate
-            ? button('登录', () => props.onNavigate?.('account'))
-            : undefined,
+      h(
+        'footer',
+        { className: 'pa-dock' },
+        error && notice(error),
+        voice.error && notice(voice.error),
+        voice.status === 'starting' && notice('等待语音服务。识别文字会加入草稿。'),
+        voice.status === 'stopping' && notice('正在等待识别结果。'),
+        busy && notice('正在' + busy + '…'),
+        h(
+          'div',
+          { className: 'pa-ideas', 'aria-label': '快捷句' },
+          ['梳理今天的安排', '回顾最近的记录'].map((sample) =>
+            button(
+              sample,
+              () => {
+                setDraft(sample);
+                composer.current?.focus();
+              },
+              { key: sample, disabled: !!busy || !!draft.trim() },
+            ),
+          ),
         ),
-      error && notice(error),
-      view === 'home'
-        ? h(
-            Fragment,
-            null,
-            h(
-              'section',
-              { className: 'pa-hero', 'aria-labelledby': 'pa-title' },
-              h(
-                'div',
-                null,
-                h(
-                  'div',
-                  { className: 'pa-eyebrow' },
-                  h('span', { className: 'pa-date' }, '你的个人助理'),
-                  h(
-                    'span',
-                    { className: 'pa-status', role: 'status', 'data-state': visual },
-                    status,
-                  ),
-                ),
-                h('h1', { id: 'pa-title' }, '今天，从哪里开始？'),
-              ),
-              h(
-                'div',
-                { className: 'pa-presence' },
-                h(PaParticles, { state: visual, foreground: available }),
-              ),
-              h(
-                'div',
-                { className: 'pa-dialogue' },
-                h(
-                  'form',
-                  { className: 'pa-composer', onSubmit: send },
-                  h('textarea', {
-                    rows: 1,
-                    maxLength: 8000,
-                    value: draft,
-                    'aria-label': '给 Personal Agent 写消息',
-                    placeholder: '问问星屿，或记一条想法…',
-                    onChange: (event: ChangeEvent<HTMLTextAreaElement>) =>
-                      setDraft(event.target.value),
-                    onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => {
-                      if (
-                        event.key === 'Enter' &&
-                        !event.shiftKey &&
-                        !event.nativeEvent.isComposing
-                      ) {
-                        event.preventDefault();
-                        if (!sendDisabled) event.currentTarget.form?.requestSubmit();
-                      }
-                    },
-                  }),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'pa-theme',
-                      disabled: !available || !!busy,
-                      onClick: voice.activate,
-                      'aria-label': voice.status === 'idle' ? '语音输入' : '停止语音输入',
-                    },
-                    h(Mic, { size: 17, 'aria-hidden': true }),
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'submit',
-                      className: 'pa-send',
-                      disabled: sendDisabled,
-                      'aria-label': '发送消息',
-                      title: label,
-                    },
-                    h(ArrowUp, { size: 18, 'aria-hidden': true }),
-                  ),
-                ),
-                controls,
-                mode === 'conversation' &&
-                  choice &&
-                  !canSendToConversation &&
-                  notice('这个会话使用其他执行器，请打开完整对话继续。'),
-                h('input', {
-                  ref: picker,
-                  type: 'file',
-                  hidden: true,
-                  multiple: true,
-                  onChange: selectFiles,
-                }),
-                actions(
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      disabled: !canAttach || !!busy,
-                      onClick: () => picker.current?.click(),
-                    },
-                    h(Paperclip, { size: 15, 'aria-hidden': true }),
-                    '选择附件',
-                  ),
-                  ...files.map((file, index) =>
-                    button(
-                      '移除 ' + file.name,
-                      () => setFiles((list) => list.filter((_, i) => index !== i)),
-                      { key: index, disabled: !!busy },
-                    ),
-                  ),
-                ),
-                voice.status === 'starting' && notice('等待语音服务。识别文字会加入草稿。'),
-                voice.status === 'stopping' && notice('正在等待识别结果。'),
-                voice.error && notice(voice.error),
-                busy && notice('正在' + busy + '…'),
-                mode === 'delegate' &&
-                  unknown &&
-                  !busy &&
-                  notice(
-                    '有委派结果待核对。',
-                    button('查看原回执', () => checkReceipt(unknown)),
-                  ),
-                mode === 'conversation' &&
-                  uncertainTurn &&
-                  notice(
-                    uncertainTurn.status === 'unknown'
-                      ? '持续对话发送结果待核对。'
-                      : '持续对话发送未成功。',
-                    uncertainTurn.status === 'unknown'
-                      ? button('核对回执', () => void outbox.reconcile(uncertainTurn.payload.id))
-                      : button('重试', () => void outbox.retry(uncertainTurn.payload.id)),
-                  ),
-                mode === 'delegate' &&
-                  delegation.error &&
-                  notice(delegation.error, button('刷新任务', delegation.refresh)),
-                task &&
-                  mode === 'delegate' &&
-                  h(
-                    'article',
-                    { id: 'pa-current-task', tabIndex: -1, className: 'pa-notice' },
-                    h('strong', null, task.title),
-                    h('span', null, taskStatus),
-                    task.attention && h('p', null, task.attention),
-                    latestText && isRunning && h('p', { 'aria-live': 'off' }, latestText),
-                    openCurrent && button('打开执行记录', () => openTask(task)),
-                    active(task) &&
-                      !!task.revision &&
-                      button('停止任务', () => stopTask(task), { disabled: !!busy }),
-                    task.authorizationRequest &&
-                      !task.authorizationRequest.backgroundPlanId &&
-                      h(
-                        Fragment,
-                        null,
-                        h(
-                          'p',
-                          null,
-                          task.authorizationRequest.reason,
-                          ' · ',
-                          task.authorizationRequest.access === 'edit' ? '允许编辑' : '只读',
-                          task.authorizationRequest.execute ? ' · 可执行命令' : '',
-                          ' · ',
-                          task.authorizationRequest.deviceId,
-                          ' / ',
-                          task.authorizationRequest.projectId,
-                        ),
-                        button('授权 30 分钟', () => void authorize(task, '授权30分钟'), {
-                          disabled: !!busy,
-                        }),
-                      ),
-                    !!task.revision &&
-                      computerAuthorizationActive(task, Date.now()) &&
-                      !task.authorization?.backgroundPlanId &&
-                      button('撤销授权', () => void authorize(task, '撤销授权'), {
-                        disabled: !!busy,
-                      }),
-                  ),
-                currentTurn &&
-                  mode === 'conversation' &&
-                  taskPending(currentTurn) &&
-                  actions(
-                    button(
-                      '停止对话任务',
-                      () =>
-                        void work('停止', async () => {
-                          await request(
-                            '/pi/tasks/' + encodeURIComponent(currentTurn.id),
-                            undefined,
-                            'DELETE',
-                          );
-                        }),
-                      { disabled: !!busy },
-                    ),
-                  ),
-                h(
-                  'details',
-                  { className: 'pa-controls' },
-                  h('summary', null, mode === 'delegate' ? '委派历史' : '对话进展'),
-                  history,
-                ),
-              ),
-            ),
-            h(
-              'section',
-              { className: 'pa-care', 'aria-label': '关怀' },
-              h(
-                'header',
-                { className: 'pa-section-heading' },
-                h('h2', null, '关怀'),
-                button('查看时间线', () => changeView('chronicle')),
-              ),
-              h(SourcesNotice, { sources: projection.home?.sources }),
-              projection.error && notice(projection.error, button('重试', projection.reload)),
-              !projection.home && projection.loading && fallback(),
-              projection.home &&
-                !projection.home.cards.length &&
-                notice('目前没有需要你处理的关怀事项。'),
-              h(
-                'div',
-                { className: 'pa-cards' },
-                projection.home?.cards.map((item) =>
-                  h(
-                    'button',
-                    {
-                      key: itemKey(item),
-                      type: 'button',
-                      className: 'pa-card',
-                      'data-kind': item.kind === 'attention' ? 'review' : item.kind,
-                      'aria-label': '打开原记录：' + item.title,
-                      onPointerMove: spotlight,
-                      onClick: (event: React.MouseEvent<HTMLButtonElement>) =>
-                        openSource(item, event.currentTarget),
-                    },
-                    pivot(item.kind, item),
-                    h(
-                      'span',
-                      { className: 'pa-card-text' },
-                      h('strong', null, item.title),
-                      h('span', { className: 'pa-card-detail' }, item.reason),
-                    ),
-                    h(
-                      'span',
-                      { className: 'pa-card-foot' },
-                      '打开原记录',
-                      h(ArrowRight, { size: 14, 'aria-hidden': true }),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          )
-        : h(
-            'section',
-            { className: 'pa-chronicle', 'aria-labelledby': 'pa-chronicle-title' },
-            h('h1', { id: 'pa-chronicle-title' }, 'Chronicle'),
+        preferencesOpen &&
+          h(
+            Suspense,
+            { fallback: null },
+            h(Preferences, {
+              panel: prefsPanel,
+              mode,
+              thinking,
+              selected,
+              catalogue,
+              catalogueReady: catalogueState === 'ready',
+              executor,
+              runtimes,
+              computer,
+              computers: snapshot?.computers ?? [],
+              busy: !!busy,
+              attaching: !!files.length,
+              onMode: (value: typeof mode) => {
+                setError('');
+                setMode(value);
+              },
+              onThinking: setThinking,
+              onConversation: selectConversation,
+              onExecutor: setRuntime,
+              onComputer: setComputer,
+              onComplete: choice && openComplete,
+              onLegacy: props.onLegacy,
+            }),
+          ),
+        h(
+          'form',
+          { className: 'pa-composer', onSubmit: send },
+          h('input', {
+            ref: picker,
+            type: 'file',
+            multiple: true,
+            hidden: true,
+            onChange: selectFiles,
+          }),
+          !!files.length &&
             h(
               'div',
-              { className: 'pa-filters', role: 'group', 'aria-label': '筛选时间线' },
-              button('全部', () => setKind(''), { 'aria-pressed': !kind }),
-              ...Object.entries(kinds).map(([id, name]) =>
-                button(name, () => setKind(id as Kind), { key: id, 'aria-pressed': kind === id }),
+              { className: 'pa-attachments' },
+              files.map((file, index) =>
+                button(
+                  file.name + ' ×',
+                  () => setFiles((list) => list.filter((_, i) => index !== i)),
+                  {
+                    key: index,
+                    disabled: !!busy,
+                    'aria-label': '移除 ' + file.name,
+                    title: file.name,
+                  },
+                ),
               ),
             ),
-            actions(
-              button('刷新', projection.reload, { disabled: !available || projection.loading }),
-              button(
-                '管理记忆',
-                () => setDetail({ title: '管理记忆', body: h(MemorySettings, { settings }) }),
-                { disabled: !available },
-              ),
+          h(
+            'div',
+            { className: 'pa-compose-row' },
+            iconButton(Paperclip, '添加附件', () => picker.current?.click(), {
+              disabled: !available || !canAttach || !!busy || files.length >= 5,
+            }),
+            h('textarea', {
+              ref: composer,
+              rows: 1,
+              maxLength: 8000,
+              value: draft,
+              readOnly: !!busy,
+              'aria-label': '给 Personal Agent 写消息',
+              placeholder: '和星屿说点什么…',
+              onChange: (event: ChangeEvent<HTMLTextAreaElement>) => setDraft(event.target.value),
+              onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => {
+                if (
+                  event.key === 'Enter' &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing &&
+                  event.nativeEvent.keyCode !== 229
+                ) {
+                  event.preventDefault();
+                  if (!sendDisabled) event.currentTarget.form?.requestSubmit();
+                }
+              },
+            }),
+            iconButton(SlidersHorizontal, '偏好设置', () => setPreferencesOpen(!preferencesOpen), {
+              ref: prefsTrigger,
+              'aria-controls': 'pa-preferences',
+              'aria-expanded': preferencesOpen,
+            }),
+            iconButton(Mic, voice.status === 'idle' ? '语音输入' : '停止语音输入', voice.activate, {
+              disabled: !available || !!busy,
+              'aria-pressed': voice.status === 'listening',
+            }),
+            h(
+              'button',
+              {
+                type: 'submit',
+                className: 'pa-send',
+                disabled: sendDisabled,
+                'aria-label': '发送消息',
+                title: label,
+              },
+              h(ArrowUp, { size: 18, 'aria-hidden': true }),
             ),
-            h(SourcesNotice, { sources: projection.timeline?.sources }),
-            projection.error && notice(projection.error, button('重试', projection.reload)),
-            projection.loading && fallback(),
-            projection.timeline &&
-              (projection.timeline.items.length
-                ? h(TimelineList, {
-                    items: projection.timeline.items,
-                    labels: kinds,
-                    open: openSource,
-                  })
-                : notice('这个时间线里还没有记录。')),
-            projection.timeline?.next &&
-              actions(
-                button('加载更多', () => void projection.load(projection.timeline!.next!), {
-                  disabled: projection.loading,
-                }),
-              ),
           ),
-      detail && h(PaDialog, { title: detail.title, onClose: closeDetail, children: detail.body }),
+        ),
+      ),
+      recall,
+      detail &&
+        h(PaDialog, {
+          title: detail.title,
+          onClose: closeDetail,
+          priority: 106,
+          children: detail.body,
+        }),
     ),
   );
 }

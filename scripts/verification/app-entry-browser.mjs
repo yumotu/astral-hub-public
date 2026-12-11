@@ -335,10 +335,15 @@ try {
   const agendaCard = ownHome.cards.find((card) => card.title === ownerAgenda);
   assert.equal(agendaCard?.sourceRef.type, 'agenda');
   assert.equal(agendaCard?.action.type, 'open-agenda');
-  await nativePage.getByRole('button', { name: 'Chronicle', exact: true }).click();
-  await paCard(ownerAgenda).waitFor();
-  assert.equal(await paCard(otherAgenda).count(), 0);
-  await nativePage.getByRole('button', { name: '今日', exact: true }).click();
+  const recall = nativePage.getByRole('dialog', { name: '回忆' });
+  await nativePage.getByRole('button', { name: '回忆', exact: true }).click();
+  await recall.getByRole('button', { name: '打开原记录：' + ownerAgenda, exact: true }).waitFor();
+  assert.equal(await recall.getByRole('button', { name: '打开原记录：' + otherAgenda, exact: true }).count(), 0);
+  await nativePage.keyboard.press('Escape');
+  await recall.waitFor({ state: 'hidden' });
+  await nativePage.getByRole('button', { name: '偏好设置' }).click();
+  await nativePage.getByRole('combobox', { name: '发送方式' }).selectOption('delegate');
+  await nativePage.keyboard.press('Escape');
 
   await nativePage.getByRole('textbox', { name: '给 Personal Agent 写消息' }).fill(delegatedInput);
   const [receipt] = await Promise.all([
@@ -348,7 +353,6 @@ try {
   ]);
   assert.equal(receipt.status(), 202);
   const { task: delegated } = await receipt.json();
-  await nativePage.getByText('委派历史', { exact: true }).click();
   await nativePage.locator('[aria-label="委派记录"]').getByText(delegatedReport, { exact: true }).waitFor();
   assert.deepEqual(reports, [delegated.id]);
   assert.equal((await req('/superagent/tasks/' + delegated.id, owner.token)).task.status, 'succeeded');
@@ -403,9 +407,9 @@ try {
   assert.equal(await nativePage.getByRole('dialog', { name: '简报', exact: true }).count(), 0);
   assert.equal(await nativePage.locator('nav[aria-label="主导航"] .unread-count').count(), 0);
   assert.equal(await nativePage.getByText(delegatedInput, { exact: true }).count(), 0);
-  await nativePage.getByRole('button', { name: 'Chronicle', exact: true }).click();
-  await paCard(otherAgenda).waitFor();
-  assert.equal(await paCard(ownerAgenda).count(), 0);
+  await nativePage.getByRole('button', { name: '回忆', exact: true }).click();
+  await recall.getByRole('button', { name: '打开原记录：' + otherAgenda, exact: true }).waitFor();
+  assert.equal(await recall.getByRole('button', { name: '打开原记录：' + ownerAgenda, exact: true }).count(), 0);
   nativeChecks.push('live-pa-home-and-timeline-isolated-after-switch');
   nativeChecks.push('account-switch-discards-old-notice-and-badge');
   await native.close();

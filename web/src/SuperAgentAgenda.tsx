@@ -46,8 +46,8 @@ function itemDraft(item: AgendaItem): AgendaDraft {
   return { ...item, date: item.date ?? '', time: item.time ?? '' };
 }
 
-export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, focusId }: {
-  settings: Settings; active: boolean; demo?: boolean; onDemoItems?: (items: AgendaItem[]) => void; focusId?: string;
+export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, focusId, embedded = false }: {
+  settings: Settings; active: boolean; demo?: boolean; onDemoItems?: (items: AgendaItem[]) => void; focusId?: string; embedded?: boolean;
 }) {
   const today = demo ? superagentDemoData.generatedAt.slice(0,10) : localAgendaDate();
   const [day, setDay] = useState(today);
@@ -247,7 +247,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     if (await phoneCalendarNow().addToCalendar(item)) notifyAgendaCalendar('已加入手机日历');
   });
   return <section className="sa-agenda" aria-label="个人日程和待办">
-    <header className="sa-planning-heading"><div><h3>日程与待办</h3><p>有日期的待办会同步出现在日历上。</p></div></header>
+    <header className="sa-planning-heading"><div>{!embedded && <h3>日程与待办</h3>}<p>有日期的待办会同步出现在日历上。</p></div></header>
     {reminder && <AgendaReminderRow
       snapshot={reminderError ? { ...reminder, status: 'failed', error: reminderError } : reminder}
       busy={reminderBusy}
