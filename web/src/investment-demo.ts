@@ -1,3 +1,6 @@
+import { isInvestmentDemo } from './investment-demo-route';
+export { isInvestmentDemo } from './investment-demo-route';
+
 const asOf = '2026-11-21T15:30:00.000+08:00';
 
 function dailySeries(period: string, unit: string, start: number, end: number, days: number) {
@@ -291,13 +294,6 @@ export const investmentDemoDashboard = {
     ],
   },
 };
-
-export function isInvestmentDemo() {
-  if (typeof window === 'undefined') return false;
-  const query = new URLSearchParams(window.location.search);
-  const demo = query.get('demo')?.replace(/`+$/, '');
-  return demo === 'investment' || query.get('investmentDemo') === '1';
-}
 
 export function isInvestmentMobileDemo() {
   if (typeof window === 'undefined') return false;

@@ -68,10 +68,10 @@ export function MobileBottomNav({
       aria-label="底部导航"
       style={{
         '--active-index': highlighted,
-        gridTemplateColumns: `repeat(${COLUMN_COUNT}, minmax(0, 1fr))`,
+        '--bottom-nav-columns': COLUMN_COUNT,
       } as CSSProperties}
     >
-      <span className="tab-pill" aria-hidden="true" style={{ width: `calc((100% - 8px) / ${COLUMN_COUNT})` }} />
+      <span className="tab-pill" aria-hidden="true" />
       {TABS.map(({ page: target, label, icon: Icon }, index) => (
         <button
           key={target}

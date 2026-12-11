@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Check,
@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import { api } from './data';
 import type { Settings } from './types';
-import { PetPage } from './PetPage';
+import { useBackLayer } from './back-navigation';
+import { lockBodyScroll } from './scroll-lock';
+import './yushe.css';
 import './YushePage.css';
 
 type Connection = {
@@ -31,10 +33,73 @@ type Connection = {
   capabilities: string[];
 };
 type ChatMessage = { role: 'user' | 'yushe'; text: string };
+type ConnectionAction = 'clear' | 'pause' | 'resume';
+
+const connectionActions = {
+  clear: {
+    title: '清除当前账号的鱼社桥接配置？',
+    description: 'qq-yushe 运行目录中的数据会保留。',
+    label: '清除配置',
+  },
+  pause: {
+    title: '暂停当前账号的 QQ 与鱼社互通？',
+    description: '暂停期间，QQ 与鱼社之间的消息将停止同步。',
+    label: '暂停互通',
+  },
+  resume: {
+    title: '恢复当前账号的 QQ 与鱼社互通？',
+    description: 'QQ 与鱼社将继续同步此账号的消息。',
+    label: '恢复互通',
+  },
+};
+
+function ConnectionConfirmation({ action, opener, onCancel, onConfirm }: {
+  action: ConnectionAction;
+  opener: HTMLButtonElement;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const { title, description, label } = connectionActions[action];
+  useBackLayer(true, onCancel, 100);
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    const unlock = lockBodyScroll();
+    node?.showModal();
+    cancel.current?.focus({ preventScroll: true });
+    return () => {
+      node?.close();
+      unlock();
+      if (opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [opener]);
+
+  return (
+    <dialog
+      ref={dialog}
+      className="yushe-confirm surface"
+      aria-modal="true"
+      aria-labelledby="yushe-confirm-title"
+      aria-describedby="yushe-confirm-description"
+      data-no-panel-swipe
+      onCancel={(event) => {
+        event.preventDefault();
+        onCancel();
+      }}
+    >
+      <h2 id="yushe-confirm-title">{title}</h2>
+      <p id="yushe-confirm-description">{description}</p>
+      <div className="action-row">
+        <button type="button" ref={cancel} className="secondary" onClick={onCancel}>取消</button>
+        <button type="button" className="primary" onClick={onConfirm}>{label}</button>
+      </div>
+    </dialog>
+  );
+}
 
 const capabilityLabels: Record<string, string> = {
   memory: '共享记忆',
-  pet: '桌宠同步',
   chat: '鱼社对话',
   qq: 'QQ 私聊',
   'qq-preview': 'QQ 预览',
@@ -50,10 +115,10 @@ const demoConnection: Connection = {
   state: 'connected',
   enabled: true,
   label: '鱼社演示',
-  capabilities: ['memory', 'pet', 'chat', 'qq-preview', 'bili-preview', 'image-preview'],
+  capabilities: ['memory', 'chat', 'qq-preview', 'bili-preview', 'image-preview'],
 };
 
-export function YushePage({ settings, aiConfigured, scope, openSettings }: { settings: Settings; aiConfigured: boolean; scope: string; openSettings: () => void }) {
+export function YushePage({ settings }: { settings: Settings }) {
   const demoMode = useMemo(() => new URLSearchParams(location.search).get('demo') === 'yushe', []);
   const [loading, setLoading] = useState(!demoMode);
   const [loadError, setLoadError] = useState('');
@@ -71,10 +136,19 @@ export function YushePage({ settings, aiConfigured, scope, openSettings }: { set
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [diagnostics, setDiagnostics] = useState<unknown>(null);
-  const [petStatus, setPetStatus] = useState<unknown>(null);
+  const [confirmation, setConfirmation] = useState<{ action: ConnectionAction; opener: HTMLButtonElement } | null>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const focusSaveOnClear = useRef(false);
   const connectionState = loading ? '正在读取' : loadError ? '读取失败' : connection?.state === 'connected' ? '在线' : connection?.configured ? '待检查' : '未接入';
   const statusTone = connection?.state === 'connected' ? 'is-online' : connection?.configured ? 'is-warning' : '';
-  const capabilityItems = useMemo(() => connection?.capabilities || [], [connection]);
+  const capabilityItems = connection?.capabilities.filter((capability) => capability !== 'pet') || [];
+
+  useLayoutEffect(() => {
+    if (!connection?.configured && focusSaveOnClear.current) {
+      focusSaveOnClear.current = false;
+      saveButton.current?.focus({ preventScroll: true });
+    }
+  }, [connection?.configured]);
 
   useEffect(() => {
     if (demoMode) return;
@@ -139,27 +213,21 @@ export function YushePage({ settings, aiConfigured, scope, openSettings }: { set
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(''); }
   }
-  async function clearConnection() {
-    if (!window.confirm('清除当前账号的鱼社桥接配置？不会删除 qq-yushe 运行目录中的数据。')) return;
-    setBusy('clear'); setError('');
-    if (demoMode) {
-      setConnection(null);
-      setNotice('演示配置已清除。');
-      setBusy('');
-      return;
-    }
+  async function clearConnection(opener: HTMLButtonElement) {
+    setBusy('clear'); setError(''); setNotice('');
     try {
-      await api(settings, '/yushe', undefined, 'DELETE');
+      if (!demoMode) await api(settings, '/yushe', undefined, 'DELETE');
+      focusSaveOnClear.current = demoMode || document.activeElement === opener;
       setConnection(null);
       setToken('');
-      setNotice('当前账号的鱼社配置已清除。');
+      setNotice(demoMode ? '演示配置已清除。' : '当前账号的鱼社配置已清除。');
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(''); }
   }
   async function readMemory() {
     setBusy('memory'); setError('');
     if (demoMode) {
-      setMemory(['## 主人\n当前账号已接入 Astral Hub。', '## 约定\n阿鲨负责对外回复，大肥鱼负责陪伴。', '## 最近\n桌宠、QQ 和鱼社共用脱敏摘要。'].filter((line) => !query.trim() || line.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
+      setMemory(['## 主人\n当前账号已接入 Astral Hub。', '## 约定\n阿鲨负责对外回复，大肥鱼负责陪伴。', '## 最近\nQQ 和鱼社共用脱敏摘要。'].filter((line) => !query.trim() || line.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
       setBusy('');
       return;
     }
@@ -169,25 +237,17 @@ export function YushePage({ settings, aiConfigured, scope, openSettings }: { set
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(''); }
   }
-  async function inspect(kind: 'diagnostics' | 'pet') {
-    setBusy(kind); setError('');
-    if (demoMode) {
-      if (kind === 'diagnostics') setDiagnostics({ source: 'demo', relay: { enabled: true, configured: true }, imageQuota: { count: 2, limit: 10, remaining: 8 } });
-      else setPetStatus({ source: 'demo', api: { ok: true }, petIds: ['whale-girl'], counter: 12 });
-      setBusy('');
-      return;
-    }
+  async function inspectDiagnostics() {
+    setBusy('diagnostics'); setError('');
     try {
-      const result = await api<unknown>(settings, `/yushe/${kind}`);
-      if (kind === 'diagnostics') setDiagnostics(result); else setPetStatus(result);
+      setDiagnostics(demoMode
+        ? { source: 'demo', relay: { enabled: true, configured: true }, imageQuota: { count: 2, limit: 10, remaining: 8 } }
+        : await api<unknown>(settings, '/yushe/diagnostics'));
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(''); }
   }
-  async function toggleSync() {
-    if (!connection) return;
-    const action = connection.enabled ? 'pause' : 'resume';
-    if (!window.confirm(`${action === 'pause' ? '暂停' : '恢复'}当前账号的 QQ 与鱼社互通？`)) return;
-    setBusy('sync'); setError('');
+  async function toggleSync(action: 'pause' | 'resume') {
+    setBusy('sync'); setError(''); setNotice('');
     if (demoMode) {
       setConnection((current) => current ? { ...current, enabled: action === 'resume' } : current);
       setNotice(action === 'pause' ? '演示互通已暂停。' : '演示互通已恢复。');
@@ -224,7 +284,7 @@ export function YushePage({ settings, aiConfigured, scope, openSettings }: { set
         <div>
           <span className="eyebrow">QQ · 鱼社 · 大肥鱼</span>
           <h1>鱼社管家</h1>
-          <p>把 QQ 私聊、B站动作、共享记忆、生图和桌宠状态接入当前账号。阿鲨负责对外回复，大肥鱼负责陪伴。</p>
+          <p>把 QQ 私聊、B站动作、共享记忆和生图接入当前账号。阿鲨负责对外回复，大肥鱼负责陪伴。</p>
         </div>
         <div className={`yushe-online ${statusTone}`} role="status"><span />{connectionState}</div>
       </div>
@@ -249,7 +309,16 @@ export function YushePage({ settings, aiConfigured, scope, openSettings }: { set
             <label className="field-label" htmlFor="yushe-token">桥接令牌</label>
             <input id="yushe-token" className="standard-input" type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder={connection?.configured ? '已保存，留空保持不变' : '只在服务器加密保存'} autoComplete="new-password" />
           </>}
-          <div className="action-row"><button className="primary" onClick={() => void save()} disabled={busy === 'save'}>{busy === 'save' ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />}保存接入</button><button className="secondary" onClick={() => void health()} disabled={!connection?.configured || busy === 'health'}>{busy === 'health' ? <LoaderCircle className="spin" size={16} /> : <HeartPulse size={16} />}检查状态</button><button className="secondary" onClick={() => void toggleSync()} disabled={!connection?.configured || busy === 'sync'}>{connection?.enabled ? <Pause size={16} /> : <Play size={16} />}{connection?.enabled ? '暂停互通' : '恢复互通'}</button>{connection?.configured && <button className="text-link" onClick={() => void clearConnection()} disabled={busy === 'clear'}>清除当前账号配置</button>}</div>
+          <div className="action-row">
+            <button ref={saveButton} className="primary" onClick={() => !busy && void save()} aria-disabled={!!busy}>{busy === 'save' ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />}保存接入</button>
+            <button className="secondary" onClick={() => void health()} disabled={!connection?.configured || !!busy}>{busy === 'health' ? <LoaderCircle className="spin" size={16} /> : <HeartPulse size={16} />}检查状态</button>
+            <button className="secondary" onClick={(event) => !busy && setConfirmation({ action: connection?.enabled ? 'pause' : 'resume', opener: event.currentTarget })} disabled={!connection?.configured} aria-disabled={!!busy}>
+              {connection?.enabled ? <Pause size={16} /> : <Play size={16} />}{connection?.enabled ? '暂停互通' : '恢复互通'}
+            </button>
+            {connection?.configured && (
+              <button className="text-link" onClick={(event) => !busy && setConfirmation({ action: 'clear', opener: event.currentTarget })} aria-disabled={!!busy}>清除当前账号配置</button>
+            )}
+          </div>
         </fieldset>
         {connection?.lastError && <div className="error" role="alert">{connection.lastError}</div>}
       </section>
@@ -261,18 +330,29 @@ export function YushePage({ settings, aiConfigured, scope, openSettings }: { set
 
       <section className="surface yushe-tools-card">
         <div className="section-title"><MessageCircle size={20} /><h2>鱼社控制台</h2><span className="tag">只返回当前账号数据</span></div>
-        <div className="yushe-tool-row"><div><b>共享记忆</b><small>读取脱敏摘要或搜索关键词</small></div><div className="yushe-tool-actions"><input className="standard-input" aria-label="共享记忆关键词" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="关键词，可留空" /><button className="secondary" onClick={() => void readMemory()} disabled={!connection?.configured || busy === 'memory'}>{busy === 'memory' ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}读取</button></div></div>
+        <div className="yushe-tool-row"><div><b>共享记忆</b><small>读取脱敏摘要或搜索关键词</small></div><div className="yushe-tool-actions"><input className="standard-input" aria-label="共享记忆关键词" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="关键词，可留空" /><button className="secondary" onClick={() => void readMemory()} disabled={!connection?.configured || !!busy}>{busy === 'memory' ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}读取</button></div></div>
         {!!memory.length && <div className="yushe-memory-list">{memory.map((line, index) => <p key={`${index}-${line}`}>{line}</p>)}</div>}
-        <div className="yushe-tool-row"><div><b>桥接诊断</b><small>去重、镜像、队列与生图配额</small></div><div className="yushe-tool-actions"><button className="secondary" onClick={() => void inspect('diagnostics')} disabled={!connection?.configured || busy === 'diagnostics'}>查看诊断</button><button className="secondary" onClick={() => void inspect('pet')} disabled={!connection?.configured || busy === 'pet'}>查看桌宠同步</button></div></div>
-        {Boolean(diagnostics || petStatus) && <pre className="yushe-json">{String(JSON.stringify({ ...(diagnostics ? { diagnostics } : {}), ...(petStatus ? { petStatus } : {}) }, null, 2) || '')}</pre>}
+        <div className="yushe-tool-row"><div><b>桥接诊断</b><small>去重、镜像、队列与生图配额</small></div><div className="yushe-tool-actions"><button className="secondary" onClick={() => void inspectDiagnostics()} disabled={!connection?.configured || !!busy}>查看诊断</button></div></div>
+        {Boolean(diagnostics) && <pre className="yushe-json">{JSON.stringify({ diagnostics }, null, 2)}</pre>}
         <div className="yushe-chat-log" aria-live="polite">{chat.map((message, index) => <div key={`${message.role}-${index}`} className={`yushe-chat-message ${message.role}`}><b>{message.role === 'yushe' ? '鱼社' : '我'}</b><span>{message.text}</span></div>)}</div>
-        <div className="yushe-chat-compose"><textarea aria-label="鱼社对话" value={chatInput} onChange={(event) => setChatInput(event.target.value)} rows={2} maxLength={4000} placeholder="和鱼社说点什么，例如：帮我看看最近的 B 站动作记录" /><div><button className="secondary" onClick={() => void sendChat(false)} disabled={!chatInput.trim() || busy === 'chat'}><Send size={15} />发送对话</button><button className="primary" onClick={() => void sendChat(true)} disabled={!chatInput.trim() || busy === 'chat'}><ShieldCheck size={15} />确认执行</button></div></div>
-        {!aiConfigured && <p className="field-help">鱼社聊天走已接入的鱼社桥接，不依赖本机 DeepSeek。桌宠页面的本地 AI 对话仍可在连接设置中单独配置。<button className="text-link" onClick={openSettings}>打开设置</button></p>}
+        <div className="yushe-chat-compose"><textarea aria-label="鱼社对话" value={chatInput} onChange={(event) => setChatInput(event.target.value)} rows={2} maxLength={4000} placeholder="和鱼社说点什么，例如：帮我看看最近的 B 站动作记录" /><div><button className="secondary" onClick={() => void sendChat(false)} disabled={!chatInput.trim() || !!busy}><Send size={15} />发送对话</button><button className="primary" onClick={() => void sendChat(true)} disabled={!chatInput.trim() || !!busy}><ShieldCheck size={15} />确认执行</button></div></div>
         {error && <div className="error" role="alert">{error}</div>}
         {notice && <div className="info-banner" role="status"><Check size={17} aria-hidden="true" />{notice}</div>}
       </section>
 
-      <PetPage settings={settings} aiConfigured={aiConfigured} scope={scope} openSettings={openSettings} />
+      {confirmation && (
+        <ConnectionConfirmation
+          action={confirmation.action}
+          opener={confirmation.opener}
+          onCancel={() => setConfirmation(null)}
+          onConfirm={() => {
+            setConfirmation(null);
+            if (!connection?.configured || busy) return;
+            if (confirmation.action === 'clear') void clearConnection(confirmation.opener);
+            else void toggleSync(confirmation.action);
+          }}
+        />
+      )}
     </section>
   );
 }

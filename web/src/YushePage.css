@@ -57,3 +57,34 @@
 .yushe-page .yushe-tool-actions .standard-input {
   min-width: min(140px, 100%);
 }
+
+.yushe-confirm {
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 32px));
+  margin: auto;
+  background: var(--surface-content);
+  color: var(--text);
+}
+
+.yushe-confirm::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
+.yushe-confirm h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.yushe-confirm p {
+  margin: 10px 0 20px;
+  color: var(--text-secondary);
+}
+
+.yushe-confirm .action-row {
+  justify-content: flex-end;
+}
+
+.yushe-connection-fields button[aria-disabled='true'] {
+  opacity: .55;
+  cursor: default;
+}
