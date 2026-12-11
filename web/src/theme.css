@@ -845,70 +845,37 @@ body,
 }
 .pa-tabs,
 .pa-ideas button,
-.pa-live-actions button,
-.pa-legacy,
-.pa-section-heading button,
 .pa-notice button,
 .pa-theme,
 .pa-source-close,
-.pa-empty,
 .pa-notice,
-.pa-card,
-.pa-exchange p,
 .pa-timeline li {
   background: var(--surface-group);
 }
 .pa-tabs button,
 .pa-filters button,
-.pa-control-body button,
-.pa-date,
-.pa-section-heading button,
 .pa-timeline small,
 .pa-source small,
-.pa-chronicle > p,
-.pa-controls,
-.pa-empty,
 .pa-notice,
-.pa-card-detail,
 .pa-timeline-body span,
-.pa-day,
-.pa-section-heading h2 {
+.pa-day {
   color: var(--text-secondary);
 }
 .pa-tabs button[aria-current],
-.pa-filters button[aria-pressed='true'],
-.pa-control-body button[aria-pressed='true'] {
+.pa-filters button[aria-pressed='true'] {
   background: var(--surface-content);
   color: var(--text);
   box-shadow: var(--shadow-sm);
 }
 .pa-theme:hover,
 .pa-source-close:hover,
-.pa-ideas button:hover,
-.pa-live-actions button:hover,
-.pa-section-heading button:hover {
+.pa-ideas button:hover {
   background: var(--surface-state);
   transform: translateY(-1px) scale(1.03);
 }
 .pa-timeline button:hover {
   background: var(--surface-content);
   transform: scale(1.06);
-}
-.pa-hero {
-  animation: m3Pop 0.38s var(--ease-spring-gentle);
-}
-.pa-chronicle {
-  animation: m3Pop 0.36s var(--ease-spring-gentle);
-}
-.pa-hero h1,
-.pa-chronicle h1 {
-  font-family: var(--font-sans);
-}
-.pa-hero h1 {
-  background: linear-gradient(95deg, var(--text) 56%, var(--glow-blue));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
 }
 .pa-status {
   background: var(--accent-soft);
@@ -943,48 +910,6 @@ body,
 }
 .pa-send:disabled {
   opacity: 0.42;
-}
-.pa-exchange p {
-  animation: m3Pop 0.32s var(--ease-spring);
-}
-.pa-exchange p:first-child {
-  background: var(--surface-state);
-}
-.pa-card {
-  --mx: 50%;
-  --my: 50%;
-  border: 1px solid transparent;
-}
-.pa-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  background: radial-gradient(200px circle at var(--mx) var(--my), var(--pa-spotlight), transparent 70%);
-  transition: opacity 0.22s ease;
-}
-.pa-card:hover::before {
-  opacity: 1;
-}
-.pa-card:hover {
-  background: var(--surface-state);
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-md);
-}
-.pa-card:active {
-  filter: brightness(0.96);
-}
-.pa-card[data-kind='review'] {
-  border-color: var(--pa-confirm-border);
-  box-shadow: inset 3px 0 0 var(--pa-confirm);
-}
-.pa-card-foot {
-  color: var(--accent);
-}
-.pa-card[data-kind='review'] .pa-card-meta > span:first-child,
-.pa-card[data-kind='review'] .pa-card-foot {
-  color: var(--pa-confirm);
 }
 .pa-timeline {
   border-left: 1px solid var(--border-strong);
@@ -1023,12 +948,6 @@ body,
 .pa-source h2 {
   color: var(--text);
 }
-.pa-control-body select {
-  background: var(--surface-content);
-  color: var(--text);
-  border: 1px solid var(--border-strong);
-}
-
 /* The app shell and conversation share the visible viewport, including the phone navigation. */
 .workspace:has(> main > .pa-conversation) > main {
   max-width: none;
@@ -1107,7 +1026,7 @@ main:has(> .pa-conversation) > footer { display: none; }
   max-width: min(90%, 60ch);
   padding: 9px 14px;
   background: var(--surface-state);
-  border-radius: var(--pa-radius-bubble) var(--pa-radius-bubble) 5px var(--pa-radius-bubble);
+  border-radius: var(--pa-radius-bubble) var(--pa-radius-bubble) var(--radius-xs) var(--pa-radius-bubble);
 }
 .pa-message small, .pa-inline :is(small, span) { color: var(--muted); }
 .pa-inline {
@@ -1140,7 +1059,7 @@ main:has(> .pa-conversation) > footer { display: none; }
   gap: 4px;
   min-height: 50px;
   padding: 4px 5px;
-  border-radius: 24px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--surface-elevated) 82%, transparent);
   backdrop-filter: blur(16px);
 }
@@ -1195,6 +1114,17 @@ main:has(> .pa-conversation) > footer { display: none; }
     height: calc(var(--app-viewport-height, 100dvh) - var(--topbar-height) - env(safe-area-inset-top) - var(--bottom-nav-space, 0px));
   }
   .pa-conversation .pa-header .pa-tabs button { padding-inline: 6px; }
-  .pa-conversation .pa-status { padding-inline: 3px; font-size: 11px; }
+  .pa-conversation .pa-status { padding-inline: 3px; }
   .pa-panel { padding: 12px; }
 }
+
+.pa-page.pa-conversation.pa-demo {
+  height: var(--app-viewport-height, 100dvh);
+  min-height: 0;
+}
+.pa-demo .pa-dock { padding-bottom: max(9px, env(safe-area-inset-bottom)); }
+.pa-demo .pa-composer textarea { padding-inline-start: 8px; }
+.pa-demo-settings summary { cursor: pointer; list-style: none; }
+.pa-demo-settings summary::-webkit-details-marker { display: none; }
+.pa-demo-settings .pa-filters { margin: 0; }
+.pa-demo-settings .pa-demo-motion { display: flex; }

@@ -184,10 +184,12 @@ try {
           await page.goto(
             app.server + (theme === 'dark' ? '/?demo=superagent' : '/?demo=personal-agent'),
           );
-          await page.getByRole('heading', { name: '今天，从哪里开始？' }).waitFor();
+          await page.getByRole('region', { name: '对话', exact: true }).waitFor();
           assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
           const root = page.locator('.pa-page');
           await assertNoOverflow(page, width);
+          const composer = await root.locator('.pa-composer').boundingBox();
+          assert.ok(composer && composer.y >= 0 && composer.y + composer.height <= height);
           await page.screenshot({ path: join(output, `home-${name}.png`), animations: 'disabled' });
           const trigger = root.getByRole('button', { name: '查看待确认事项' });
           await trigger.click();
@@ -196,17 +198,28 @@ try {
           await page.waitForFunction(
             () => document.activeElement?.getAttribute('aria-label') === '查看待确认事项',
           );
-          await root.getByRole('button', { name: 'Chronicle', exact: true }).click();
-          await root.getByRole('button', { name: '记忆', exact: true }).click();
+          const recall = root.getByRole('button', { name: '回忆', exact: true });
+          await recall.click();
+          const recallPanel = root.getByRole('dialog', { name: '回忆' });
+          await recallPanel.getByRole('button', { name: '记忆', exact: true }).click();
           assert.equal(await root.locator('.pa-timeline li').count(), 1);
           await page.evaluate(() => window.scrollTo(0, 0));
           await page.screenshot({
             path: join(output, `chronicle-${name}.png`),
             animations: 'disabled',
           });
-          await root.getByRole('button', { name: '今日', exact: true }).click();
+          await page.keyboard.press('Escape');
+          await recallPanel.waitFor({ state: 'hidden' });
+          await recall.evaluate((trigger) => {
+            if (document.activeElement !== trigger) throw new Error('回忆关闭后焦点未恢复');
+          });
+          assert.equal(await root.locator('.pa-care, .pa-hero').count(), 0);
+          assert.equal(
+            await root.getByRole('region', { name: '对话' }).locator('.pa-inline').count(),
+            3,
+          );
 
-          await root.getByText('演示控制', { exact: true }).click();
+          await root.locator('summary[aria-label="演示控制"]').click();
           const scenario = root.getByRole('combobox', { name: '场景', exact: true });
           const prompt = root.getByRole('textbox', { name: '给 Personal Agent 写消息' });
           const send = root.getByRole('button', { name: '发送消息' });
@@ -228,8 +241,19 @@ try {
             .locator('.pa-status')
             .filter({ hasText: /^空闲$/ })
             .waitFor();
+          if (name === '1360x900-dark') {
+            await prompt.fill('第二句合成消息');
+            await prompt.press('Enter');
+            const stream = root.getByRole('region', { name: '对话' });
+            await stream.getByText('第二句合成消息').waitFor();
+            assert.equal(await stream.getByText('离线时保留这段合成草稿').count(), 1);
+            await stream.getByText('先确认最重要的一件事，再回到日程和最近记录。').nth(1).waitFor();
+          }
           await scenario.selectOption('long');
-          await root.getByText(/整理这周横跨多个项目/).waitFor();
+          await root
+            .getByRole('region', { name: '对话' })
+            .getByText(/整理这周横跨多个项目/)
+            .waitFor();
           await assertNoOverflow(page, width);
           await page.evaluate(() => window.scrollTo(0, 0));
           if (name === '320x568-dark')
@@ -419,7 +443,7 @@ try {
       await page.context().addInitScript(installCounters);
       // A fresh profile now opens the signed-out account page, so enter the local demo explicitly.
       await page.goto('astral://app/?demo=personal-agent');
-      await page.getByRole('heading', { name: '今天，从哪里开始？' }).waitFor();
+      await page.getByRole('region', { name: '对话', exact: true }).waitFor();
       for (const [width, height] of [
         [1024, 640],
         [380, 620],
@@ -448,7 +472,7 @@ try {
           results.electron.push({ theme, ...actual, electron: runtime.version });
         }
       }
-      await page.getByText('演示控制', { exact: true }).click();
+      await page.locator('summary[aria-label="演示控制"]').click();
       const field = await selectState(page, '思考', 'thinking');
       await field.scrollIntoViewIfNeeded();
       await field.locator('canvas').waitFor({ state: 'visible' });
