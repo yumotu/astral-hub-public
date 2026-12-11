@@ -51,6 +51,7 @@ import {
   ChevronDown,
   Fish,
   Radar,
+  Orbit,
   MessageSquare,
   ChevronLeft,
   LayoutGrid,
@@ -136,7 +137,14 @@ import {
   type AppDestination,
 } from '../../shared/app-entry.mjs';
 import { briefingFollowRequest } from '../../shared/notification-target.mjs';
-import { appEntryInbox, listenAppEntry, type AppEntry, type EntryRejection } from './app-entry';
+import {
+  appEntryInbox,
+  EXPLORE_PAGE,
+  listenAppEntry,
+  type AppEntry,
+  type EntryRejection,
+  type ShellPage,
+} from './app-entry';
 import { CaptureInbox, CaptureInboxButton } from './CaptureInbox';
 import {
   createCaptureDeliveries,
@@ -318,7 +326,7 @@ function Workspace({
   // seq 每次递增：已经停在设置页时再次定位到同一分组，也要重新滚动过去。
   const [settingsGroupRequest, setSettingsGroupRequest] = useState<{ group: SettingsGroup; seq: number } | null>(null);
   const settingsGroupSeq = useRef(0);
-  const [page, setPage] = useState<Page>(() =>
+  const [page, setPage] = useState<ShellPage>(() =>
     (() => {
       const demo = new URLSearchParams(location.search).get('demo');
       if (demo === 'mail-schedule') return 'workspace';
@@ -333,7 +341,7 @@ function Workspace({
   const [followRequest, setFollowRequest] = useState<SuperAgentFollowRequest>();
   const isConversationPage = page === 'pi' || page === 'superagent' || page === 'focus-radar';
   const investmentScope = JSON.stringify([serverIdentity(settings), session?.user.id || 'guest']);
-  const pageHistory = useRef<Page[]>([]);
+  const pageHistory = useRef<ShellPage[]>([]);
   const unread = useUnread(settings, !!session);
   const [mailNotice, setMailNotice] = useState<{
     id: string;
@@ -699,7 +707,7 @@ function Workspace({
     saveConnection(s);
     setNotice('本机设置已保存，AI 密钥不会同步。');
   }
-  function navigate(p: Page, group?: SettingsGroup) {
+  function navigate(p: ShellPage, group?: SettingsGroup) {
     if (!session && (p === 'personal-agent' || p === 'superagent' || p === 'focus-radar')) p = 'account';
     if (p === 'mail') setMailNotice(null);
     if (p === 'social') setContactNotice(null);
@@ -799,6 +807,7 @@ function Workspace({
             superagent: 'SuperAgent',
             'personal-agent': 'Personal Agent',
             workspace: '工作台',
+            [EXPLORE_PAGE]: '探索',
             mail: '邮件',
             investment: '投资研究',
             'focus-radar': '关注雷达',
@@ -813,24 +822,31 @@ function Workspace({
         )[page];
   const aiConfigured =
     settings.aiMode === 'local' ? !!settings.apiKey.trim() : !!status?.aiConfigured;
-  // 主导航四项：图标 + 名称 + 一行说明；图标栏形态只显示图标与短标签。
-  const nav = [
-    { id: 'personal-agent' as Page, label: 'Personal Agent', rail: '管家', description: '对话与个人记录', icon: Sparkles },
+  // 图标栏形态只显示图标与短标签。
+  const nav: { id: ShellPage; label: string; rail: string; description: string; icon: typeof Orbit }[] = [
+    { id: 'personal-agent', label: 'Personal Agent', rail: '管家', description: '对话与个人记录', icon: Sparkles },
     {
-      id: 'pi' as Page,
+      id: 'pi',
       label: '智能助手',
       rail: '助手',
       description: 'Pi · DSH 深度会话',
       icon: MessageSquare,
     },
     {
-      id: 'workspace' as Page,
+      id: EXPLORE_PAGE,
+      label: '探索',
+      rail: '探索',
+      description: '层级对话与知识锚点',
+      icon: Orbit,
+    },
+    {
+      id: 'workspace',
       label: '工作台',
       rail: '工作台',
       description: '日程与待办',
       icon: CalendarDays,
     },
-    { id: 'social' as Page, label: '联系人', rail: '联系人', description: '消息与好友申请', icon: Users },
+    { id: 'social', label: '联系人', rail: '联系人', description: '消息与好友申请', icon: Users },
   ];
   const shortcutKey = shortcutKeyLabel();
   const shellActions = (
@@ -852,14 +868,16 @@ function Workspace({
       </button>
       <NotificationButton model={notifications} />
       <CaptureInboxButton />
-      <button
-        className="global-theme-toggle"
-        aria-label={appearance === 'dark' ? '切换为浅色主题' : '切换为深色主题'}
-        onClick={toggleTheme}
-      >
-        {appearance === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-        <span>{appearance === 'dark' ? '浅色' : '深色'}</span>
-      </button>
+      {page !== EXPLORE_PAGE && (
+        <button
+          className="global-theme-toggle"
+          aria-label={appearance === 'dark' ? '切换为浅色主题' : '切换为深色主题'}
+          onClick={toggleTheme}
+        >
+          {appearance === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+          <span>{appearance === 'dark' ? '浅色' : '深色'}</span>
+        </button>
+      )}
       <button
         className={`connection-pill ${status ? 'connected' : ''}`}
         aria-label={status ? '个人服务器已连接，打开连接设置' : '连接个人服务器'}
@@ -1138,6 +1156,7 @@ function Workspace({
           )}
           <main
             className={tarotActive ? 'tarot-main page-kit' : isConversationPage ? 'assistant-main' : page === 'mail' ? 'mail-main' : page === 'workspace' ? 'mail-schedule-main' : page === 'investment' ? 'investment-main' : page === 'yushe' ? 'yushe-main' : page === 'plugins' ? 'plugins-main page-kit' : ''}
+            style={page === EXPLORE_PAGE ? { paddingInline: 'clamp(12px, 2.4vw, 32px)', paddingTop: '16px' } : undefined}
             data-panel-swipe={!isConversationPage ? '' : undefined}
             key={page === 'plugins' ? `${page}:${activePluginId}` : page}
           >
@@ -1229,6 +1248,16 @@ function Workspace({
                 prefill={composerPrefill}
                 prefillShown={() => setComposerPrefill(null)}
               />
+            ) : page === EXPLORE_PAGE ? (
+              <Suspense fallback={<p role="status">正在打开探索…</p>}>
+                <ExplorePage
+                  settings={settings}
+                  scope={scope}
+                  connected={!!session && !!status}
+                  onTheme={toggleTheme}
+                  themeLabel={appearance === 'dark' ? '切换为浅色主题' : '切换为深色主题'}
+                />
+              </Suspense>
             ) : page === 'personal-agent' ? (
               <Suspense fallback={<p role="status">正在打开 Personal Agent…</p>}>
                 <PersonalAgentPage key={scope} {...personalAgentProps} />
@@ -1334,7 +1363,7 @@ function Workspace({
                 }}
               />
             )}
-            {!isConversationPage && (
+            {!isConversationPage && page !== EXPLORE_PAGE && (
               <footer>
                 <span>
                   <Sparkle size={12} aria-hidden="true" /> 星屿 · 你的智能工作空间
@@ -1415,7 +1444,7 @@ function SidebarPluginShelf({
   plugins: SidebarPlugin[];
   layout: PluginLayout;
   updateLayout: (next: PluginLayout) => void;
-  page: Page;
+  page: ShellPage;
   activePluginId: string;
   scope: string;
   openPlugin: (plugin: SidebarPlugin) => void;
@@ -3328,6 +3357,25 @@ function Plugins({
   );
 }
 const PersonalAgentPage = lazy(() => import('./PersonalAgentPage'));
+const ExplorePage = lazy(async () => {
+  const [{ default: Explore }, { default: MindUniverseCanvas }, { default: FeynmanModal }] =
+    await Promise.all([
+      import('./ExplorePage'),
+      import('./explore/MindUniverseCanvas'),
+      import('./explore/FeynmanModal'),
+    ]);
+  return {
+    default: function ExploreWithShell(props: React.ComponentProps<typeof Explore>) {
+      return (
+        <Explore
+          {...props}
+          UniverseComponent={MindUniverseCanvas}
+          FeynmanComponent={FeynmanModal}
+        />
+      );
+    },
+  };
+});
 async function mountApp() {
   const params = new URLSearchParams(location.search);
   const demo = params.get('demo');

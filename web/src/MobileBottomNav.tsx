@@ -1,27 +1,29 @@
-import { Sparkles, CalendarDays, Ellipsis, MessageSquare, type LucideIcon } from 'lucide-react';
+import { Sparkles, CalendarDays, Ellipsis, MessageSquare, Orbit, type LucideIcon } from 'lucide-react';
 import type { CSSProperties, JSX } from 'react';
-import type { Page } from './types';
+import { EXPLORE_PAGE, type ShellPage } from './app-entry';
 
 export type MobileBottomNavProps = {
-  page: Page;
+  page: ShellPage;
   moreOpen: boolean;
   unread: { social: number; mail: number; superagent: number };
-  onNavigate: (page: Page) => void;
+  onNavigate: (page: ShellPage) => void;
   onMore: () => void;
 };
 
-type Tab = { page: Page; label: string; icon: LucideIcon };
+type Tab = { page: ShellPage; label: string; icon: LucideIcon };
 
-/** The three pinned tabs. Every other page is reached through 「更多」. */
+/** The pinned tabs. Every other page is reached through 「更多」. */
 const TABS: readonly Tab[] = [
   { page: 'personal-agent', label: 'PA', icon: Sparkles },
   { page: 'pi', label: '助手', icon: MessageSquare },
+  { page: EXPLORE_PAGE, label: '探索', icon: Orbit },
   { page: 'workspace', label: '工作台', icon: CalendarDays },
 ];
 const MORE = TABS.length;
+const COLUMN_COUNT = MORE + 1;
 
 /** The tab that stands for `page`: a pinned tab, or 「更多」 for everything else. */
-function pageTab(page: Page): number {
+function pageTab(page: ShellPage): number {
   const index = TABS.findIndex((tab) => tab.page === page || (page === 'superagent' && tab.page === 'personal-agent'));
   return index < 0 ? MORE : index;
 }
@@ -64,9 +66,12 @@ export function MobileBottomNav({
     <nav
       className="mobile-bottom-nav"
       aria-label="底部导航"
-      style={{ '--active-index': highlighted } as CSSProperties}
+      style={{
+        '--active-index': highlighted,
+        gridTemplateColumns: `repeat(${COLUMN_COUNT}, minmax(0, 1fr))`,
+      } as CSSProperties}
     >
-      <span className="tab-pill" aria-hidden="true" />
+      <span className="tab-pill" aria-hidden="true" style={{ width: `calc((100% - 8px) / ${COLUMN_COUNT})` }} />
       {TABS.map(({ page: target, label, icon: Icon }, index) => (
         <button
           key={target}

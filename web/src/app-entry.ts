@@ -6,8 +6,11 @@ import {
 } from '../../shared/app-entry.mjs';
 import type { AppEntry } from '../../shared/app-entry.mjs';
 import { captureDelivery, type CaptureEntry } from '../../shared/capture-inbox.mjs';
+import type { Page } from './types';
 
 export type { AppEntry };
+export const EXPLORE_PAGE = 'explore';
+export type ShellPage = Page | typeof EXPLORE_PAGE;
 
 type EntryEvents = {
   addListener(
