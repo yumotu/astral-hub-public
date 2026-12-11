@@ -50,6 +50,7 @@ const maxJournalBytes = 192 * 1024;
 const maxInheritedContextBytes = 384 * 1024;
 const maxStoredBytes = 6 * 1024 * 1024;
 const maxResponseBytes = 256 * 1024;
+const defaultByokBaseUrls = ['https://api.openai.com/v1', 'https://api.deepseek.com'];
 const isExplorePath = (path) => path === '/api/explore' || path.startsWith('/api/explore/');
 export { isExplorePath };
 
@@ -126,7 +127,7 @@ async function lookupWithSignal(lookup, hostname, signal) {
 }
 
 function createByok({
-  baseUrls = (process.env.EXPLORE_BYOK_BASE_URLS ?? '').split(','),
+  baseUrls = process.env.EXPLORE_BYOK_BASE_URLS?.split(',') ?? defaultByokBaseUrls,
   lookup = dnsLookup,
   request = httpsRequest,
 } = {}) {
