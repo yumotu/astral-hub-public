@@ -10,6 +10,27 @@ type Props = {
   quality?: 'auto' | 'low' | 'static';
 };
 
+// Precomputed elliptical star-lattice coordinates (64 desktop / 28 mobile / 12 low)
+function buildLattice(cols: number, rows: number, limit: number) {
+  const pts: Array<{ nx: number; ny: number; dist: number; bucket: number }> = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const nx = cols === 1 ? 0 : (c / (cols - 1)) * 2 - 1;
+      const ny = rows === 1 ? 0 : (r / (rows - 1)) * 2 - 1;
+      const dist = Math.hypot(nx, ny);
+      if (dist <= 1.04) pts.push({ nx, ny, dist, bucket: (r + c) % 3 });
+    }
+  }
+  pts.sort((a, b) => a.dist - b.dist);
+  return pts.slice(0, limit);
+}
+
+const LATTICE_BY_TIER = {
+  desktop: buildLattice(9, 9, 64),
+  mobile: buildLattice(7, 5, 28),
+  low: buildLattice(4, 3, 12),
+} as const;
+
 export default function PaParticles({
   state,
   activity = 0.6,
@@ -42,11 +63,7 @@ export default function PaParticles({
     let backingTier: string | undefined;
     let backingDpr = 0;
     el.style.visibility = 'hidden';
-    const seeds = Array.from({ length: 64 }, (_, i) => ({
-      angle: i * 2.3999632,
-      orbit: 0.32 + ((i * 37) % 64) / 105,
-      size: 0.75 + (i % 8) / 7,
-    }));
+
     const motion = createPaMotion({
       request: (callback: FrameRequestCallback) => requestAnimationFrame(callback),
       cancel: (id: number) => cancelAnimationFrame(id),
@@ -70,30 +87,58 @@ export default function PaParticles({
           backingDpr = devicePixelRatio;
         }
         const t = elapsed / 1000;
-        const radius = Math.min(el.width, el.height) / 2;
-        ctx.clearRect(0, 0, el.width, el.height);
-        const pulse = Math.sin(t * 4);
+        const cx = el.width / 2;
+        const cy = el.height / 2;
+        const span = Math.min(el.width, el.height) * 0.43;
+        const baseDot = Math.max(1.2, span / 26);
+        const pts = LATTICE_BY_TIER[tier];
+        const limit = Math.min(count, pts.length);
         const intensity = Math.max(0, Math.min(1, props.current.activity));
-        const turn = mode === 'thinking' ? t * 0.8 : t * 0.23;
-        const spread =
-          mode === 'listening'
-            ? 0.65 + pulse * 0.07
-            : mode === 'speaking'
-              ? 0.9 + pulse * intensity * 0.16
-              : mode === 'proactive'
-                ? 0.65 + Math.min(t / 0.6, 1) * 0.47
-                : 0.85;
-        for (let color = 0; color < colors.length; color++) {
+
+        ctx.clearRect(0, 0, el.width, el.height);
+
+        // Exactly 3 batched fill() calls per frame (preserves profiler & GPU batching contract)
+        for (let bucket = 0; bucket < 3; bucket++) {
           ctx.beginPath();
-          ctx.fillStyle = colors[color];
-          ctx.globalAlpha = mode === 'proactive' ? Math.max(0.22, 0.95 - t) : 0.8;
-          for (let i = color; i < count; i += colors.length) {
-            const { angle, orbit, size } = seeds[i];
-            const a = angle + turn + 0.09 * Math.sin(t * 2 + i);
-            const r = radius * orbit * spread;
-            const x = el.width / 2 + Math.cos(a) * r;
-            const y = el.height / 2 + Math.sin(a) * r * 0.92;
-            const dot = (size * radius) / 64;
+          ctx.fillStyle = colors[bucket];
+          ctx.globalAlpha =
+            mode === 'proactive'
+              ? Math.max(0.24, 0.94 - t * 1.15)
+              : mode === 'thinking'
+                ? 0.86
+                : 0.78;
+          for (let i = 0; i < limit; i++) {
+            const pt = pts[i];
+            if (pt.bucket !== bucket) continue;
+            let scale = 1;
+            let dot = baseDot * (1.12 - pt.dist * 0.38);
+
+            if (mode === 'listening') {
+              const pulse = 0.5 + 0.5 * Math.sin(t * 5.2);
+              const ring = Math.exp(-Math.pow((pt.dist - 0.52) / 0.25, 2));
+              scale = 0.88 - 0.05 * pulse;
+              dot *= 0.85 + ring * 0.65;
+            } else if (mode === 'thinking') {
+              const breath = 0.5 + 0.5 * Math.sin(t * 4.2 - pt.dist * 1.6);
+              const core = Math.exp(-Math.pow(pt.dist / 0.5, 2));
+              scale = 0.76 - 0.07 * breath;
+              dot *= 0.75 + core * 0.9;
+            } else if (mode === 'speaking') {
+              const phase = (t * 1.1) % 1;
+              const w1 = Math.exp(-Math.pow((pt.dist - phase) / 0.2, 2));
+              const w2 = Math.exp(-Math.pow((pt.dist - ((phase + 0.5) % 1)) / 0.2, 2));
+              const wave = Math.max(w1, w2);
+              scale = 1 + wave * 0.08 * intensity;
+              dot *= 0.82 + wave * 0.72;
+            } else if (mode === 'proactive') {
+              const p = Math.min(t / 0.55, 1);
+              const band = Math.exp(-Math.pow((pt.dist - p * 1.12) / 0.22, 2));
+              scale = 1 + band * 0.06;
+              dot *= 0.82 + band * 0.95;
+            }
+
+            const x = cx + pt.nx * span * scale;
+            const y = cy + pt.ny * span * scale * 0.94;
             ctx.moveTo(x + dot, y);
             ctx.arc(x, y, dot, 0, Math.PI * 2);
           }

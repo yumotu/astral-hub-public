@@ -18,6 +18,12 @@
   --radius-panel: 28px;
   --leading-reading: 1.55;
   --type-display: clamp(2rem, 4.8vw, 3.75rem);
+  --font-sans: 'Google Sans', 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  --pa-confirm: #b45309;
+  --pa-confirm-border: rgba(180, 83, 9, 0.32);
+  --pa-composer-shadow: 0 4px 20px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --pa-composer-focus: 0 8px 28px rgba(77, 107, 254, 0.14), 0 0 0 3px rgba(77, 107, 254, 0.12);
+  --pa-spotlight: rgba(77, 107, 254, 0.1);
   --surface-soft: #f7f8fa;
   --surface-active: #eef1f7;
   --surface-deep: #f2f3f5;
@@ -110,6 +116,11 @@
   --glow-blue: #789cff;
   --glow-violet: #b393ff;
   --glow-cyan: #58cfda;
+  --pa-confirm: #fbbf24;
+  --pa-confirm-border: rgba(251, 191, 36, 0.34);
+  --pa-composer-shadow: 0 6px 24px rgba(0, 0, 0, 0.34), 0 1px 3px rgba(0, 0, 0, 0.24);
+  --pa-composer-focus: 0 10px 32px rgba(107, 134, 255, 0.2), 0 0 0 3px rgba(107, 134, 255, 0.18);
+  --pa-spotlight: rgba(120, 156, 255, 0.14);
   --surface-soft: #111316;
   --surface-active: #23262b;
   --surface-deep: #1e2024;
@@ -775,4 +786,232 @@ body,
 
 @media (max-width: 768px) {
   :root { --topbar-height: 48px; }
+}
+
+/* Personal Agent motion. */
+@keyframes m3Pop {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+:is(html[data-motion='reduced'] .pa-page, .pa-page[data-motion='reduced']) *,
+:is(html[data-motion='reduced'] .pa-page, .pa-page[data-motion='reduced']) *::before {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pa-page *,
+  .pa-page *::before {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Personal Agent — Gemini Material 3 Expressive surface & spring motion skin. */
+.pa-page {
+  --pa-radius-bubble: 18px;
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-spring-gentle: cubic-bezier(0.22, 1.18, 0.36, 1);
+  font-family: var(--font-sans);
+  background: var(--surface-canvas);
+  color: var(--text);
+}
+.pa-page button {
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease,
+    box-shadow 0.22s ease, opacity 0.18s ease, transform 0.32s var(--ease-spring);
+}
+.pa-page button:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.pa-identity svg {
+  color: var(--accent);
+  transition: transform 0.36s var(--ease-spring);
+}
+.pa-identity:hover svg {
+  transform: rotate(90deg) scale(1.1);
+}
+.pa-tabs,
+.pa-ideas button,
+.pa-live-actions button,
+.pa-legacy,
+.pa-section-heading button,
+.pa-notice button,
+.pa-theme,
+.pa-source form button,
+.pa-empty,
+.pa-notice,
+.pa-card,
+.pa-exchange p,
+.pa-timeline li {
+  background: var(--surface-group);
+}
+.pa-tabs button,
+.pa-filters button,
+.pa-control-body button,
+.pa-date,
+.pa-section-heading button,
+.pa-timeline small,
+.pa-source small,
+.pa-chronicle > p,
+.pa-controls,
+.pa-empty,
+.pa-notice,
+.pa-card-detail,
+.pa-timeline-body span,
+.pa-day,
+.pa-section-heading h2 {
+  color: var(--text-secondary);
+}
+.pa-tabs button[aria-current],
+.pa-filters button[aria-pressed='true'],
+.pa-control-body button[aria-pressed='true'] {
+  background: var(--surface-content);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+.pa-theme:hover,
+.pa-source form button:hover,
+.pa-ideas button:hover,
+.pa-live-actions button:hover,
+.pa-section-heading button:hover {
+  background: var(--surface-state);
+  transform: translateY(-1px) scale(1.03);
+}
+.pa-timeline button:hover {
+  background: var(--surface-content);
+  transform: scale(1.06);
+}
+.pa-hero {
+  animation: m3Pop 0.38s var(--ease-spring-gentle);
+}
+.pa-chronicle {
+  animation: m3Pop 0.36s var(--ease-spring-gentle);
+}
+.pa-hero h1,
+.pa-chronicle h1 {
+  font-family: var(--font-sans);
+}
+.pa-hero h1 {
+  background: linear-gradient(95deg, var(--text) 56%, var(--glow-blue));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+.pa-status {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.pa-status[data-state='idle'] {
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+  opacity: 0.72;
+}
+.pa-composer {
+  background: var(--surface-content);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--pa-composer-shadow);
+  transition: transform 0.36s var(--ease-spring), box-shadow 0.22s ease, border-color 0.2s ease;
+}
+.pa-composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--pa-composer-focus);
+  transform: translateY(-2px) scale(1.005);
+}
+.pa-page .pa-composer textarea::placeholder {
+  color: var(--muted);
+}
+.pa-send {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.pa-send:hover:not(:disabled) {
+  transform: scale(1.08);
+}
+.pa-send:disabled {
+  opacity: 0.42;
+}
+.pa-exchange p {
+  animation: m3Pop 0.32s var(--ease-spring);
+}
+.pa-exchange p:first-child {
+  background: var(--surface-state);
+}
+.pa-card {
+  --mx: 50%;
+  --my: 50%;
+  border: 1px solid transparent;
+}
+.pa-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(200px circle at var(--mx) var(--my), var(--pa-spotlight), transparent 70%);
+  transition: opacity 0.22s ease;
+}
+.pa-card:hover::before {
+  opacity: 1;
+}
+.pa-card:hover {
+  background: var(--surface-state);
+  border-color: var(--border-strong);
+  transform: translateY(-3px) scale(1.012);
+  box-shadow: var(--shadow-md);
+}
+.pa-card:active {
+  transform: scale(0.975);
+}
+.pa-card[data-kind='review'] {
+  border-color: var(--pa-confirm-border);
+  box-shadow: inset 3px 0 0 var(--pa-confirm);
+}
+.pa-card-foot {
+  color: var(--accent);
+}
+.pa-card[data-kind='review'] .pa-card-meta > span:first-child,
+.pa-card[data-kind='review'] .pa-card-foot {
+  color: var(--pa-confirm);
+}
+.pa-timeline {
+  border-left: 1px solid var(--border-strong);
+}
+.pa-timeline li {
+  transition: background 0.18s ease, transform 0.32s var(--ease-spring);
+}
+.pa-timeline li::before {
+  content: '';
+  position: absolute;
+  left: -21px;
+  top: 18px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--surface-canvas);
+  border: 2px solid var(--border-strong);
+}
+.pa-timeline li[data-kind='review']::before {
+  background: var(--pa-confirm);
+  border-color: var(--pa-confirm);
+}
+.pa-timeline li:hover {
+  background: var(--surface-state);
+  transform: translateX(3px);
+}
+.pa-source {
+  background: var(--surface-content);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+}
+.pa-source::backdrop {
+  background: var(--scrim);
+}
+.pa-source h2 {
+  color: var(--text);
+}
+.pa-control-body select {
+  background: var(--surface-content);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
 }

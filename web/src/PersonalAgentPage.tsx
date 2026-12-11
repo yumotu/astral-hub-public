@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -83,6 +83,13 @@ function initialScenario(): Scenario {
   return value && Object.hasOwn(scenarios, value) ? (value as Scenario) : 'normal';
 }
 
+function trackSpotlight(event: PointerEvent<HTMLElement>) {
+  const el = event.currentTarget;
+  const r = el.getBoundingClientRect();
+  el.style.setProperty('--mx', `${event.clientX - r.left}px`);
+  el.style.setProperty('--my', `${event.clientY - r.top}px`);
+}
+
 export default function PersonalAgentPage({
   demo = false,
   onAssistant,
@@ -157,7 +164,12 @@ export default function PersonalAgentPage({
   }
 
   return (
-    <section className={`pa-page${demo ? ' pa-demo' : ''}`} aria-label="Personal Agent">
+    <section
+      className={`pa-page${demo ? ' pa-demo' : ''}`}
+      data-view={view}
+      data-motion={staticMotion ? 'reduced' : undefined}
+      aria-label="Personal Agent"
+    >
       <div className="pa-layout">
         <header className="pa-header">
           <div className="pa-identity">
@@ -199,21 +211,18 @@ export default function PersonalAgentPage({
           <>
             <section className="pa-hero" aria-labelledby="pa-title">
               <div className="pa-intro">
-                <span className="pa-date">{demo ? '12 月 10 日 · 星期四' : '你的个人助理'}</span>
+                <div className="pa-eyebrow">
+                  <span className="pa-date">{demo ? '12 月 10 日 · 星期四' : '你的个人助理'}</span>
+                  <span className="pa-status" data-state={visual} role="status">
+                    {stateLabels[visual]}
+                  </span>
+                </div>
                 <h1 id="pa-title" ref={heading}>
                   今天，从哪里开始？
                 </h1>
-                <p>
-                  {demo
-                    ? '把零散的想法交给我，我们一起理出下一步。'
-                    : '从对话、计划和个人记录开始。'}
-                </p>
               </div>
               <div className="pa-presence">
                 <PaParticles state={visual} foreground quality={staticMotion ? 'static' : 'auto'} />
-                <span className="pa-status" role="status">
-                  {stateLabels[visual]}
-                </span>
               </div>
               {demo ? (
                 <div className="pa-dialogue">
@@ -244,9 +253,16 @@ export default function PersonalAgentPage({
                       rows={1}
                       maxLength={1000}
                       aria-label="给 Personal Agent 写消息"
-                      placeholder="写下今天的想法…"
+                      placeholder="问问星屿，或记一条想法…"
                       value={draft}
-                      onChange={(event) => setDraft(event.target.value)}
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        setDraft(next);
+                        if (!offline && !failed) {
+                          if (next.trim() && visual === 'idle') setVisual('listening');
+                          else if (!next.trim() && visual === 'listening') setVisual('idle');
+                        }
+                      }}
                       onKeyDown={(event) => {
                         if (
                           event.key === 'Enter' &&
@@ -265,7 +281,7 @@ export default function PersonalAgentPage({
                       aria-label="发送消息"
                       disabled={offline || failed || !draft.trim() || exchange?.replied === false}
                     >
-                      <ArrowUp size={19} aria-hidden="true" />
+                      <ArrowUp size={18} aria-hidden="true" />
                     </button>
                   </form>
                   {!offline && !failed && (
@@ -280,7 +296,6 @@ export default function PersonalAgentPage({
                           }}
                         >
                           {sample}
-                          <ArrowUpRight size={13} aria-hidden="true" />
                         </button>
                       ))}
                     </div>
@@ -313,20 +328,24 @@ export default function PersonalAgentPage({
                     <button
                       type="button"
                       className="pa-card"
+                      data-kind={item.id}
                       key={item.id}
                       aria-label={item.action}
+                      onPointerMove={trackSpotlight}
                       onClick={(event) => openSource(item, event.currentTarget)}
                     >
-                      <span className="pa-card-icon">
-                        <item.icon size={18} aria-hidden="true" />
+                      <span className="pa-card-meta">
+                        <span>{item.source}</span>
+                        <span>{item.time}</span>
                       </span>
                       <span className="pa-card-text">
-                        <small>
-                          {item.source} · {item.time}
-                        </small>
                         <strong>{titleOf(item)}</strong>
+                        <span className="pa-card-detail">{item.detail}</span>
                       </span>
-                      <ArrowUpRight size={16} aria-hidden="true" />
+                      <span className="pa-card-foot">
+                        <span>{item.action}</span>
+                        <ArrowRight size={14} aria-hidden="true" />
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -381,22 +400,20 @@ export default function PersonalAgentPage({
                     <h2 className="pa-day">{day}</h2>
                     <ol className="pa-timeline" aria-label={day}>
                       {entries.map((item) => (
-                        <li key={item.id}>
-                          <span className="pa-card-icon">
-                            <item.icon size={18} aria-hidden="true" />
-                          </span>
-                          <div>
+                        <li key={item.id} data-kind={item.id}>
+                          <div className="pa-timeline-body">
                             <small>
                               {item.time.slice(day.length).trim()} · {item.source}
                             </small>
                             <strong>{titleOf(item)}</strong>
+                            <span>{item.detail}</span>
                           </div>
                           <button
                             type="button"
                             aria-label={item.action}
                             onClick={(event) => openSource(item, event.currentTarget)}
                           >
-                            <ArrowRight size={18} aria-hidden="true" />
+                            <ArrowRight size={17} aria-hidden="true" />
                           </button>
                         </li>
                       ))}
