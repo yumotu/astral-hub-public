@@ -31,6 +31,7 @@ import { createPluginUI } from './plugin-ui.mjs';
 import { createNotifications } from './notifications.mjs';
 import { createFocusRadar } from './focus-radar.mjs';
 import { createSuperAgentComputer } from './superagent-computer.mjs';
+import { createPersonalAgent } from './personal-agent.mjs';
 import { createPersonalAgenda } from './personal-agenda.mjs';
 import { createPersonalBriefings } from './personal-briefings.mjs';
 import { createPersonalSchedules, cyclePiDispatch } from './personal-schedules.mjs';
@@ -356,6 +357,9 @@ export async function createApp(options = {}) {
     dph: superagentDph,
     stopPi: (owner, id, revision) => community.stopSubagent(owner, id, revision),
     refreshPi: () => community.syncSubagents(),
+  });
+  const personalAgent = createPersonalAgent(store.db, {
+    now: options.now, secret: token, computer: superagentComputer, projectManagement, focusRadar,
   });
   const investmentResearch = createInvestmentResearch(store.db, {
     service: domesticInvestment.service,
@@ -795,6 +799,7 @@ export async function createApp(options = {}) {
           const expected = Buffer.from(token);
           const legacy = supplied.length === expected.length && timingSafeEqual(supplied, expected);
           const actor = legacy ? null : community.accounts.authenticate(supplied.toString());
+          if (personalAgent.handle(req, url, res, actor)) return;
           if (!legacy && !actor) throw fail(401, '登录已过期或访问令牌无效，请重新登录。');
           const owner = actor?.space ?? 'legacy';
           if (url.pathname === '/api/auth/logout' && req.method === 'POST' && actor)
