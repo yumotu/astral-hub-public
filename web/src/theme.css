@@ -850,7 +850,7 @@ body,
 .pa-section-heading button,
 .pa-notice button,
 .pa-theme,
-.pa-source form button,
+.pa-source-close,
 .pa-empty,
 .pa-notice,
 .pa-card,
@@ -883,7 +883,7 @@ body,
   box-shadow: var(--shadow-sm);
 }
 .pa-theme:hover,
-.pa-source form button:hover,
+.pa-source-close:hover,
 .pa-ideas button:hover,
 .pa-live-actions button:hover,
 .pa-section-heading button:hover {
@@ -970,11 +970,10 @@ body,
 .pa-card:hover {
   background: var(--surface-state);
   border-color: var(--border-strong);
-  transform: translateY(-3px) scale(1.012);
   box-shadow: var(--shadow-md);
 }
 .pa-card:active {
-  transform: scale(0.975);
+  filter: brightness(0.96);
 }
 .pa-card[data-kind='review'] {
   border-color: var(--pa-confirm-border);
@@ -1028,4 +1027,174 @@ body,
   background: var(--surface-content);
   color: var(--text);
   border: 1px solid var(--border-strong);
+}
+
+/* The app shell and conversation share the visible viewport, including the phone navigation. */
+.workspace:has(> main > .pa-conversation) > main {
+  max-width: none;
+  padding: 0;
+}
+main:has(> .pa-conversation) > footer { display: none; }
+.pa-page.pa-conversation {
+  height: calc(var(--app-viewport-height, 100dvh) - var(--topbar-height) - var(--bottom-nav-space, 0px));
+  padding: 0;
+}
+.pa-conversation .pa-layout {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  height: 100%;
+  max-width: none;
+}
+.pa-conversation .pa-header {
+  padding: 0 clamp(10px, 3vw, 32px);
+  min-height: 48px;
+  gap: 5px;
+  flex-wrap: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+.pa-conversation .pa-tabs {
+  margin-left: auto;
+  background: none;
+}
+.pa-conversation .pa-status:empty { display: none; }
+.pa-conversation .pa-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pa-conversation .pa-field {
+  flex: 0 0 32px;
+  height: 32px;
+  border-radius: 50%;
+  isolation: isolate;
+}
+.pa-conversation .pa-orb {
+  border-radius: inherit;
+  background: radial-gradient(circle, #a594ff 1px, transparent 1.5px) center / 5px 5px,
+    radial-gradient(circle at 48% 44%, #8a72dfaa, #718ef53d 52%, transparent 72%);
+  transform: scale(.9);
+  animation: pa-breathe 5s ease-in-out infinite alternate;
+}
+@keyframes pa-breathe { to { transform: scale(1.06); opacity: .76; } }
+.pa-stream {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.pa-stream-content, .pa-messages {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+}
+.pa-stream-content, .pa-dock {
+  width: min(100%, 720px);
+  margin-inline: auto;
+  padding-inline: clamp(10px, 3vw, 24px);
+}
+.pa-stream-content { padding-block: 16px; }
+.pa-message {
+  width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.pa-message p, .pa-inline p { margin: 0; white-space: pre-wrap; }
+.pa-message:empty, .pa-messages:empty { display: none; }
+.pa-message[data-role='user'] {
+  justify-self: end;
+  max-width: min(90%, 60ch);
+  padding: 9px 14px;
+  background: var(--surface-state);
+  border-radius: var(--pa-radius-bubble) var(--pa-radius-bubble) 5px var(--pa-radius-bubble);
+}
+.pa-message small, .pa-inline :is(small, span) { color: var(--muted); }
+.pa-inline {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  width: min(100%, 470px);
+  padding: 10px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-elevated);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.pa-inline[data-kind='attention'] { border-inline-start: 3px solid var(--pa-confirm); }
+.pa-inline .pa-ideas, .pa-message .pa-ideas { margin-top: 4px; }
+.pa-dock {
+  position: relative;
+  display: grid;
+  justify-content: stretch;
+  align-items: stretch;
+  gap: 5px;
+  padding-block: 6px max(9px, calc(env(safe-area-inset-bottom) - var(--bottom-nav-space, 0px)));
+}
+.pa-dock .pa-ideas { margin: 0; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+.pa-dock .pa-ideas button { min-height: 29px; padding-inline: 9px; }
+.pa-dock .pa-notice { padding: 5px 8px; overflow-wrap: anywhere; }
+.pa-conversation .pa-composer {
+  display: grid;
+  gap: 4px;
+  min-height: 50px;
+  padding: 4px 5px;
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--surface-elevated) 82%, transparent);
+  backdrop-filter: blur(16px);
+}
+.pa-compose-row {
+  display: flex;
+  align-items: end;
+  min-width: 0;
+  gap: 2px;
+}
+.pa-compose-row .pa-theme { background: transparent; }
+.pa-conversation .pa-composer textarea { field-sizing: content; padding-block: 8px; }
+.pa-conversation .pa-send { margin-inline-start: 2px; }
+.pa-attachments { display: flex; padding-inline: 5px; gap: 4px; overflow-x: auto; }
+.pa-attachments button {
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pa-preferences {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 4px);
+  right: clamp(10px, 3vw, 24px);
+  display: grid;
+  gap: 6px;
+  width: min(290px, calc(100% - 20px));
+  max-height: min(300px, 49dvh);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-lg);
+}
+.pa-preferences label { display: grid; grid-template-columns: 5em minmax(0, 1fr); align-items: center; gap: 5px; }
+.pa-preferences :is(select, button) { min-height: 36px; }
+.pa-preferences button { text-align: start; }
+.pa-panel {
+  inset: 8px 8px 8px auto;
+  margin: 0;
+  width: min(460px, calc(100% - 16px));
+  max-height: calc(var(--app-viewport-height, 100dvh) - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.pa-panel .pa-chronicle { padding-block: 0; }
+.pa-panel .pa-filters { margin-top: 0; }
+@media (max-width: 768px) {
+  .pa-page.pa-conversation {
+    height: calc(var(--app-viewport-height, 100dvh) - var(--topbar-height) - env(safe-area-inset-top) - var(--bottom-nav-space, 0px));
+  }
+  .pa-conversation .pa-header .pa-tabs button { padding-inline: 6px; }
+  .pa-conversation .pa-status { padding-inline: 3px; font-size: 11px; }
+  .pa-panel { padding: 12px; }
 }

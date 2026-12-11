@@ -121,6 +121,10 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 7px;
 }
+.sa-agenda .sa-planning-pair {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+}
+.sa-agenda .sa-planning-actions button { white-space: nowrap; }
 .sa-planning-form .sa-planning-check { display: flex; align-items: center; gap: 7px; }
 .sa-planning-check input { accent-color: var(--accent); }
 .sa-planning-archive { margin-inline-start: auto; }

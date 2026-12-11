@@ -552,7 +552,7 @@ function PersonalAgentDemo({
         {source && (
           <>
             <form method="dialog">
-              <button type="submit" aria-label="关闭原记录">
+              <button className="pa-source-close" type="submit" aria-label="关闭原记录">
                 <X size={19} aria-hidden="true" />
               </button>
             </form>
