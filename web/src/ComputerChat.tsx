@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
 import { FileWorkbenchProvider, FileWorkbenchPanel } from './FileWorkbench';
 import { usePiTasks } from './pi-tasks';
 import { ConversationEngineSettings, ConversationSegmentHistory } from './UnifiedConversations';
@@ -709,7 +710,7 @@ export function ComputerChat({
                 aria-label="关闭附件错误"
                 onClick={() => setUploadError('')}
               >
-                ×
+                <X size={15} aria-hidden="true" />
               </button>
             </div>
           )}

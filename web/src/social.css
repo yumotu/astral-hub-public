@@ -622,6 +622,7 @@
 }
 .social-map {
   position: relative;
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: 0;
   aspect-ratio: 2 / 1;
   padding: 0;

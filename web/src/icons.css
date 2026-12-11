@@ -2,7 +2,8 @@
 :root {
   --icon-stroke: 1.75;
 }
-.lucide {
+svg.lucide {
+  stroke: currentColor;
   stroke-width: var(--icon-stroke);
   flex-shrink: 0;
   vertical-align: middle;
