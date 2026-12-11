@@ -243,10 +243,20 @@ try {
   await page.screenshot({ path: join(output, 'desktop-hierarchy.png') });
   const cardColor = (target) =>
     card(target).evaluate((node) => getComputedStyle(node).backgroundColor);
+  const divergentColor = (target) =>
+    target.locator('.explore-page').evaluate((node) =>
+      getComputedStyle(node).getPropertyValue('--explore-rel-divergent').trim(),
+    );
   const light = await cardColor(page);
+  assert.equal(await divergentColor(page), '#0e7490');
   await page.getByRole('button', { name: '切换为深色主题' }).click();
   await page.getByRole('button', { name: '切换为浅色主题' }).waitFor();
+  await page.waitForFunction((previousColor) => {
+    const active = document.querySelector('.explore-card-active');
+    return active && getComputedStyle(active).backgroundColor !== previousColor;
+  }, light);
   assert.notEqual(await cardColor(page), light);
+  assert.equal(await divergentColor(page), '#22d3ee');
   await page.getByRole('button', { name: '切换为浅色主题' }).click();
 
   await page.getByRole('button', { name: '返回上上层：实验记录' }).click();

@@ -1,5 +1,5 @@
-import { isInvestmentDemo } from './investment-demo-route';
-export { isInvestmentDemo } from './investment-demo-route';
+import { isInvestmentDemo } from './investment-demo-route.ts';
+export { isInvestmentDemo } from './investment-demo-route.ts';
 
 const asOf = '2026-11-21T15:30:00.000+08:00';
 

@@ -54,8 +54,10 @@ async function screenshot(page, result, name) {
   const geometry = await page.evaluate(() => ({
     viewport: document.documentElement.clientWidth,
     width: document.documentElement.scrollWidth,
+    petControls: document.querySelectorAll('.pet-overlay, .pet-page, [aria-label*="桌宠"]').length,
   }));
   assert.ok(geometry.width <= geometry.viewport, JSON.stringify({ name, ...geometry }));
+  assert.equal(geometry.petControls, 0, name + ' mounted a pet control');
   await page.screenshot({ path: resolve(output, result.device + '-' + name + '.png'), animations: 'disabled' });
   result.pages.push(name);
 }
@@ -323,6 +325,7 @@ try {
     assert.deepEqual(result.errors, [], result.device + ' browser errors');
     assert.deepEqual(result.blocked, [], result.device + ' external network');
     assert.deepEqual(result.api.filter(({ status }) => status >= 400), [], result.device + ' simulated API failures');
+    assert.deepEqual(result.api.filter(({ path }) => /(?:^|\/)pet(?:\/|$)/.test(path)), [], result.device + ' pet API requests');
     assert.equal(result.pages.length, 8, result.device);
   }
   console.log('8 pages × 2 viewports passed; zero API requests reached the static host.');
