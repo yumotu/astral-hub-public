@@ -131,7 +131,7 @@ nav.mobile-bottom-nav {
     bottom: 0;
     z-index: var(--z-bottom-nav);
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(var(--bottom-nav-columns, 5), minmax(0, 1fr));
     grid-template-rows: var(--bottom-nav-height);
     gap: 0;
     height: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
@@ -162,7 +162,7 @@ nav.mobile-bottom-nav {
     left: 4px;
     top: 7px;
     display: block;
-    width: calc((100% - 8px) / 4);
+    width: calc((100% - 8px) / var(--bottom-nav-columns, 5));
     height: 30px;
     pointer-events: none;
     /* 选中项由 MobileBottomNav 写入 --active-index；指示条只移动 transform。 */

@@ -36,9 +36,9 @@ test('save feedback is announced inside the card that triggered it', async () =>
 
 test('connection entries open the connection group and page entries stay at the top', async () => {
   const main = await read('main.tsx');
-  // 导航项与命令面板的页面入口打开设置页顶部，其余六处入口直接定位到「连接与服务」。
+  // 导航项与命令面板的页面入口打开设置页顶部，其余四处入口直接定位到「连接与服务」。
   assert.equal(main.match(/navigate\('settings'\)/g)?.length, 2);
-  assert.equal(main.match(/navigate\('settings', 'connection'\)/g)?.length, 6);
+  assert.equal(main.match(/navigate\('settings', 'connection'\)/g)?.length, 4);
   assert.match(
     main,
     /aria-label=\{status \? '个人服务器已连接，打开连接设置' : '连接个人服务器'\}\s+onClick=\{\(\) => navigate\('settings', 'connection'\)\}/,
@@ -54,6 +54,9 @@ test('the two-column settings layout and its styles are gone', async () => {
   for (const name of files) {
     assert.doesNotMatch(await read(name), /settings-layout|settings-main|connection-principle|sync-card/, `${name} 仍引用旧设置页类名`);
   }
-  // 设置页样式在其余页面样式之后加载，才能覆盖通用的卡片和表单规则。
-  assert.match(await read('main.tsx'), /import '\.\/yushe\.css';\nimport '\.\/settings\.css';/);
+  // 全局加载的设置样式在通用规则之后生效，鱼社专用样式随页面加载。
+  const main = await read('main.tsx');
+  assert.match(main, /import '\.\/page-kit\.css';[\s\S]*?import '\.\/settings\.css';/);
+  assert.doesNotMatch(main, /import '\.\/yushe\.css';/);
+  assert.match(await read('YushePage.tsx'), /import '\.\/yushe\.css';/);
 });

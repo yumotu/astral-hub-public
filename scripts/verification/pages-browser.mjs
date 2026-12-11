@@ -1,4 +1,4 @@
-// 联系人、学习、塔罗三个内容页的界面验收：进程内启动应用（临时数据目录 + 合成管理员 + 合成数据），
+// 内容页、应用导航和冷首屏的界面验收：进程内启动应用（临时数据目录 + 合成管理员 + 合成数据），
 // 用无头 Chrome 按视口 × 主题矩阵打开真实页面，实际点击标签、对话、题目、抽牌流程、手记与图鉴，
 // 读取页面里的状态、截图并记录客观度量。
 // 分三轮：normal（常规数据，完整矩阵与全部检查）、dense（长列表与长文本，只看布局）、empty（没有数据，看空状态）。
@@ -14,7 +14,7 @@
 //          ASTRAL_CHROME_PATH 可覆盖 Chrome 可执行文件路径；ASTRAL_PAGES_ROUNDS 只跑指定的几轮、ASTRAL_PAGES_RUNS 只跑指定的页面（调试用）。
 // 退出码：0 正常；1 存在不符合检查项、页面脚本异常或外部请求；2 启动失败。
 // 不读取 .env、不访问外网，应用与静态服务只监听 127.0.0.1；凭据全部为随机合成值，结束时清理临时数据目录。
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,7 +52,7 @@ const runsFilter = (process.env.ASTRAL_PAGES_RUNS || '').trim();
 await mkdir(outputDir, { recursive: true });
 const results = [];
 const issues = [];
-const ENTRIES = { social: '消息与好友申请', learning: '讲解、练习与错题本', tarot: '抽牌、图鉴与手记' };
+const ENTRIES = { social: /^联系人/, learning: /^打开插件 学习/, tarot: /^打开插件 塔罗/ };
 // 这些容器本来就裁切装饰性的溢出内容（静心面板的月牙与地平线、图鉴里扇形摆放的牌面）。
 const INTENTIONAL_CLIP = /^(tarot-moment|deck-intro)$/;
 
@@ -83,6 +83,10 @@ const LAYOUT = `(() => {
       const drawer = el.querySelector(':scope > .page-section-panel[aria-hidden="true"][inert]');
       if (drawer && drawer.getBoundingClientRect().left >= el.getBoundingClientRect().right - 1) continue;
     }
+    // The phone chat clips its translated, inert list behind the visible detail pane.
+    // Inspect overflow in the visible pane and the document independently.
+    if (cs.overflowX === 'hidden' && el.matches('.social-chat[data-view="detail"]:not([data-anim])') &&
+        el.querySelector(':scope > .social-list[inert][aria-hidden="true"]') && Math.abs(el.scrollLeft) <= 1) continue;
     if (cs.overflowX === 'auto' || cs.overflowX === 'scroll') continue;
     if (cs.overflowX !== 'visible' && cs.textOverflow !== 'ellipsis')
       clipped.push(label(el) + ' ' + el.scrollWidth + '>' + el.clientWidth);
@@ -95,20 +99,14 @@ const LAYOUT = `(() => {
 })()`;
 
 async function openPage(page, id) {
-  const sidebar = page.locator('aside.sidebar');
-  const onScreen = await sidebar.evaluate(
-    (el) => getComputedStyle(el).visibility !== 'hidden' && el.getBoundingClientRect().width > 0,
-  );
+  const phone = await page.evaluate(() => matchMedia('(max-width: 768px)').matches);
   const previous = await page.evaluateHandle(() => document.querySelector('main'));
-  if (onScreen) {
-    await sidebar.locator('nav button', { hasText: ENTRIES[id] }).first().click();
-  } else {
-    await page.locator('nav.mobile-bottom-nav').getByRole('button', { name: /^更多/ }).first().click();
-    await page.locator('aside.sidebar.open').waitFor({ state: 'visible', timeout: 15000 });
-    await sidebar.locator('nav button', { hasText: ENTRIES[id] }).first().click();
+  await navTo(page, ENTRIES[id], phone);
+  if (phone)
     await page.waitForFunction(() => !document.querySelector('aside.sidebar')?.classList.contains('open'));
-  }
   await page.waitForFunction((prev) => document.querySelector('main') && document.querySelector('main') !== prev, previous);
+  const ready = { social: '.social-page', learning: '.learning-page', tarot: '#tarot-panel' };
+  await page.locator(ready[id]).waitFor();
   await page.evaluate('window.scrollTo(0, 0)');
 }
 
@@ -208,7 +206,7 @@ async function loadProbe(browser, app, spec, problems) {
 
 async function scrollAwayFixed(page) {
   await page.evaluate('window.scrollTo(0, 0)');
-  await page.addStyleTag({ content: '.mobile-bottom-nav,.pet-overlay{display:none!important}' });
+  await page.addStyleTag({ content: '.mobile-bottom-nav{display:none!important}' });
   await page.waitForTimeout(250);
 }
 
@@ -260,9 +258,27 @@ async function settledSocialDetail(page) {
     const pane = detail.getBoundingClientRect();
     const bounds = chat.getBoundingClientRect();
     if (!pane.width || pane.left < bounds.left - 1 || pane.right > bounds.right + 1 ||
-        Math.abs(chat.scrollLeft) > 1 || chat.scrollWidth > chat.clientWidth + 1) return false;
+        Math.abs(chat.scrollLeft) > 1) return false;
     return ${LAYOUT};
-  })()`, null, { timeout: 5000 });
+  })()`, null, { timeout: 5000 }).catch(async (error) => {
+    const state = await page.locator('.social-chat').evaluate((chat) => {
+      const pane = chat.querySelector('.social-detail');
+      const bounds = chat.getBoundingClientRect();
+      const detail = pane?.getBoundingClientRect();
+      return {
+        state: chat.dataset.view,
+        animation: chat.dataset.anim,
+        left: bounds.left,
+        right: bounds.right,
+        detailLeft: detail?.left,
+        detailRight: detail?.right,
+        scrollWidth: chat.scrollWidth,
+        clientWidth: chat.clientWidth,
+        scrollLeft: chat.scrollLeft,
+      };
+    });
+    throw new Error(`${error.message} ${JSON.stringify(state)}`);
+  });
   try {
     return await measurement.jsonValue();
   } finally {
@@ -763,6 +779,353 @@ async function tarot(page, ctx) {
   return out;
 }
 
+const PET_DOM = '.pet-overlay, .pet-page, [aria-label*="桌宠"]';
+const PET_API = /^\/api\/(?:pets?|yushe\/pet)(?:\/|$)/i;
+const LAZY_ASSET = /\/(?:PiPage|PiMarkdown|MailPage|MailSchedulePage|InvestmentPage|SocialPage|LearningPage|YushePage|ExplorePage|SuperAgentCaretaker|investment-demo|mail-workspace|mail-schedule|investment|social|superagent-caretaker|xterm)-/;
+const LAZY_MARKERS = [
+  'pi-message-area', 'mail-detail-panel', 'mail-schedule-page', 'investment-overview-hero',
+  'social-conv', 'learning-record-row', 'yushe-hero', 'pet-overlay-sprite', 'pet-page',
+];
+const assetContents = new Map();
+
+async function coldAssets(requested) {
+  // The old build put these pages in index.js rather than separately named chunks.
+  const assets = await Promise.all([...requested].map(async (path) => {
+    if (!assetContents.has(path))
+      assetContents.set(path, readFile(resolve(distDir, '.' + path), 'utf8'));
+    const contents = await assetContents.get(path);
+    return { path, bytes: Buffer.byteLength(contents), markers: LAZY_MARKERS.filter((text) => (path.endsWith('.js') || text.startsWith('pet-')) && contents.includes(text)) };
+  }));
+  return {
+    assets: assets.map(({ path, bytes }) => ({ path, bytes })),
+    unexpected: assets.filter(({ path, markers }) => LAZY_ASSET.test(path) || markers.length)
+      .map(({ path, markers }) => ({ path, markers })),
+  };
+}
+
+async function navTo(page, label, phone, pinned = false) {
+  const bottom = page.getByRole('navigation', { name: '底部导航' });
+  const sidebar = page.locator('aside.sidebar');
+  if (phone && pinned) {
+    await bottom.getByRole('button', { name: label }).click();
+  } else {
+    if (phone && !(await sidebar.evaluate((el) => el.classList.contains('open'))))
+      await bottom.getByRole('button', { name: /^更多/ }).click();
+    await sidebar.getByRole('button', { name: label }).click();
+  }
+}
+
+async function navGeometry(page) {
+  return page.locator('.mobile-bottom-nav').evaluate((nav) => {
+    const buttons = [...nav.querySelectorAll('button.tab')];
+    const current = nav.querySelector('[data-active]');
+    const pill = nav.querySelector('.tab-pill').getBoundingClientRect();
+    return {
+      labels: buttons.map((button) => button.querySelector('.tab-label').textContent),
+      columns: getComputedStyle(nav).gridTemplateColumns.split(' ').length,
+      pressed: nav.querySelectorAll('[aria-current="page"]').length,
+      aligned: !!current && Math.abs(pill.left - current.getBoundingClientRect().left) <= 1 &&
+        Math.abs(pill.width - current.getBoundingClientRect().width) <= 1,
+    };
+  });
+}
+
+async function expectBottomNav(page, expect) {
+  await page.waitForFunction(() => {
+    const nav = document.querySelector('.mobile-bottom-nav');
+    const pill = nav?.querySelector('.tab-pill').getBoundingClientRect();
+    const current = nav?.querySelector('[data-active]')?.getBoundingClientRect();
+    return current && Math.abs(pill.left - current.left) <= 1;
+  });
+  const geometry = await navGeometry(page);
+  expect(geometry.labels.join(',') === 'PA,助手,探索,工作台,更多' &&
+    geometry.columns === 5 && geometry.pressed === 1 && geometry.aligned,
+  `底栏轨道 ${JSON.stringify(geometry)}`);
+  return geometry;
+}
+
+async function mockPageData(page, mode) {
+  const connection = {
+    configured: true, mode: 'bridge', state: 'connected', enabled: true, label: '合成鱼社',
+    capabilities: ['memory', 'pet', 'chat', 'qq'],
+  };
+  let firstRead = true;
+  const mutations = [];
+  await page.route('**/api/yushe', (route) => {
+    if (route.request().method() === 'DELETE') {
+      mutations.push({ method: 'DELETE' });
+      connection.configured = false;
+      return route.fulfill({ status: 200, json: { ok: true } });
+    }
+    if (mode === 'dense' && firstRead) {
+      firstRead = false;
+      return route.fulfill({ status: 503, json: { error: '合成桥接暂不可用' } });
+    }
+    const view = mode === 'empty'
+      ? { configured: false, enabled: false, state: 'unconfigured', mode: null, capabilities: [] }
+      : connection;
+    return route.fulfill({ json: { connection: view } });
+  });
+  await page.route('**/api/yushe/sync', (route) => {
+    const body = route.request().postDataJSON();
+    mutations.push({ method: route.request().method(), body });
+    connection.enabled = body.action === 'resume';
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route('**/api/investment/dashboard?*', (route) => route.fulfill({
+    json: {
+      generated_at: '2026-12-07T08:00:00.000Z',
+      source: 'fixture',
+      data_sources: [], data_missing: [], market: {}, international: { market: {} },
+      funds: { count: 0, rankings: [] }, stocks: { count: 0, rankings: [] }, portfolio: {},
+    },
+  }));
+  await page.route('**/api/investment/holdings', (route) => route.fulfill({ json: { holdings: [] } }));
+  return mutations;
+}
+
+async function checkYushe(page, ctx, mutations) {
+  const yushe = page.locator('.yushe-page');
+  if (ctx.mode === 'dense') {
+    await yushe.getByRole('alert').getByText('合成桥接暂不可用').waitFor();
+    await yushe.getByRole('button', { name: '重新读取' }).click();
+  }
+  if (ctx.mode === 'empty') {
+    await yushe.getByText('保存接入后，这里会显示鱼社能力。').waitFor();
+    ctx.expect(await yushe.getByRole('button', { name: '恢复互通' }).isDisabled(), '空状态允许恢复未接入账号');
+    return;
+  }
+  const pause = yushe.getByRole('button', { name: '暂停互通', exact: true });
+  const resume = yushe.getByRole('button', { name: '恢复互通', exact: true });
+  const clear = yushe.getByRole('button', { name: '清除当前账号配置', exact: true });
+  const modal = yushe.getByRole('dialog');
+  const cancel = modal.getByRole('button', { name: '取消', exact: true });
+  const focused = (locator) => locator.evaluate((el) => document.activeElement === el);
+  await pause.click();
+  await modal.waitFor();
+  ctx.expect(await focused(cancel), '确认框打开时焦点未到取消');
+  // Only the modal's controls can receive document focus.
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press('Tab');
+    ctx.expect(await page.evaluate(() => document.activeElement === document.body ||
+      !!document.activeElement?.closest('dialog:modal')), 'Tab 焦点落到背景控件');
+  }
+  await page.screenshot({ path: resolve(outputDir, `yushe-confirm-${ctx.name}.png`) });
+  await page.keyboard.press('Escape');
+  await modal.waitFor({ state: 'hidden' });
+  ctx.expect(await focused(pause), 'Esc 后焦点未回到暂停按钮');
+  ctx.expect(mutations.length === 0, 'Esc 取消时发出写请求');
+  await pause.click();
+  await modal.getByRole('button', { name: '暂停互通', exact: true }).click();
+  await resume.waitFor();
+  ctx.expect(await focused(resume), '暂停后焦点未留在互通按钮');
+
+  await resume.click();
+  await modal.getByRole('button', { name: '恢复互通', exact: true }).click();
+  await pause.waitFor();
+  await clear.click();
+  await cancel.click();
+  await modal.waitFor({ state: 'hidden' });
+  ctx.expect(await focused(clear), '取消清除后焦点未回到清除按钮');
+  ctx.expect(mutations.length === 2, '取消清除时发出写请求');
+
+  await clear.click();
+  await modal.getByRole('button', { name: '清除配置', exact: true }).click();
+  await yushe.getByText('当前账号的鱼社配置已清除。').waitFor();
+  ctx.expect(await focused(yushe.getByRole('button', { name: '保存接入' })), '清除后焦点未回到保存接入');
+  ctx.expect(JSON.stringify(mutations) === JSON.stringify([
+    { method: 'POST', body: { action: 'pause', confirm: true } },
+    { method: 'POST', body: { action: 'resume', confirm: true } },
+    { method: 'DELETE' },
+  ]), `鱼社写请求与预期不一致 ${JSON.stringify(mutations)}`);
+}
+
+async function checkExploreTheme(page, theme) {
+  const card = page.locator('.explore-card[data-role="active"]');
+  const expected = (appearance) => appearance === 'light' ? '浅色主题' : '深色主题';
+  const opposite = theme === 'light' ? 'dark' : 'light';
+  const original = await card.evaluate((el) => getComputedStyle(el).backgroundColor);
+  await page.getByRole('button', { name: '切换为' + expected(opposite) }).click();
+  await page.waitForFunction(({ opposite, original }) => {
+    const active = document.querySelector('.explore-card[data-role="active"]');
+    return active && document.documentElement.dataset.theme === opposite &&
+      getComputedStyle(active).backgroundColor !== original;
+  }, { opposite, original });
+  await page.getByRole('button', { name: '切换为' + expected(theme) }).click();
+  await page.waitForFunction(({ theme, original }) => {
+    const active = document.querySelector('.explore-card[data-role="active"]');
+    return active && document.documentElement.dataset.theme === theme &&
+      getComputedStyle(active).backgroundColor === original;
+  }, { theme, original });
+}
+
+async function checkExploreQuote(page, ctx) {
+  const quote = '选中的研究记录要保留完整的推导、标点与适用范围。'.repeat(20) + '\n第二行仍属于原文。';
+  await page.getByRole('button', { name: '导入文献' }).first().click();
+  const dialog = page.getByRole('dialog', { name: '导入文献' });
+  await dialog.getByRole('textbox', { name: '文献标题' }).fill(`划词验收 ${ctx.name}`);
+  await dialog.getByRole('textbox', { name: '文献原文' }).fill(quote);
+  await dialog.getByRole('button', { name: '导入', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.locator('.explore-card[data-role="active"] [data-explore-source]').evaluate((source) => {
+    const range = document.createRange();
+    range.selectNodeContents(source);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  const toolbar = page.getByRole('form', { name: '划词提问' });
+  const preview = toolbar.locator('.explore-selection-quote');
+  await preview.waitFor();
+  const layout = await preview.evaluate((el) => ({
+    text: el.textContent,
+    lines: getComputedStyle(el).webkitLineClamp,
+    clipped: el.scrollHeight > el.clientHeight,
+  }));
+  ctx.expect(layout.text === quote && layout.lines === '3' && layout.clipped, '划词预览未保留完整原文或未省略到三行');
+  await page.screenshot({ path: resolve(outputDir, `explore-quote-${ctx.name}.png`) });
+  const [submission] = await Promise.all([
+    page.waitForRequest((request) =>
+      new URL(request.url()).pathname === '/api/explore/highlights' && request.method() === 'POST'),
+    toolbar.getByRole('button', { name: '待消化' }).click(),
+  ]);
+  ctx.expect(submission.postDataJSON().quote === quote, '待消化请求未包含完整引文');
+  await toolbar.waitFor({ state: 'hidden' });
+}
+
+async function checkLegacyEntry(browser, app) {
+  const evidence = [];
+  for (const [startup, homeReady] of [['pet', '.pa-composer'], ['workspace', '.mail-schedule-page']]) {
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
+    try {
+      await signInContext(context, app);
+      await context.addInitScript(({ server, startup }) => {
+        if (location.origin !== server) return;
+        const scope = encodeURIComponent(server) + ':legacy';
+        localStorage.setItem('astral.startup-page:' + scope, startup);
+        localStorage.setItem('astral.plugin-layout:' + scope, JSON.stringify({ order: ['pet', 'mail'], hidden: ['pet'] }));
+        window.CapacitorCustomPlatform = { name: 'android' };
+        const eventMethods = [
+          { name: 'addListener', rtype: 'callback' },
+          { name: 'removeListener', rtype: 'callback' },
+        ];
+        window.Capacitor = {
+          PluginHeaders: [
+            { name: 'AstralEntry', methods: eventMethods },
+            { name: 'LocalNotifications', methods: [
+              ...eventMethods, { name: 'checkPermissions', rtype: 'promise' },
+            ] },
+            { name: 'AppAppearance', methods: [{ name: 'setTheme', rtype: 'promise' }] },
+          ],
+          nativeCallback(plugin, method, _options, callback) {
+            if (plugin === 'AstralEntry' && method === 'addListener') window.deliverLegacyLink = callback;
+            return Promise.resolve('fixture-listener');
+          },
+          async nativePromise() { return { display: 'denied' }; },
+        };
+      }, { server: app.server, startup });
+      await context.route('**/*', (route) => {
+        if (new URL(route.request().url()).origin === app.server) return route.continue();
+        return route.abort();
+      });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      page.on('request', (request) => {
+        const path = new URL(request.url()).pathname;
+        if (PET_API.test(path)) errors.push(path);
+      });
+      await page.goto(app.server);
+      await page.locator(homeReady).waitFor();
+      await navTo(page, /^探索$/, true, true);
+      await page.locator('.explore-page').waitFor();
+      await page.evaluate(() => window.deliverLegacyLink({ url: 'astralhub://page?page=pet' }));
+      await page.locator(homeReady).waitFor();
+      if (await page.locator(PET_DOM).count() || errors.length)
+        throw new Error(`旧入口启动页 ${startup} 出现桌宠或脚本异常 ${errors.join(' | ')}`);
+      evidence.push({ startup, home: homeReady });
+    } finally {
+      await context.close();
+    }
+  }
+
+  const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
+  try {
+    const requests = [];
+    const page = await context.newPage();
+    await page.route('**/*', (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin === app.server && !url.pathname.startsWith('/api/')) return route.continue();
+      requests.push(url.pathname);
+      return route.abort();
+    });
+    await page.goto(app.server + '/?demo=investment&device=mobile');
+    await page.locator('.investment-preview-mobile .investment-content').waitFor();
+    if (requests.length || await page.locator(PET_DOM).count())
+      throw new Error(`独立投研演示出现意外请求或桌宠 ${requests.join(' | ')}`);
+    evidence.push({ demo: 'investment', requests });
+  } finally {
+    await context.close();
+  }
+  return evidence;
+}
+
+async function shellPages(page, ctx, cold) {
+  const expect = ctx.expect;
+  const noPet = async (id) => {
+    const count = await page.locator(PET_DOM).count();
+    expect(count === 0, `${id} 桌宠 DOM ${count}`);
+  };
+  ctx.out.cold = await coldAssets(cold);
+  expect(ctx.out.cold.unexpected.length === 0, `PA 冷首屏包含重页面资源 ${JSON.stringify(ctx.out.cold.unexpected)}`);
+
+  const samples = [
+    ['explore', /^探索$/, '.explore-page', true],
+    ['pi', ctx.phone ? /^助手$/ : /^智能助手$/, '.assistant-workspace-heading', true],
+    ['workspace', /^工作台$/, '.mail-schedule-page', true],
+    ['mail', /^打开插件 邮件/, '.mail-main :is(.mail-page, .mail-setup)', false],
+    ['investment', /^打开插件 投资研究/, '.investment-content', false],
+    ['yushe', /^打开插件 鱼社/, '.yushe-page', false],
+  ];
+  await noPet('PA');
+  if (ctx.phone) ctx.out.nav = await expectBottomNav(page, expect);
+  for (const [id, label, ready, pinned] of samples) {
+    await navTo(page, label, ctx.phone, pinned);
+    await page.locator(ready).waitFor();
+    await noPet(id);
+    if (ctx.phone) await expectBottomNav(page, expect);
+    if (id === 'explore') {
+      const color = await page.locator('.explore-page').evaluate((el) =>
+        getComputedStyle(el).getPropertyValue('--explore-rel-divergent').trim());
+      expect(color === (ctx.theme === 'light' ? '#0e7490' : '#22d3ee'), `探索主题颜色 ${color}`);
+      if (ctx.mode === 'normal' && ['normal-1360x900-light', 'normal-375x812-light'].includes(ctx.name)) {
+        await checkExploreTheme(page, ctx.theme);
+        await checkExploreQuote(page, ctx);
+      }
+    }
+    if (id === 'yushe') await checkYushe(page, ctx, ctx.mutations);
+  }
+  await navTo(page, '载入插件', ctx.phone);
+  await page.locator('.plugins-main').waitFor();
+  expect(!(await page.locator('main').innerText()).includes('桌宠'), '插件管理仍显示桌宠');
+  await noPet('插件管理');
+  if (ctx.phone) await page.getByRole('navigation', { name: '底部导航' }).getByRole('button', { name: /^更多/ }).click();
+  const sidebar = page.locator('aside.sidebar');
+  expect(!(await sidebar.innerText()).includes('桌宠'), '导航仍显示桌宠');
+  await sidebar.locator('button.profile').click();
+  await page.locator('.crumb b').getByText('我的账号', { exact: true }).waitFor();
+  await noPet('账号');
+  await page.keyboard.press('Control+k');
+  const palette = page.getByRole('dialog', { name: '命令面板' });
+  await palette.getByRole('combobox').fill('桌宠');
+  await palette.locator('.cmdk-empty').waitFor();
+  expect(await palette.getByRole('option').count() === 0, '命令面板仍找到桌宠');
+  await noPet('命令面板');
+  await page.keyboard.press('Escape');
+  await palette.waitFor({ state: 'hidden' });
+  ctx.out.pages = ['pa', ...samples.map(([id]) => id), 'plugins', 'account', 'palette'];
+}
+
 const RUNS = { social, learning, tarot };
 let browser;
 try {
@@ -785,6 +1148,13 @@ try {
         if (record.social?.failure) issues.push(`normal-load social: ${record.social.failure}`);
         if (record.learning?.failure) issues.push(`normal-load learning: ${record.learning.failure}`);
         results.push(record);
+        if (!runsFilter || runsFilter.split(',').includes('shell')) {
+          try {
+            results.push({ combo: 'normal-legacy-entry-and-investment-demo', checks: await checkLegacyEntry(browser, app) });
+          } catch (error) {
+            issues.push(`旧入口或独立演示：${String(error?.message || error).slice(0, 400)}`);
+          }
+        }
       }
       for (const { size: [width, height], theme } of round.combos) {
         const name = `${round.tag}-${width}x${height}-${theme}`;
@@ -795,19 +1165,55 @@ try {
           colorScheme: theme,
         });
         await signInContext(context, { server: app.server, owner: app.owner, theme, autoSync: true });
+        await context.route('**/*', (route) => {
+          if (new URL(route.request().url()).origin === app.server) return route.continue();
+          return route.abort();
+        });
         const page = await context.newPage();
+        page.setDefaultTimeout(12000);
         const errors = [];
+        const cold = new Set();
+        const petRequests = [];
+        const nativeDialogs = [];
+        const mutations = await mockPageData(page, round.tag);
         page.on('pageerror', (e) => errors.push(String(e.message).slice(0, 200)));
-        page.on('console', (m) => m.type() === 'error' && errors.push(m.text().slice(0, 200)));
+        page.on('console', (m) => {
+          const expected = round.tag === 'dense' && m.location().url === app.server + '/api/yushe' &&
+            m.text().includes('503');
+          if (m.type() === 'error' && !expected) errors.push(m.text().slice(0, 200));
+        });
+        page.on('dialog', async (dialog) => {
+          nativeDialogs.push(dialog.type());
+          await dialog.dismiss();
+        });
+        let coldStart = true;
         page.on('request', (r) => {
-          const url = r.url();
-          if (!url.startsWith(app.server) && !url.startsWith('data:') && !url.startsWith('blob:'))
-            errors.push('外部请求 ' + url.slice(0, 120));
+          const url = new URL(r.url());
+          if (url.origin === app.server) {
+            if (coldStart && /^\/assets\/.*\.(js|css)$/.test(url.pathname)) cold.add(url.pathname);
+            if (PET_API.test(url.pathname)) petRequests.push(url.pathname);
+          } else if (!['data:', 'blob:'].includes(url.protocol)) {
+            errors.push('外部请求 ' + r.url().slice(0, 120));
+          }
         });
         await page.goto(app.server + '/', { waitUntil: 'domcontentloaded' });
-        await page.waitForSelector('.workspace', { timeout: 20000 });
-        await page.waitForTimeout(800);
+        await page.locator('.pa-composer').waitFor({ timeout: 20000 });
+        await page.waitForTimeout(350);
+        coldStart = false;
         const record = { combo: name };
+        if (!runsFilter || runsFilter.split(',').includes('shell')) {
+          const problems = [];
+          record.shell = { problems };
+          try {
+            await shellPages(page, {
+              mode: round.tag, theme, name, phone: width <= 768, mutations,
+              out: record.shell, expect: EXPECT(problems),
+            }, cold);
+          } catch (error) {
+            problems.push(String(error?.message || error).slice(0, 400));
+          }
+          for (const problem of problems) issues.push(`${name} shell: ${problem}`);
+        }
         for (const [id, run] of Object.entries(RUNS)) {
           if (runsFilter && !runsFilter.split(',').includes(id)) continue;
           if (round.data === 'dense' && id === 'learning' && width !== 1360) continue;
@@ -826,6 +1232,7 @@ try {
           try {
             await openPage(page, id);
             Object.assign(record[id], await run(page, ctx));
+            ctx.expect(await page.locator(PET_DOM).count() === 0, '检测到桌宠 DOM');
           } catch (error) {
             record[id].failure = String(error?.message || error).slice(0, 400);
           }
@@ -839,6 +1246,10 @@ try {
             if (layout.clipped?.length) issues.push(`${name} ${id}: ${key} 内容被裁切 ${layout.clipped.join(' | ')}`);
           }
         }
+        if (petRequests.length) issues.push(`${name}: 桌宠请求 ${petRequests.join(', ')}`);
+        if (nativeDialogs.length) issues.push(`${name}: 原生弹窗 ${nativeDialogs.join(', ')}`);
+        record.petRequests = petRequests;
+        record.nativeDialogs = nativeDialogs;
         if (errors.length) issues.push(`${name}: ${errors.join(' | ')}`);
         record.errors = errors;
         results.push(record);
@@ -866,6 +1277,7 @@ if (results.length) {
         issues,
         summary: results.map((r) => ({
           combo: r.combo,
+          shell: r.shell?.pages?.length ?? r.shell?.problems[0],
           social: r.social?.failure || `${r.social?.list?.rows ?? 0} 对话，未读 ${r.social?.list?.unread}→${r.social?.detail?.unread}`,
           learning: r.learning?.failure || `${r.learning?.top?.records ?? 0} 条记录，判题 ${r.learning?.answer?.state || '未作答'}`,
           tarot: r.tarot?.failure || `手记 ${r.tarot?.history?.notes ?? r.tarot?.draw?.tabs}`,

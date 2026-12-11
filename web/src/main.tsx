@@ -42,7 +42,6 @@ import {
   WandSparkles,
   Pencil,
   CheckCircle2,
-  PawPrint,
   LineChart,
   CalendarDays,
   CalendarCheck,
@@ -93,22 +92,12 @@ import type {
 import type { PluginLayout } from './data';
 import { loadSession, persistSession, accountScope, serverIdentity } from './session';
 import { AccountPage } from './AccountPage';
-import { SocialPage } from './SocialPage';
-import { PiPage } from './PiPage';
-import { MailPage } from './MailPage';
-import { InvestmentPage, InvestmentDemoPreview } from './InvestmentPage';
-import { isInvestmentDemo } from './investment-demo';
+import { isInvestmentDemo } from './investment-demo-route';
 import { saveUnifiedSelection, unifiedSelectionKey } from '../../shared/unified-selection.mjs';
-import { MailSchedulePage } from './MailSchedulePage';
-import { SuperAgentDphExecution } from './SuperAgentDphExecution';
-import { SuperAgentCaretaker } from './SuperAgentCaretaker';
 import type { SuperAgentFollowRequest } from './SuperAgentPersonalPanel';
 import type { FocusRadarItem } from './FocusRadarPage';
-import { LearningPage } from './LearningPage';
-import { PetOverlay, PetPage } from './PetPage';
 import { PluginPackageImport, PluginPackagePage, PluginPackages } from './PluginPackages';
 import type { PackageNotice, PackageView } from './PluginPackages';
-import { YushePage } from './YushePage';
 import { MobileBottomNav } from './MobileBottomNav';
 import { CommandPalette } from './CommandPalette';
 import type { PaletteEntry } from './CommandPalette';
@@ -156,16 +145,9 @@ import { useUnread, UnreadBadge } from './unread';
 import './notifications.css';
 import './icons.css';
 import './chat-layout.css';
-import './mail-workspace.css';
 import './page-kit.css';
-import './social.css';
 import './tarot.css';
 import './plugins.css';
-import './pet.css';
-import './investment.css';
-import './mail-schedule.css';
-import './superagent-caretaker.css';
-import './yushe.css';
 import './settings.css';
 
 type SidebarPlugin = {
@@ -184,8 +166,7 @@ const builtinSidebarPlugins: SidebarPlugin[] = [
   { id: 'investment', name: '投资研究', description: '基金、股票与组合', page: 'investment', builtin: true, icon: LineChart },
   { id: 'builtin:focus-radar', name: '关注雷达', description: 'SuperAgent 动态视图', page: 'focus-radar', builtin: true, icon: Radar },
   { id: 'learning', name: '学习', description: '讲解、练习与错题本', page: 'learning', builtin: true, icon: BookOpen },
-  { id: 'pet', name: '桌宠', description: '陪伴、心情与对话', page: 'pet', builtin: true, icon: PawPrint },
-  { id: 'yushe', name: '鱼社', description: 'QQ、B站与桌宠管家', page: 'yushe', builtin: true, icon: Fish },
+  { id: 'yushe', name: '鱼社', description: 'QQ、B站与共享记忆', page: 'yushe', builtin: true, icon: Fish },
 ];
 
 /** 插件区折叠状态按账号单独保存；写入新的本地键，不改动 astral.plugin-layout 的结构。 */
@@ -329,6 +310,7 @@ function Workspace({
   // seq 每次递增：已经停在设置页时再次定位到同一分组，也要重新滚动过去。
   const [settingsGroupRequest, setSettingsGroupRequest] = useState<{ group: SettingsGroup; seq: number } | null>(null);
   const settingsGroupSeq = useRef(0);
+  const homePage = startupPage === 'conversation' ? 'pi' : startupPage;
   const [page, setPage] = useState<ShellPage>(() =>
     (() => {
       const demo = new URLSearchParams(location.search).get('demo');
@@ -336,8 +318,7 @@ function Workspace({
       if (demo === 'superagent') return 'superagent';
       if (demo === 'investment') return 'investment';
       if (demo === 'yushe') return 'yushe';
-      if (startupPage === 'conversation') return 'pi';
-      return startupPage === 'personal-agent' && !session ? 'account' : startupPage;
+      return homePage === 'personal-agent' && !session ? 'account' : homePage;
     })(),
   );
   const mobilePreview = new URLSearchParams(location.search).get('mobile') === '1';
@@ -666,7 +647,7 @@ function Workspace({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.repeat) return;
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-      if (event.key.toLowerCase() !== 'k') return;
+      if (event.key.toLowerCase() !== 'k' || document.querySelector('.yushe-confirm:modal')) return;
       event.preventDefault();
       setPaletteOpen((open) => !open);
     };
@@ -711,6 +692,7 @@ function Workspace({
     setNotice('本机设置已保存，AI 密钥不会同步。');
   }
   function navigate(p: ShellPage, group?: SettingsGroup) {
+    if (p === 'pet') p = homePage;
     if (!session && (p === 'personal-agent' || p === 'superagent' || p === 'focus-radar')) p = 'account';
     if (p === 'mail') setMailNotice(null);
     if (p === 'social') setContactNotice(null);
@@ -815,7 +797,6 @@ function Workspace({
             investment: '投资研究',
             'focus-radar': '关注雷达',
             learning: '学习',
-            pet: '智能桌宠',
             yushe: '鱼社管家',
             social: '联系人',
             plugins: '插件管理',
@@ -823,8 +804,6 @@ function Workspace({
             settings: '连接与设置',
           } as Record<string, string>
         )[page];
-  const aiConfigured =
-    settings.aiMode === 'local' ? !!settings.apiKey.trim() : !!status?.aiConfigured;
   // 图标栏形态只显示图标与短标签。
   const nav: { id: ShellPage; label: string; rail: string; description: string; icon: typeof Orbit }[] = [
     { id: 'personal-agent', label: 'Personal Agent', rail: '管家', description: '对话与个人记录', icon: Sparkles },
@@ -1126,7 +1105,7 @@ function Workspace({
           onClick={() => setMobileNav(false)}
         />
         <div
-        className={`workspace ${isConversationPage ? 'assistant-workspace' : ''} ${page === 'mail' ? 'mail-workspace' : ''} ${page === 'workspace' ? 'mail-schedule-workspace' : ''} ${page === 'investment' ? 'investment-workspace' : ''} ${page === 'plugins' || page === 'mail' || page === 'workspace' || page === 'investment' || page === 'pet' || page === 'yushe' ? 'plugin-workspace' : ''} ${page === 'pet' ? 'pet-workspace' : ''} ${page === 'yushe' ? 'yushe-workspace' : ''}`}
+        className={`workspace ${isConversationPage ? 'assistant-workspace' : ''} ${page === 'mail' ? 'mail-workspace' : ''} ${page === 'workspace' ? 'mail-schedule-workspace' : ''} ${page === 'investment' ? 'investment-workspace' : ''} ${page === 'plugins' || page === 'mail' || page === 'workspace' || page === 'investment' || page === 'yushe' ? 'plugin-workspace' : ''} ${page === 'yushe' ? 'yushe-workspace' : ''}`}
         >
           {page !== 'pi' && (
             <header className={`topbar${sectionTrigger ? ' has-section-trigger' : ''}`}>
@@ -1180,198 +1159,190 @@ function Workspace({
                 focusTab={tarotTabFocus}
               />
             )}
-            {tarotActive ? (
-              <div id="tarot-panel" role="tabpanel" aria-labelledby={`tarot-tab-${page}`}>
-              {page === 'tarot' ? (
-                <Tarot
-                  aiConfigured={
-                    settings.aiMode === 'local' ? !!settings.apiKey.trim() : !!status?.aiConfigured
-                  }
+            <Suspense fallback={<PageLoading label={pageLabel} />}>
+              {tarotActive ? (
+                <div id="tarot-panel" role="tabpanel" aria-labelledby={`tarot-tab-${page}`}>
+                  {page === 'tarot' ? (
+                    <Tarot
+                      aiConfigured={
+                        settings.aiMode === 'local' ? !!settings.apiKey.trim() : !!status?.aiConfigured
+                      }
+                      settings={settings}
+                      save={saveReading}
+                      openSettings={() => navigate('settings', 'connection')}
+                    />
+                  ) : page === 'gallery' ? (
+                    <Gallery theme={deckTheme} onThemeChange={setDeckTheme} />
+                  ) : page === 'history' ? (
+                    <History
+                      readings={history}
+                      remove={(id) => {
+                        setEntries((es) =>
+                          es.map((e) => (e.id === id ? { id, deleted: true, data: null } : e)),
+                        );
+                        setNotice('已删除记录；同步后其他设备也会删除。');
+                      }}
+                      start={() => navigate('tarot')}
+                      sync={() => sync()}
+                      syncing={syncing}
+                    />
+                  ) : null}
+                </div>
+              ) : page === 'plugins' ? (
+                <Plugins
+                  selectedId={activePluginId}
+                  openPlugin={openPlugin}
+                  openTarot={() => navigate('tarot')}
+                  openLearning={() => navigate('learning')}
+                  plugins={plugins}
+                  updatePlugins={setPlugins}
                   settings={settings}
-                  save={saveReading}
+                  theme={appearance}
+                  user={session?.user}
+                  connected={!!status}
+                  pluginSync={pluginSync}
+                  syncPlugins={() => void syncPlugins(settings)}
+                  notify={setNotice}
                   openSettings={() => navigate('settings', 'connection')}
                 />
-              ) : page === 'gallery' ? (
-                <Gallery theme={deckTheme} onThemeChange={setDeckTheme} />
-              ) : page === 'history' ? (
-                <History
-                  readings={history}
-                  remove={(id) => {
-                    setEntries((es) =>
-                      es.map((e) => (e.id === id ? { id, deleted: true, data: null } : e)),
-                    );
-                    setNotice('已删除记录；同步后其他设备也会删除。');
+              ) : page === 'account' ? (
+                <AccountPage
+                  settings={settings}
+                  session={session}
+                  changeSession={changeSession}
+                  saveSettings={saveSettings}
+                  notify={setNotice}
+                  loginHint={shareWaiting ? '登录后会把分享的文字带入新对话。' : ''}
+                />
+              ) : page === 'social' ? (
+                <SocialPage
+                  offlineDemo={!!resetDemo}
+                  openTarget={contactNotice}
+                  key={`${serverIdentity(settings)}:${session?.user.id || 'guest'}`}
+                  settings={settings}
+                  session={session}
+                  login={() => navigate('account')}
+                  notify={setNotice}
+                />
+              ) : page === 'pi' ? (
+                <PiPage
+                  key={`${serverIdentity(settings)}:${session?.user.id || 'guest'}`}
+                  settings={settings}
+                  session={session}
+                  login={() => navigate('account')}
+                  shellActions={shellActions}
+                  openNavigation={() => setMobileNav(true)}
+                  prefill={composerPrefill}
+                  prefillShown={() => setComposerPrefill(null)}
+                />
+              ) : page === EXPLORE_PAGE ? (
+                <Suspense fallback={<p role="status">正在打开探索…</p>}>
+                  <ExplorePage
+                    settings={settings}
+                    scope={scope}
+                    connected={!!session && !!status}
+                    onTheme={toggleTheme}
+                    themeLabel={appearance === 'dark' ? '切换为浅色主题' : '切换为深色主题'}
+                  />
+                </Suspense>
+              ) : page === 'personal-agent' ? (
+                <Suspense fallback={<p role="status">正在打开 Personal Agent…</p>}>
+                  <PersonalAgentPage key={scope} {...personalAgentProps} />
+                </Suspense>
+              ) : legacyCaretaker ? (
+                <SuperAgentCaretaker connected={!!status}
+                  key={`${page}:${scope}`}
+                  fullPage
+                  initialFollowOpen={page === 'focus-radar'}
+                  followRequest={page === 'superagent' ? followRequest : undefined}
+                  scope={scope}
+                  settings={settings}
+                  onNavigate={navigate}
+                  onNotice={setNotice}
+                  onOpenSource={openFocusRadarSource}
+                  onUnreadChange={setCaretakerUnread}
+                  onOpenTask={openSubagentConversation}
+                  onOpenNavigation={() => setMobileNav(true)}
+                />
+              ) : page === 'workspace' ? (
+                <MailSchedulePage
+                  settings={settings}
+                  openMail={() => navigate('mail')}
+                  openPersonal={(tab, agendaItemId) => openPersonal({ tab, agendaItemId })}
+                  openConversation={(conversationId, title, origin) => {
+                    if (origin === 'computer' || origin === 'remote' || origin === 'dph') {
+                      openSubagentConversation(conversationId, origin);
+                      return;
+                    }
+                    navigate('pi');
+                    if (/^[a-f0-9-]{36}$/.test(conversationId)) {
+                      localStorage.setItem(
+                        `astral.pi.last:${settings.url}:${session?.user.id || 'guest'}`,
+                        conversationId,
+                      );
+                      window.dispatchEvent(
+                        new CustomEvent('astral-open-pi', { detail: { conversationId } }),
+                      );
+                    } else setNotice(`「${title}」没有可直接打开的对话。`);
                   }}
-                  start={() => navigate('tarot')}
+                />
+              ) : page === 'learning' ? (
+                <LearningPage
+                  key={`${serverIdentity(settings)}:${session?.user.id || 'guest'}`}
+                  settings={settings}
+                  session={session}
+                  login={() => navigate('account')}
+                />
+              ) : page === 'mail' ? (
+                <MailPage
+                  openTarget={mailNotice}
+                  key={`${serverIdentity(settings)}:${session?.user.id || 'guest'}`}
+                  settings={settings}
+                  session={session}
+                  login={() => navigate('account')}
+                />
+              ) : page === 'investment' ? (
+                <InvestmentPage
+                  key={investmentScope}
+                  settings={settings}
+                  scope={investmentScope}
+                  onOpenResearch={session ? (nativeId) => {
+                    const key = unifiedSelectionKey(serverIdentity(settings), session.user.id);
+                    if (!saveUnifiedSelection(localStorage, key, { origin: 'remote', nativeId })) {
+                      setNotice('无法切换到此 DPH 对话，请从对话列表打开。');
+                      return;
+                    }
+                    // Deselect any preparation overlay while retaining its draft journal.
+                    localStorage.removeItem(key + ':preparation-selection');
+                    navigate('pi');
+                  } : undefined}
+                />
+              ) : page === 'yushe' ? (
+                <YushePage settings={settings} />
+              ) : (
+                <SettingsPage
+                  admin={session?.user.role === 'owner'}
+                  notifications={notifications}
+                  settings={settings}
+                  save={saveSettings}
+                  test={refresh}
+                  status={status}
                   sync={() => sync()}
                   syncing={syncing}
+                  count={history.length}
+                  lastSync={lastSync}
+                  notify={setNotice}
+                  startupPage={startupPage}
+                  groupRequest={settingsGroupRequest}
+                  openAccount={() => navigate('account')}
+                  setStartupPage={(next) => {
+                    persistStartupPage(scope, next);
+                    setStartupPage(next);
+                    setNotice(next === 'workspace' ? '启动页已设为工作台。' : '启动页已设为上次对话。');
+                  }}
                 />
-              ) : null}
-              </div>
-            ) : page === 'plugins' ? (
-
-              <Plugins
-                selectedId={activePluginId}
-                openPlugin={openPlugin}
-                openTarot={() => navigate('tarot')}
-                openLearning={() => navigate('learning')}
-                openPet={() => navigate('pet')}
-                plugins={plugins}
-                updatePlugins={setPlugins}
-                settings={settings}
-                theme={appearance}
-                user={session?.user}
-                connected={!!status}
-                pluginSync={pluginSync}
-                syncPlugins={() => void syncPlugins(settings)}
-                notify={setNotice}
-                openSettings={() => navigate('settings', 'connection')}
-              />
-            ) : page === 'account' ? (
-              <AccountPage
-                settings={settings}
-                session={session}
-                changeSession={changeSession}
-                saveSettings={saveSettings}
-                notify={setNotice}
-                loginHint={shareWaiting ? '登录后会把分享的文字带入新对话。' : ''}
-              />
-            ) : page === 'social' ? (
-              <SocialPage
-                offlineDemo={!!resetDemo}
-                openTarget={contactNotice}
-                key={`${serverIdentity(settings)}:${session?.user.id || 'guest'}`}
-                settings={settings}
-                session={session}
-                login={() => navigate('account')}
-                notify={setNotice}
-              />
-            ) : page === 'pi' ? (
-              <PiPage
-                key={`${serverIdentity(settings)}:${session?.user.id || 'guest'}`}
-                settings={settings}
-                session={session}
-                login={() => navigate('account')}
-                shellActions={shellActions}
-                openNavigation={() => setMobileNav(true)}
-                prefill={composerPrefill}
-                prefillShown={() => setComposerPrefill(null)}
-              />
-            ) : page === EXPLORE_PAGE ? (
-              <Suspense fallback={<p role="status">正在打开探索…</p>}>
-                <ExplorePage
-                  settings={settings}
-                  scope={scope}
-                  connected={!!session && !!status}
-                  onTheme={toggleTheme}
-                  themeLabel={appearance === 'dark' ? '切换为浅色主题' : '切换为深色主题'}
-                />
-              </Suspense>
-            ) : page === 'personal-agent' ? (
-              <Suspense fallback={<p role="status">正在打开 Personal Agent…</p>}>
-                <PersonalAgentPage key={scope} {...personalAgentProps} />
-              </Suspense>
-            ) : legacyCaretaker ? (
-              <SuperAgentCaretaker connected={!!status}
-                key={`${page}:${scope}`}
-                fullPage
-                initialFollowOpen={page === 'focus-radar'}
-                followRequest={page === 'superagent' ? followRequest : undefined}
-                scope={scope}
-                settings={settings}
-                onNavigate={navigate}
-                onNotice={setNotice}
-                onOpenSource={openFocusRadarSource}
-                onUnreadChange={setCaretakerUnread}
-                onOpenTask={openSubagentConversation}
-                onOpenNavigation={() => setMobileNav(true)}
-              />
-            ) : page === 'workspace' ? (
-              <MailSchedulePage
-                settings={settings}
-                openMail={() => navigate('mail')}
-                openPersonal={(tab, agendaItemId) => openPersonal({ tab, agendaItemId })}
-                openConversation={(conversationId, title, origin) => {
-                  if (origin === 'computer' || origin === 'remote' || origin === 'dph') {
-                    openSubagentConversation(conversationId, origin);
-                    return;
-                  }
-                  navigate('pi');
-                  if (/^[a-f0-9-]{36}$/.test(conversationId)) {
-                    localStorage.setItem(
-                      `astral.pi.last:${settings.url}:${session?.user.id || 'guest'}`,
-                      conversationId,
-                    );
-                    window.dispatchEvent(
-                      new CustomEvent('astral-open-pi', { detail: { conversationId } }),
-                    );
-                  } else setNotice(`「${title}」没有可直接打开的对话。`);
-                }}
-              />
-            ) : page === 'learning' ? (
-              <LearningPage
-                key={`${serverIdentity(settings)}:${session?.user.id || 'guest'}`}
-                settings={settings}
-                session={session}
-                login={() => navigate('account')}
-              />
-            ) : page === 'mail' ? (
-              <MailPage
-                openTarget={mailNotice}
-                key={`${serverIdentity(settings)}:${session?.user.id || 'guest'}`}
-                settings={settings}
-                session={session}
-                login={() => navigate('account')}
-              />
-            ) : page === 'investment' ? (
-              <InvestmentPage
-                key={investmentScope}
-                settings={settings}
-                scope={investmentScope}
-                onOpenResearch={session ? (nativeId) => {
-                  const key = unifiedSelectionKey(serverIdentity(settings), session.user.id);
-                  if (!saveUnifiedSelection(localStorage, key, { origin: 'remote', nativeId })) {
-                    setNotice('无法切换到此 DPH 对话，请从对话列表打开。');
-                    return;
-                  }
-                  // Deselect any preparation overlay while retaining its draft journal.
-                  localStorage.removeItem(key + ':preparation-selection');
-                  navigate('pi');
-                } : undefined}
-              />
-            ) : page === 'pet' ? (
-              <PetPage
-                key={`${scope}:pet`}
-                settings={settings}
-                aiConfigured={aiConfigured}
-                scope={scope}
-                openSettings={() => navigate('settings', 'connection')}
-              />
-            ) : page === 'yushe' ? (
-              <YushePage settings={settings} aiConfigured={aiConfigured} scope={scope} openSettings={() => navigate('settings', 'connection')} />
-            ) : (
-              <SettingsPage
-                admin={session?.user.role === 'owner'}
-                notifications={notifications}
-                settings={settings}
-                save={saveSettings}
-                test={refresh}
-                status={status}
-                sync={() => sync()}
-                syncing={syncing}
-                count={history.length}
-                lastSync={lastSync}
-                notify={setNotice}
-                startupPage={startupPage}
-                groupRequest={settingsGroupRequest}
-                openAccount={() => navigate('account')}
-                setStartupPage={(next) => {
-                  persistStartupPage(scope, next);
-                  setStartupPage(next);
-                  setNotice(next === 'workspace' ? '启动页已设为工作台。' : '启动页已设为上次对话。');
-                }}
-              />
-            )}
+              )}
+            </Suspense>
             {!isConversationPage && page !== EXPLORE_PAGE && (
               <footer>
                 <span>
@@ -1400,8 +1371,11 @@ function Workspace({
             </button>
           </div>
         )}
-        {dphExecutionId && <SuperAgentDphExecution settings={settings} taskId={dphExecutionId} onClose={()=>setDphExecutionId(null)} />}
-        {page !== 'pet' && <PetOverlay scope={scope} page={page} onOpen={() => navigate('pet')} />}
+        {dphExecutionId && (
+          <Suspense fallback={<PageLoading label="执行记录" />}>
+            <SuperAgentDphExecution settings={settings} taskId={dphExecutionId} onClose={() => setDphExecutionId(null)} />
+          </Suspense>
+        )}
         <MobileBottomNav
           page={page}
           moreOpen={mobileNav}
@@ -2489,7 +2463,6 @@ function Plugins({
   openPlugin,
   openTarot,
   openLearning,
-  openPet,
   plugins,
   updatePlugins,
   settings,
@@ -2505,7 +2478,6 @@ function Plugins({
   openPlugin: (id: string) => void;
   openTarot: () => void;
   openLearning: () => void;
-  openPet: () => void;
   plugins: Plugin[];
   updatePlugins: (plugins: Plugin[]) => void;
   settings: Settings;
@@ -2742,14 +2714,6 @@ function Plugins({
     open: '打开学习',
     run: openLearning,
     icon: BookOpen,
-  },
-  {
-    name: '桌宠',
-    description: '一只会记得你心情的小屿，摸摸、喂食、聊天，陪你把今天过完。',
-    meta: '陪伴 · 心情 · AI 对话',
-    open: '打开桌宠',
-    run: openPet,
-    icon: PawPrint,
   },
 ];
   const syncing = connected && pluginSync === 'loading';
@@ -3365,6 +3329,37 @@ function Plugins({
     </>
   );
 }
+function PageLoading({ label }: { label: string }) {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const id = window.setTimeout(() => setVisible(true), 180);
+    return () => window.clearTimeout(id);
+  }, []);
+  return visible ? <p role="status">正在打开{label}…</p> : null;
+}
+
+const PiPage = lazy(() => import('./PiPage').then(({ PiPage }) => ({ default: PiPage })));
+const LearningPage = lazy(() => import('./LearningPage').then(({ LearningPage }) => ({ default: LearningPage })));
+const SocialPage = lazy(async () => {
+  const [{ SocialPage }] = await Promise.all([import('./SocialPage'), import('./social.css')]);
+  return { default: SocialPage };
+});
+const MailPage = lazy(async () => {
+  const [{ MailPage }] = await Promise.all([import('./MailPage'), import('./mail-workspace.css')]);
+  return { default: MailPage };
+});
+const MailSchedulePage = lazy(async () => {
+  const [{ MailSchedulePage }] = await Promise.all([import('./MailSchedulePage'), import('./mail-schedule.css')]);
+  return { default: MailSchedulePage };
+});
+const SuperAgentCaretaker = lazy(async () => {
+  const [{ SuperAgentCaretaker }] = await Promise.all([import('./SuperAgentCaretaker'), import('./superagent-caretaker.css')]);
+  return { default: SuperAgentCaretaker };
+});
+const SuperAgentDphExecution = lazy(() => import('./SuperAgentDphExecution').then(({ SuperAgentDphExecution }) => ({ default: SuperAgentDphExecution })));
+const YushePage = lazy(() => import('./YushePage').then(({ YushePage }) => ({ default: YushePage })));
+const loadInvestmentPage = () => Promise.all([import('./InvestmentPage'), import('./investment.css')]).then(([module]) => module);
+const InvestmentPage = lazy(() => loadInvestmentPage().then(({ InvestmentPage }) => ({ default: InvestmentPage })));
 const PersonalAgentPage = lazy(() => import('./PersonalAgentPage'));
 const ExplorePage = lazy(() => import('./ExplorePage'));
 async function mountApp() {
@@ -3385,6 +3380,7 @@ async function mountApp() {
     return;
   }
   if (!fullDemo && isInvestmentDemo()) {
+    const { InvestmentDemoPreview } = await loadInvestmentPage();
     createRoot(document.getElementById('root')!).render(<ThemeProvider><InvestmentDemoPreview /></ThemeProvider>);
     return;
   }

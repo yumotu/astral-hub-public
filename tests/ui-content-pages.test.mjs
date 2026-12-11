@@ -19,7 +19,8 @@ async function files() {
 
 test('the three content pages share one kit and load their styles after the base rules', async () => {
   const main = await read('main.tsx');
-  assert.match(main, /import '\.\/style\.css';\nimport '\.\/theme\.css';[\s\S]*import '\.\/page-kit\.css';\nimport '\.\/social\.css';\nimport '\.\/tarot\.css';/);
+  assert.match(main, /import '\.\/style\.css';\nimport '\.\/theme\.css';[\s\S]*import '\.\/page-kit\.css';\nimport '\.\/tarot\.css';/);
+  assert.match(main, /const SocialPage = lazy[\s\S]*?Promise\.all\(\[import\('\.\/SocialPage'\), import\('\.\/social\.css'\)\]\)/);
   assert.match(main, /tarotActive \? 'tarot-main page-kit' :/);
   assert.match(await read('SocialPage.tsx'), /className="social-page page-kit"/);
   assert.match(await read('LearningPage.tsx'), /className="learning-page page-kit"/);

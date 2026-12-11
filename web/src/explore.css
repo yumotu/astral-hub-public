@@ -52,6 +52,10 @@ main:has(> .explore-page) {
   font-family: var(--font-sans, system-ui, sans-serif);
 }
 
+:root[data-theme='light'] .explore-page {
+  --explore-rel-divergent: #0e7490;
+}
+
 .explore-page *,
 .explore-page *::before,
 .explore-page *::after {
@@ -876,12 +880,15 @@ main:has(> .explore-page) {
 }
 
 .explore-page .explore-selection-quote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
   padding-inline: 6px;
   color: var(--explore-muted);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .explore-page .explore-selection p {

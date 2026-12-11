@@ -101,6 +101,7 @@ function useSelectionToolbar(
   disabled: boolean,
 ) {
   const [selection, setSelection] = useState<Selection | null>(null);
+  const hasToolbar = selection !== null;
   const pinned = useRef<QuoteTarget | null>(null);
 
   function clearSelection() {
@@ -182,8 +183,12 @@ function useSelectionToolbar(
     window.addEventListener('resize', scroll);
     window.visualViewport?.addEventListener('resize', scroll);
     window.visualViewport?.addEventListener('scroll', scroll);
+    const toolbar = toolbarRef.current;
+    const resize = toolbar ? new ResizeObserver(scroll) : null;
+    if (toolbar) resize?.observe(toolbar);
     schedule(0);
     return () => {
+      resize?.disconnect();
       clearTimeout(timer);
       document.removeEventListener('mouseup', mouse);
       document.removeEventListener('touchend', touch);
@@ -194,7 +199,7 @@ function useSelectionToolbar(
       window.visualViewport?.removeEventListener('resize', scroll);
       window.visualViewport?.removeEventListener('scroll', scroll);
     };
-  }, [frameRef, bodyRef, toolbarRef, disabled]);
+  }, [frameRef, bodyRef, toolbarRef, disabled, hasToolbar]);
 
   return {
     selection,
@@ -670,7 +675,7 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
               <X size={15} aria-hidden="true" />
             </button>
           </div>
-          <div className="explore-selection-quote">{selection.quote.text.slice(0, 96)}</div>
+          <div className="explore-selection-quote">{selection.quote.text}</div>
           {oversized ? (
             <p role="status">选区超过 {MAX_SOURCE_LENGTH.toLocaleString()} 个字符，请缩小范围。</p>
           ) : (

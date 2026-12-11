@@ -13,7 +13,7 @@ const mediaWidths = (css) => [
 test('the plugins page uses the page kit and keeps drag ordering with button alternatives', async () => {
   const main = await read('main.tsx');
   const css = await read('plugins.css');
-  assert.match(main, /import '\.\/page-kit\.css';\nimport '\.\/social\.css';\nimport '\.\/tarot\.css';\nimport '\.\/plugins\.css';/);
+  assert.match(main, /import '\.\/page-kit\.css';\nimport '\.\/tarot\.css';\nimport '\.\/plugins\.css';/);
   assert.match(main, /page === 'plugins' \? 'plugins-main page-kit'/);
   // 整张卡片可以拖动，菜单里保留上移、下移作为不用拖动的办法。
   assert.match(main, /draggable=\{!editor && !wishOpen\}/);
