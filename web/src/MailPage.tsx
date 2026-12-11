@@ -1,5 +1,5 @@
 import { useBackLayer } from './back-navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   Bot,
@@ -38,6 +38,7 @@ import { mailBackTarget } from '../../shared/mail-navigation.mjs';
 import { applyMailReadFlag } from '../../shared/mail-read.mjs';
 import { invalidateAPI } from './resource-cache';
 import type { AuthSession, Settings } from './types';
+import './MailPage.css';
 
 type MailProvider = 'gmail' | 'qq';
 type MailAccount = {
@@ -150,6 +151,11 @@ export function MailPage({
     digestRequest = useRef(0);
   const reader = useRef<HTMLElement>(null),
     summaryCard = useRef<HTMLDivElement>(null);
+  const mailList = useRef<HTMLDivElement>(null);
+  const mailSearch = useRef<HTMLInputElement>(null);
+  const listReturn = useRef<{ uid: number; top: number } | null>(null);
+  const focusReader = useRef(false);
+  const composeTrigger = useRef<HTMLButtonElement | null>(null);
   const [composer, setComposer] = useState<{ reply: ReplySource | null } | null>(null);
   const [account, setAccount] = useState<MailAccount>(
     () => cache.get<MailAccount>('account', mailTTL.account)?.value || null,
@@ -180,6 +186,49 @@ export function MailPage({
   }, []);
   const listHidden = narrowLayout && selected != null;
   const detailHidden = narrowLayout && selected == null;
+  useLayoutEffect(() => {
+    const opening = selected != null && focusReader.current;
+    const previous = selected == null ? listReturn.current : null;
+    if (!opening && !previous) return;
+    focusReader.current = false;
+    if (previous) listReturn.current = null;
+    let frame = 0;
+    const started = performance.now();
+    const focus = () => {
+      const list = mailList.current;
+      const row = previous && list?.querySelector<HTMLElement>(`[data-mail-uid="${previous.uid}"]`);
+      const destination = opening ? reader.current : row || mailSearch.current;
+      if (!destination) return;
+      // The panel's visibility can outlast inert during a mobile transition.
+      if (getComputedStyle(destination).visibility !== 'visible' && performance.now() - started < 500) {
+        frame = requestAnimationFrame(focus);
+        return;
+      }
+      if (previous && list) list.scrollTop = previous.top;
+      destination.focus({ preventScroll: true });
+    };
+    focus();
+    return () => cancelAnimationFrame(frame);
+  }, [selected]);
+  useLayoutEffect(() => {
+    if (composer || !composeTrigger.current) return;
+    const trigger = composeTrigger.current;
+    composeTrigger.current = null;
+    if (trigger.isConnected) trigger.focus({ preventScroll: true });
+  }, [composer]);
+
+  function openRow(uid: number) {
+    if (uid !== selected) {
+      listReturn.current = { uid, top: mailList.current?.scrollTop || 0 };
+      focusReader.current = narrowLayout;
+    }
+    void openMessage(uid);
+  }
+
+  function openComposer(trigger: HTMLButtonElement, reply: ReplySource | null) {
+    composeTrigger.current = trigger;
+    setComposer({ reply });
+  }
   const [message, setMessage] = useState<MailMessage | null>(() =>
     initial?.selected
       ? cache.get<MailMessage>(bodyKey(firstBox, initial.selected), mailTTL.body)?.value || null
@@ -427,7 +476,12 @@ export function MailPage({
   }, [cache, account, mailbox, query, selected, unread, since, before]);
 
   useEffect(() => {
-    if (summaryOpen) summaryCard.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (summaryOpen) {
+      const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 'instant'
+        : 'smooth';
+      summaryCard.current?.scrollIntoView({ block: 'nearest', behavior });
+    }
   }, [summaryOpen, summary]);
 
   function resetSelection() {
@@ -1000,7 +1054,7 @@ export function MailPage({
           </h1>
         </div>
         <div className="action-row">
-          <button className="primary" onClick={() => setComposer({ reply: null })}>
+          <button className="primary" onClick={(event) => openComposer(event.currentTarget, null)}>
             <PenLine size={15} />
             写邮件
           </button>
@@ -1270,6 +1324,7 @@ export function MailPage({
             }}
           >
             <input
+              ref={mailSearch}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="搜索邮件正文、主题或发件人"
@@ -1316,9 +1371,9 @@ export function MailPage({
               </button>
             </form>
           </details>
-          <div className="mail-list" role="list">
+          <div className="mail-list" ref={mailList} role="list">
             {busy === 'list' && !messages.length && (
-              <div className="mail-loading">
+              <div className="mail-loading" role="status">
                 <LoaderCircle size={18} className="spin" />
                 正在读取邮件…
               </div>
@@ -1332,11 +1387,15 @@ export function MailPage({
                 role="button"
                 tabIndex={0}
                 className={`mail-row ${selected === item.uid ? 'active' : ''} ${item.seen ? '' : 'unread'}`}
-                onClick={() => void openMessage(item.uid)}
+                data-mail-uid={item.uid}
+                onClick={() => openRow(item.uid)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
+                  if (
+                    event.target === event.currentTarget &&
+                    (event.key === 'Enter' || event.key === ' ')
+                  ) {
                     event.preventDefault();
-                    void openMessage(item.uid);
+                    openRow(item.uid);
                   }
                 }}
               >
@@ -1398,7 +1457,14 @@ export function MailPage({
           </div>
         </section>
 
-        <section className="mail-detail-panel" ref={reader} inert={detailHidden} aria-hidden={detailHidden || undefined}>
+        <section
+          className="mail-detail-panel"
+          ref={reader}
+          tabIndex={-1}
+          aria-label="邮件详情"
+          inert={detailHidden}
+          aria-hidden={detailHidden || undefined}
+        >
           {selected && !message && (
             <button className="secondary" onClick={resetSelection}>
               <ChevronLeft size={16} />
@@ -1409,7 +1475,7 @@ export function MailPage({
             <div className="mail-detail-empty">选择一封邮件查看正文、摘要或起草回复。</div>
           )}
           {busy === 'message' && !message && (
-            <div className="mail-loading">
+            <div className="mail-loading" role="status">
               <LoaderCircle size={18} className="spin" />
               正在打开邮件…
             </div>
@@ -1460,16 +1526,14 @@ export function MailPage({
                 <button
                   className="secondary"
                   disabled={!message.replyTo && !message.fromAddress}
-                  onClick={() =>
-                    setComposer({
-                      reply: {
-                        uid: message.uid,
-                        mailbox,
-                        to: message.replyTo || message.fromAddress || '',
-                        subject: message.subject,
-                        text: message.text,
-                        initialDraft: draft,
-                      },
+                  onClick={(event) =>
+                    openComposer(event.currentTarget, {
+                      uid: message.uid,
+                      mailbox,
+                      to: message.replyTo || message.fromAddress || '',
+                      subject: message.subject,
+                      text: message.text,
+                      initialDraft: draft,
                     })
                   }
                 >
@@ -1550,16 +1614,14 @@ export function MailPage({
                     <h3>已有回复草稿</h3>
                     <button
                       className="text-link"
-                      onClick={() =>
-                        setComposer({
-                          reply: {
-                            uid: message.uid,
-                            mailbox,
-                            to: message.replyTo || message.fromAddress || '',
-                            subject: message.subject,
-                            text: message.text,
-                            initialDraft: draft,
-                          },
+                      onClick={(event) =>
+                        openComposer(event.currentTarget, {
+                          uid: message.uid,
+                          mailbox,
+                          to: message.replyTo || message.fromAddress || '',
+                          subject: message.subject,
+                          text: message.text,
+                          initialDraft: draft,
                         })
                       }
                     >

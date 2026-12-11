@@ -8,6 +8,7 @@ import type { ToolRun } from './ToolLog';
 import type { Settings } from './types';
 import appPackage from '../../package.json';
 import { LocalComputerSettings } from './LocalComputerSettings';
+import './RemoteAgentsPage.css';
 type Device = {
   id: string;
   name: string;
@@ -36,6 +37,7 @@ export function RemoteAgentsPage({ settings, owner }: { settings: Settings; owne
     [jobs, setJobs] = useState<Job[]>([]),
     [pair, setPair] = useState<{ code: string; expiresAt: string } | null>(null),
     [busy, setBusy] = useState(false),
+    [loadingDevices, setLoadingDevices] = useState(true),
     [error, setError] = useState('');
   const device = devices.find((d) => d.id === selected),
     server = settings.url || location.origin;
@@ -65,6 +67,8 @@ export function RemoteAgentsPage({ settings, owner }: { settings: Settings; owne
         }
       } catch (e) {
         if (live) setError((e as Error).message);
+      } finally {
+        if (live) setLoadingDevices(false);
       }
     }
     setJobs([]);
@@ -89,7 +93,7 @@ export function RemoteAgentsPage({ settings, owner }: { settings: Settings; owne
     }
   }
   return (
-    <div className={'computer-page' + (device ? ' has-target' : '')}>
+    <div className={'computer-page remote-agents-page' + (device ? ' has-target' : '')}>
       {!device && (
         <div className="page-heading compact">
           <div className="section-title">
@@ -152,7 +156,7 @@ export function RemoteAgentsPage({ settings, owner }: { settings: Settings; owne
           </div>
         )}
       </details>
-      <section className="surface">
+      <section className="surface remote-device-panel" aria-busy={loadingDevices || busy}>
         <header className="computer-toolbar">
           <label>
             目标电脑
@@ -220,7 +224,11 @@ export function RemoteAgentsPage({ settings, owner }: { settings: Settings; owne
             )}
           </>
         ) : (
-          <p className="field-help">完成配对后选择电脑，即可打开它授权的项目。</p>
+          <p className="field-help" role="status">
+            {loadingDevices && !devices.length
+              ? '正在读取已配对电脑…'
+              : '完成配对后选择电脑，即可打开它授权的项目。'}
+          </p>
         )}
       </section>
     </div>

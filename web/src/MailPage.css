@@ -1,0 +1,38 @@
+.mail-page .mail-layout,
+.mail-workspace .mail-page .mail-detail-panel,
+.mail-page .mail-composer {
+  background: var(--surface-content);
+}
+
+.mail-page :is(.mail-folders, .mail-list-tools, .mail-compose-agent) {
+  background: var(--surface-group);
+}
+
+.mail-page :is(.mail-folders > button.active, .mail-row.active, .mail-body-view button.active) {
+  background: var(--surface-state);
+}
+
+.mail-page :is(.mail-row, .mail-detail-panel, .mail-heading button, .mail-compose-overlay button):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+@media (max-width: 768px) {
+  /* The active panel transitions position and opacity. */
+  .mail-workspace .mail-page .mail-layout :is(.mail-list-panel, .mail-detail-panel):not([inert]) {
+    visibility: visible;
+    transition-property: transform, opacity;
+  }
+
+  .mail-workspace .mail-page :is(.mail-search, .mail-history-filter, .mail-folder-editor) input {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mail-workspace .mail-page :is(.mail-list-panel, .mail-detail-panel, .mail-mobile-folder, .mail-compose-overlay *),
+  .mail-workspace .mail-page .mail-layout.has-selection :is(.mail-list-panel, .mail-detail-panel, .mail-mobile-folder),
+  .mail-workspace .mail-page .mail-layout :is(.mail-list-panel, .mail-detail-panel):not([inert]) {
+    transition: none;
+  }
+}

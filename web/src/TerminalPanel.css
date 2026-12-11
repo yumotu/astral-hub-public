@@ -1,0 +1,29 @@
+.chat-terminal.terminal-panel {
+  background: var(--surface-content);
+}
+
+.terminal-panel :is(.terminal-heading, .terminal-session-bar) {
+  background: var(--surface-group);
+}
+
+.terminal-panel .terminal-heading button[aria-selected='true'] {
+  background: var(--surface-state);
+}
+
+.terminal-panel :is(button, select):focus-visible,
+.terminal-panel .terminal-viewport:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+@media (max-width: 768px) {
+  html[data-keyboard='open'] .terminal-panel:focus-within {
+    position: fixed;
+    inset: var(--app-viewport-top, 0px) 0 auto;
+    height: var(--app-viewport-height, 100dvh);
+    min-height: 0;
+    max-height: none;
+    z-index: var(--z-drawer);
+    resize: none;
+  }
+}

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { FolderOpen, Monitor, TerminalSquare, Puzzle, RefreshCw, X } from 'lucide-react';
 import { ComputerChat } from './ComputerChat';
 import { ComputerFiles } from './ComputerFiles';
@@ -9,6 +9,7 @@ import type { ComputerTarget, ComputerGroup } from './assistant-computers';
 import type { Settings } from './types';
 import './computer.css';
 import './assistant-computers.css';
+import './ComputerAssistantView.css';
 const ComputerTerminal = lazy(() =>
   import('./ComputerTerminal').then((m) => ({ default: m.ComputerTerminal })),
 );
@@ -96,11 +97,37 @@ export function ComputerAssistantView({
   useEffect(() => {
     if (!verified) setPanel(null);
   }, [verified]);
+  const surface = useRef<HTMLElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!verified) {
+      returnFocus.current = null;
+      return;
+    }
+    if (panel) {
+      const active = document.activeElement;
+      const toolbarButton = surface.current?.querySelector<HTMLButtonElement>(
+        '.assistant-toolbar button[aria-pressed="true"]',
+      );
+      returnFocus.current =
+        active instanceof HTMLElement && surface.current?.contains(active) && !active.closest('[inert]')
+          ? active
+          : toolbarButton || null;
+      const closeButton = surface.current?.querySelector<HTMLButtonElement>(
+        '.computer-unified-panel:not([hidden]) .workbench-heading button',
+      );
+      closeButton?.focus({ preventScroll: true });
+    } else if (returnFocus.current) {
+      returnFocus.current.focus({ preventScroll: true });
+      returnFocus.current = null;
+    }
+  }, [panel, verified]);
   useBackLayer(!!panel, () => setPanel(null), 55);
   return (
     <WithoutFileWorkbench>
       <section
         className="surface chat-panel assistant-computer-view"
+        ref={surface}
         aria-label="智能助手电脑工作区"
       >
         <>
