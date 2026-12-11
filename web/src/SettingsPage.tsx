@@ -29,6 +29,7 @@ import { ThemeSettings } from './Theme';
 import { UsagePanel } from './UsagePanel';
 import { AdminPermissions } from './AdminPermissions';
 import { MemorySettings } from './MemorySettings';
+import './SettingsPage.css';
 
 const GROUPS = [
   {
@@ -229,14 +230,21 @@ export function SettingsPage({
   }
 
   useLayoutEffect(() => {
-    if (groupRequest) goTo(groupRequest.group, false);
+    if (!groupRequest) return;
+    // Let the command panel finish closing and restoring scroll/focus first.
+    const frame = requestAnimationFrame(() => goTo(groupRequest.group, true));
+    return () => cancelAnimationFrame(frame);
   }, [groupRequest]);
 
   useEffect(() => {
     if (mobilePanels?.displayPanel || !pendingPanelGroup.current) return;
     const group = pendingPanelGroup.current;
     pendingPanelGroup.current = null;
-    // 栏目面板收起并释放页面滚动锁后的下一帧再滚动到目标分组。
+    // 父组件的滚动锁清理后，减动效时直接定位，其余情况下等一帧再开始滚动。
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      goTo(group, true);
+      return;
+    }
     const frame = requestAnimationFrame(() => goTo(group, true));
     return () => cancelAnimationFrame(frame);
   }, [mobilePanels?.displayPanel]);
@@ -343,8 +351,7 @@ export function SettingsPage({
         />
       )}
       <header className="st-hero">
-        <span className="st-kicker">A space that fits you</span>
-        <h1>按你的习惯来。</h1>
+        <h1>连接与设置</h1>
         <p>外观、助手、连接与通知都在这里，改动会保存在当前设备或个人服务器。</p>
       </header>
       <nav className="st-tabs" aria-label="设置分组" ref={tabsRef}>
@@ -356,6 +363,7 @@ export function SettingsPage({
               type="button"
               className="st-tab"
               data-group={group.id}
+              aria-controls={`st-group-${group.id}`}
               aria-current={active === group.id ? 'true' : undefined}
               onClick={() => goTo(group.id, true)}
             >
@@ -375,6 +383,7 @@ export function SettingsPage({
                 type="button"
                 className="st-dir-item"
                 data-group={group.id}
+                aria-controls={`st-group-${group.id}`}
                 aria-current={active === group.id ? 'true' : undefined}
                 onClick={() => goTo(group.id, true)}
               >

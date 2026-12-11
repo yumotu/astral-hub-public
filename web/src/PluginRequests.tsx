@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { LoaderCircle, MessageSquare, ShieldCheck, X } from 'lucide-react';
 import { api } from './data';
 import type { Settings } from './types';
+import './PluginRequests.css';
 type DialogTask = { id: string; status: string; uiRequests?: PluginRequest[] };
 export type PluginRequest = {
   id: string;

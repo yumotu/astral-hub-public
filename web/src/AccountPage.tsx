@@ -13,14 +13,9 @@ import {
 import { api, validateSettings } from './data';
 import { serverIdentity, endSession } from './session';
 import type { AuthSession, Settings, User } from './types';
-export function AccountPage({
-  settings,
-  session,
-  changeSession,
-  saveSettings,
-  notify,
-  loginHint,
-}: {
+import './AccountPage.css';
+
+type AccountPageProps = {
   settings: Settings;
   session: AuthSession | null;
   changeSession: (s: AuthSession | null) => void;
@@ -28,7 +23,21 @@ export function AccountPage({
   notify: (s: string) => void;
   /** Says what is waiting to be done once the account is signed in. */
   loginHint?: string;
-}) {
+};
+
+export function AccountPage(props: AccountPageProps) {
+  const scope = JSON.stringify([serverIdentity(props.settings), props.session?.user.id ?? null]);
+  return <AccountForm key={scope} {...props} />;
+}
+
+function AccountForm({
+  settings,
+  session,
+  changeSession,
+  saveSettings,
+  notify,
+  loginHint,
+}: AccountPageProps) {
   const requiresServer = Capacitor.isNativePlatform() || Boolean(window.astralDesktop);
   const [mode, setMode] = useState<'login' | 'register' | 'bootstrap'>('login');
   const [url, setUrl] = useState(
@@ -62,20 +71,22 @@ export function AccountPage({
   useEffect(() => {
     let alive = true;
     setInitialized(null);
-    if (requiresServer && !url.trim()) return;
+    if (session || (requiresServer && !url.trim())) return;
     api<{ initialized: boolean }>({ ...settings, url }, '/auth/status', undefined, undefined, true)
       .then((r) => {
         if (alive) {
           setInitialized(r.initialized);
-          if (!r.initialized) setMode('bootstrap');
-          else setMode('login');
+          setMode((current) => {
+            if (!r.initialized) return 'bootstrap';
+            return current === 'bootstrap' ? 'login' : current;
+          });
         }
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [url, requiresServer]);
+  }, [url, requiresServer, session]);
   // 进行中的操作按名字记下，每个按钮只在自己忙碌时禁用。
   async function task(name: string, fn: () => Promise<void>) {
     setError('');
@@ -90,6 +101,7 @@ export function AccountPage({
   }
   async function authenticate(e: React.FormEvent) {
     e.preventDefault();
+    if (busy === 'auth') return;
     await task('auth', async () => {
       if (requiresServer && !url.trim())
         throw new Error('请先填写星屿服务器的 HTTPS 地址，安装版应用不能留空连接本站。');
@@ -116,15 +128,12 @@ export function AccountPage({
     });
   }
   return (
-    <>
-      <div className="page-heading compact account-page-heading">
-        <div className="eyebrow">YOUR OWN SPACE</div>
-        <h1>
-          相遇之前，<em>先认识你。</em>
-        </h1>
-        <p>用独立账号连接各台设备。你的手记与 Pi 对话只属于你。</p>
-      </div>
-      {error && (
+    <div className="account-page">
+      <header className="account-page-heading">
+        <h1>我的账号</h1>
+        {!session && <p>使用同一服务器上的账号登录各台设备。</p>}
+      </header>
+      {session && error && (
         <div className="error" role="alert">
           {error}
         </div>
@@ -156,6 +165,7 @@ export function AccountPage({
             type="url"
             placeholder={requiresServer ? 'https://你的星屿服务器地址' : '网页版留空连接本站'}
             value={url}
+            disabled={busy === 'auth'}
             onChange={(e) => setUrl(e.target.value)}
           />
           <p className="field-help">
@@ -167,10 +177,19 @@ export function AccountPage({
             <p className="field-help">填写服务器地址后即可登录；首次使用请选择建立管理员。</p>
           )}
           <div className="segmented social-tabs" aria-label="账号方式">
-            <button className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>
+            <button
+              type="button"
+              aria-pressed={mode === 'login'}
+              disabled={busy === 'auth'}
+              className={mode === 'login' ? 'active' : ''}
+              onClick={() => setMode('login')}
+            >
               登录
             </button>
             <button
+              type="button"
+              aria-pressed={mode === 'register'}
+              disabled={busy === 'auth'}
               className={mode === 'register' ? 'active' : ''}
               onClick={() => setMode('register')}
             >
@@ -178,6 +197,9 @@ export function AccountPage({
             </button>
             {initialized !== true && (
               <button
+                type="button"
+                aria-pressed={mode === 'bootstrap'}
+                disabled={busy === 'auth'}
                 className={mode === 'bootstrap' ? 'active' : ''}
                 onClick={() => setMode('bootstrap')}
               >
@@ -185,7 +207,14 @@ export function AccountPage({
               </button>
             )}
           </div>
-          <form onSubmit={authenticate}>
+          <form
+            aria-busy={busy === 'auth'}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229))
+                event.preventDefault();
+            }}
+            onSubmit={authenticate}
+          >
             <label className="field-label" htmlFor="account-username">
               用户名
             </label>
@@ -263,6 +292,11 @@ export function AccountPage({
                 在这台设备保持登录<small>仅在自己的设备开启；密码不会保存。</small>
               </span>
             </label>
+            {error && (
+              <p className="error" role="alert">
+                {error}
+              </p>
+            )}
             <button className="primary" disabled={busy === 'auth'}>
               {busy === 'auth' ? (
                 <LoaderCircle className="spin" size={17} />
@@ -455,6 +489,6 @@ export function AccountPage({
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

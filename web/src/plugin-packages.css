@@ -45,8 +45,8 @@
   min-width: 0;
   padding: 20px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  border-radius: var(--radius-card);
+  background: var(--surface-content);
 }
 
 .plugin-packages-card-head {
@@ -194,15 +194,6 @@
 
 .plugin-packages-card.is-disabled .plugin-packages-icon {
   background: var(--surface-active);
-  color: var(--muted);
-}
-
-.plugin-packages-note {
-  margin: 18px 0 0;
-  padding-top: 16px;
-  border-top: 1px dashed var(--border);
-  font-size: var(--text-xs);
-  line-height: 1.7;
   color: var(--muted);
 }
 
@@ -487,8 +478,8 @@
   gap: 8px;
   padding: 32px;
   border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  border-radius: var(--radius-card);
+  background: var(--surface-content);
 }
 
 .plugin-packages-empty-icon {
@@ -574,7 +565,7 @@
   gap: 12px;
   padding: 12px 2px 20px;
   border-top: 1px solid var(--border);
-  background: var(--surface-soft);
+  background: var(--surface-canvas);
 }
 
 .plugin-packages-flow-hint {
@@ -599,8 +590,8 @@
   gap: 4px;
   padding: 24px;
   border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  border-radius: var(--radius-card);
+  background: var(--surface-content);
   cursor: pointer;
   transition:
     border-color var(--dur-fast) var(--ease-standard),
@@ -784,7 +775,7 @@
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface-soft);
+  background: var(--surface-group);
   font-size: var(--text-xs);
   line-height: 1.6;
 }
@@ -820,7 +811,7 @@
   padding: 2px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--surface-soft);
+  background: var(--surface-group);
   font-size: var(--text-xs);
 }
 
@@ -1062,8 +1053,8 @@
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  border-radius: var(--radius-card);
+  background: var(--surface-content);
 }
 
 .plugin-page-embed iframe {

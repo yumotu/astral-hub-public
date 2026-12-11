@@ -1,0 +1,22 @@
+.page-settings .st-group-cards > .surface {
+  border-radius: var(--radius-card);
+  background: var(--surface-content);
+  box-shadow: none;
+}
+
+.page-settings .st-tabs {
+  background: var(--surface-canvas);
+}
+
+.page-settings .st-tab[aria-current='true'],
+.page-settings .st-dir-item[aria-current='true'] {
+  background: var(--surface-state);
+}
+
+.page-settings .st-group:focus-visible {
+  outline-color: var(--focus-ring);
+}
+
+.page-settings .st-dir-item:focus-visible {
+  outline-offset: -2px;
+}

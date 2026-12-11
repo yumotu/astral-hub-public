@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { BarChart3, RefreshCw, ChevronDown } from 'lucide-react';
 import { api } from './data';
 import type { Settings } from './types';
+import './UsagePanel.css';
 type Totals = {
   requests: number;
   unknownUsage: number;
@@ -58,6 +59,7 @@ const sourceLabel = (source: string) =>
     }) as Record<string, string>
   )[source] || '其他AI功能';
 const n = (v: number | null) => (v === null ? '未知' : v.toLocaleString('zh-CN'));
+type UsageFilters = { from: string; to: string; account: string };
 type UsageCell = string | { text: string; note?: string };
 /** 同一份数据两种呈现：宽屏是表格，不宽于 768px 时是卡片，手机上不需要横向滚动。 */
 function UsageTable({
@@ -134,41 +136,46 @@ export function UsagePanel({ settings }: { settings: Settings }) {
     [report, setReport] = useState<Report | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  const [accounts, setAccounts] = useState<Account[]>([]),
-    scope = useRef(0);
-  async function load(cursor?: number, selectedAccount = account) {
-    const generation = scope.current;
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [applied, setApplied] = useState<UsageFilters | null>(null);
+  const requestId = useRef(0);
+
+  async function load(filters: UsageFilters, cursor?: number) {
+    const id = ++requestId.current;
+    const { from, to, account } = filters;
     setBusy(true);
     setError('');
     try {
       const q = new URLSearchParams({
         ...(from ? { from } : {}),
         ...(to ? { to } : {}),
-        ...(selectedAccount ? { account: selectedAccount } : {}),
+        ...(account ? { account } : {}),
         ...(cursor ? { cursor: String(cursor) } : {}),
       });
       const r = await api<Report>(settings, '/usage?' + q, undefined, undefined, false, {
         fresh: true,
       });
-      if (scope.current !== generation) return;
-      if (!selectedAccount) setAccounts(r.accounts);
+      if (requestId.current !== id) return;
+      if (!account) setAccounts(r.accounts);
+      setApplied(filters);
       setReport((old) =>
         cursor && old ? { ...r, requests: [...old.requests, ...r.requests] } : r,
       );
     } catch (e) {
-      if (scope.current === generation) setError((e as Error).message);
+      if (requestId.current === id) setError((e as Error).message);
     } finally {
-      if (scope.current === generation) setBusy(false);
+      if (requestId.current === id) setBusy(false);
     }
   }
   useEffect(() => {
-    scope.current++;
     setReport(null);
+    setApplied(null);
     setAccounts([]);
     setAccount('');
-    if (settings.sessionToken) void load(undefined, '');
+    if (settings.sessionToken) void load({ from, to, account: '' });
+    else setBusy(false);
     return () => {
-      scope.current++;
+      requestId.current++;
     };
   }, [settings.url, settings.sessionToken]);
   if (!settings.sessionToken) return null;
@@ -177,13 +184,12 @@ export function UsagePanel({ settings }: { settings: Settings }) {
       <div className="section-title">
         <BarChart3 size={21} />
         <h2>账户用量与费用</h2>
-        <span className="tag">人民币 · 费用核算</span>
       </div>
       <form
         className="usage-filters"
         onSubmit={(e) => {
           e.preventDefault();
-          void load();
+          if (!busy) void load({ from, to, account });
         }}
       >
         <label>
@@ -237,11 +243,20 @@ export function UsagePanel({ settings }: { settings: Settings }) {
           正在读取所选日期的用量…
         </p>
       )}
-      {report && (
+      {busy && report && (
+        <p className="usage-status" role="status">
+          <RefreshCw size={14} className="spin" aria-hidden="true" />
+          正在读取用量…
+        </p>
+      )}
+      {report && applied && (
         <>
+          <p className="muted usage-period">
+            查询结果 · {applied.from || '不限起始日期'} 至 {applied.to || '不限结束日期'} · 北京时间
+          </p>
           <div className="usage-totals">
             <div>
-              <span>已核算费用</span>
+              <span>已核算费用（人民币）</span>
               <strong className="usage-num">{money(report.total.costCny)}</strong>
             </div>
             <div>
@@ -333,8 +348,8 @@ export function UsagePanel({ settings }: { settings: Settings }) {
                 ))
               )}
             </div>
-            {report.next && (
-              <button type="button" disabled={busy} onClick={() => void load(report.next!)}>
+            {report.next !== null && (
+              <button type="button" disabled={busy} onClick={() => void load(applied, report.next!)}>
                 更多明细
               </button>
             )}
