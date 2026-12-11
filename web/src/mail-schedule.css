@@ -1,7 +1,6 @@
-/* 工作台（邮日程）：卡片语言与已确认 Demo 对齐。
-   面板 radius-lg / 内卡 radius-md；状态一律 .status-pill[data-tone]；
-   断点 1100 / 768 / 480 / 360；动效只走 transform/opacity 令牌。 */
-
+.workspace:has(> .mail-schedule-main) {
+  background: var(--surface-canvas);
+}
 .mail-schedule-main {
   max-width: 1480px;
   padding-top: 30px;
@@ -15,9 +14,30 @@
 .mail-schedule-page > * {
   min-width: 0;
 }
-/* 全局 .text-link 为 11px，工作台内统一提到 12px。 */
 .mail-schedule-page .text-link {
   font-size: var(--text-xs);
+}
+.mail-schedule-page :is(.primary, .secondary) {
+  border-radius: var(--radius-control);
+  transition: background-color var(--dur-surface-feedback) var(--ease-standard),
+    transform var(--dur-surface-feedback) var(--ease-spring-gentle);
+}
+.mail-schedule-page :is(.primary, .secondary):active:not(:disabled) {
+  transform: translateY(1px);
+}
+:root[data-theme] .mail-schedule-workspace .mail-schedule-page .primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+:root[data-theme] .mail-schedule-workspace .mail-schedule-page .primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text));
+}
+:root[data-theme] .mail-schedule-workspace .mail-schedule-page .secondary {
+  background: var(--surface-content);
+  color: var(--text-secondary);
+}
+:root[data-theme] .mail-schedule-workspace .mail-schedule-page .secondary:hover:not(:disabled) {
+  background: var(--surface-state);
 }
 
 /* ── 页头与实时状态条 ── */
@@ -28,27 +48,13 @@
   gap: 16px;
   margin-bottom: 14px;
 }
-.mail-schedule-eyebrow,
-.mail-schedule-section-kicker {
-  display: block;
-  color: var(--muted);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  line-height: 1.4;
-  text-transform: uppercase;
-}
 .mail-schedule-heading h1 {
-  margin: 3px 0 0;
+  margin: 0;
   color: var(--text);
+  font-family: var(--font-sans);
   font-size: var(--text-xl);
-  font-weight: 600;
-  line-height: 28px;
-}
-.mail-schedule-heading p {
-  margin: 5px 0 0;
-  color: var(--muted);
-  font-size: var(--text-sm);
+  font-weight: 650;
+  line-height: 1.4;
 }
 .mail-schedule-heading-actions {
   display: flex;
@@ -74,20 +80,9 @@
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--surface-content);
   color: var(--muted);
   font-size: var(--text-xs);
-}
-.mail-schedule-live-banner strong {
-  color: var(--text);
-  white-space: nowrap;
-}
-.mail-schedule-live-banner > span:not(.mail-schedule-live-dot) {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .mail-schedule-live-banner .text-link {
   margin-left: auto;
@@ -98,7 +93,12 @@
   flex: none;
   border-radius: 50%;
   background: var(--success);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--success) 14%, transparent);
+}
+.mail-schedule-live-banner[data-state='loading'] .mail-schedule-live-dot {
+  background: var(--muted);
+}
+.mail-schedule-live-banner[data-state='partial'] .mail-schedule-live-dot {
+  background: var(--warning);
 }
 .mail-schedule-inline-notice {
   position: fixed;
@@ -109,10 +109,14 @@
   padding: 11px 15px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface-elevated);
+  background: var(--surface-content);
   box-shadow: var(--shadow-lg);
   color: var(--text);
   font-size: var(--text-xs);
+}
+.mail-schedule-inline-notice[role='alert'] {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
 }
 
 /* ── 统一语义胶囊（全工作台唯一状态样式） ── */
@@ -123,7 +127,7 @@
   flex: none;
   padding: 0 8px;
   border-radius: var(--radius-pill);
-  background: var(--surface-active);
+  background: var(--surface-state);
   color: var(--text-secondary);
   font-size: var(--text-xs);
   line-height: 20px;
@@ -135,7 +139,7 @@
   box-shadow: inset 0 0 0 1px var(--info-border);
 }
 .status-pill[data-tone='neutral'] {
-  background: var(--surface-active);
+  background: var(--surface-state);
   color: var(--text-secondary);
   box-shadow: inset 0 0 0 1px var(--border);
 }
@@ -177,7 +181,7 @@
   gap: 0;
   padding: 8px 13px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   color: var(--muted);
   font-size: var(--text-sm);
   white-space: nowrap;
@@ -186,12 +190,12 @@
     color var(--dur-fast) var(--ease-standard);
 }
 .mail-schedule-tabs button:hover {
-  background: var(--surface-active);
+  background: var(--surface-state);
   color: var(--text);
 }
 .mail-schedule-tabs button.active {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  background: var(--surface-active);
+  border-color: transparent;
+  background: var(--surface-state);
   color: var(--text);
   font-weight: 600;
 }
@@ -210,7 +214,7 @@
   margin: 0 0 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--surface-content);
 }
 .workbench-summary > summary {
   padding: 9px 12px;
@@ -229,7 +233,7 @@
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface-elevated);
+  background: var(--surface-content);
   box-shadow: var(--shadow-sm);
 }
 .mail-schedule-metrics span,
@@ -254,9 +258,8 @@
   min-width: 0;
   margin-bottom: 14px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface-elevated);
-  box-shadow: var(--shadow-sm);
+  border-radius: var(--radius-card);
+  background: var(--surface-content);
 }
 .mail-schedule-panel-heading {
   display: flex;
@@ -266,10 +269,8 @@
   padding: 13px 16px;
   border-bottom: 1px solid var(--border);
 }
-.mail-schedule-panel-title {
-  min-width: 0;
-}
 .mail-schedule-panel-heading h2 {
+  min-width: 0;
   margin: 2px 0 0;
   color: var(--text);
   font-size: var(--text-md);
@@ -360,7 +361,7 @@
   transition: background-color var(--dur-fast) var(--ease-standard);
 }
 .mail-schedule-timeline-row:not(:disabled):hover {
-  background: var(--surface-soft);
+  background: var(--surface-group);
 }
 .mail-schedule-timeline-row time {
   color: var(--muted);
@@ -397,7 +398,7 @@
   height: 10px;
   margin-top: -5px;
   border-radius: 50%;
-  background: var(--surface);
+  background: var(--surface-content);
   border: 2px solid var(--border-strong);
 }
 .mail-schedule-timeline-marker svg {
@@ -457,15 +458,15 @@
   padding: 12px;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--surface-soft);
+  background: var(--surface-group);
   text-align: left;
   transition:
     border-color var(--dur-fast) var(--ease-standard),
     background-color var(--dur-fast) var(--ease-standard);
 }
 .mail-schedule-mail-row:hover {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  background: var(--surface-active);
+  border-color: transparent;
+  background: var(--surface-state);
 }
 .mail-schedule-mail-icon {
   grid-area: icon;
@@ -527,7 +528,7 @@
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface-soft);
+  background: var(--surface-group);
 }
 .workbench-agent-head {
   display: flex;
@@ -576,7 +577,7 @@
   height: 6px;
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--surface-active);
+  background: var(--surface-state);
 }
 .workbench-progress-track i {
   display: block;
@@ -599,7 +600,7 @@
   padding: 12px;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--surface-soft);
+  background: var(--surface-group);
   text-align: left;
   transition: border-color var(--dur-fast) var(--ease-standard);
 }
@@ -648,7 +649,7 @@
   transition: background-color var(--dur-fast) var(--ease-standard);
 }
 .mail-schedule-risk-list button:hover {
-  background: var(--surface-soft);
+  background: var(--surface-group);
 }
 .mail-schedule-risk-list button > span:nth-child(2) {
   display: grid;
@@ -712,7 +713,7 @@
   transition: background-color var(--dur-fast) var(--ease-standard);
 }
 .mail-schedule-upcoming-row:hover {
-  background: var(--surface-soft);
+  background: var(--surface-group);
 }
 .mail-schedule-upcoming-date {
   display: grid;
@@ -759,7 +760,7 @@
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface-soft);
+  background: var(--surface-group);
 }
 .workbench-long-card-heading {
   display: flex;
@@ -817,7 +818,7 @@
   padding: 3px 9px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--surface);
+  background: var(--surface-content);
   color: var(--muted);
   font-size: var(--text-xs);
 }
@@ -844,7 +845,7 @@
   min-width: 0;
   padding: 10px;
   border-radius: var(--radius-md);
-  background: var(--surface-soft);
+  background: var(--surface-group);
 }
 .workbench-schedule-icon {
   display: grid;
@@ -853,7 +854,7 @@
   flex: none;
   place-items: center;
   border-radius: var(--radius-sm);
-  background: var(--surface-active);
+  background: var(--surface-state);
   color: var(--muted);
 }
 .workbench-schedule-icon.active {
@@ -936,7 +937,7 @@
   height: 8px;
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--surface-active);
+  background: var(--surface-state);
 }
 .workbench-allocation-bar span { min-width: 2px; height: 100%; }
 .workbench-allocation-bar .allocation-fund { background: #2f6fed; }
@@ -956,12 +957,12 @@
   min-width: 0;
   padding: 10px;
   border-radius: var(--radius-md);
-  background: var(--surface-soft);
+  background: var(--surface-group);
   text-align: left;
   transition: background-color var(--dur-fast) var(--ease-standard);
 }
 .workbench-finance-holdings button:hover {
-  background: var(--surface-active);
+  background: var(--surface-state);
 }
 .workbench-finance-holdings button > span {
   display: grid;
@@ -1031,10 +1032,16 @@
   width: min(240px, 100%);
   padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
+  background: var(--surface-group);
   color: var(--muted);
 }
-.mail-schedule-search input {
+.mail-schedule-search:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.mail-schedule-search input,
+:root[data-theme='dark'] .mail-schedule-search input:not([type]) {
   width: 100%;
   min-width: 0;
   border: 0;
@@ -1042,6 +1049,7 @@
   color: var(--text);
   font-size: var(--text-xs);
   outline: 0;
+  box-shadow: none;
 }
 .mail-schedule-task-list {
   display: grid;
@@ -1055,7 +1063,7 @@
   min-width: 0;
   padding: 10px;
   border-radius: var(--radius-md);
-  background: var(--surface-soft);
+  background: var(--surface-group);
 }
 .mail-schedule-task-check {
   display: grid;
@@ -1158,7 +1166,8 @@
   flex-direction: column;
   width: min(420px, calc(100vw - 48px));
   border-left: 1px solid var(--border);
-  background: var(--surface-elevated);
+  border-radius: var(--radius-panel) 0 0 var(--radius-panel);
+  background: var(--surface-content);
   box-shadow: var(--shadow-lg);
   animation: mail-drawer-in var(--dur-drawer) var(--ease-out-expo) both;
 }
@@ -1222,7 +1231,7 @@
 .mail-schedule-task-drawer-meta > span:not(.status-pill) {
   padding: 3px 8px;
   border-radius: var(--radius-pill);
-  background: var(--surface-active);
+  background: var(--surface-state);
 }
 .mail-schedule-drawer-body dl {
   display: grid;
@@ -1253,7 +1262,7 @@
 .mail-schedule-task-drawer-source {
   padding: 12px;
   border-radius: var(--radius-md);
-  background: var(--surface-soft);
+  background: var(--surface-group);
 }
 .mail-schedule-task-drawer-source strong {
   color: var(--text);
@@ -1376,6 +1385,7 @@
     width: auto;
     bottom: var(--bottom-nav-space, 0px);
     border-left: 0;
+    border-radius: 0;
     pointer-events: auto;
   }
   .mail-schedule-task-drawer.is-leaving {
@@ -1561,9 +1571,7 @@
     flex-wrap: wrap;
     gap: 4px 8px;
   }
-  /* 窄栏的标题行只留标题和右侧的操作：眉题、装饰图标放不下，让位。 */
-  .workbench-screen-grid > .mail-schedule-panel:not(.workbench-execution-panel) .mail-schedule-section-kicker,
-  .workbench-overview-grid .mail-schedule-section-kicker,
+  /* 窄栏的标题行优先留出标题和操作的空间。 */
   .workbench-overview-grid .mail-schedule-panel-aside > svg {
     display: none;
   }
@@ -1700,9 +1708,6 @@
   .workbench-screen-grid > .workbench-execution-panel {
     grid-column: auto;
   }
-  .workbench-screen-grid .workbench-execution-panel .mail-schedule-section-kicker {
-    display: none;
-  }
   .workbench-screen-grid .workbench-execution-panel .mail-schedule-panel-heading {
     flex-wrap: wrap;
     gap: 4px 8px;
@@ -1725,7 +1730,7 @@
   min-height: 844px;
   margin: 0 auto;
   overflow: hidden;
-  background: var(--surface);
+  background: var(--surface-content);
   box-shadow: 0 0 0 1px var(--border), 0 18px 60px color-mix(in srgb, #000 28%, transparent);
 }
 .mobile-preview .sidebar {
@@ -1758,9 +1763,6 @@
 .mobile-preview .mail-schedule-heading-actions button {
   flex: 1;
   justify-content: center;
-}
-.mobile-preview .mail-schedule-live-banner > span:not(.mail-schedule-live-dot) {
-  display: none;
 }
 .mobile-preview .mail-schedule-tab-desktop {
   display: none;

@@ -183,13 +183,10 @@ function senderName(from: string) {
   return /^"?([^"<]*?)"?\s*<[^>]*>\s*$/.exec(from)?.[1]?.trim() || from;
 }
 
-function PanelHeading({ kicker, title, aside }: { kicker: string; title: string; aside?: ReactNode }) {
+function PanelHeading({ title, aside }: { title: string; aside?: ReactNode }) {
   return (
     <div className="mail-schedule-panel-heading">
-      <div className="mail-schedule-panel-title">
-        <div className="mail-schedule-section-kicker">{kicker}</div>
-        <h2>{title}</h2>
-      </div>
+      <h2>{title}</h2>
       {aside && <div className="mail-schedule-panel-aside">{aside}</div>}
     </div>
   );
@@ -212,7 +209,6 @@ function ConversationPanel({ runs: allRuns, detailed, onOpenConversation, onView
     return (
       <section className="mail-schedule-panel workbench-execution-panel">
         <PanelHeading
-          kicker="LIVE CONVERSATIONS"
           title="SuperAgent 动态"
           aside={onViewAll && <button className="text-link" onClick={onViewAll}>全部 <ArrowRight size={14} /></button>}
         />
@@ -244,7 +240,7 @@ function ConversationPanel({ runs: allRuns, detailed, onOpenConversation, onView
   }
   return (
     <section className="mail-schedule-panel workbench-execution-panel">
-      <PanelHeading kicker="LIVE CONVERSATIONS" title="对话中的任务" aside={<Bot size={18} />} />
+      <PanelHeading title="对话中的任务" aside={<Bot size={18} />} />
       <div className="mail-schedule-panel-body">
         <div className="workbench-conversation-list">
           {allRuns.map((run) => (
@@ -271,7 +267,7 @@ function LongTasksPanel({ tasks: allTasks, detailed }: { tasks: LongTask[]; deta
   const tasks = detailed ? allTasks : allTasks.slice(0, 2);
   return (
     <section className="mail-schedule-panel workbench-long-panel">
-      <PanelHeading kicker="LONG HORIZON" title="长期任务" aside={<Gauge size={18} />} />
+      <PanelHeading title="长期任务" aside={<Gauge size={18} />} />
       <div className="mail-schedule-panel-body">
         <div className="workbench-long-list">
           {tasks.map((task) => (
@@ -301,7 +297,7 @@ function SchedulesPanel({ schedules, detailed, briefing, openBriefing }: {
   const items = detailed ? schedules : schedules.slice(0, 2);
   return (
     <section className="mail-schedule-panel workbench-schedule-panel">
-      <PanelHeading kicker="AUTOMATIONS" title="定时任务" aside={<Repeat2 size={18} />} />
+      <PanelHeading title="定时任务" aside={<Repeat2 size={18} />} />
       <div className="mail-schedule-panel-body">
         <div className="workbench-schedule-list">
           {briefing && <article className="workbench-schedule-row">
@@ -333,7 +329,7 @@ function FinancePanel({ detailed, holdings, summary, marketAreas, onNotice }: { 
   const total = Number(summary.total_capital || holdings.reduce((sum, holding) => sum + (holding.value || 0), 0));
   return (
     <section className="mail-schedule-panel workbench-finance-panel">
-      <PanelHeading kicker="PORTFOLIO SNAPSHOT" title="资产提醒" aside={<Wallet size={18} />} />
+      <PanelHeading title="资产提醒" aside={<Wallet size={18} />} />
       <div className="mail-schedule-panel-body">
         <div className="workbench-finance-summary"><div><span>当前总资产</span><strong>¥ {money(total)}</strong></div><div><span>相对昨日</span><strong className={gainClass(dayGain)}>{dayGain > 0 ? '+' : ''}¥ {money(dayGain)}</strong></div></div>
         <div className="workbench-allocation-bar" aria-label="资产配置比例">
@@ -765,9 +761,7 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
     <div className="mail-schedule-page">
       <header className="mail-schedule-heading">
         <div className="mail-schedule-heading-copy">
-          <div className="mail-schedule-eyebrow">邮日程 · WORKSPACE</div>
-          <h1>今天，先处理最重要的事。</h1>
-          <p>统一汇总当前账号的对话、任务、目标、计划、邮件和持仓。</p>
+          <h1>工作台</h1>
         </div>
         <div className="mail-schedule-heading-actions">
           <button className="secondary" onClick={() => window.location.reload()} disabled={loading}>
@@ -785,10 +779,11 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
         </div>
       </header>
 
-      <div className="mail-schedule-live-banner" role="status">
-        <span className="mail-schedule-live-dot" />
-        <strong>当前账号数据</strong>
-        <span>{loading ? '正在读取已授权的数据源…' : '工作台不会生成合成任务；未连接的数据源会显示为空。'}</span>
+      <div className="mail-schedule-live-banner" data-state={loading ? 'loading' : dataError ? 'partial' : 'ready'}>
+        <span className="mail-schedule-live-dot" aria-hidden="true" />
+        <span role="status" title="工作台不会生成合成任务；未连接的数据源会显示为空。">
+          {loading ? '正在读取账号数据…' : dataError ? '部分数据源暂不可用' : '当前账号数据'}
+        </span>
         <button className="text-link" onClick={openMail}>
           打开邮件插件 <ArrowRight size={14} />
         </button>
@@ -836,7 +831,6 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
           <div className="workbench-screen-grid">
             <section className="mail-schedule-panel mail-schedule-timeline-panel">
               <PanelHeading
-                kicker="TODAY"
                 title="今日时间轴"
                 aside={<span className="mail-schedule-date-label">{new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })}</span>}
               />
@@ -872,7 +866,6 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
 
             <section className="mail-schedule-panel mail-schedule-mail-panel">
               <PanelHeading
-                kicker="IMPORTANT MAIL"
                 title="邮件待办"
                 aside={<button className="text-link" onClick={() => setView('inbox')}>查看收件箱 <ArrowRight size={14} /></button>}
               />
@@ -900,7 +893,7 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
 
           <div className="workbench-overview-grid">
             <section className="mail-schedule-panel mail-schedule-risk-panel">
-              <PanelHeading kicker="ATTENTION" title="需要留意" aside={<AlertTriangle size={18} />} />
+              <PanelHeading title="需要留意" aside={<AlertTriangle size={18} />} />
               <div className="mail-schedule-panel-body">
                 <div className="mail-schedule-risk-list">
                   {tasks
@@ -931,7 +924,6 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
 
             <section className="mail-schedule-panel mail-schedule-upcoming-panel">
               <PanelHeading
-                kicker="NEXT 7 DAYS"
                 title="未来 7 天"
                 aside={<button className="text-link" onClick={() => setView('tasks')}>查看全部 <ArrowRight size={14} /></button>}
               />
@@ -973,12 +965,11 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
       ) : view === 'tasks' ? (
         <section className="mail-schedule-panel mail-schedule-all-tasks">
           <PanelHeading
-            kicker="TASKS"
             title="所有任务"
             aside={(
               <label className="mail-schedule-search">
-                <Search size={15} />
-                <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索任务、类型或来源" />
+                <Search size={15} aria-hidden="true" />
+                <input aria-label="搜索任务、类型或来源" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索任务、类型或来源" />
               </label>
             )}
           />
@@ -1020,7 +1011,6 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
       ) : (
         <section className="mail-schedule-panel mail-schedule-inbox">
           <PanelHeading
-            kicker="INBOX"
             title="邮件事项"
             aside={<span className="mail-schedule-inbox-count"><Inbox size={15} /> {mails.length} 封邮件事项</span>}
           />
@@ -1060,7 +1050,6 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
             <header className="mail-schedule-drawer-head">
               <button className="secondary mail-schedule-drawer-back" onClick={closeDrawer}><ArrowLeft size={15} />返回</button>
               <div className="mail-schedule-drawer-title">
-                <div className="mail-schedule-section-kicker">TASK DETAIL</div>
                 <h2>{selectedTask.title}</h2>
               </div>
               <button className="icon-btn" aria-label="关闭任务详情" onClick={closeDrawer}><X size={18} /></button>
