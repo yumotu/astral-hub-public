@@ -1,9 +1,10 @@
 main:has(> .explore-page) {
+  --explore-main-top-gap: 16px;
   width: 100%;
   max-width: none;
   min-height: 0;
   margin: 0;
-  padding: 0;
+  padding: var(--explore-main-top-gap) clamp(12px, 2.4vw, 32px) 0;
 }
 
 .topbar + main:has(> .explore-page) {
@@ -42,7 +43,7 @@ main:has(> .explore-page) {
   min-width: 0;
   height: calc(
     var(--app-viewport-height, 100dvh) - var(--explore-shell-header, 0px) -
-      var(--bottom-nav-space, 0px)
+      var(--bottom-nav-space, 0px) - var(--explore-main-top-gap, 0px)
   );
   min-height: 310px;
   overflow: clip;
@@ -165,10 +166,6 @@ main:has(> .explore-page) {
   background: var(--explore-sheet);
 }
 
-.explore-page .explore-universe-button {
-  background: color-mix(in srgb, var(--explore-rel-root) 11%, var(--explore-paper));
-}
-
 .explore-page .explore-count {
   display: inline-grid;
   min-width: 20px;
@@ -209,6 +206,11 @@ main:has(> .explore-page) {
   overflow-wrap: anywhere;
 }
 
+.explore-page .explore-feedback .explore-offline {
+  justify-content: flex-start;
+  color: var(--explore-muted);
+}
+
 .explore-page .explore-feedback p > button {
   flex: none;
   display: inline-grid;
@@ -228,18 +230,6 @@ main:has(> .explore-page) {
   grid-template-columns: minmax(0, 1fr) minmax(247px, 27%);
   min-height: 0;
   min-width: 0;
-}
-
-.explore-page .explore-workspace[hidden] {
-  display: none;
-}
-
-.explore-page .explore-universe-view {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  overflow-y: auto;
-  padding-bottom: 12px;
 }
 
 .explore-page .explore-stage {
@@ -314,8 +304,10 @@ main:has(> .explore-page) {
 
 .explore-page .explore-deck {
   --explore-card-width: min(680px, calc(100% - 40px));
-  --explore-card-height: min(600px, calc(100% - 70px));
-  --explore-active-shift: 6px;
+  --explore-card-height: min(600px, calc(100% - 82px));
+  --explore-active-shift: 18px;
+  --explore-parent-rise: 29px;
+  --explore-grandparent-rise: 56px;
   position: relative;
   flex: 1;
   min-height: 0;
@@ -387,17 +379,48 @@ main:has(> .explore-page) {
   white-space: nowrap;
 }
 
+.explore-page .explore-card:has(> .explore-return) {
+  display: block;
+  padding: 0;
+  pointer-events: none;
+}
+
+.explore-page .explore-return {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 24px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--explore-radius-card) var(--explore-radius-card) 0 0;
+  background: transparent;
+  color: var(--explore-ink);
+  pointer-events: auto;
+  text-align: left;
+}
+
+.explore-page .explore-return:hover {
+  background: color-mix(in srgb, var(--explore-relation) 15%, transparent);
+}
+
+.explore-page .explore-return svg {
+  flex: none;
+}
+
 .explore-page .explore-card[data-role='parent'] {
   z-index: 20;
-  transform: translate(-50%, calc(-50% - 20px)) rotate(-0.85deg) scale(0.945);
-  opacity: 0.88;
+  transform: translate(-50%, calc(-50% + var(--explore-active-shift) - var(--explore-parent-rise)))
+    rotate(-0.4deg) scaleX(0.95);
 }
 
 .explore-page .explore-card[data-role='grandparent'] {
   z-index: 10;
-  padding-left: 34px;
-  transform: translate(-50%, calc(-50% - 40px)) rotate(1.15deg) scale(0.89);
-  opacity: 0.75;
+  transform: translate(
+      -50%,
+      calc(-50% + var(--explore-active-shift) - var(--explore-grandparent-rise))
+    )
+    rotate(0.45deg) scaleX(0.9);
 }
 
 .explore-page .explore-card[data-role='sibling-left'] {
@@ -685,15 +708,14 @@ main:has(> .explore-page) {
   background: color-mix(in srgb, var(--explore-rel-root) 23%, var(--explore-paper));
 }
 
-.explore-page :is(.explore-turn-actions, .explore-starters, .explore-anchors-used) {
+.explore-page :is(.explore-turn-actions, .explore-starters) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 9px;
 }
 
-.explore-page
-  :is(.explore-turn-actions button, .explore-starters button, .explore-anchors-used button) {
+.explore-page :is(.explore-turn-actions button, .explore-starters button) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -710,9 +732,7 @@ main:has(> .explore-page) {
   overflow-wrap: anywhere;
 }
 
-.explore-page
-  :is(.explore-turn-actions, .explore-starters, .explore-anchors-used)
-  button:hover:not(:disabled) {
+.explore-page :is(.explore-turn-actions, .explore-starters) button:hover:not(:disabled) {
   background: var(--explore-sheet);
 }
 
@@ -726,12 +746,6 @@ main:has(> .explore-page) {
 .explore-page .explore-card-guide p {
   margin: 0;
   font-size: 14px;
-}
-
-.explore-page .explore-anchors-used {
-  align-items: center;
-  color: var(--explore-muted);
-  font-size: 12px;
 }
 
 .explore-page .explore-composer {
@@ -759,8 +773,9 @@ main:has(> .explore-page) {
 .explore-page .explore-composer textarea {
   min-width: 0;
   flex: 1;
-  min-height: 43px;
+  min-height: 34px;
   max-height: 100px;
+  field-sizing: content;
   margin: 0;
   padding: 4px 7px;
   border: 0;
@@ -799,16 +814,14 @@ main:has(> .explore-page) {
 
 .explore-page .explore-selection {
   position: absolute;
-  display: flex;
-  justify-content: center;
+  display: grid;
   left: var(--explore-selection-x);
   top: var(--explore-selection-y);
   z-index: 5;
-  width: max-content;
-  max-width: calc(100% - 16px);
-  transform: translate(-50%, -100%);
-  gap: 2px;
-  padding: 3px;
+  width: min(328px, calc(100% - 16px));
+  transform: translateX(-50%);
+  gap: 5px;
+  padding: 5px;
   border: 1px solid var(--explore-edge);
   border-radius: var(--radius-md);
   background: var(--explore-paper);
@@ -816,27 +829,65 @@ main:has(> .explore-page) {
   box-shadow: 0 6px 22px color-mix(in srgb, var(--explore-ink) 18%, transparent);
 }
 
-.explore-page .explore-selection[data-below='true'] {
-  transform: translateX(-50%);
+.explore-page :is(.explore-selection-actions, .explore-selection-compose) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 3px;
+}
+
+.explore-page .explore-selection-actions button:last-child {
+  margin-left: auto;
 }
 
 .explore-page .explore-selection button {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-height: 38px;
-  padding: 0 8px;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 7px;
   border: 0;
   border-radius: var(--radius-sm);
-  background: transparent;
-  color: inherit;
   font-size: 13px;
   white-space: nowrap;
   touch-action: manipulation;
 }
 
-.explore-page .explore-selection button:hover {
+.explore-page .explore-selection-actions button {
+  background: transparent;
+  color: inherit;
+}
+
+.explore-page .explore-selection button[aria-pressed='true'],
+.explore-page .explore-selection-actions button:hover:not(:disabled) {
   background: var(--explore-sheet);
+}
+
+.explore-page .explore-selection input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 5px 7px;
+  border: 1px solid var(--explore-edge);
+  border-radius: var(--radius-sm);
+  background: var(--explore-paper);
+  color: var(--explore-ink);
+  font-size: 16px;
+}
+
+.explore-page .explore-selection-quote {
+  overflow: hidden;
+  padding-inline: 6px;
+  color: var(--explore-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explore-page .explore-selection p {
+  margin: 0;
+  padding: 3px 6px 5px;
+  font-size: 13px;
 }
 
 .explore-page .explore-rail {
@@ -1190,6 +1241,13 @@ main:has(> .explore-page) {
 }
 
 @media (max-width: 860px) {
+  main:has(> .explore-page) {
+    --explore-main-top-gap: 0px;
+    padding-inline: 0;
+  }
+  .explore-page {
+    min-height: 0;
+  }
   .explore-page .explore-workspace {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1201,7 +1259,18 @@ main:has(> .explore-page) {
   }
   .explore-page .explore-deck {
     --explore-card-width: min(680px, calc(100% - 20px));
-    --explore-card-height: calc(100% - 66px);
+    --explore-stack-space: 40px;
+    --explore-safe-bottom: env(safe-area-inset-bottom, 0px);
+    --explore-card-height: calc(100% - var(--explore-stack-space) - var(--explore-safe-bottom));
+    --explore-active-shift: calc(
+      (var(--explore-stack-space) - var(--explore-safe-bottom)) / 2 - 10px
+    );
+  }
+  .explore-page .explore-deck[data-depth='1'] {
+    --explore-stack-space: 52px;
+  }
+  .explore-page .explore-deck[data-depth='2'] {
+    --explore-stack-space: 78px;
   }
   .explore-page :is(.explore-card, .explore-stack-backplate) {
     --explore-radius-card: var(--explore-radius-card-mobile);
@@ -1210,28 +1279,28 @@ main:has(> .explore-page) {
     padding: 8px 11px;
   }
   .explore-page .explore-card-body {
-    padding: 12px;
+    padding: 10px 12px;
+  }
+  .explore-page :is(.explore-card-body, .explore-card-head) {
+    touch-action: pan-y pinch-zoom;
   }
   .explore-page .explore-source-text {
     font-size: 16px;
   }
   .explore-page .explore-composer {
-    padding: 7px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+    padding: 6px 8px 7px;
   }
   .explore-page .explore-composer textarea {
-    min-height: 42px;
-  }
-  .explore-page .explore-card[data-role='parent'] {
-    transform: translate(-50%, calc(-50% - 20px)) rotate(-0.85deg) scale(0.97, 0.977);
-  }
-  .explore-page .explore-card[data-role='grandparent'] {
-    transform: translate(-50%, calc(-50% - 40px)) rotate(1.15deg) scale(0.94, 0.95);
+    min-height: 34px;
   }
   .explore-page .explore-stack-backplate.layer-1 {
     transform: translate(-50%, calc(-50% - 11px)) rotate(-1.15deg) scale(0.97, 0.981);
   }
   .explore-page .explore-stack-backplate.layer-2 {
     transform: translate(-50%, calc(-50% - 22px)) rotate(1.35deg) scale(0.94, 0.96);
+  }
+  .explore-page .explore-selection button {
+    min-height: 41px;
   }
   .explore-page .explore-side-card {
     display: none;

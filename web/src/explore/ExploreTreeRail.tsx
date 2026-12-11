@@ -1,28 +1,18 @@
 import { useId, useMemo, type KeyboardEvent, type RefObject } from 'react';
-import { Bookmark, Check, Orbit, Trees, X } from 'lucide-react';
-import {
-  RELATION_LABELS,
-  type Conversation,
-  type Highlight,
-  type MindNode,
-  type Relation,
-} from './explore-types';
+import { Bookmark, Check, Trees, X } from 'lucide-react';
+import { RELATION_LABELS, type Conversation, type Highlight, type Relation } from './explore-types';
 
 export type RailTab = 'tree' | 'digest';
 
 type Props = {
   conversations: Conversation[];
   highlights: Highlight[];
-  nodes: MindNode[];
   activeId?: string;
   tab: RailTab;
   onTab: (tab: RailTab) => void;
   onSelect: (id: string) => void;
-  onOpenHighlight: (highlight: Highlight) => void;
-  onOpenUniverse?: (nodeId?: string) => void;
   onClose?: () => void;
   drawerFocus?: RefObject<HTMLButtonElement | null>;
-  canVerify: boolean;
 };
 
 type TreeRow = {
@@ -146,21 +136,16 @@ function waitingTime(createdAt: string) {
 export function ExploreTreeRail({
   conversations,
   highlights,
-  nodes,
   activeId,
   tab,
   onTab,
   onSelect,
-  onOpenHighlight,
-  onOpenUniverse,
   onClose,
   drawerFocus,
-  canVerify,
 }: Props) {
   const id = useId();
   const pending = highlights.filter((highlight) => highlight.status === 'pending').length;
   const cardTitles = new Map(conversations.map((card) => [card.id, card.title]));
-  const nodesByHighlight = new Map(nodes.map((node) => [node.highlightId, node.id]));
 
   function moveTab(event: KeyboardEvent<HTMLButtonElement>) {
     const target = (
@@ -238,7 +223,6 @@ export function ExploreTreeRail({
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
             .map((highlight) => {
               const digested = highlight.status === 'digested';
-              const nodeId = nodesByHighlight.get(highlight.id);
               return (
                 <li className="explore-digest-item" key={highlight.id}>
                   <blockquote>{highlight.quote}</blockquote>
@@ -253,31 +237,13 @@ export function ExploreTreeRail({
                     <span>
                       {digested ? (
                         <>
-                          <Check size={13} aria-hidden="true" /> 已点亮
+                          <Check size={13} aria-hidden="true" /> 已消化
                         </>
                       ) : (
                         waitingTime(highlight.createdAt)
                       )}
                     </span>
                   </div>
-                  {digested && nodeId && onOpenUniverse && (
-                    <button
-                      type="button"
-                      className="explore-digest-action"
-                      onClick={() => onOpenUniverse(nodeId)}
-                    >
-                      <Orbit size={15} aria-hidden="true" /> 在思维宇宙查看
-                    </button>
-                  )}
-                  {!digested && canVerify && (
-                    <button
-                      type="button"
-                      className="explore-digest-action"
-                      onClick={() => onOpenHighlight(highlight)}
-                    >
-                      用自己的话复述
-                    </button>
-                  )}
                 </li>
               );
             })}
