@@ -32,11 +32,10 @@ public class MailInteractionTest {
     }
     @Test public void mailDraftAgentAndBackWorkAboveRealImeWithoutSending() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            await(scenario, "!!document.querySelector('.assistant-workspace')");
+            await(scenario, MobileTestFixture.APP_READY);
             // Cache-only synthetic mail: no IMAP, SMTP, model or real credentials.
-            js(scenario, """
+            js(scenario, MobileTestFixture.startOnAssistant("legacy") + """
                 (()=>{
-                  window.__qaReloadPending=true;
                   localStorage.setItem('astral.settings',JSON.stringify({url:'',autoSync:false}));
                   sessionStorage.setItem('astral.account',JSON.stringify({server:location.origin,
                     token:'synthetic-mail-qa-081-token-never-real',expiresAt:new Date(Date.now()+3600000).toISOString(),
@@ -72,8 +71,8 @@ public class MailInteractionTest {
             try {
                 // The old document also has this menu; wait for a new JS world
                 // before clicking a drawer that reload() would otherwise discard.
-                await(scenario, "!window.__qaReloadPending&&!!document.querySelector('.assistant-workspace .mobile-menu')");
-                js(scenario, "document.querySelector('.assistant-workspace .mobile-menu').click();true");
+                await(scenario, "!window.__qaReloadPending&&!!document.querySelector('.assistant-workspace')&&" + MobileTestFixture.MORE_VISIBLE);
+                js(scenario, MobileTestFixture.OPEN_MORE);
                 await(scenario, "!!document.querySelector('.sidebar.open')");
                 js(scenario, "document.querySelector('.sidebar-plugin-button[aria-label=\"打开插件 邮件\"]')?.click();true");
                 await(scenario, "!!document.querySelector('.mail-page')");
@@ -124,7 +123,7 @@ public class MailInteractionTest {
                 scenario.onActivity(a -> assertTrue("Mail Back finished the app", !a.isFinishing()));
                 System.out.println("Astral synthetic mail: drafts retained; reply -> reader -> list; Agent keyboard; no send/model call");
             } finally {
-                js(scenario, "sessionStorage.removeItem('astral.account');localStorage.removeItem('astral.settings');localStorage.removeItem('astral.mail.cache.v2:'+JSON.stringify([location.origin,'081-mail-device-fixture']));for(const k of Object.keys(localStorage)){if(k.startsWith('astral.mail.compose:deviceqa@example.com'))localStorage.removeItem(k);}true");
+                js(scenario, MobileTestFixture.clearAssistantStartup("legacy") + "sessionStorage.removeItem('astral.account');localStorage.removeItem('astral.settings');localStorage.removeItem('astral.mail.cache.v2:'+JSON.stringify([location.origin,'081-mail-device-fixture']));for(const k of Object.keys(localStorage)){if(k.startsWith('astral.mail.compose:deviceqa@example.com'))localStorage.removeItem(k);}true");
                 scenario.onActivity(a -> a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
             }
         }

@@ -9,18 +9,36 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import candidatePackage from '../../package.json' with { type: 'json' };
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
-// Source of the public v0.10.0 release used by the isolated fixture.
-const baselineCommit = '8944951abd1feda86c1e0dfaf2096edfc85b25a4';
-// These additions are relative to a database already initialized by 0.10.0.
-const expectedTables = [
+// Keep the old update channel independent of the database baseline.
+const legacyUpdateCommit = '8944951abd1feda86c1e0dfaf2096edfc85b25a4';
+const newTablesSince0110 = [
   'assistant_progress_captures',
   'assistant_progress_projects',
-  'plugin_packages',
-  'plugin_storage',
-  'superagent_agenda_calendar',
+  'explore_conversations',
+  'explore_highlights',
+  'explore_mind_nodes',
+  'explore_operations',
 ];
+const baselines = {
+  '0.10.0': {
+    commit: legacyUpdateCommit,
+    expectedTables: [
+      ...newTablesSince0110,
+      'plugin_packages',
+      'plugin_storage',
+      'superagent_agenda_calendar',
+    ],
+  },
+  '0.11.0': {
+    commit: 'd2c4335449902288f73f33bcd5a0a296e54bc31a',
+    expectedTables: newTablesSince0110,
+  },
+};
+const candidateVersion = candidatePackage.version;
 const expectedColumns = {};
 const suffixes = {
   'mac-arm64': 'mac-arm64.dmg',
@@ -71,7 +89,7 @@ function snapshot(db, before) {
   );
 }
 
-function verifyMigration(path, before) {
+function verifyMigration(path, before, expectedTables) {
   const after = inspectDatabase(path, (db) => snapshot(db, before));
   assert.deepEqual(
     Object.keys(after).filter((name) => !Object.hasOwn(before, name)),
@@ -115,7 +133,7 @@ async function closeServer(server) {
   });
 }
 
-async function createOldDatabase(root, options) {
+async function createOldDatabase(root, options, baselineCommit) {
   const source = join(root, 'baseline-source');
   const archive = join(root, 'baseline.tar');
   await mkdir(source);
@@ -172,7 +190,7 @@ async function createOldDatabase(root, options) {
   } finally {
     await closeServer(server);
   }
-  // Let 0.10.0 finish its own startup backfills on the seeded historical rows.
+  // Let the baseline finish its own startup backfills on the seeded historical rows.
   const settled = await createApp(options);
   await closeServer(settled.server);
   return owner;
@@ -228,8 +246,8 @@ async function verifyUpdates(send, owner, root, updatesDir) {
   const { updateManifestSchema: legacySchema, newerVersion } = await import(
     pathToFileURL(join(root, 'baseline-source', 'shared', 'app-updates.mjs'))
   );
-  const full = await releaseSource(root, '0.10.0', baselineCommit, Object.keys(suffixes));
-  const android = await releaseSource(root, '0.11.0', 'b'.repeat(40), ['android']);
+  const full = await releaseSource(root, '0.10.0', legacyUpdateCommit, Object.keys(suffixes));
+  const android = await releaseSource(root, candidateVersion, 'b'.repeat(40), ['android']);
   const { token, user } = (await send('/api/auth/login', { body: account })).json();
   assert.equal(user.id, owner, 'Login must use the migrated account');
   assert.ok(token);
@@ -263,14 +281,14 @@ async function verifyUpdates(send, owner, root, updatesDir) {
   assert.equal(legacySchema.safeParse(persisted).success, false);
   const expected = { ...full.files, ...android.files };
   const legacyClients = [
-    ['Mozilla/5.0 (Linux; Android 16; Pixel; wv)', ['android'], '0.11.0'],
+    ['Mozilla/5.0 (Linux; Android 16; Pixel; wv)', ['android'], candidateVersion],
     [
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Electron/45',
       ['mac-arm64', 'mac-x64'],
       '0.10.0',
     ],
     ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) Electron/45', ['win-x64'], '0.10.0'],
-    ['Unidentified legacy client', ['android'], '0.11.0'],
+    ['Unidentified legacy client', ['android'], candidateVersion],
   ];
   for (const [userAgent, platforms, version] of legacyClients) {
     const legacy = legacySchema.parse(await getRelease('', userAgent));
@@ -280,13 +298,13 @@ async function verifyUpdates(send, owner, root, updatesDir) {
   }
   console.log('Original 0.10.0 schema accepts the Android, macOS and Windows legacy responses.');
   const mixed = await getRelease('?platform=all');
-  assert.equal(mixed.version, '0.11.0');
+  assert.equal(mixed.version, candidateVersion);
   assert.equal(mixed.assets.length, 4);
   assert.deepEqual(
     versions(mixed),
     Object.fromEntries(Object.entries(expected).map(([p, f]) => [p, f.version])),
   );
-  console.log('Merged publication: Android 0.11.0, mac-arm64/mac-x64/win-x64 0.10.0.');
+  console.log(`Merged publication: Android ${candidateVersion}, mac-arm64/mac-x64/win-x64 0.10.0.`);
 
   for (const platform of Object.keys(expected)) {
     const { name, content, hash, version, commit } = expected[platform];
@@ -364,7 +382,8 @@ function requestHTTP(origin, agent) {
     });
 }
 
-async function drill(root, inMemory) {
+async function drill(root, inMemory, baselineVersion) {
+  const { commit, expectedTables } = baselines[baselineVersion];
   const options = {
     token: randomBytes(32).toString('hex'),
     dataDir: join(root, 'data'),
@@ -377,17 +396,17 @@ async function drill(root, inMemory) {
     startSuperagentDph: false,
     startPersonalSchedules: false,
   };
-  const owner = await createOldDatabase(root, options);
+  const owner = await createOldDatabase(root, options, commit);
   const database = join(options.dataDir, 'astral.sqlite');
   const before = inspectDatabase(database, (db) => snapshot(db));
   console.log(
-    `0.10.0 fixture (${baselineCommit.slice(0, 7)}): ${Object.keys(before).length} tables, ${Object.values(before).reduce((sum, table) => sum + table.rows.length, 0)} rows.`,
+    `${baselineVersion} fixture (${commit.slice(0, 7)}): ${Object.keys(before).length} tables, ${Object.values(before).reduce((sum, table) => sum + table.rows.length, 0)} rows.`,
   );
   const { createApp } = await import('../../server/index.mjs');
   const { server } = await createApp(options);
   const agent = new Agent();
   try {
-    verifyMigration(database, before);
+    verifyMigration(database, before, expectedTables);
     console.log(
       `Migration: original rows and primary keys preserved, new tables [${expectedTables.join(', ')}], new columns {}, quick_check ok, foreign_key_check empty.`,
     );
@@ -408,18 +427,20 @@ async function drill(root, inMemory) {
       console.log(`HTTP transport: TCP ${origin}.`);
     }
     await verifyUpdates(requestHTTP(origin, agent), owner, root, options.updatesDir);
-    verifyMigration(database, before);
+    verifyMigration(database, before, expectedTables);
   } finally {
     agent.destroy();
     await closeServer(server);
   }
 }
 
-const args = process.argv.slice(2);
-assert.ok(
-  args.length === 0 || (args.length === 1 && args[0] === '--in-memory-http'),
-  'Usage: node scripts/verification/candidate-deploy-drill.mjs [--in-memory-http]',
-);
+const { values } = parseArgs({
+  options: {
+    baseline: { type: 'string', default: '0.10.0' },
+    'in-memory-http': { type: 'boolean', default: false },
+  },
+});
+assert.ok(Object.hasOwn(baselines, values.baseline), 'Supported database baselines: 0.10.0, 0.11.0');
 const root = await mkdtemp(join(tmpdir(), 'astral-candidate-deploy-'));
 try {
   // This is a standalone process. Import both apps after removing inherited deployment config.
@@ -429,7 +450,7 @@ try {
   process.env.HOME = root;
   process.env.TMPDIR = root;
   process.chdir(root);
-  await drill(root, args.length === 1);
+  await drill(root, values['in-memory-http'], values.baseline);
 } finally {
   process.chdir(repo);
   await rm(root, { recursive: true, force: true });

@@ -19,10 +19,10 @@ import org.junit.runner.RunWith;
 public class MobileNavigationTest {
     @Test public void realKeyboardKeepsMultilineComposerVisibleAndBackOnlyHidesIme() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            await(scenario, "!!document.querySelector('.assistant-workspace')");
+            await(scenario, MobileTestFixture.APP_READY);
             // Emulator-only synthetic login renders the real composer without a remote
             // server or model. No credentials are copied and no task is submitted.
-            js(scenario, "window.__qaReloadPending=true;localStorage.setItem('astral.settings',JSON.stringify({url:'',autoSync:false}));"
+            js(scenario, MobileTestFixture.startOnAssistant("legacy") + "localStorage.setItem('astral.settings',JSON.stringify({url:'',autoSync:false}));"
                 + "sessionStorage.setItem('astral.account',JSON.stringify({server:location.origin,"
                 + "token:'synthetic-device-qa-081-token-not-real',expiresAt:new Date(Date.now()+3600000).toISOString(),"
                 + "user:{id:'081-device-fixture',username:'deviceqa',displayName:'设备合成账号',role:'owner'}}));true");
@@ -69,7 +69,7 @@ public class MobileNavigationTest {
                 await(scenario, "!document.querySelector('.assistant-settings-panel')&&document.querySelector('.assistant-composer textarea').value.includes('第三行')");
                 System.out.println("Astral native back closed approval dialog and preserved composer draft");
             } finally {
-                js(scenario, "sessionStorage.removeItem('astral.account');localStorage.removeItem('astral.settings');true");
+                js(scenario, MobileTestFixture.clearAssistantStartup("legacy") + "sessionStorage.removeItem('astral.account');localStorage.removeItem('astral.settings');true");
                 scenario.onActivity(a -> a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
             }
         }
@@ -87,26 +87,33 @@ public class MobileNavigationTest {
     }
     @Test public void nativeBackClosesDrawerThenReturnsFromPageWithoutFinishing() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            await(scenario, "!!document.querySelector('.assistant-workspace .mobile-menu')");
-            js(scenario, "document.querySelector('.assistant-workspace .mobile-menu').click();true");
-            await(scenario, "!!document.querySelector('.sidebar.open')");
-            back(scenario);
-            await(scenario, "!document.querySelector('.sidebar.open')");
-            js(scenario, "document.querySelector('.assistant-workspace .mobile-menu').click();true");
-            await(scenario, "!!document.querySelector('.sidebar.open')");
-            js(scenario, "document.querySelector('.sidebar-bottom > button').click();true");
-            await(scenario, "!!document.querySelector('[aria-label=\"手机手势设置\"]')");
-            back(scenario);
-            await(scenario, "!!document.querySelector('.assistant-workspace')");
-            scenario.onActivity(a -> assertTrue("Back finished the activity", !a.isFinishing()));
-            System.out.println("Astral native back: drawer -> current page; settings -> assistant; activity retained");
+            await(scenario, MobileTestFixture.APP_READY);
+            js(scenario, MobileTestFixture.startOnAssistant("guest") + "true");
+            scenario.onActivity(a -> a.getBridge().getWebView().reload());
+            try {
+                await(scenario, "!window.__qaReloadPending&&!!document.querySelector('.assistant-workspace')&&" + MobileTestFixture.MORE_VISIBLE);
+                js(scenario, MobileTestFixture.OPEN_MORE);
+                await(scenario, "!!document.querySelector('.sidebar.open')");
+                back(scenario);
+                await(scenario, "!document.querySelector('.sidebar.open')");
+                js(scenario, MobileTestFixture.OPEN_MORE);
+                await(scenario, "!!document.querySelector('.sidebar.open')");
+                js(scenario, "document.querySelector('.sidebar-bottom > button').click();true");
+                await(scenario, "!!document.querySelector('[aria-label=\"手机手势设置\"]')");
+                back(scenario);
+                await(scenario, "!!document.querySelector('.assistant-workspace')");
+                scenario.onActivity(a -> assertTrue("Back finished the activity", !a.isFinishing()));
+                System.out.println("Astral native back: drawer -> current page; settings -> assistant; activity retained");
+            } finally {
+                js(scenario, MobileTestFixture.clearAssistantStartup("guest") + "true");
+            }
         }
     }
 
     @Test public void touchDragFollowsFingerAndCancelsOrSettlesWithoutEdgeConflicts() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            await(scenario, "!!document.querySelector('.assistant-workspace')");
-            js(scenario, "window.__qaReloadPending=true;localStorage.setItem('astral.settings',JSON.stringify({url:'',autoSync:false}));sessionStorage.setItem('astral.account',JSON.stringify({server:location.origin,token:'synthetic-swipe-qa-082-token-not-real',expiresAt:new Date(Date.now()+3600000).toISOString(),user:{id:'082-swipe-fixture',username:'swipeqa',displayName:'滑动合成账号',role:'owner'}}));true");
+            await(scenario, MobileTestFixture.APP_READY);
+            js(scenario, MobileTestFixture.startOnAssistant("legacy") + "localStorage.setItem('astral.settings',JSON.stringify({url:'',autoSync:false}));sessionStorage.setItem('astral.account',JSON.stringify({server:location.origin,token:'synthetic-swipe-qa-082-token-not-real',expiresAt:new Date(Date.now()+3600000).toISOString(),user:{id:'082-swipe-fixture',username:'swipeqa',displayName:'滑动合成账号',role:'owner'}}));true");
             scenario.onActivity(a -> a.getBridge().getWebView().reload());
             try {
             await(scenario, "!window.__qaReloadPending&&!!document.querySelector('.pi-message-area')");
@@ -135,7 +142,7 @@ public class MobileNavigationTest {
             assertTrue("Vertical content scroll opened a drawer", "true".equals(js(scenario,"!document.querySelector('.sidebar.open,.project-conversation-list.is-open')")));
             System.out.println("Astral synthetic touch integration: follow, cancel, settle, reserved OS edge");
             } finally {
-                js(scenario, "sessionStorage.removeItem('astral.account');localStorage.removeItem('astral.settings');true");
+                js(scenario, MobileTestFixture.clearAssistantStartup("legacy") + "sessionStorage.removeItem('astral.account');localStorage.removeItem('astral.settings');true");
             }
         }
     }

@@ -41,8 +41,8 @@ public class ComputerFilesTest {
         String sha=hex(MessageDigest.getInstance("SHA-256").digest(png));
         AtomicInteger downloads=new AtomicInteger(), fileRequests=new AtomicInteger(), historyRequests=new AtomicInteger();
         try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)) {
-            await(scenario,"!!document.querySelector('.assistant-workspace')");
-            js(scenario,"window.__qaReloadPending=true;localStorage.setItem('astral.settings',JSON.stringify({url:'',autoSync:false}));"
+            await(scenario, MobileTestFixture.APP_READY);
+            js(scenario, MobileTestFixture.startOnAssistant("legacy") + "localStorage.setItem('astral.settings',JSON.stringify({url:'',autoSync:false}));"
                 +"sessionStorage.setItem('astral.account',JSON.stringify({server:location.origin,token:'"+TOKEN+"',expiresAt:new Date(Date.now()+3600000).toISOString(),user:{id:'085-file-fixture',username:'filesqa',displayName:'附件合成账号',role:'owner'}}));"
                 +"sessionStorage.setItem('astral.assistant.target:'+JSON.stringify([location.origin,'085-file-fixture']),JSON.stringify({deviceId:'"+DEVICE+"',projectId:'"+PROJECT+"',conversationId:'"+CHAT+"'}));true");
             scenario.onActivity(a->{
@@ -102,7 +102,7 @@ public class ComputerFilesTest {
                 }
                 throw error;
             } finally {
-                js(scenario,"sessionStorage.removeItem('astral.account');localStorage.removeItem('astral.settings');sessionStorage.removeItem('astral.assistant.target:'+JSON.stringify([location.origin,'085-file-fixture']));true");
+                js(scenario,MobileTestFixture.clearAssistantStartup("legacy") + "sessionStorage.removeItem('astral.account');localStorage.removeItem('astral.settings');sessionStorage.removeItem('astral.assistant.target:'+JSON.stringify([location.origin,'085-file-fixture']));true");
             }
         }
     }

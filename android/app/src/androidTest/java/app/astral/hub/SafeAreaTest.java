@@ -30,8 +30,8 @@ import org.junit.runner.RunWith;
 public class SafeAreaTest {
     @Test public void originalSagePalettePersistsAndColorsNativeBars() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            awaitJavascript(scenario, "!!document.querySelector('.mobile-menu')");
-            javascript(scenario, "document.querySelector('.mobile-menu').click();true");
+            awaitJavascript(scenario, MobileTestFixture.MORE_VISIBLE);
+            javascript(scenario, MobileTestFixture.OPEN_MORE);
             awaitJavascript(scenario, "!!document.querySelector('.sidebar.open')");
             javascript(scenario, "document.querySelector('.sidebar-bottom > button').click();true");
             awaitJavascript(scenario, "!!document.querySelector('#theme-appearance')");
@@ -40,19 +40,11 @@ public class SafeAreaTest {
                     + "mode.dispatchEvent(new Event('change',{bubbles:true}));"
                     + "[...document.querySelectorAll('.theme-preset')].find(b=>b.textContent.includes('原版护眼')).click();return true;})()");
                 awaitJavascript(scenario, "document.documentElement.dataset.palette==='sage'&&document.documentElement.dataset.theme==='light'");
-                long deadline=SystemClock.uptimeMillis()+8000;
-                AtomicReference<Boolean> matches=new AtomicReference<>(false);
-                while(SystemClock.uptimeMillis()<deadline&&!matches.get()) {
-                    scenario.onActivity(a->{View decor=a.getWindow().getDecorView();
-                        matches.set(decor.getBackground() instanceof ColorDrawable
-                            &&((ColorDrawable)decor.getBackground()).getColor()==Color.parseColor("#fffefb")
-                            &&WindowCompat.getInsetsController(a.getWindow(),decor).isAppearanceLightStatusBars());});
-                    if(!matches.get())SystemClock.sleep(100);
-                }
-                assertTrue("Sage palette did not reach the native window",matches.get());
+                assertNativeBars(scenario, "#f6f8f2", true);
                 scenario.onActivity(a->a.getBridge().getWebView().reload());
                 awaitJavascript(scenario, "document.documentElement.dataset.palette==='sage'&&document.documentElement.dataset.theme==='light'");
-                System.out.println("Astral original sage theme: native color #fffefb, light icons and reload persistence verified");
+                assertNativeBars(scenario, "#f6f8f2", true);
+                System.out.println("Astral original sage theme: native color, light icons and reload persistence verified");
             } finally {
                 javascript(scenario, "localStorage.setItem('astral.palette','blue');localStorage.setItem('astral.appearanceMode','dark');"
                     + "localStorage.setItem('astral.appearance','dark');true");
@@ -67,24 +59,30 @@ public class SafeAreaTest {
             for (String theme : new String[]{"dark", "light", "dark"}) {
                 javascript(scenario, "if(document.documentElement.dataset.theme!=='" + theme
                     + "')document.querySelector('.global-theme-toggle').click();true");
-                final boolean dark = theme.equals("dark");
-                AtomicReference<Boolean> matches = new AtomicReference<>(false);
-                long deadline = SystemClock.uptimeMillis() + 8000;
-                while (SystemClock.uptimeMillis() < deadline && !matches.get()) {
-                    scenario.onActivity(a -> {
-                        View decor = a.getWindow().getDecorView();
-                        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(a.getWindow(), decor);
-                        matches.set(decor.getBackground() instanceof ColorDrawable
-                            && ((ColorDrawable) decor.getBackground()).getColor() == Color.parseColor(dark ? "#17191c" : "#ffffff")
-                            && bars.isAppearanceLightStatusBars() == !dark
-                            && bars.isAppearanceLightNavigationBars() == !dark);
-                    });
-                    if (!matches.get()) SystemClock.sleep(100);
-                }
-                assertTrue("Web theme did not reach native system bars: " + theme, matches.get());
+                awaitJavascript(scenario, "document.documentElement.dataset.theme==='" + theme + "'");
+                boolean light = theme.equals("light");
+                assertNativeBars(scenario, light ? "#f4f7fc" : "#101318", light);
                 System.out.println("Astral system-bar theme verified: " + theme);
             }
         }
+    }
+
+    private void assertNativeBars(ActivityScenario<MainActivity> scenario, String color, boolean light) {
+        long deadline = SystemClock.uptimeMillis() + 8000;
+        int expectedColor = Color.parseColor(color);
+        AtomicReference<Boolean> matches = new AtomicReference<>(false);
+        while (SystemClock.uptimeMillis() < deadline && !matches.get()) {
+            scenario.onActivity(a -> {
+                View decor = a.getWindow().getDecorView();
+                WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(a.getWindow(), decor);
+                matches.set(decor.getBackground() instanceof ColorDrawable
+                    && ((ColorDrawable) decor.getBackground()).getColor() == expectedColor
+                    && bars.isAppearanceLightStatusBars() == light
+                    && bars.isAppearanceLightNavigationBars() == light);
+            });
+            if (!matches.get()) SystemClock.sleep(100);
+        }
+        assertTrue("Web theme did not reach native system bars: " + color + ", light=" + light, matches.get());
     }
 
     @Test public void nativeNotificationBridgeReachesSystemNotificationTray() throws Exception {
