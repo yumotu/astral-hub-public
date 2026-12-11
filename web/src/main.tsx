@@ -2085,7 +2085,7 @@ function Tarot({
                     ))}
                   </div>
                   <p className="tarot-callout">
-                    <span aria-hidden="true">✧</span>
+                    <Sparkles size={15} aria-hidden="true" />
                     {phase === 'idle'
                       ? '把问题轻放在心里，准备好了就开始吧。'
                       : '没有标准答案，选择让你停留的那张。'}
@@ -2174,7 +2174,7 @@ function Tarot({
           <div className="moment-top">
             <Sun size={18} />
             <span>A MOMENT FOR YOU</span>
-            <span>✧</span>
+            <span><Sparkles size={15} /></span>
           </div>
           <h3>
             先深呼吸，
@@ -2192,8 +2192,8 @@ function Tarot({
             <div className="moon-shape" />
             <div className="horizon h1" />
             <div className="horizon h2" />
-            <span className="mstar one">✦</span>
-            <span className="mstar two">✧</span>
+            <Sparkles className="mstar one" size={24} />
+            <Sparkles className="mstar two" size={16} />
           </div>
           <small>THE UNIVERSE WITHIN YOU</small>
         </aside>
@@ -2430,7 +2430,7 @@ function History({
                 <span className="tarot-note-cards">
                   {r.cards.map((c) => (
                     <span key={c.id} className="tarot-card-name">
-                      <i aria-hidden="true">✧</i>
+                      <i aria-hidden="true"><Sparkles size={11} /></i>
                       {deck.find((d) => d.id === c.id)?.name}
                       <small>{c.reversed ? '逆' : '正'}</small>
                     </span>

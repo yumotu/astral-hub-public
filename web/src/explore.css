@@ -1091,20 +1091,6 @@ main:has(> .explore-page) {
   text-decoration: underline;
 }
 
-.explore-page .explore-digest-action {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  justify-content: center;
-  min-height: 35px;
-  padding: 5px 8px;
-  border: 1px solid var(--explore-border);
-  border-radius: var(--radius-sm);
-  background: var(--explore-sheet);
-  color: var(--explore-ink);
-  font-size: 13px;
-}
-
 .explore-page .explore-overlay {
   position: fixed;
   width: min(512px, calc(100% - 26px));
