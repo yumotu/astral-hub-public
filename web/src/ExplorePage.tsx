@@ -855,7 +855,7 @@ function ExploreSession({
         )}
       </div>
 
-      <div className="explore-workspace" inert={universe || !!feynman ? true : undefined}>
+      <div className="explore-workspace" hidden={universe} inert={!!feynman || undefined}>
         <ExploreCardStage
           cards={snapshot.conversations}
           active={active}
@@ -1100,12 +1100,14 @@ function ExploreSession({
       )}
 
       {universe && UniverseComponent && (
-        <UniverseComponent
-          nodes={snapshot.mindNodes}
-          highlightedNodeId={litNode}
-          onOpenAnchor={openAnchor}
-          onClose={closeUniverse}
-        />
+        <div className="explore-universe-view">
+          <UniverseComponent
+            nodes={snapshot.mindNodes}
+            highlightedNodeId={litNode}
+            onOpenAnchor={openAnchor}
+            onClose={closeUniverse}
+          />
+        </div>
       )}
       {feynman && FeynmanComponent && (
         <FeynmanComponent

@@ -230,6 +230,18 @@ main:has(> .explore-page) {
   min-width: 0;
 }
 
+.explore-page .explore-workspace[hidden] {
+  display: none;
+}
+
+.explore-page .explore-universe-view {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  padding-bottom: 12px;
+}
+
 .explore-page .explore-stage {
   position: relative;
   display: flex;
