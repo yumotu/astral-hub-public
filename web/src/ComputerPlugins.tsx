@@ -11,6 +11,7 @@ import {
 import { pluginPermissions, parseComputerPlugin } from '../../shared/computer-plugin.mjs';
 import type { Settings } from './types';
 import { ComputerOnlinePackages } from './ComputerOnlinePackages';
+import './ComputerPlugins.css';
 type Installed = { manifest: ComputerPluginManifest; sha256: string; enabled: boolean };
 export function ComputerPlugins({
   settings,
@@ -116,13 +117,17 @@ export function ComputerPlugins({
     <section className="computer-plugins" aria-label="电脑插件">
       <nav className="computer-plugin-actions" aria-label="电脑插件类型">
         <button
-          className={tab === 'online' ? 'primary' : 'secondary'}
+          type="button"
+          aria-pressed={tab === 'online'}
+          className="secondary"
           onClick={() => setTab('online')}
         >
           安装网上插件
         </button>
         <button
-          className={tab === 'workflow' ? 'primary' : 'secondary'}
+          type="button"
+          aria-pressed={tab === 'workflow'}
+          className="secondary"
           onClick={() => setTab('workflow')}
         >
           生成工具

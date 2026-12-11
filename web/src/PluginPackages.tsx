@@ -679,7 +679,6 @@ export function PluginPackages({
           </div>
         )
       )}
-      <p className="plugin-packages-note">原有的内置功能卡片继续显示在下方。</p>
       {removing && (
         <UninstallDialog
           pkg={removing}

@@ -9,8 +9,8 @@
   min-inline-size: 0;
   padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-soft);
+  border-radius: var(--radius-control);
+  background: var(--surface-group);
 }
 
 .app-update-facts dt {
@@ -31,4 +31,21 @@
   margin-block: 8px;
   color: var(--text);
   font-size: 13px;
+}
+
+.app-updates .update-actions > button {
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 400px) {
+  .app-update-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-updates .update-actions > button {
+    justify-content: center;
+    inline-size: 100%;
+  }
 }

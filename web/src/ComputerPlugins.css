@@ -1,0 +1,16 @@
+.computer-plugins .computer-plugin-card {
+  border-radius: var(--radius-card);
+  background: var(--surface-content);
+}
+
+.computer-plugins .computer-plugin-card pre {
+  padding: 10px;
+  border-radius: var(--radius-control);
+  background: var(--surface-group);
+}
+
+.computer-plugins .computer-plugin-actions > [aria-pressed='true'] {
+  background: var(--surface-state);
+  color: var(--text);
+  border-color: var(--accent);
+}

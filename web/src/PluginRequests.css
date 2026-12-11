@@ -1,0 +1,12 @@
+.plugin-request[data-tone] {
+  border-radius: var(--radius-card);
+  background: var(--surface-group);
+}
+
+.plugin-request[data-tone='warning'] {
+  background: color-mix(in srgb, var(--warning) 6%, var(--surface-group));
+}
+
+.plugin-request[data-tone] > :is(input, select, textarea) {
+  background: var(--surface-content);
+}

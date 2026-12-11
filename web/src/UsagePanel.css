@@ -1,0 +1,41 @@
+.usage-panel .usage-filters {
+  padding: 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface-group);
+}
+
+.usage-panel .usage-filters :is(input, select) {
+  box-sizing: border-box;
+  background: var(--surface-content);
+}
+
+.usage-panel .usage-filters input[type='date']::-webkit-date-and-time-value {
+  min-inline-size: 0;
+  text-align: start;
+}
+
+.usage-panel .usage-period {
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-panel .usage-totals > div {
+  border-color: transparent;
+  background: var(--surface-group);
+}
+
+.usage-panel .usage-totals > div:first-child {
+  background: var(--surface-state);
+}
+
+.usage-panel :is(.usage-cards > li, .usage-request-list > article) {
+  background: var(--surface-group);
+}
+
+@media (max-width: 360px) {
+  .usage-panel .usage-totals {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+}
