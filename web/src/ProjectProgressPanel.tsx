@@ -163,7 +163,7 @@ function ProjectFirstScreen({ project, onEdit }: {
 
   return <div className="project-progress-first-screen">
     <h3>{project.name}</h3>
-    <section className="project-progress-next project-progress-first-action" aria-label="项目下一步">
+    <section className="project-progress-next project-progress-first-action" aria-label="项目下一步" data-blocked={action?.blocked || undefined}>
       <strong>{action?.blocked ? '当前阻塞' : '下一步'}</strong>
       <p>{action?.text || '暂无下一步或阻塞。'}</p>
       {action && <button type="button" className="secondary" onClick={event => onEdit(event, action.field)}>

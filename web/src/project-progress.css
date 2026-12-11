@@ -8,8 +8,8 @@
   min-width: 0;
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface-elevated);
+  border-radius: var(--radius-card);
+  background: var(--surface-content);
   margin-block: 14px;
 }
 .project-progress-panel h2,
@@ -18,6 +18,9 @@
   margin: 0;
   font-size: var(--text-base);
   font-weight: 650;
+}
+.project-progress-panel h2 {
+  font-size: var(--text-md);
 }
 .project-progress-panel p,
 .project-progress-dialog p {
@@ -84,10 +87,15 @@
   background: transparent;
   color: var(--text);
   border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  transition: background-color var(--dur-surface-feedback) var(--ease-standard);
+}
+.project-progress-list button:hover {
+  background: var(--surface-group);
 }
 .project-progress-list button[aria-pressed='true'] {
   border-color: var(--border);
-  background: var(--surface-active);
+  background: var(--surface-state);
 }
 .project-progress-list small,
 .project-progress-muted,
@@ -109,13 +117,17 @@
 .project-progress-next {
   margin-top: 10px;
   padding: 9px 12px;
-  background: var(--accent-soft);
-  border-inline-start: 3px solid var(--accent);
-  border-radius: var(--radius-sm);
+  background: var(--surface-group);
+  border-inline-start: 3px solid var(--focus-ring);
+  border-radius: var(--radius-control);
+}
+.project-progress-next[data-blocked] {
+  border-inline-start-color: var(--warning);
 }
 .project-progress-next p {
   margin-top: 3px;
   white-space: pre-wrap;
+  line-height: var(--leading-reading);
 }
 .project-progress-first-screen {
   margin-bottom: 12px;
@@ -176,8 +188,8 @@
 .project-progress-captures li {
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-soft);
+  border-radius: var(--radius-control);
+  background: var(--surface-group);
 }
 .project-progress-stages p {
   margin-top: 5px;
@@ -185,15 +197,22 @@
 }
 .project-progress-status {
   border-radius: var(--radius-pill);
-  background: var(--surface-active);
+  background: var(--surface-state);
   padding: 2px 8px;
   font-size: var(--text-xs);
   color: var(--text);
 }
-.project-progress-status[data-status='running'],
-.project-progress-status[data-status='pending_review'] {
-  background: var(--accent-soft);
-  color: var(--accent);
+.project-progress-status[data-status='running'] {
+  background: var(--info-bg);
+  color: var(--info);
+}
+.project-progress-status:is([data-status='blocked'], [data-status='pending_review']) {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+.project-progress-status[data-status='done'] {
+  background: var(--success-bg);
+  color: var(--success);
 }
 .project-progress-evidence,
 .project-progress-confirmation {
@@ -220,14 +239,15 @@
   width: min(640px, calc(100vw - 32px));
   max-height: min(88dvh, 900px);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface-elevated);
+  border-radius: var(--radius-panel);
+  background: var(--surface-content);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
 .project-progress-dialog[open] {
   display: flex;
   flex-direction: column;
+  animation: m3Pop var(--dur-normal) var(--ease-spring-gentle) both;
 }
 .project-progress-dialog::backdrop {
   background: var(--scrim);
@@ -276,7 +296,8 @@
 .project-progress-form .project-progress-form-evidence {
   padding: 8px 11px 11px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
+  background: var(--surface-group);
 }
 .project-progress-form legend {
   padding-inline: 4px;
@@ -286,18 +307,20 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-.project-progress-form input,
-.project-progress-form textarea,
-.project-progress-form select,
+.project-progress-form :is(input, textarea, select),
 .project-progress-mobile-controls select {
   width: 100%;
   min-width: 0;
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  border-radius: var(--radius-control);
+  background: var(--surface-content);
   padding: 7px 9px;
   font-size: max(16px, var(--text-sm));
+}
+:root[data-theme='dark'] .project-progress-form :is(input:not([type='checkbox'], [type='radio']), textarea, select),
+:root[data-theme='dark'] .project-progress-mobile-controls select {
+  background-color: var(--surface-content);
 }
 .project-progress-form textarea {
   resize: vertical;
@@ -311,7 +334,7 @@
 }
 .project-progress-panel :is(button, select):focus-visible,
 .project-progress-dialog :is(button, input, select, textarea, summary):focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .project-progress-list button {
@@ -320,8 +343,12 @@
 .project-progress-message {
   padding: 9px 11px;
   border: 1px solid var(--border);
-  background: var(--surface-soft);
-  border-radius: var(--radius-sm);
+  background: var(--surface-group);
+  border-radius: var(--radius-control);
+}
+.project-progress-message[role='alert'] {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
 }
 .project-progress-message .project-progress-actions {
   margin-block: 7px;
@@ -387,8 +414,11 @@
     width: 100%;
     max-width: none;
     max-height: 88dvh;
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    border-radius: var(--radius-panel) var(--radius-panel) 0 0;
     padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom, 0px));
+  }
+  .project-progress-dialog[open] {
+    animation: ui-sheet-in var(--dur-drawer) var(--ease-out-expo) both;
   }
   .project-progress-panel button,
   .project-progress-dialog button {

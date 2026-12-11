@@ -268,7 +268,7 @@ export function CaptureInbox({
               <header className="capture-inbox-heading">
                 <h2>待整理</h2>
                 <button type="button" aria-label="关闭待整理" onClick={() => setOpen(false)}>
-                  <X size={18} />
+                  <X size={18} aria-hidden="true" />
                 </button>
               </header>
               {!online && <p role="status">当前离线，可继续保存到本机。</p>}
@@ -290,14 +290,18 @@ export function CaptureInbox({
                 </section>
               ))}
               {!items.length && !incoming.length && !storageError && (
-                <p>本机暂无待整理内容。从系统分享或划词带入文字后，可在这里保存。</p>
+                <p className="capture-inbox-empty">本机暂无待整理内容。从系统分享或划词带入文字后，可在这里保存。</p>
               )}
               {items.map((item) => {
                 const editing = form?.id === item.id ? form.kind : null;
                 const complete = !!item.receipt;
                 const staged = item.operation;
                 return (
-                  <article key={item.id} className="capture-inbox-card">
+                  <article
+                    key={item.id}
+                    className="capture-inbox-card"
+                    data-state={complete ? 'complete' : staged ? 'pending' : undefined}
+                  >
                     <h3>
                       {sourceLabel[item.source]} ·{' '}
                       {complete ? '已完成' : staged ? '待确认提交结果' : '本机已保存'}

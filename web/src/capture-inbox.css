@@ -6,21 +6,25 @@
   min-block-size: 32px;
   padding: 4px 6px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  border-radius: var(--radius-control);
+  background: var(--surface-content);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-xs);
   white-space: nowrap;
+}
+.capture-inbox-trigger:hover,
+.capture-inbox-trigger[aria-expanded='true'] {
+  background: var(--surface-state);
 }
 .capture-inbox-indicator {
   position: absolute;
-  inset-block-start: 2px;
-  inset-inline-end: 2px;
-  inline-size: 7px;
-  block-size: 7px;
-  border: 1px solid var(--surface);
+  inset-block-start: 3px;
+  inset-inline-end: 3px;
+  inline-size: 8px;
+  block-size: 8px;
+  border: 1px solid var(--surface-content);
   border-radius: var(--radius-pill);
-  background: var(--accent);
+  background: var(--focus-ring);
 }
 .capture-inbox {
   box-sizing: border-box;
@@ -29,11 +33,17 @@
   padding: 16px;
   overflow: auto;
   overscroll-behavior: contain;
+  scroll-padding-block-start: 64px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
+  border-radius: var(--radius-panel);
+  background: var(--surface-content);
   color: var(--text);
   box-shadow: var(--shadow-lg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .capture-inbox[open] {
+    animation: m3Pop var(--dur-normal, 220ms) var(--ease-spring-gentle) both;
+  }
 }
 .capture-inbox::backdrop {
   background: var(--scrim);
@@ -46,28 +56,52 @@
   gap: 8px;
 }
 .capture-inbox-heading {
+  position: sticky;
+  inset-block-start: -16px;
+  z-index: var(--z-base);
   justify-content: space-between;
+  margin: -16px -16px 0;
+  padding: 12px 16px;
+  border-block-end: 1px solid var(--border);
+  background: var(--surface-content);
 }
-.capture-inbox h2 {
-  margin: 0;
-  font-size: 18px;
-}
+.capture-inbox h2,
 .capture-inbox h3 {
   margin: 0;
-  font-size: 14px;
+  font-weight: 650;
+}
+.capture-inbox h2 {
+  font-size: var(--text-lg);
+}
+.capture-inbox h3 {
+  font-size: var(--text-base);
 }
 .capture-inbox p,
 .capture-inbox-actions {
   margin-block: 8px;
-  font-size: 13px;
+  font-size: var(--text-sm);
+  line-height: var(--leading-reading);
   overflow-wrap: anywhere;
 }
-.capture-inbox-card {
+.capture-inbox-card,
+.capture-inbox > p.capture-inbox-empty,
+.capture-inbox > p[role] {
   margin-block-start: 12px;
   padding: 12px;
+  border-radius: var(--radius-card);
+  background: var(--surface-group);
+}
+.capture-inbox > p.capture-inbox-empty {
+  color: var(--text-secondary);
+}
+.capture-inbox-card {
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-soft);
+}
+.capture-inbox-card[data-state='pending'] h3 {
+  color: var(--warning);
+}
+.capture-inbox-card[data-state='complete'] h3 {
+  color: var(--success);
 }
 .capture-inbox-text {
   white-space: pre-wrap;
@@ -79,51 +113,75 @@
   display: grid;
   gap: 6px;
   min-inline-size: 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
+}
+.capture-inbox-form {
+  margin-block: 8px;
+  padding: 10px;
+  border-radius: var(--radius-control);
+  background: var(--surface-state);
+}
+.capture-inbox-form .capture-inbox-actions {
+  margin-block: 4px 0;
 }
 .capture-inbox-form input,
 .capture-inbox-form select {
+  box-sizing: border-box;
   inline-size: 100%;
   min-inline-size: 0;
 }
+.capture-inbox button,
+.capture-inbox input,
+.capture-inbox select {
+  min-block-size: 36px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-content);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+:root[data-theme='dark'] .capture-inbox :is(input:not([type='checkbox'], [type='radio']), select) {
+  background-color: var(--surface-content);
+}
 .capture-inbox button {
   max-inline-size: 100%;
+  transition: background-color var(--dur-surface-feedback, 150ms) var(--ease-standard, ease);
+}
+.capture-inbox button:hover:not(:disabled) {
+  background: var(--surface-state);
 }
 .capture-inbox .capture-inbox-primary {
   background: var(--accent);
   color: var(--on-accent);
 }
-.capture-inbox .capture-inbox-remove {
-  color: var(--muted);
+.capture-inbox .capture-inbox-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text));
 }
-
-.capture-inbox button,
-.capture-inbox input,
-.capture-inbox select {
-  min-block-size: 32px;
-  padding: 5px 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
+.capture-inbox .capture-inbox-remove {
+  color: var(--text-secondary);
 }
 .capture-inbox-heading button {
   display: inline-grid;
   place-items: center;
+  inline-size: 36px;
+  padding: 0;
 }
 .capture-inbox button:disabled {
   opacity: 0.54;
 }
 .capture-inbox :is(button, input, select):focus-visible,
 .capture-inbox-trigger:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .capture-inbox > p[role='alert'] {
-  padding: 8px;
   border: 1px solid var(--warning-border);
-  border-radius: var(--radius-md);
   background: var(--warning-bg);
+}
+@media (max-width: 768px) {
+  .capture-inbox :is(input, select) {
+    font-size: max(16px, var(--text-sm));
+  }
 }
