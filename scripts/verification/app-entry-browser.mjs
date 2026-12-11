@@ -1,5 +1,5 @@
 // Entry routing in a real browser: launch links, notification entries and forged ids.
-// Isolated HTTP/SQLite with a synthetic account; headless Chrome, not a physical phone.
+// Isolated HTTP/SQLite with synthetic accounts. Native entries use a simulated Capacitor bridge.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -20,6 +20,7 @@ try {
     token: admin,
     dataDir: root,
     startBriefings: false,
+    startPersonalSchedules: false,
     notifications: { start: false },
     piConfig: { url: 'http://fixture-pi', token: 'fixture', fetch: async () => Response.json({ ok: true }) },
   });
@@ -43,6 +44,10 @@ try {
     displayName: '隔离演示',
     password: 'isolated-ui-password',
     adminToken: admin,
+  });
+  const { code: invite } = await req('/auth/invitations', owner.token, {});
+  const other = await req('/auth/register', owner.token, {
+    username: 'entryother', displayName: '第二账号', password: 'isolated-ui-password', invite,
   });
   const userId = owner.user.id;
   const conversation = randomUUID();
@@ -71,8 +76,26 @@ try {
     conversationId: conversation,
     taskId: null,
   });
+  const briefingRun = randomUUID();
+  const cycleRun = randomUUID();
+  const now = Date.now();
+  app.store.db.prepare('INSERT INTO personal_briefing_runs VALUES(?,?,?,?,?,?,?,?)')
+    .run(userId, briefingRun, 'scheduled', 'test-slot', 'succeeded', now, now, '入口验收旧简报正文');
+  app.store.db.prepare(`
+    INSERT INTO personal_schedule_runs(owner,id,plan_id,slot,task_id,status,summary,scheduled_at,finished_at,config)
+    VALUES(?,?,?,?,?,'succeeded',?,?,?,?)
+  `).run(userId, cycleRun, randomUUID(), 'test-slot', randomUUID(), '入口验收周期正文', now, now,
+    JSON.stringify({ name: '入口验收周期', target: { kind: 'server' } }));
+  const briefing = notice(userId, {
+    kind: 'briefing', title: '入口验收旧简报', body: '正文',
+    target: { type: 'superagent-briefing', runId: briefingRun },
+  });
+  const cycle = notice(userId, {
+    kind: 'briefing', title: '入口验收周期报告', body: '正文',
+    target: { type: 'superagent-cycle', runId: cycleRun },
+  });
   const foreignConversation = randomUUID();
-  const foreign = notice('another-account', {
+  const foreign = notice(other.user.id, {
     kind: 'completed',
     title: '其他账号的通知',
     body: '正文',
@@ -157,12 +180,32 @@ try {
 
       // Forged or foreign ids open nothing.
       state = await launch(`?notification=${foreign}`);
-      assert.equal(state.at, 'assistant');
+      assert.equal(state.at, 'Personal Agent');
       assert.notEqual(state.last, foreignConversation);
       state = await launch('?piConversation=not-an-id&notification=..%2F' + conversation);
-      assert.equal(state.at, 'assistant');
+      assert.equal(state.at, 'Personal Agent');
       assert.notEqual(state.last, 'not-an-id');
-      checks.push('forged-and-foreign-ignored');
+      state = await launch(`?notification=${mail}&%6eotification=${mail}&piConversation=${conversation}`);
+      assert.equal(state.at, 'Personal Agent');
+      checks.push('forged-foreign-and-duplicate-ignored');
+
+      for (const [id, runId, endpoint, body] of [
+        [briefing, briefingRun, 'briefing', '入口验收旧简报正文'],
+        [cycle, cycleRun, 'cycles', '入口验收周期正文'],
+      ]) {
+        state = await launch(`?notification=${id}`);
+        assert.equal(state.at, 'Personal Agent');
+        await page.locator('.pa-page').waitFor();
+        assert.equal((await where()).overflow, false);
+        const report = page.waitForResponse((res) =>
+          res.url() === `${server}/api/superagent/${endpoint}?run=${runId}` && res.ok());
+        // Phase 1 accepts the shell props but only exposes the legacy CTA.
+        await page.getByRole('button', { name: '查看个人计划' }).click();
+        await report;
+        await page.locator('.sa-personal-panel').getByText(body, { exact: true }).waitFor();
+        await page.screenshot({ path: join(output, `entry-${endpoint}-${width}-${theme}.png`) });
+        checks.push('notification-run-' + endpoint);
+      }
 
       // Warm start: the app is open on another page when a notice is tapped.
       await page.goto(server + '/?notification=' + contacts);
@@ -189,21 +232,150 @@ try {
     }),
     conversation,
   );
-  assert.deepEqual(opened, { at: 'assistant', stored: false });
+  assert.deepEqual(opened, { at: '我的账号', stored: false });
+  assert.equal(await page.locator('.pa-page').count(), 0);
   await signedOut.close();
+  const native = await browser.newContext({ viewport: { width: 1024, height: 640 } });
+  await native.addInitScript(() => {
+    window.CapacitorCustomPlatform = { name: 'android' };
+    let listenerId = 0;
+    window.Capacitor = {
+      PluginHeaders: [{ name: 'AstralEntry', methods: [
+        { name: 'addListener', rtype: 'callback' }, { name: 'removeListener', rtype: 'callback' },
+      ] }],
+      nativeCallback(plugin, method, options, callback) {
+        if (method === 'addListener') {
+          const id = String(++listenerId);
+          window.deliverEntry = callback;
+          const retained = sessionStorage.getItem('retained-native-url');
+          if (retained) {
+            sessionStorage.removeItem('retained-native-url');
+            queueMicrotask(() => callback({ url: retained }));
+          }
+          return Promise.resolve(id);
+        }
+        if (options.callbackId === String(listenerId)) window.deliverEntry = undefined;
+        return Promise.resolve();
+      },
+    };
+  });
+  const nativePage = await native.newPage();
+  nativePage.setDefaultTimeout(18000);
+  await nativePage.goto(server);
+  await nativePage.waitForFunction(() => window.deliverEntry);
+  await nativePage.evaluate(() => {
+    sessionStorage.setItem('retained-native-url', 'astralhub://page?page=superagent');
+    localStorage.setItem('astral.startup-page:' + encodeURIComponent(location.origin) + ':legacy', 'workspace');
+  });
+  await nativePage.reload();
+  await nativePage.getByLabel('用户名').waitFor();
+  await nativePage.waitForFunction(() => !sessionStorage.getItem('retained-native-url'));
+  assert.equal(await nativePage.locator('.pa-page').count(), 0);
+  const nativeChecks = ['retained-native-link-waits-for-account'];
+  const login = async (username) => {
+    await nativePage.getByLabel('服务器地址').fill(server);
+    await nativePage.getByLabel('用户名').fill(username);
+    await nativePage.getByLabel('密码', { exact: true }).fill('isolated-ui-password');
+    await nativePage.locator('form').getByRole('button', { name: '登录', exact: true }).click();
+  };
+  let unreadReads = 0;
+  let unreadCount = 3;
+  await nativePage.route('**/api/focus-radar/unread', (route) => {
+    unreadReads++;
+    return route.fulfill({ json: { unreadCount } });
+  });
+  await login('entryui');
+  await nativePage.locator('.pa-page').waitFor();
+  await nativePage.locator('nav[aria-label="主导航"] .unread-count[aria-label="3 条未读动态"]').waitFor();
+  assert.equal(unreadReads, 1);
+  assert.equal(await nativePage.locator('.superagent-caretaker').count(), 0);
+  unreadCount = 4;
+  await nativePage.evaluate(() => window.dispatchEvent(new Event('astral:unread-change')));
+  await nativePage.locator('nav[aria-label="主导航"] .unread-count[aria-label="4 条未读动态"]').waitFor();
+  assert.equal(unreadReads, 2);
+  nativeChecks.push('native-queue-overrides-workspace-startup', 'single-pa-badge-subscription-refresh');
+
+  await nativePage.waitForFunction(() => window.deliverEntry);
+  const sendNative = (entry) => nativePage.evaluate((value) => window.deliverEntry(value), entry);
+  const legacyUnread = nativePage.waitForResponse('**/api/focus-radar/unread');
+  await sendNative({ url: 'astralhub://page?page=superagent&view=legacy' });
+  await legacyUnread;
+  await nativePage.locator('.superagent-caretaker.is-page').waitFor();
+  await nativePage.waitForFunction(() => !document.querySelector('.pa-page'));
+  assert.equal(await nativePage.locator('.superagent-caretaker').count(), 1);
+  assert.equal(unreadReads, 3);
+  nativeChecks.push('single-visible-legacy-badge-subscription');
+  await sendNative({ url: 'astralhub://page?page=focus-radar' });
+  await nativePage.locator('.focus-radar').waitFor();
+  await sendNative({ url: 'astralhub://page?page=superagent' });
+  await nativePage.locator('.pa-page').waitFor();
+  await nativePage.getByRole('button', { name: '打开智能助手' }).click();
+  await nativePage.locator('.assistant-main').waitFor();
+  nativeChecks.push('legacy-mode-focus-radar-return-to-pa', 'pa-opens-pi');
+
+  const draft = '原生入口合成草稿';
+  await sendNative({ draft: { source: 'share', text: draft }, deliveryId: randomUUID() });
+  await nativePage.waitForFunction((text) =>
+    Array.from(document.querySelectorAll('textarea')).some((field) => field.value === text), draft);
+  nativeChecks.push('native-share-prefills-unsent-pi-draft');
+
+  // A normal reload without an entry respects both startup options.
+  await nativePage.reload();
+  await nativePage.waitForFunction(() => document.querySelector('.topbar .crumb b')?.textContent === '工作台');
+  await nativePage.evaluate(() =>
+    localStorage.setItem('astral.startup-page:' + encodeURIComponent(location.origin) + ':legacy', 'conversation'));
+  await nativePage.reload();
+  await nativePage.locator('.assistant-main').waitFor();
+  nativeChecks.push('workspace-and-pi-startup-options');
+
+  // Use two real session generations. Hold owner A's notification response until owner B signs in.
+  const releaseNotice = Promise.withResolvers();
+  const finishedNotice = Promise.withResolvers();
+  await nativePage.route(`**/api/notifications/${briefing}`, async (route) => {
+    const response = await route.fetch();
+    await nativePage.evaluate(() => { window.oldNoticeHeld = true; });
+    await releaseNotice.promise;
+    await route.fulfill({ response }).catch(() => {});
+    finishedNotice.resolve();
+  });
+  await nativePage.waitForFunction(() => window.deliverEntry);
+  await sendNative({ url: `astralhub://notification?id=${briefing}` });
+  await nativePage.waitForFunction(() => window.oldNoticeHeld);
+  await nativePage.locator('.sidebar .profile').click();
+  await nativePage.getByRole('button', { name: '退出登录' }).click();
+  await nativePage.getByLabel('用户名').waitFor();
+  unreadCount = 0;
+  await login('entryother');
+  await nativePage.locator('.pa-page').waitFor();
+  releaseNotice.resolve();
+  await finishedNotice.promise;
+  await nativePage.getByRole('button', { name: '查看个人计划' }).click();
+  await nativePage.locator('.superagent-caretaker.is-page').waitFor();
+  assert.equal(await nativePage.locator('.sa-briefings').count(), 0);
+  assert.equal(await nativePage.locator('nav[aria-label="主导航"] .unread-count').count(), 0);
+  nativeChecks.push('account-switch-discards-old-notice-and-badge');
+  await native.close();
+
+  const demo = await browser.newPage();
+  await demo.goto(server + '/?demo=superagent');
+  await demo.locator('.pa-demo').waitFor();
+  await demo.goto(server + '/?demo=superagent&view=legacy');
+  await demo.locator('.superagent-caretaker.is-page').waitFor();
+  await demo.close();
+  nativeChecks.push('phase-one-pa-and-legacy-demo-links');
   await writeFile(
     join(output, 'results.json'),
     JSON.stringify(
       {
-        execution:
-          'isolated HTTP/SQLite with a synthetic account; headless Chrome, not a physical phone',
+        execution: 'isolated HTTP/SQLite, two synthetic accounts, headless Chrome, simulated Capacitor bridge',
         results,
+        nativeChecks,
       },
       null,
       2,
     ) + '\n',
   );
-  console.log(JSON.stringify(results));
+  console.log(JSON.stringify({ results, nativeChecks }));
 } finally {
   await browser?.close();
   if (app) {

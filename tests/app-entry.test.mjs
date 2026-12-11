@@ -74,6 +74,25 @@ test('entry URLs only open the pages an entry may open', () => {
     assert.equal(parseAppEntryUrl(`astralhub://page?page=${name}`), null, name);
 });
 
+test('SuperAgent keeps the same wire and allows a legacy view only on that page', () => {
+  const original = { type: 'page', page: 'superagent' };
+  const legacy = { ...original, view: 'legacy' };
+  const url = 'astralhub://page?page=superagent';
+  assert.deepEqual(parseAppEntryUrl(url), original);
+  assert.equal(appEntryUrl(original), url);
+  assert.deepEqual(parseAppEntryUrl(url + '&view=legacy'), legacy);
+  assert.equal(appEntryUrl(legacy), url + '&view=legacy');
+  assert.equal(appEntryUrl({ ...legacy, page: 'focus-radar' }), '');
+  for (const query of [
+    'page=superagent&view=',
+    'page=superagent&view=pa',
+    'page=superagent&view=legacy&%76iew=legacy',
+    'page=superagent&page=superagent',
+    'page=focus-radar&view=legacy',
+    'page=superagent&__proto__=legacy',
+  ]) assert.equal(parseAppEntryUrl('astralhub://page?' + query), null, query);
+});
+
 test('malformed or forged entry URLs are ignored', () => {
   const conversation = id();
   const forged = [
@@ -103,6 +122,10 @@ test('malformed or forged entry URLs are ignored', () => {
     `astralhub://notification?id=${conversation}&send=1`,
     `astralhub://notification?id=../${conversation}`,
     `astralhub://notification?id=${conversation}%00`,
+    'astralhub://conversation?id=ffffffff-ffff-0fff-0fff-ffffffffffff',
+    'astralhub://page?page=sup\neragent',
+    'astralhub://draft?text=%x',
+
     `astralhub://compose?text=hello`,
     `astralhub://send?text=hello`,
     `astralhub://page?page=mail&q=${'a'.repeat(appEntryUrlLimit)}`,
@@ -172,6 +195,11 @@ test('existing web launch links become entries and keep their precedence', () =>
     '?piConversation=not-an-id',
     '?piConversation=' + conversation.toUpperCase(),
     '?notification=1&piConversation=2',
+    `?piConversation=${conversation}&notification=invalid`,
+    `?notification=${notice}&piConversation=invalid`,
+    `?piConversation=${conversation}&piConversation=${conversation}`,
+    `?notification=${notice}&%6eotification=${notice}&piConversation=${conversation}`,
+
     null,
     undefined,
   ])
@@ -240,6 +268,7 @@ test('notification references without an id open their target or conversation di
     'x',
     {},
     { id: 'not-an-id' },
+    { id: 'not-an-id', conversationId: conversation },
     { id: 7 },
     { target: { type: 'mail', mailbox: 'INBOX' } },
     { target: { type: 'assistant', conversationId: conversation } },
@@ -276,6 +305,17 @@ test('entries that need an account wait for sign-in and a newer entry replaces t
     id: conversation,
   });
   assert.equal(inbox.take(), null);
+});
+
+test('personal pages opened by native links wait for an account and retain the requested view', () => {
+  const inbox = createAppEntryInbox();
+  for (const query of ['superagent', 'superagent&view=legacy', 'focus-radar']) {
+    const entry = parseAppEntryUrl('astralhub://page?page=' + query);
+    assert.equal(inbox.receive(entry, false), null);
+    assert.deepEqual(inbox.take(), entry);
+    assert.equal(inbox.take(), null);
+    assert.deepEqual(inbox.receive(entry, true), entry);
+  }
 });
 
 // Stands in for the native plugin: an entry kept before the web layer attaches is
@@ -326,6 +366,7 @@ test('an entry kept from a cold start is delivered once the web layer listens', 
 test('malformed native entries never reach the app and a stopped listener hears nothing', async () => {
   const native = fakeNative([
     { url: 'astralhub://page?page=mail&action=delete' },
+    { url: 'astralhub://page?page=superagent&view=legacy&view=legacy' },
     { url: 'https://evil.example/?piConversation=' + id() },
     { url: 42 },
     {},
@@ -429,6 +470,7 @@ test('draft entries rebuild into addresses only while complete', () => {
   assert.deepEqual(parseAppEntryUrl(url), entry);
   assert.equal(appEntryUrl({ ...entry, truncated: true }), '');
   assert.equal(appEntryUrl({ type: 'draft', source: 'share', text: 'x' }), '');
+  assert.equal(appEntryUrl({ ...entry, text: '星'.repeat(1000) }), '');
 });
 
 test('a system share is brought in as it is and a selection is quoted', () => {

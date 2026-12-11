@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { destinationFromNotification, destinationFromNotificationRef } from '../shared/app-entry.mjs';
+import { briefingFollowRequest } from '../shared/notification-target.mjs';
 import { notificationDelivery, deliverNotificationBatch } from '../shared/notification-client.mjs';
 test('a test response racing long polling displays once and failed deliveries can retry', async () => {
   let attempts = 0,
@@ -60,4 +63,17 @@ test('switching accounts stops delivery and never advances the old account curso
     },
   );
   assert.equal(after, 0);
+});
+
+test('tapping a briefing notification resolves its owner record before passing its original report id', () => {
+  for (const [type, legacyReport] of [['superagent-briefing', true], ['superagent-cycle', false]]) {
+    const id = randomUUID();
+    const runId = randomUUID();
+    const target = { type, runId };
+    assert.deepEqual(destinationFromNotificationRef({ id, target }), { type: 'notification', id });
+    const destination = destinationFromNotification({ id, target });
+    assert.deepEqual(destination, { type: 'target', target, noticeId: id });
+    assert.deepEqual(briefingFollowRequest(destination.target), { tab: 'briefings', reportId: runId, legacyReport });
+    assert.deepEqual(destinationFromNotification({ id, target: { ...target, runId: 'wrong' } }), { type: 'page', page: 'pi' });
+  }
 });
