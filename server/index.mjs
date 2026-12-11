@@ -12,6 +12,7 @@ import appPackage from '../package.json' with { type: 'json' };
 import { chatEntrySchema } from '../shared/chat.mjs';
 import { createStore } from './store.mjs';
 import { createUsage } from './usage.mjs';
+import { createExplore, isExplorePath } from './explore.mjs';
 import { createUnifiedConversations, conversationCreateSchema } from './unified-conversations.mjs';
 import { unifiedAdapters } from './unified-adapters.mjs';
 import { createProjectManagement } from './project-management.mjs';
@@ -595,6 +596,11 @@ export async function createApp(options = {}) {
       activeAI--;
     }
   }
+  const explore = createExplore(store.db, {
+    now: options.now,
+    byok: options.exploreByok,
+    complete: (messages, limits) => runAI(() => completion(config, messages, limits.json, limits), limits),
+  });
   const learning = createLearning(store.db, {
     complete: (messages, limits) => runAI(() => completion(config, messages, true, limits), limits),
   });
@@ -747,10 +753,11 @@ export async function createApp(options = {}) {
         res.end(JSON.stringify({ error: '请求路径格式不正确' }));
         return;
       }
+      const explorePath = isExplorePath(url.pathname);
       const json = (status, data) => {
         res.writeHead(status, {
           'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'no-store',
+          'Cache-Control': explorePath ? 'private, no-store' : 'no-store',
         });
         res.end(JSON.stringify(data));
       };
@@ -765,10 +772,12 @@ export async function createApp(options = {}) {
       if (origin && origins.has(origin)) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Vary', 'Origin');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+        res.setHeader('Access-Control-Allow-Headers',
+          explorePath ? 'Authorization, Content-Type, Idempotency-Key' : 'Authorization, Content-Type');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       }
       if (req.method === 'OPTIONS') {
+        if (explorePath) res.setHeader('Cache-Control', 'private, no-store');
         res.writeHead(origin && origins.has(origin) ? 204 : 403);
         res.end();
         return;
@@ -781,6 +790,12 @@ export async function createApp(options = {}) {
             version: appPackage.version,
             releaseName: appPackage.releaseName || appPackage.version,
           });
+          return;
+        }
+        if (explorePath) {
+          const bearer = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization ?? '');
+          const actor = bearer && community.accounts.authenticate(bearer[1]);
+          await explore.handle(req, url.pathname, res, json, actor, body);
           return;
         }
         if (url.pathname.startsWith('/api/')) {
