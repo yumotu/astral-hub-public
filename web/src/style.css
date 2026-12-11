@@ -1325,9 +1325,14 @@ footer {
   border: 0;
 }
 .sidebar nav {
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
   min-height: 0;
   flex-shrink: 1;
+}
+.sidebar nav::-webkit-scrollbar {
+  display: none;
 }
 .sidebar-bottom {
   margin-top: auto;

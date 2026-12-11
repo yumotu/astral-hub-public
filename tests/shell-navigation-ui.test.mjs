@@ -81,6 +81,16 @@ test('sidebar plugin shelf collapses to an icon grid with a per-account preferen
   assert.match(css, /\.nav-rail-label/);
 });
 
+test('sidebar keeps vertical scrolling without reserving space for native scrollbars', async () => {
+  const css = await read('style.css');
+  const nav = css.match(/\.sidebar nav \{([^}]+)\}/)?.[1] ?? '';
+
+  assert.match(nav, /overflow-y: auto;/);
+  assert.match(nav, /overflow-x: hidden;/);
+  assert.match(nav, /scrollbar-width: none;/);
+  assert.match(css, /\.sidebar nav::-webkit-scrollbar \{\s*display: none;/);
+});
+
 test('both headers share one topbar height and one shared action cluster', async () => {
   const style = await read('style.css');
   const workspaceCss = await read('assistant-workspace.css');

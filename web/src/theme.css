@@ -102,6 +102,20 @@
   background: var(--surface-soft);
   color: var(--text);
 }
+/* Keep classic Chromium scrollbars compact without affecting the sidebar rail. */
+:where(:not(.sidebar nav, .sidebar nav *))::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+:where(:not(.sidebar nav, .sidebar nav *))::-webkit-scrollbar-track,
+:where(:not(.sidebar nav, .sidebar nav *))::-webkit-scrollbar-corner {
+  background: transparent;
+}
+:where(:not(.sidebar nav, .sidebar nav *))::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 60%, transparent);
+  border-radius: var(--radius-pill);
+}
+
 :root[data-theme='dark'] {
   color-scheme: dark;
   --text: #e5e7eb;
