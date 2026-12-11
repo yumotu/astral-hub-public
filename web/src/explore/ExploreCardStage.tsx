@@ -6,6 +6,7 @@ import {
   type CSSProperties,
   type ReactNode,
   type RefObject,
+  type TouchEvent,
 } from 'react';
 import {
   ArrowDownRight,
@@ -21,24 +22,26 @@ import {
   Plus,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   MAX_QUESTION_LENGTH,
+  MAX_SOURCE_LENGTH,
   RELATION_LABELS,
   type Conversation,
   type ExploreQuote,
   type Highlight,
-  type MindNode,
 } from './explore-types';
 
 type SelectionAction = 'child' | 'divergent' | 'highlight';
-type Selection = { quote: ExploreQuote; top: number; left: number; below: boolean };
+type QuoteRelation = Exclude<SelectionAction, 'highlight'>;
+type QuoteTarget = { quote: ExploreQuote; origin: Range | HTMLElement };
+type Selection = QuoteTarget & { top: number; left: number };
 
 export type StageProps = {
   cards: Conversation[];
   active?: Conversation;
   highlights: Highlight[];
-  anchors: MindNode[];
   draft: string;
   focusTarget?: 'composer' | 'reading';
   busy: boolean;
@@ -53,9 +56,11 @@ export type StageProps = {
   onDelete: () => void;
   onDiverge: () => void;
   onBranch: (messageId: string) => void;
-  onTerm: (quote: ExploreQuote) => void;
-  onSelection: (action: SelectionAction, quote: ExploreQuote) => void;
-  onHighlight: (id: string) => void;
+  onSelection: (
+    action: SelectionAction,
+    quote: ExploreQuote,
+    question?: string,
+  ) => Promise<boolean>;
 };
 
 const QUICK_QUESTIONS = {
@@ -71,7 +76,7 @@ const QUICK_QUESTIONS = {
   ],
 };
 
-function readSelection(body: HTMLElement) {
+function readSelection(body: HTMLElement): QuoteTarget | null {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
   const range = selection.getRangeAt(0);
@@ -83,87 +88,96 @@ function readSelection(body: HTMLElement) {
   const text = range.toString();
   if (!source || source !== sourceFor(range.endContainer) || !body.contains(source) || !text.trim())
     return null;
-  return { range, quote: { text, messageId: source.dataset.messageId || undefined } };
+  return {
+    origin: range.cloneRange(),
+    quote: { text, messageId: source.dataset.messageId || undefined },
+  };
 }
 
 function useSelectionToolbar(
   frameRef: RefObject<HTMLElement | null>,
   bodyRef: RefObject<HTMLDivElement | null>,
+  toolbarRef: RefObject<HTMLFormElement | null>,
   disabled: boolean,
 ) {
   const [selection, setSelection] = useState<Selection | null>(null);
-  useEffect(() => {
+  const pinned = useRef<QuoteTarget | null>(null);
+
+  function clearSelection() {
+    pinned.current = null;
+    if (bodyRef.current && readSelection(bodyRef.current)) window.getSelection()?.removeAllRanges();
+    setSelection(null);
+  }
+
+  function place(target: QuoteTarget | null) {
     const frame = frameRef.current;
     const body = bodyRef.current;
-    if (!frame || !body || disabled) {
+    if (!frame || !body || !target) {
+      setSelection(null);
+      return;
+    }
+    const frameBounds = frame.getBoundingClientRect();
+    const bodyBounds = body.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const viewTop = Math.max(bodyBounds.top, viewport?.offsetTop ?? 0);
+    const viewBottom = Math.min(
+      frameBounds.bottom,
+      (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight),
+    );
+    const visibleRects = Array.from(target.origin.getClientRects()).filter(
+      (rect) =>
+        rect.width > 0 &&
+        rect.bottom > viewTop &&
+        rect.top < bodyBounds.bottom &&
+        rect.top < viewBottom,
+    );
+    const first = visibleRects[0];
+    const last = visibleRects.at(-1);
+    if (!first && pinned.current !== target) {
       setSelection(null);
       return;
     }
 
+    const half = Math.min(164, (frameBounds.width - 16) / 2);
+    const height = toolbarRef.current?.offsetHeight ?? 123;
+    const x = first ? (first.left + first.right) / 2 - frameBounds.left : frameBounds.width / 2;
+    const below = (last?.bottom ?? viewTop) + 8;
+    const above = (first?.top ?? viewTop) - height - 8;
+    const minTop = Math.min(viewTop + 4, viewBottom - height - 4);
+    const top = below + height <= viewBottom - 4 ? below : Math.max(minTop, above);
+    setSelection({
+      ...target,
+      top: Math.max(4, top - frameBounds.top),
+      left: Math.max(half + 6, Math.min(frameBounds.width - half - 6, x)),
+    });
+  }
+
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
     let timer: ReturnType<typeof setTimeout>;
-    function update() {
-      if (!frame || !body) return;
-      const captured = readSelection(body);
-      if (!captured) {
-        if (
-          !frame.querySelector('.explore-selection:focus-within') ||
-          !window.getSelection()?.isCollapsed
-        ) {
-          setSelection(null);
-        }
-        return;
-      }
-      const { range, quote } = captured;
 
-      const frameBounds = frame.getBoundingClientRect();
-      const bodyBounds = body.getBoundingClientRect();
-      const viewport = window.visualViewport;
-      const viewTop = Math.max(bodyBounds.top, viewport?.offsetTop ?? 0);
-      const viewBottom = Math.min(
-        bodyBounds.bottom,
-        (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight),
-      );
-      const visibleRects = Array.from(range.getClientRects()).filter(
-        (rect) => rect.width > 0 && rect.bottom > viewTop && rect.top < viewBottom,
-      );
-      if (!visibleRects.length) {
-        setSelection(null);
-        return;
-      }
-
-      const first = visibleRects[0];
-      const last = visibleRects[visibleRects.length - 1];
-      const below = first.top - viewTop < 58;
-      const anchor = below && last.bottom + 64 < viewBottom ? last : first;
-      const half = Math.min(153, (frameBounds.width - 22) / 2);
-      const left = Math.max(
-        half + 8,
-        Math.min(frameBounds.width - half - 8, anchor.x + anchor.width / 2 - frameBounds.left),
-      );
-      const edge = below ? Math.min(viewBottom - 58, anchor.bottom + 8) : first.top - 8;
-      const top = Math.max(viewTop + (below ? 4 : 54), edge) - frameBounds.top;
-      setSelection({ quote, top, left, below });
-    }
-
-    function schedule(delay: number) {
+    const schedule = (delay: number) => {
       clearTimeout(timer);
-      timer = setTimeout(update, delay);
-    }
+      timer = setTimeout(() => {
+        place(pinned.current ?? (disabled ? null : readSelection(body)));
+      }, delay);
+    };
+
     const mouse = () => schedule(20);
     const touch = () => schedule(150);
-    const change = () => schedule(100);
+    const change = () => schedule(90);
     const scroll = () => schedule(30);
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) {
-        window.getSelection()?.removeAllRanges();
-        setSelection(null);
-      }
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !toolbarRef.current?.contains(event.target))
+        pinned.current = null;
+      schedule(30);
     };
 
     document.addEventListener('mouseup', mouse);
     document.addEventListener('touchend', touch, { passive: true });
     document.addEventListener('selectionchange', change);
-    frame.addEventListener('keydown', escape);
+    document.addEventListener('pointerdown', outside);
     window.addEventListener('scroll', scroll, true);
     window.addEventListener('resize', scroll);
     window.visualViewport?.addEventListener('resize', scroll);
@@ -174,18 +188,20 @@ function useSelectionToolbar(
       document.removeEventListener('mouseup', mouse);
       document.removeEventListener('touchend', touch);
       document.removeEventListener('selectionchange', change);
-      frame.removeEventListener('keydown', escape);
+      document.removeEventListener('pointerdown', outside);
       window.removeEventListener('scroll', scroll, true);
       window.removeEventListener('resize', scroll);
       window.visualViewport?.removeEventListener('resize', scroll);
       window.visualViewport?.removeEventListener('scroll', scroll);
     };
-  }, [frameRef, bodyRef, disabled]);
+  }, [frameRef, bodyRef, toolbarRef, disabled]);
+
   return {
     selection,
-    clearSelection: () => {
-      setSelection(null);
-      window.getSelection()?.removeAllRanges();
+    clearSelection,
+    pinSelection: (target: QuoteTarget) => {
+      pinned.current = target;
+      place(target);
     },
   };
 }
@@ -214,7 +230,7 @@ function SourceText({
   parts: TextPart[];
   highlights: Highlight[];
   messageId?: string;
-  onTerm: (quote: ExploreQuote) => void;
+  onTerm: (quote: ExploreQuote, origin: HTMLButtonElement) => void;
   busy: boolean;
 }) {
   const fullText = parts.map((part) => part.text).join('');
@@ -257,8 +273,9 @@ function SourceText({
             className="explore-term"
             aria-label={`深挖术语：${text}`}
             disabled={busy}
-            onClick={() => {
-              if (!window.getSelection()?.toString().trim()) onTerm({ text, messageId });
+            onClick={(event) => {
+              if (!window.getSelection()?.toString().trim())
+                onTerm({ text, messageId }, event.currentTarget);
             }}
           >
             {content}
@@ -289,17 +306,17 @@ function StackLayer({
   const layer = role === 'parent' ? 'layer-1' : 'layer-2';
   if (!card) return <div className={`explore-stack-backplate ${layer}`} aria-hidden="true" />;
   return (
-    <button
-      type="button"
-      className="explore-card explore-ancestor"
-      data-role={role}
-      data-relation={card.relation}
-      aria-label={`返回${role === 'parent' ? '上层' : '上上层'}：${card.title}`}
-      onClick={() => onActivate(card.id)}
-    >
-      <ArrowUp size={13} aria-hidden="true" />
-      <span>{card.title}</span>
-    </button>
+    <div className="explore-card explore-ancestor" data-role={role} data-relation={card.relation}>
+      <button
+        type="button"
+        className="explore-return"
+        aria-label={`返回${role === 'parent' ? '上层' : '上上层'}：${card.title}`}
+        onClick={() => onActivate(card.id)}
+      >
+        <ArrowUp size={13} aria-hidden="true" />
+        <span>{card.title}</span>
+      </button>
+    </div>
   );
 }
 
@@ -311,7 +328,6 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
     busy,
     sending,
     composeError,
-    anchors,
     highlights,
     onDraft,
     onSend,
@@ -319,15 +335,30 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
     onDelete,
     onDiverge,
     onBranch,
-    onTerm,
     onSelection,
-    onHighlight,
   } = props;
   const frame = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const { selection, clearSelection } = useSelectionToolbar(frame, body, busy);
+  const toolbar = useRef<HTMLFormElement>(null);
+  const { selection, clearSelection, pinSelection } = useSelectionToolbar(
+    frame,
+    body,
+    toolbar,
+    busy,
+  );
+  const [quoteDraft, setQuoteDraft] = useState<{
+    quote: ExploreQuote;
+    question: string;
+    relation: QuoteRelation;
+  }>();
+  const sameQuote =
+    selection?.quote.text === quoteDraft?.quote.text &&
+    selection?.quote.messageId === quoteDraft?.quote.messageId;
+  const question = sameQuote ? (quoteDraft?.question ?? '') : '';
+  const relation = sameQuote ? (quoteDraft?.relation ?? 'child') : 'child';
+  const oversized = (selection?.quote.text.length ?? 0) > MAX_SOURCE_LENGTH;
   const count = card.messages.length;
   const lastCount = useRef(count);
   const formError =
@@ -357,19 +388,34 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
   }
   const imported = card.importText !== null ? textParts(card.importText, true) : null;
 
-  function takeSelection(action: SelectionAction) {
-    if (!selection || !body.current) return;
-    const freshlySelected = readSelection(body.current);
-    // A touch press can collapse the selection just before the click lands.
-    const quote =
-      freshlySelected?.quote ?? (window.getSelection()?.isCollapsed ? selection.quote : null);
-    if (quote) onSelection(action, quote);
+  function onTerm(quote: ExploreQuote, origin: HTMLButtonElement) {
+    setQuoteDraft(undefined);
+    pinSelection({ quote, origin });
+  }
+
+  function changeQuoteDraft(nextQuestion: string, nextRelation: QuoteRelation) {
+    if (!selection) return;
+    pinSelection(selection);
+    setQuoteDraft({ quote: selection.quote, question: nextQuestion, relation: nextRelation });
+  }
+
+  function closeQuote() {
+    clearSelection();
+    setQuoteDraft(undefined);
+  }
+
+  async function takeSelection(action: SelectionAction) {
+    if (!selection || busy || oversized) return;
+    pinSelection(selection);
+    if (await onSelection(action, selection.quote, action === 'highlight' ? undefined : question))
+      closeQuote();
   }
 
   return (
     <article
       ref={frame}
       className="explore-card explore-card-active"
+      data-no-panel-swipe=""
       data-role="active"
       data-relation={card.relation}
       aria-labelledby="explore-card-title"
@@ -420,7 +466,7 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
 
       <div className="explore-card-body" ref={body}>
         {card.anchor !== null && (
-          <details className="explore-anchor">
+          <details className="explore-anchor" open>
             <summary>
               <Bookmark size={14} aria-hidden="true" />
               <span>锚点</span>
@@ -521,17 +567,6 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
             )}
           </div>
         )}
-        {anchors.length > 0 && (
-          <div className="explore-anchors-used">
-            <Sparkles size={14} aria-hidden="true" />
-            <span>刚刚引用的知识锚点</span>
-            {anchors.map((node) => (
-              <button type="button" key={node.id} onClick={() => onHighlight(node.highlightId)}>
-                {node.label}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
       <form
@@ -554,7 +589,7 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
         <div className="explore-composer-box">
           <textarea
             ref={composer}
-            rows={2}
+            rows={1}
             aria-label="探索问题"
             placeholder="输入你的问题"
             value={draft}
@@ -582,39 +617,77 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
         </div>
       </form>
 
-      {selection && !busy && (
-        <div
+      {selection && (
+        <form
+          ref={toolbar}
           className="explore-selection"
-          role="group"
-          aria-label="划词操作"
-          data-below={selection.below}
+          aria-label="划词提问"
           style={
             {
               '--explore-selection-x': `${selection.left}px`,
               '--explore-selection-y': `${selection.top}px`,
             } as CSSProperties
           }
-          onPointerDown={(event) => {
-            if (event.pointerType !== 'touch') event.preventDefault();
+          onFocus={() => pinSelection(selection)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              closeQuote();
+              if (selection.origin instanceof HTMLElement)
+                selection.origin.focus({ preventScroll: true });
+              else heading.current?.focus({ preventScroll: true });
+            }
           }}
-          onBlur={(event) => {
-            if (
-              !event.currentTarget.contains(event.relatedTarget) &&
-              window.getSelection()?.isCollapsed
-            )
-              clearSelection();
+          onSubmit={(event) => {
+            event.preventDefault();
+            void takeSelection(relation);
           }}
         >
-          <button type="button" onClick={() => takeSelection('child')}>
-            <ArrowUpRight size={15} aria-hidden="true" /> 深挖
-          </button>
-          <button type="button" onClick={() => takeSelection('divergent')}>
-            <ArrowRight size={15} aria-hidden="true" /> 发散
-          </button>
-          <button type="button" onClick={() => takeSelection('highlight')}>
-            <Bookmark size={15} aria-hidden="true" /> 待消化
-          </button>
-        </div>
+          <div className="explore-selection-actions">
+            <button
+              type="button"
+              aria-pressed={relation === 'child'}
+              onClick={() => changeQuoteDraft(question, 'child')}
+            >
+              <ArrowUpRight size={15} aria-hidden="true" /> 深挖
+            </button>
+            <button
+              type="button"
+              aria-pressed={relation === 'divergent'}
+              onClick={() => changeQuoteDraft(question, 'divergent')}
+            >
+              <ArrowRight size={15} aria-hidden="true" /> 发散
+            </button>
+            <button
+              type="button"
+              disabled={busy || oversized}
+              onClick={() => void takeSelection('highlight')}
+            >
+              <Bookmark size={15} aria-hidden="true" /> 待消化
+            </button>
+            <button type="button" aria-label="关闭划词提问" onClick={closeQuote}>
+              <X size={15} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="explore-selection-quote">{selection.quote.text.slice(0, 96)}</div>
+          {oversized ? (
+            <p role="status">选区超过 {MAX_SOURCE_LENGTH.toLocaleString()} 个字符，请缩小范围。</p>
+          ) : (
+            <div className="explore-selection-compose">
+              <input
+                aria-label="选区问题"
+                placeholder="围绕这段内容提问"
+                maxLength={MAX_QUESTION_LENGTH}
+                value={question}
+                onChange={(event) => changeQuoteDraft(event.target.value, relation)}
+              />
+              <button type="submit" className="explore-primary" disabled={busy}>
+                开卡提问
+              </button>
+            </div>
+          )}
+        </form>
       )}
     </article>
   );
@@ -622,6 +695,7 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
 
 export function ExploreCardStage(props: StageProps & { emptyMessage?: ReactNode }) {
   const { active, cards, onActivate, onCreate, onImport, busy, emptyMessage } = props;
+  const touchStart = useRef<{ x: number; y: number; at: number; id: number } | null>(null);
   const byId = new Map(cards.map((card) => [card.id, card]));
   const parent = active?.parentId ? byId.get(active.parentId) : undefined;
   const grandparent = parent?.parentId ? byId.get(parent.parentId) : undefined;
@@ -636,6 +710,41 @@ export function ExploreCardStage(props: StageProps & { emptyMessage?: ReactNode 
     seen.add(ancestor.id);
     trail.unshift(ancestor);
     ancestor = ancestor.parentId ? byId.get(ancestor.parentId) : undefined;
+  }
+
+  function startSwipe(event: TouchEvent) {
+    touchStart.current = null;
+    if (event.touches.length !== 1 || !window.getSelection()?.isCollapsed) return;
+    if (
+      !(event.target instanceof Element) ||
+      !event.target.closest('.explore-card-active') ||
+      event.target.closest(
+        'button, input, textarea, summary, .explore-composer, .explore-selection',
+      )
+    )
+      return;
+    const touch = event.touches[0];
+    touchStart.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      at: event.timeStamp,
+      id: touch.identifier,
+    };
+  }
+
+  function finishSwipe(event: TouchEvent) {
+    const start = touchStart.current;
+    touchStart.current = null;
+    if (!start || event.timeStamp - start.at > 480 || !window.getSelection()?.isCollapsed) return;
+    const touch = Array.from(event.changedTouches).find(
+      ({ identifier }) => identifier === start.id,
+    );
+    if (!touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 54 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    const sibling = dx > 0 ? previous : next;
+    if (sibling) onActivate(sibling.id);
   }
 
   return (
@@ -687,7 +796,15 @@ export function ExploreCardStage(props: StageProps & { emptyMessage?: ReactNode 
         </div>
       )}
 
-      <div className="explore-deck">
+      <div
+        className="explore-deck"
+        data-depth={grandparent ? 2 : parent ? 1 : 0}
+        onTouchStart={startSwipe}
+        onTouchEnd={finishSwipe}
+        onTouchCancel={() => {
+          touchStart.current = null;
+        }}
+      >
         <StackLayer card={grandparent} role="grandparent" onActivate={onActivate} />
         <StackLayer card={parent} role="parent" onActivate={onActivate} />
         {previous && (

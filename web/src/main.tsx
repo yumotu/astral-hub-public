@@ -1165,7 +1165,6 @@ function Workspace({
           )}
           <main
             className={tarotActive ? 'tarot-main page-kit' : isConversationPage ? 'assistant-main' : page === 'mail' ? 'mail-main' : page === 'workspace' ? 'mail-schedule-main' : page === 'investment' ? 'investment-main' : page === 'yushe' ? 'yushe-main' : page === 'plugins' ? 'plugins-main page-kit' : ''}
-            style={page === EXPLORE_PAGE ? { paddingInline: 'clamp(12px, 2.4vw, 32px)', paddingTop: '16px' } : undefined}
             data-panel-swipe={!isConversationPage ? '' : undefined}
             key={page === 'plugins' ? `${page}:${activePluginId}` : page}
           >
@@ -3367,25 +3366,7 @@ function Plugins({
   );
 }
 const PersonalAgentPage = lazy(() => import('./PersonalAgentPage'));
-const ExplorePage = lazy(async () => {
-  const [{ default: Explore }, { default: MindUniverseCanvas }, { default: FeynmanModal }] =
-    await Promise.all([
-      import('./ExplorePage'),
-      import('./explore/MindUniverseCanvas'),
-      import('./explore/FeynmanModal'),
-    ]);
-  return {
-    default: function ExploreWithShell(props: React.ComponentProps<typeof Explore>) {
-      return (
-        <Explore
-          {...props}
-          UniverseComponent={MindUniverseCanvas}
-          FeynmanComponent={FeynmanModal}
-        />
-      );
-    },
-  };
-});
+const ExplorePage = lazy(() => import('./ExplorePage'));
 async function mountApp() {
   const params = new URLSearchParams(location.search);
   const demo = params.get('demo');

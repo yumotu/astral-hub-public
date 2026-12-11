@@ -4,11 +4,11 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type ComponentType,
+  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from 'react';
-import { FileText, KeyRound, Layers3, Orbit, Palette, Plus, Trees, X } from 'lucide-react';
+import { FileText, KeyRound, Layers3, Palette, Plus, Trees, X } from 'lucide-react';
 import { useBackLayer } from './back-navigation';
 import { ExploreCardStage } from './explore/ExploreCardStage';
 import { ExploreTreeRail, type RailTab } from './explore/ExploreTreeRail';
@@ -21,11 +21,7 @@ import {
   type ExploreByok,
   type ExploreQuote,
   type ExploreSnapshot,
-  type FeynmanModalProps,
-  type FeynmanResult,
   type Highlight,
-  type MindNode,
-  type MindUniverseCanvasProps,
 } from './explore/explore-types';
 import type { Settings } from './types';
 import './explore.css';
@@ -36,8 +32,6 @@ export type ExplorePageProps = {
   connected?: boolean;
   onTheme: () => void;
   themeLabel: string;
-  UniverseComponent?: ComponentType<MindUniverseCanvasProps>;
-  FeynmanComponent?: ComponentType<FeynmanModalProps>;
 };
 
 type DialogName = 'import' | 'model' | 'rename' | 'delete';
@@ -51,7 +45,10 @@ type RequestOptions = {
   model?: boolean;
 };
 
-const EMPTY: ExploreSnapshot = { conversations: [], highlights: [], mindNodes: [] };
+const EMPTY: Pick<ExploreSnapshot, 'conversations' | 'highlights'> = {
+  conversations: [],
+  highlights: [],
+};
 const EMPTY_IMPORT: ImportDraft = { title: '', text: '', divergent: false };
 const EMPTY_BYOK: ExploreByok = { baseUrl: '', apiKey: '', model: '' };
 const DIALOG_LABELS: Record<DialogName, string> = {
@@ -140,6 +137,19 @@ function useMobileRail() {
   return small;
 }
 
+function subscribeToNetwork(update: () => void) {
+  window.addEventListener('online', update);
+  window.addEventListener('offline', update);
+  return () => {
+    window.removeEventListener('online', update);
+    window.removeEventListener('offline', update);
+  };
+}
+
+function browserOnline() {
+  return navigator.onLine;
+}
+
 function ExploreOverlay({
   title,
   id,
@@ -210,18 +220,11 @@ function ExploreOverlay({
 
 type ModelAttempt = { value: string; byok: ExploreByok | null; id: string };
 
-function ExploreSession({
-  settings,
-  onTheme,
-  themeLabel,
-  UniverseComponent,
-  FeynmanComponent,
-}: ExplorePageProps) {
+function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePageProps) {
   const [snapshot, setSnapshot] = useState(EMPTY);
   const [selection, setSelection] = useState<ActiveSelection>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [composeErrors, setComposeErrors] = useState<Record<string, string>>({});
-  const [recentAnchors, setRecentAnchors] = useState<Record<string, string[]>>({});
   const [loading, setLoading] = useState(!!settings.sessionToken);
   const [loadError, setLoadError] = useState('');
   const [operationError, setOperationError] = useState('');
@@ -236,11 +239,9 @@ function ExploreSession({
   const [byok, setByok] = useState<ExploreByok | null>(null);
   const [modelDraft, setModelDraft] = useState(EMPTY_BYOK);
   const [useCustomModel, setUseCustomModel] = useState(false);
-  const [universe, setUniverse] = useState(false);
-  const [litNode, setLitNode] = useState<string>();
-  const [feynman, setFeynman] = useState<Highlight>();
   const sessionRef = useRef<AbortController | null>(null);
-  const busyRef = useRef<symbol | null>(null);
+  const busyRef = useRef(false);
+  const readRef = useRef<AbortController | null>(null);
   const selectedRef = useRef<string | undefined>(undefined);
   const attempts = useRef(new Map<string, ModelAttempt>());
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -251,11 +252,15 @@ function ExploreSession({
   const small = useMobileRail();
 
   const auth = !!settings.sessionToken;
+  const browserConnected = useSyncExternalStore(subscribeToNetwork, browserOnline);
+  const online = browserConnected && !!connected;
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
   const active =
     snapshot.conversations.find((conversation) => conversation.id === selection?.id) ??
     snapshot.conversations[0];
   const draft = active ? (drafts[active.id] ?? '') : '';
-  const busy = loading || !!inflight || !auth;
+  const busy = loading || !!inflight || !online || !auth;
   const backgroundChat =
     inflight?.startsWith('chat:') && inflight !== `chat:${active?.id}`
       ? snapshot.conversations.find(({ id }) => id === inflight.slice(5))
@@ -266,21 +271,33 @@ function ExploreSession({
     setSelection({ id, focus });
   }
 
-  const refresh = useCallback(async (serverSettings: Settings, signal: AbortSignal) => {
+  const refresh = useCallback(async (serverSettings: Settings) => {
+    const session = sessionRef.current?.signal;
+    if (!session || session.aborted || busyRef.current || readRef.current) return;
+    const read = new AbortController();
+    readRef.current = read;
+    const signal = AbortSignal.any([session, read.signal]);
     setLoading(true);
     setLoadError('');
     try {
-      const fresh = await request<ExploreSnapshot>(serverSettings, '', signal);
-      if (signal.aborted) return;
-      setSnapshot(fresh);
-      if (!fresh.conversations.some(({ id }) => id === selectedRef.current)) {
-        selectedRef.current = fresh.conversations[0]?.id;
+      const { conversations, highlights } = await request<ExploreSnapshot>(
+        serverSettings,
+        '',
+        signal,
+      );
+      signal.throwIfAborted();
+      setSnapshot({ conversations, highlights });
+      if (!conversations.some(({ id }) => id === selectedRef.current)) {
+        selectedRef.current = conversations[0]?.id;
         setSelection(selectedRef.current ? { id: selectedRef.current } : undefined);
       }
     } catch (error) {
       if (!signal.aborted) setLoadError(errorText(error));
     } finally {
-      if (!signal.aborted) setLoading(false);
+      if (readRef.current === read) {
+        readRef.current = null;
+        if (!session.aborted) setLoading(false);
+      }
     }
   }, []);
 
@@ -290,10 +307,13 @@ function ExploreSession({
     return () => controller.abort();
   }, []);
   useEffect(() => {
-    const signal = sessionRef.current?.signal;
-    if (auth && signal) void refresh(settings, signal);
-    // Account and server identity remount ExploreSession.
-  }, [auth, refresh]);
+    if (auth && online) void refresh(settings);
+    else {
+      readRef.current?.abort();
+      readRef.current = null;
+      setLoading(false);
+    }
+  }, [auth, online, refresh, settings]);
   useEffect(() => {
     if (!small) setDrawer(false);
   }, [small]);
@@ -321,49 +341,27 @@ function ExploreSession({
     setModelDraft(EMPTY_BYOK);
     restoreFocus();
   }
-  function closeUniverse() {
-    setUniverse(false);
-    restoreFocus();
-  }
-  function closeFeynman() {
-    setFeynman(undefined);
-    restoreFocus();
-    // A cancelled read can still have reached the server. Reconcile by an
-    // explicit snapshot when there is no pending request from this modal.
-    if (!busyRef.current && sessionRef.current) void refresh(settings, sessionRef.current.signal);
-  }
   useBackLayer(small && drawer, () => closeDrawer(), 82);
   useBackLayer(!!panel, closePanel, 95);
 
-  const run = useCallback(
-    async <T,>(
-      name: string,
-      action: (signal: AbortSignal) => Promise<T>,
-      extraSignal?: AbortSignal,
-    ): Promise<T> => {
-      const session = sessionRef.current?.signal;
-      if (!session || session.aborted || extraSignal?.aborted)
-        throw new DOMException('请求已取消。', 'AbortError');
-      if (busyRef.current) throw new Error('上一项操作正在进行，请稍候。');
-      const key = Symbol(name);
-      const signal = extraSignal ? AbortSignal.any([session, extraSignal]) : session;
-      busyRef.current = key;
-      setInflight(name);
-      setOperationError('');
-      setNotice('');
-      try {
-        const result = await action(signal);
-        signal.throwIfAborted();
-        return result;
-      } finally {
-        if (busyRef.current === key) {
-          busyRef.current = null;
-          if (!session.aborted) setInflight(undefined);
-        }
-      }
-    },
-    [],
-  );
+  async function run<T>(name: string, action: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const signal = sessionRef.current?.signal;
+    if (!signal || signal.aborted) throw new DOMException('请求已取消。', 'AbortError');
+    if (!onlineRef.current || !browserOnline()) throw new Error('探索当前离线，连接后可继续操作。');
+    if (busyRef.current || readRef.current) throw new Error('上一项操作正在进行，请稍候。');
+    busyRef.current = true;
+    setInflight(name);
+    setOperationError('');
+    setNotice('');
+    try {
+      const result = await action(signal);
+      signal.throwIfAborted();
+      return result;
+    } finally {
+      busyRef.current = false;
+      if (!signal.aborted) setInflight(undefined);
+    }
+  }
 
   function writeConversation(conversation: Conversation) {
     setSnapshot((current) => ({
@@ -402,7 +400,7 @@ function ExploreSession({
     const target = `chat:${conversation.id}`;
     try {
       const result = await run(target, (signal) =>
-        request<{ conversation: Conversation; anchorIds: string[] }>(settings, '/chat', signal, {
+        request<{ conversation: Conversation }>(settings, '/chat', signal, {
           method: 'POST',
           body: { conversationId: conversation.id, text, ...(byok ? { byok } : {}) },
           key: attemptKey(target, text),
@@ -412,7 +410,6 @@ function ExploreSession({
       if (sessionRef.current?.signal.aborted) return;
       attempts.current.delete(target);
       writeConversation(result.conversation);
-      setRecentAnchors((current) => ({ ...current, [conversation.id]: result.anchorIds }));
       setDrafts((current) =>
         current[conversation.id] === text ? { ...current, [conversation.id]: '' } : current,
       );
@@ -460,87 +457,82 @@ function ExploreSession({
     void create({ relation: 'root', title: '新探索' }, 'composer').catch(setPageError);
   }
 
-  function applyQuote(action: 'child' | 'divergent' | 'highlight', quote: ExploreQuote) {
-    if (!active || !quote.text.trim() || busy) return;
-    if (quote.text.length > MAX_SOURCE_LENGTH) {
-      setOperationError(
-        `选区超过 ${MAX_SOURCE_LENGTH.toLocaleString()} 个字符。请缩小范围后再操作。`,
-      );
-      return;
-    }
-    if (action === 'highlight') {
-      const existing = snapshot.highlights.find(
-        (item) =>
-          item.conversationId === active.id &&
-          item.messageId === (quote.messageId ?? null) &&
-          item.quote === quote.text,
-      );
-      const save = existing
-        ? Promise.resolve({ highlight: existing })
-        : run('highlight', (signal) =>
-            request<{ highlight: Highlight }>(settings, '/highlights', signal, {
-              method: 'POST',
-              body: { conversationId: active.id, messageId: quote.messageId, quote: quote.text },
-            }),
-          );
-      void save
-        .then(({ highlight }) => {
-          if (sessionRef.current?.signal.aborted) return;
-          writeHighlight(highlight);
-          if (selectedRef.current === active.id) window.getSelection()?.removeAllRanges();
-          setRailTab('digest');
-          setNotice(existing ? '这段原文已加入待消化。' : '已加入待消化。');
-        })
-        .catch(setPageError);
-      return;
-    }
-    void create(
-      {
-        relation: action,
-        title: displayTitle(quote.text, '选区探索'),
-        sourceConversationId: active.id,
-        sourceMessageId: quote.messageId,
-        anchor: quote.text,
-      },
-      'composer',
-    )
-      .then(() => {
-        const selection = window.getSelection();
-        if (!sessionRef.current?.signal.aborted && selection?.toString() === quote.text)
-          selection.removeAllRanges();
-      })
-      .catch(setPageError);
-  }
+  async function applyQuote(
+    action: 'child' | 'divergent' | 'highlight',
+    quote: ExploreQuote,
+    question?: string,
+  ) {
+    if (!active || !quote.text.trim() || busy) return false;
+    const text = question?.trim();
+    if (quote.text.length > MAX_SOURCE_LENGTH || (text?.length ?? 0) > MAX_QUESTION_LENGTH)
+      return false;
 
-  function openTerm(quote: ExploreQuote) {
-    if (!active || busy) return;
-    const existing = snapshot.conversations.find(
-      (conversation) =>
-        conversation.relation === 'child' &&
-        conversation.sourceConversationId === active.id &&
-        conversation.sourceMessageId === (quote.messageId ?? null) &&
-        conversation.anchor === quote.text,
-    );
-    if (existing) {
-      activate(existing.id, 'composer');
-      return;
+    try {
+      if (action === 'highlight') {
+        const existing = snapshot.highlights.find(
+          (item) =>
+            item.conversationId === active.id &&
+            item.messageId === (quote.messageId ?? null) &&
+            item.quote === quote.text,
+        );
+        const highlight =
+          existing ??
+          (
+            await run('highlight', (signal) =>
+              request<{ highlight: Highlight }>(settings, '/highlights', signal, {
+                method: 'POST',
+                body: { conversationId: active.id, messageId: quote.messageId, quote: quote.text },
+              }),
+            )
+          ).highlight;
+        sessionRef.current?.signal.throwIfAborted();
+        writeHighlight(highlight);
+        setRailTab('digest');
+        setNotice(existing ? '这段原文已加入待消化。' : '已加入待消化。');
+      } else {
+        const existing = snapshot.conversations.find(
+          (conversation) =>
+            conversation.relation === action &&
+            conversation.sourceConversationId === active.id &&
+            conversation.sourceMessageId === (quote.messageId ?? null) &&
+            conversation.anchor === quote.text,
+        );
+        if (existing) {
+          if (!text || (drafts[existing.id] ?? '').trim()) {
+            if (text) {
+              setOperationError('这张卡片已有未发送的问题，请先处理原有草稿。');
+              return false;
+            }
+            activate(existing.id, 'composer');
+          } else {
+            activate(existing.id, 'reading');
+            setDraft(existing.id, text);
+            void send(existing, text);
+          }
+          setRailTab('tree');
+        } else {
+          await create(
+            {
+              relation: action,
+              title: displayTitle(quote.text, '选区探索'),
+              sourceConversationId: active.id,
+              sourceMessageId: quote.messageId,
+              anchor: quote.text,
+            },
+            text ? 'reading' : 'composer',
+            text,
+          );
+        }
+      }
+      return true;
+    } catch (error) {
+      setPageError(error);
+      return false;
     }
-    const term = displayTitle(quote.text, '这个术语');
-    void create(
-      {
-        relation: 'child',
-        title: term,
-        sourceConversationId: active.id,
-        sourceMessageId: quote.messageId,
-        anchor: quote.text,
-      },
-      'composer',
-      `请解释「${term}」在这段内容中的含义，并给出一个具体例子。`,
-    ).catch(setPageError);
   }
 
   function openPanel(name: DialogName, card?: Conversation) {
-    if (busy) return;
+    if (name === 'model' ? !auth || !!inflight : busy) return;
     rememberFocus();
     setPanelError('');
     if (name === 'rename') setRenameDraft(card?.title ?? '');
@@ -554,7 +546,7 @@ function ExploreSession({
   }
 
   async function submitPanel() {
-    if (!panel || busy) return;
+    if (!panel || (panel.name === 'model' ? !auth || !!inflight : busy)) return;
     setPanelError('');
     try {
       if (panel.name === 'model') {
@@ -642,73 +634,6 @@ function ExploreSession({
     }
   }
 
-  function openUniverse(nodeId?: string) {
-    if (!UniverseComponent) return;
-    rememberFocus(small && drawer ? drawerToggle.current : undefined);
-    closeDrawer(false);
-    setLitNode(nodeId);
-    setUniverse(true);
-  }
-  function openFeynman(highlight: Highlight) {
-    if (!FeynmanComponent) return;
-    rememberFocus(small && drawer ? drawerToggle.current : undefined);
-    closeDrawer(false);
-    setFeynman(highlight);
-  }
-  async function verify(explanation: string, extraSignal?: AbortSignal): Promise<FeynmanResult> {
-    if (!feynman) throw new Error('找不到这条待消化摘录。');
-    if (!explanation.trim() || explanation.length > MAX_QUESTION_LENGTH) {
-      throw new Error(`请用自己的话复述，最多 ${MAX_QUESTION_LENGTH.toLocaleString()} 个字符。`);
-    }
-    const target = `verify:${feynman.id}`;
-    const result = await run(
-      target,
-      (signal) =>
-        request<FeynmanResult>(settings, '/feynman-verify', signal, {
-          method: 'POST',
-          body: { highlightId: feynman.id, explanation, ...(byok ? { byok } : {}) },
-          key: attemptKey(target, explanation),
-          model: true,
-        }),
-      extraSignal,
-    );
-    sessionRef.current?.signal.throwIfAborted();
-    attempts.current.delete(target);
-    setSnapshot((current) => ({
-      ...current,
-      highlights: replaceById(current.highlights, result.highlight),
-      mindNodes: result.node ? replaceById(current.mindNodes, result.node) : current.mindNodes,
-    }));
-    return result;
-  }
-  function onVerified(result: FeynmanResult) {
-    if (!result.passed || !result.node) return;
-    setLitNode(result.node.id);
-    setFeynman(undefined);
-    if (UniverseComponent) setUniverse(true);
-    else {
-      setNotice('已点亮知识锚点。');
-      restoreFocus();
-    }
-  }
-  function openAnchor(node: MindNode) {
-    const highlight = snapshot.highlights.find(({ id }) => id === node.highlightId);
-    if (!highlight) return;
-    void create(
-      {
-        relation: 'child',
-        title: displayTitle(node.label, '锚点探索'),
-        mindNodeId: node.id,
-        sourceConversationId: highlight.conversationId,
-        sourceMessageId: highlight.messageId ?? undefined,
-        anchor: highlight.quote,
-      },
-      'composer',
-    )
-      .then(() => setUniverse(false))
-      .catch(setPageError);
-  }
-
   function draftValue(field: keyof ExploreByok, value: string) {
     setModelDraft((current) => ({ ...current, [field]: value }));
   }
@@ -717,7 +642,6 @@ function ExploreSession({
     <ExploreTreeRail
       conversations={snapshot.conversations}
       highlights={snapshot.highlights}
-      nodes={snapshot.mindNodes}
       activeId={active?.id}
       tab={railTab}
       onTab={setRailTab}
@@ -726,9 +650,6 @@ function ExploreSession({
         if (id === active?.id) restoreFocus(drawerToggle.current);
         else activate(id);
       }}
-      canVerify={!!FeynmanComponent}
-      onOpenHighlight={openFeynman}
-      onOpenUniverse={UniverseComponent ? openUniverse : undefined}
       onClose={small ? () => closeDrawer() : undefined}
       drawerFocus={small ? drawerFocus : undefined}
     />
@@ -739,9 +660,7 @@ function ExploreSession({
       type="button"
       className="explore-button"
       disabled={busy}
-      onClick={() => {
-        if (sessionRef.current) void refresh(settings, sessionRef.current.signal);
-      }}
+      onClick={() => void refresh(settings)}
     >
       重新加载
     </button>
@@ -756,21 +675,6 @@ function ExploreSession({
           探索
         </h1>
         <div className="explore-header-actions">
-          {UniverseComponent && (
-            <button
-              type="button"
-              className="explore-button explore-universe-button"
-              aria-label="思维宇宙"
-              title="打开思维宇宙"
-              onClick={() => openUniverse()}
-            >
-              <Orbit size={18} aria-hidden="true" />
-              <span>思维宇宙</span>
-              {snapshot.mindNodes.length > 0 && (
-                <small className="explore-count">{snapshot.mindNodes.length}</small>
-              )}
-            </button>
-          )}
           <button
             ref={headerFocus}
             type="button"
@@ -799,7 +703,7 @@ function ExploreSession({
             className="explore-button"
             aria-label="配置探索模型"
             title={byok ? '探索模型：自定义 API' : '探索模型：系统模型'}
-            disabled={busy}
+            disabled={!auth || !!inflight}
             onClick={() => openPanel('model')}
           >
             <KeyRound size={17} aria-hidden="true" />
@@ -831,6 +735,11 @@ function ExploreSession({
       </header>
 
       <div className="explore-feedback" aria-live="polite">
+        {auth && !online && (
+          <p className="explore-offline" role="status">
+            探索当前离线。可以阅读已加载的卡片，连接后可继续保存和发送。
+          </p>
+        )}
         {backgroundChat && <p role="status">「{backgroundChat.title}」正在等待回复…</p>}
         {operationError && (
           <p className="explore-error" role="alert">
@@ -840,7 +749,7 @@ function ExploreSession({
             </button>
           </p>
         )}
-        {loadError && active && (
+        {loadError && online && active && (
           <div className="explore-error" role="alert">
             {loadError} {refreshButton}
           </div>
@@ -855,18 +764,15 @@ function ExploreSession({
         )}
       </div>
 
-      <div className="explore-workspace" hidden={universe} inert={!!feynman || undefined}>
+      <div className="explore-workspace">
         <ExploreCardStage
           cards={snapshot.conversations}
           active={active}
           highlights={snapshot.highlights.filter(
             ({ conversationId }) => conversationId === active?.id,
           )}
-          anchors={((active && recentAnchors[active.id]) || []).flatMap(
-            (id) => snapshot.mindNodes.find((node) => node.id === id) ?? [],
-          )}
           draft={draft}
-          focusTarget={universe ? undefined : selection?.focus}
+          focusTarget={selection?.focus}
           busy={busy}
           sending={!!active && inflight === `chat:${active.id}`}
           composeError={active ? composeErrors[active.id] : undefined}
@@ -905,15 +811,12 @@ function ExploreSession({
                 'composer',
               ).catch(setPageError);
           }}
-          onTerm={openTerm}
           onSelection={applyQuote}
-          onHighlight={(id) => {
-            const node = snapshot.mindNodes.find(({ highlightId }) => highlightId === id);
-            if (node) openUniverse(node.id);
-          }}
           emptyMessage={
             !auth ? (
               <p>登录星屿账号后即可使用探索。</p>
+            ) : !online ? (
+              <p>连接服务器后加载探索卡片。</p>
             ) : loading ? (
               <p role="status">正在加载探索卡片…</p>
             ) : loadError ? (
@@ -977,7 +880,7 @@ function ExploreSession({
                     onChange={(event) =>
                       setImportDraft((value) => ({ ...value, text: event.target.value }))
                     }
-                    placeholder="粘贴正文。用 [[术语]] 标记可一键深挖的概念。"
+                    placeholder="粘贴正文。用 [[术语]] 标记可继续深挖的概念。"
                   />
                 </label>
                 <small
@@ -1084,7 +987,7 @@ function ExploreSession({
               <button
                 type="submit"
                 className={`explore-button ${panel.name === 'delete' ? 'explore-danger' : 'explore-primary'}`}
-                disabled={busy}
+                disabled={panel.name === 'model' ? !!inflight : busy}
               >
                 {inflight
                   ? '正在处理…'
@@ -1097,25 +1000,6 @@ function ExploreSession({
             </div>
           </form>
         </ExploreOverlay>
-      )}
-
-      {universe && UniverseComponent && (
-        <div className="explore-universe-view">
-          <UniverseComponent
-            nodes={snapshot.mindNodes}
-            highlightedNodeId={litNode}
-            onOpenAnchor={openAnchor}
-            onClose={closeUniverse}
-          />
-        </div>
-      )}
-      {feynman && FeynmanComponent && (
-        <FeynmanComponent
-          highlight={feynman}
-          verify={verify}
-          onVerified={onVerified}
-          onClose={closeFeynman}
-        />
       )}
     </div>
   );
