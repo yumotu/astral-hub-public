@@ -36,6 +36,7 @@ import { ToolbarPopover } from './shell/ToolbarPopover';
 import { PageSectionPanel } from './PageSectionPanel';
 import type { AuthSession, Settings } from './types';
 import { findLibraryLessons } from './learning-library-find';
+import { wrongMatcher } from './learning-wrong-find';
 import { useLearningReview } from './learning-review-session';
 import {
   clearConfirmedAnswer,
@@ -198,12 +199,14 @@ function Exercise({
   onGrade,
   draftKey,
   review,
+  hidden,
   index,
 }: {
   question: Question;
   latest?: Attempt;
   onGrade: (answer: Answer, id: string) => Promise<Attempt>;
   draftKey: string;
+  hidden?: boolean;
   review?: { offline: boolean; grading: boolean; reload: () => void };
   /** 有序号时显示题号、题型和作答状态（课程里）；没有时只显示题目（错题本里）。 */
   index?: number;
@@ -292,6 +295,8 @@ function Exercise({
     attempt.current = null;
     save();
   }
+  // Keep the in-flight attempt and unsaved input alive without rendering hidden answers.
+  if (hidden) return null;
   return (
     <article
       className="learning-q"
@@ -620,21 +625,99 @@ function ReviewPanel({
   );
 }
 
+function WrongFind({
+  query, setQuery, matches, total, pending, resolved, partial, filtered,
+}: {
+  query: string;
+  setQuery: (query: string) => void;
+  matches: number;
+  total: number;
+  pending: number;
+  resolved: boolean;
+  partial: boolean;
+  filtered: boolean;
+}) {
+  const [open, setOpen] = useState(!!query);
+  const [composition, setComposition] = useState<string | null>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const label = open ? '收起查找并清空错题关键词' : '查找错题';
+  function clear() {
+    setComposition(null);
+    setQuery('');
+    input.current?.focus({ preventScroll: true });
+  }
+  function close() {
+    clear();
+    setOpen(false);
+    toggle.current?.focus({ preventScroll: true });
+  }
+
+  return <>
+    <div className="learning-wrong-toolbar">
+      <span className="learning-wrong-summary" role="status">
+        {partial && '仅已加载 · '}
+        {filtered ? <>匹配 <b className="learning-num">{matches}</b> / {total} 题</> : <>
+          待复习 <b className="learning-num">{pending}</b>
+          {resolved && <> · 已掌握 <b className="learning-num">{total - pending}</b></>}
+        </>}
+      </span>
+      <button id="learning-wrong-toggle" type="button" className="icon-btn" ref={toggle}
+        aria-label={label} title={label} aria-expanded={open}
+        aria-controls={open ? 'learning-wrong-find' : undefined}
+        onClick={() => {
+          if (open) return close();
+          setOpen(true);
+          requestAnimationFrame(() => input.current?.focus());
+        }}>
+        {open ? <ChevronUp aria-hidden="true" /> : <Search aria-hidden="true" />}
+      </button>
+    </div>
+    {open && <div className="learning-wrong-find" id="learning-wrong-find" role="search" aria-label="查找错题">
+      <input ref={input} className="standard-input" type="search" placeholder="查找题干或课程名"
+        aria-label="按题干或课程名查找" autoComplete="off" autoCapitalize="none" spellCheck={false}
+        value={composition ?? query}
+        onCompositionStart={event => setComposition(event.currentTarget.value)}
+        onCompositionEnd={event => {
+          setComposition(null);
+          setQuery(event.currentTarget.value);
+        }}
+        onChange={event => {
+          if (composition !== null) setComposition(event.target.value);
+          else setQuery(event.target.value);
+        }}
+        onKeyDown={event => {
+          if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229 || composition !== null) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (query) clear();
+          else close();
+        }}
+      />
+      {query && <button type="button" className="page-link" onClick={clear}>清空关键词</button>}
+    </div>}
+  </>;
+}
+
 /** 错题本里的一道题：默认收起，点「重新练习」后展开作答区。 */
 function WrongItem({
   item,
+  visible,
   viewKey,
   onGrade,
 }: {
   item: Wrong;
+  visible: boolean;
   viewKey: string;
   onGrade: (answer: Answer, id: string) => Promise<Attempt>;
 }) {
   const [open, setOpen] = useState(false);
   const practice = useId();
+  if (!open && !visible) return null;
   return (
-    <li className="page-card learning-card learning-wrong-item" data-open={open} data-resolved={item.resolved}>
-      <div className="learning-wrong-head">
+    <li hidden={!visible} className={visible ? 'page-card learning-card learning-wrong-item' : undefined}
+      data-open={open} data-resolved={item.resolved}>
+      {visible && <div className="learning-wrong-head">
         <span className="learning-wrong-icon" aria-hidden="true">
           {item.resolved ? <CircleCheck /> : <RotateCcw />}
         </span>
@@ -646,10 +729,11 @@ function WrongItem({
           </p>
         </div>
         {item.resolved ? <Pill tone="success">已掌握</Pill> : <Pill tone="warning">待复习</Pill>}
-      </div>
+      </div>}
       {open && (
-        <div className="learning-wrong-practice" id={practice}>
+        <div className={visible ? 'learning-wrong-practice' : undefined} id={practice}>
           <Exercise
+            hidden={!visible}
             key={reviewKey(item.lessonId, item.questionId, item.question.revision)}
             draftKey={viewKey + item.lessonId + item.questionId + ':' + (item.question.revision || 1)}
             question={{ ...item.question, id: item.questionId }}
@@ -657,7 +741,7 @@ function WrongItem({
           />
         </div>
       )}
-      <div className="learning-wrong-actions">
+      {visible && <div className="learning-wrong-actions">
         <button
           type="button"
           className="secondary"
@@ -668,7 +752,7 @@ function WrongItem({
           <RotateCcw size={15} aria-hidden="true" />
           {open ? '收起练习' : '重新练习'}
         </button>
-      </div>
+      </div>}
     </li>
   );
 }
@@ -844,10 +928,19 @@ export function LearningPage({
   } | null>(null);
   const failedLesson = detailFailure?.id === selected ? detailFailure : null;
   // Find only narrows the record list. Never include the query in the saved view or API calls.
+  const [wrongQuery, setWrongQuery] = useState('');
+  const [wrongKind, setWrongKind] = useState('');
+  useEffect(() => {
+    setWrongQuery('');
+    setWrongKind('');
+  }, [viewKey]);
   const [libraryQuery, setLibraryQuery] = useState('');
   const [lessonLevel, setLessonLevel] = useState('');
   const [exploreOnly, setExploreOnly] = useState(false);
-  const [questionKind, setQuestionKind] = useState('');
+  // A wrong-book filter must not replace the active exercise in today's review.
+  const [reviewKind, setReviewKind] = useState('');
+  const questionKind = tab === 'wrong' ? wrongKind : reviewKind;
+  const setQuestionKind = tab === 'wrong' ? setWrongKind : setReviewKind;
   const [lessons, setLessons] = useState<Lesson[]>(
       () => peekAPI<{ lessons: Lesson[] }>(settings, '/learning/lessons')?.lessons || [],
     ),
@@ -864,7 +957,7 @@ export function LearningPage({
     [resolved, setResolved] = useState(false),
     [busy, setBusy] = useState(''),
     [error, setError] = useState('');
-  const review = useLearningReview(settings, wrong, lessons, questionKind);
+  const review = useLearningReview(settings, wrong, lessons, reviewKind);
   const [practiceResults, setPracticeResults] = useState<Reviewed[]>([]);
   const [lessonsNext, setLessonsNext] = useState<string | null>(null),
     [wrongNext, setWrongNext] = useState<string | null>(null),
@@ -1016,7 +1109,7 @@ export function LearningPage({
         } else {
           setWrong((old) => [
             ...new Map(
-              [...old, ...(r.items || [])].map((w) => [w.lessonId + w.questionId, w]),
+              [...old, ...(r.items || [])].map((w) => [reviewKey(w.lessonId, w.questionId), w]),
             ).values(),
           ]);
           setWrongNext(r.next);
@@ -1034,7 +1127,8 @@ export function LearningPage({
   const loadedFilter = useRef(resolved);
   useEffect(() => {
     if (loadedFilter.current !== resolved) {
-      setWrong([]);
+      // Both server views include pending items. Keep their editors mounted during the switch.
+      setWrong(items => items.filter(item => !item.resolved));
       setWrongNext(null);
       loadedFilter.current = resolved;
     }
@@ -1289,9 +1383,11 @@ export function LearningPage({
     setLessonLevel('');
     setExploreOnly(false);
   }
-  const exercises = wrong.filter((item) => !questionKind || item.question.kind === questionKind);
-  const visiblePractice = new Set(exercises.map(item =>
-    reviewKey(item.lessonId, item.questionId, item.question.revision)));
+  const matchesWrong = wrongMatcher(wrongQuery, wrongKind);
+  const exercises = new Set(tab === 'wrong' ? wrong.filter(matchesWrong) : []);
+  const listedPractice = new Set(tab === 'wrong' && practiceResults.length
+    ? wrong.map(item => reviewKey(item.lessonId, item.questionId, item.question.revision))
+    : []);
   const exploreReview = lessons.filter((item) => item.source === 'explore');
   const showExploreReview = tab === 'review' && exploreReview.length > 0;
   const running = lessons.filter((item) => item.status === 'generating').length;
@@ -1394,7 +1490,7 @@ export function LearningPage({
           active={
             tab === 'learn'
               ? !!lessonLevel || exploreOnly || !!libraryQuery.trim()
-              : !!questionKind || (tab === 'wrong' && resolved)
+              : !!questionKind || (tab === 'wrong' && (resolved || !!wrongQuery.trim()))
           }
         >
           {(close) => (
@@ -1458,7 +1554,10 @@ export function LearningPage({
                     clearLibraryFilters();
                   } else {
                     setQuestionKind('');
-                    if (tab === 'wrong') setResolved(false);
+                    if (tab === 'wrong') {
+                      setWrongQuery('');
+                      setResolved(false);
+                    }
                   }
                   close();
                 }}
@@ -1495,8 +1594,14 @@ export function LearningPage({
         aria-labelledby={`learning-tab-${tab}`}
         key={tab}
       >
-        {tab === 'wrong' && practiceResults.map(entry => (
-          visiblePractice.has(reviewKey(entry.lessonId, entry.question.id, entry.question.revision))
+        {tab === 'wrong' && (!!wrong.length || !!wrongNext || !!wrongQuery) && (
+          <WrongFind key={viewKey} query={wrongQuery} setQuery={setWrongQuery}
+            total={wrong.length} matches={exercises.size} pending={pending} resolved={resolved}
+            partial={!!wrongNext || !!listErrors.wrong || !settled.wrong}
+            filtered={!!wrongQuery.trim() || !!questionKind} />
+        )}
+        {tab === 'wrong' && practiceResults.filter(matchesWrong).map(entry => (
+          listedPractice.has(reviewKey(entry.lessonId, entry.question.id, entry.question.revision))
             ? null : (
               <section className="page-card learning-card learning-review-card"
                 aria-label="本次练习结果" key={entry.result.id}>
@@ -1957,37 +2062,38 @@ export function LearningPage({
             </span>
             <Skeleton />
           </>
-        ) : wrong.length ? (
+        ) : wrong.length || wrongNext ? (
           <section className="learning-wrong">
-            <div className="learning-wrong-toolbar">
-              <span className="learning-wrong-summary">
-                {wrongNext && '已加载 · '}待复习 <b className="learning-num">{pending}</b>
-                {resolved && <> · 已掌握 <b className="learning-num">{wrong.length - pending}</b></>}
-              </span>
-            </div>
             <p className="learning-note">未达到 80 分自动收录，再练达到 80 分后标为已掌握。</p>
-            {exercises.length ? (
-              <ul className="learning-wrong-list">
-                {exercises.map((w) => (
-                  <WrongItem key={w.lessonId + w.questionId} item={w} viewKey={viewKey}
-                    onGrade={async (answer, id) => {
-                      const result = await grade(w.lessonId, w.questionId, answer, id, w.question.revision || 1);
-                      if (alive.current) setPracticeResults(old => keepPracticeResult(old, w, result));
-                      return result;
-                    }}
-                  />
-                ))}
-              </ul>
-            ) : (
+            <ul className="learning-wrong-list" hidden={!exercises.size}>
+              {wrong.map((w) => (
+                <WrongItem key={reviewKey(w.lessonId, w.questionId)} item={w} viewKey={viewKey}
+                  visible={exercises.has(w)}
+                  onGrade={async (answer, id) => {
+                    const result = await grade(w.lessonId, w.questionId, answer, id, w.question.revision || 1);
+                    if (alive.current) setPracticeResults(old => keepPracticeResult(old, w, result));
+                    return result;
+                  }}
+                />
+              ))}
+            </ul>
+            {!exercises.size && (
               <div className="page-card learning-card learning-empty">
-                {questionKind ? '已加载的题目中没有匹配项' : '当前没有待复习的题目'}
+                <strong>已加载的错题中没有匹配项</strong>
+                {wrongNext && <p>还有更早的错题，可继续加载。</p>}
+                {questionKind && <button type="button" className="page-link"
+                  onClick={() => {
+                    setWrongKind('');
+                    const field = document.querySelector<HTMLInputElement>('#learning-wrong-find input');
+                    (field ?? document.getElementById('learning-wrong-toggle'))?.focus();
+                  }}>查看全部题型</button>}
               </div>
             )}
             {wrongNext && (
               <button
                 type="button"
                 className="secondary"
-                disabled={moreBusy}
+                disabled={moreBusy || !settled.wrong}
                 onClick={() => void older('wrong')}
               >
                 {moreBusy ? '正在读取' : '加载更早错题'}
