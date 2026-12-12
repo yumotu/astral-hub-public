@@ -68,6 +68,18 @@ export type ReviewTask =
 
 export type Reviewed = ReviewExercise & { result: Attempt };
 
+// The item can disappear from the pending list as soon as it is mastered.
+// Retain the submitted version in this workspace only, not the refreshed question.
+export function keepPracticeResult(history: Reviewed[], item: Wrong, result: Attempt): Reviewed[] {
+  if (!result.passed || item.lessonId !== result.lessonId || item.questionId !== result.questionId ||
+      (item.question.revision ?? 1) !== (result.questionRevision ?? 1) ||
+      history.some(entry => entry.result.id === result.id)) return history;
+  return [{
+    source: 'wrong', lessonId: item.lessonId, title: item.title, reason: '错题练习',
+    question: { ...item.question, id: item.questionId }, result,
+  }, ...history];
+}
+
 export function reviewKey(lessonId: string, id: string, revision = 1) {
   return JSON.stringify([lessonId, id, revision]);
 }

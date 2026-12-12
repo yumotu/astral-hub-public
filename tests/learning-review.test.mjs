@@ -1,6 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clearConfirmedAnswer, latestGrade, reviewQuestion, reviewQueue, reviewKey, ROUND_SIZE } from '../web/src/learning-review.ts';
+import { clearConfirmedAnswer, keepPracticeResult, latestGrade, reviewQuestion, reviewQueue, reviewKey, ROUND_SIZE } from '../web/src/learning-review.ts';
+
+test('a removed practice keeps its own graded question and deduplicates late acknowledgements', () => {
+  const item = { lessonId: 'old', title: '天文', questionId: 'q1', question: { revision: 2, prompt: '恒星' } };
+  const result = { id: 'attempt', lessonId: 'old', questionId: 'q1', questionRevision: 2, passed: true };
+  const empty = [];
+  for (const change of [{questionId:'q2'}, {lessonId:'other'}, {questionRevision:1}, {passed:false}])
+    assert.equal(keepPracticeResult(empty, item, {...result, ...change}), empty);
+  const confirmed = keepPracticeResult(empty, item, result);
+  assert.equal(keepPracticeResult(confirmed, item, {...result}), confirmed);
+  assert.equal(confirmed[0].question.prompt, '恒星');
+  assert.equal(confirmed[0].result.id, 'attempt');
+  assert.equal(keepPracticeResult(confirmed, item, {...result, id:'second'}).length, 2);
+  assert.deepEqual(empty, []);
+});
 
 test('show only the current revision and keep the newest answer and score together', () => {
   const first = { id: 'first', questionId: 'q1', answer: { choiceIndex: 0 }, passed: true };

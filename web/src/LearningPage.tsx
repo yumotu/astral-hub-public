@@ -39,6 +39,7 @@ import { findLibraryLessons } from './learning-library-find';
 import { useLearningReview } from './learning-review-session';
 import {
   clearConfirmedAnswer,
+  keepPracticeResult,
   latestGrade,
   reviewKey,
   type Question,
@@ -627,7 +628,7 @@ function WrongItem({
 }: {
   item: Wrong;
   viewKey: string;
-  onGrade: (lessonId: string, questionId: string, answer: Answer, id: string, revision?: number) => Promise<Attempt>;
+  onGrade: (answer: Answer, id: string) => Promise<Attempt>;
 }) {
   const [open, setOpen] = useState(false);
   const practice = useId();
@@ -649,11 +650,10 @@ function WrongItem({
       {open && (
         <div className="learning-wrong-practice" id={practice}>
           <Exercise
+            key={reviewKey(item.lessonId, item.questionId, item.question.revision)}
             draftKey={viewKey + item.lessonId + item.questionId + ':' + (item.question.revision || 1)}
             question={{ ...item.question, id: item.questionId }}
-            onGrade={(answer, id) =>
-              onGrade(item.lessonId, item.questionId, answer, id, item.question.revision || 1)
-            }
+            onGrade={onGrade}
           />
         </div>
       )}
@@ -865,6 +865,7 @@ export function LearningPage({
     [busy, setBusy] = useState(''),
     [error, setError] = useState('');
   const review = useLearningReview(settings, wrong, lessons, questionKind);
+  const [practiceResults, setPracticeResults] = useState<Reviewed[]>([]);
   const [lessonsNext, setLessonsNext] = useState<string | null>(null),
     [wrongNext, setWrongNext] = useState<string | null>(null),
     [moreBusy, setMoreBusy] = useState(false);
@@ -1236,7 +1237,9 @@ export function LearningPage({
       false,
       { timeout: 210000 },
     );
-    if (r.attempt?.id !== id) throw new Error('答题回执不匹配，请核对后重试。');
+    if (r.attempt?.id !== id || r.attempt.lessonId !== lessonId || r.attempt.questionId !== questionId ||
+        (r.attempt.questionRevision ?? 1) !== (questionRevision ?? 1))
+      throw new Error('答题回执不匹配，请核对后重试。');
     void api<{ lesson: Lesson }>(settings, '/learning/lessons/' + lessonId)
       .then((current) => {
         if (alive.current && selection.current === lessonId) setLesson(current.lesson);
@@ -1287,6 +1290,8 @@ export function LearningPage({
     setExploreOnly(false);
   }
   const exercises = wrong.filter((item) => !questionKind || item.question.kind === questionKind);
+  const visiblePractice = new Set(exercises.map(item =>
+    reviewKey(item.lessonId, item.questionId, item.question.revision)));
   const exploreReview = lessons.filter((item) => item.source === 'explore');
   const showExploreReview = tab === 'review' && exploreReview.length > 0;
   const running = lessons.filter((item) => item.status === 'generating').length;
@@ -1490,6 +1495,22 @@ export function LearningPage({
         aria-labelledby={`learning-tab-${tab}`}
         key={tab}
       >
+        {tab === 'wrong' && practiceResults.map(entry => (
+          visiblePractice.has(reviewKey(entry.lessonId, entry.question.id, entry.question.revision))
+            ? null : (
+              <section className="page-card learning-card learning-review-card"
+                aria-label="本次练习结果" key={entry.result.id}>
+                <div className="learning-review-head">
+                  <strong role="status">{entry.title} · 练习结果</strong>
+                  <button type="button" className="page-link"
+                    onClick={() => setPracticeResults(old => old.filter(value => value !== entry))}>
+                    关闭结果
+                  </button>
+                </div>
+                <ReviewFeedback entry={entry} />
+              </section>
+            )
+        ))}
         {tab === 'review' && (
           (!settled.wrong || !settled.lessons) && noRecords && !listError && !review.active
             ? <Skeleton />
@@ -1948,7 +1969,13 @@ export function LearningPage({
             {exercises.length ? (
               <ul className="learning-wrong-list">
                 {exercises.map((w) => (
-                  <WrongItem key={w.lessonId + w.questionId} item={w} viewKey={viewKey} onGrade={grade} />
+                  <WrongItem key={w.lessonId + w.questionId} item={w} viewKey={viewKey}
+                    onGrade={async (answer, id) => {
+                      const result = await grade(w.lessonId, w.questionId, answer, id, w.question.revision || 1);
+                      if (alive.current) setPracticeResults(old => keepPracticeResult(old, w, result));
+                      return result;
+                    }}
+                  />
                 ))}
               </ul>
             ) : (
