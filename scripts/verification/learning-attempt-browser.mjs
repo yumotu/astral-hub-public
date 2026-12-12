@@ -120,17 +120,19 @@ async function walk(width, height, kind) {
       if (generations.length === 1) return respond({ error: '合成生成回执丢失' }, 503);
       if (body.id === generations[0].id)
         return respond({ error: '上次生成未完成，请明确新建重试。' }, 409);
+      const replay = generations.slice(0, -1).some(g => g.id === body.id);
       return respond(
-        { lesson: { ...course, ...body, title: '重新生成的讲解', questions: [], attempts: [] } },
-        201,
+        { lesson: { ...course, ...body, status: replay ? 'ready' : 'generating', questions: [], attempts: [] } },
+        replay ? 200 : 202,
       );
     }
-    if (generations.length === 3 && path === '/api/learning/lessons/' + generations[2].id)
+    const generated = generations.slice(2).find(g => path === '/api/learning/lessons/' + g.id);
+    if (generated)
       return respond({
         lesson: {
           ...course,
-          ...generations[2],
-          title: '重新生成的讲解',
+          ...generated,
+          title: generated.id === generations[2].id ? '重新生成的讲解' : '同主题的新讲解',
           questions: [],
           attempts: [],
         },
@@ -229,6 +231,15 @@ async function walk(width, height, kind) {
     await section.getByText('重新生成的讲解').first().waitFor();
     assert.notEqual(generations[0].id, generations[2].id);
     assert.equal(generations.length, 3);
+    await button(section, '生成新的讲解').click();
+    const created = page.waitForResponse(response =>
+      response.url().endsWith('/api/learning/lessons') && response.request().method() === 'POST');
+    await submit.click();
+    await created;
+    assert.equal(generations.length, 4);
+    assert.notEqual(generations[3].id, generations[2].id, 'ready lesson must not consume another explicit generation');
+    assert.deepEqual({ ...generations[3], id: generations[2].id }, generations[2]);
+    await card.getByText('同主题的新讲解').first().waitFor();
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

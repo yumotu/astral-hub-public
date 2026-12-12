@@ -31,7 +31,7 @@ let browser;
 try {
   browser = await (await loadChromium()).launch({ executablePath: chromePath });
   for (const [width, height] of [[320, 568], [390, 844], [1360, 900]])
-    for (const mode of ['empty', 'error', 'normal']) await run(width, height, mode);
+    for (const mode of ['expired', 'review-expired', 'empty', 'error', 'normal']) await run(width, height, mode);
   await writeFile(resolve(output, 'results.json'), JSON.stringify(results, null, 2));
 } finally {
   await browser?.close();
@@ -54,6 +54,8 @@ async function run(width, height, mode) {
   const other = row('fresh', 'short', '切换后的新题目', '新账号课程');
   const gate = Promise.withResolvers();
   let initialFailure = mode === 'error', failMore = true, switched = false, changed = false;
+  const expiry = mode.endsWith('expired');
+  let expired = false;
   const user = { ...app.owner.user, id: randomUUID(), username: 'second', role: 'user' };
   page.on('pageerror', error => errors.push(error.message));
   await context.route('**/*', async route => {
@@ -79,6 +81,13 @@ async function run(width, height, mode) {
         if (switched) return json({ items: [other] });
         const include = url.searchParams.get('resolved') === 'include';
         if (url.searchParams.has('before')) {
+          if (expiry) {
+            assert.equal(url.searchParams.get('before'), expired ? 'after-refresh' : cursor);
+            assert.equal(include, false);
+            if (expired) return json({ items: [older], next: null });
+            expired = true;
+            return json({ error: '错题记录已变化，请刷新后继续。' }, 404);
+          }
           if (url.searchParams.get('before') !== cursor || !include) errors.push('lost cursor or filter');
           if (failMore) {
             failMore = false;
@@ -87,7 +96,7 @@ async function run(width, height, mode) {
           return json({ items: [older], next: null });
         }
         const items = [first, second, mastered].filter(item => include || !item.resolved);
-        return json({ items, next: changed ? null : cursor });
+        return json({ items: expired ? [first] : items, next: changed ? null : expired ? 'after-refresh' : cursor });
       }
       const src = [first, second, older].find(item => path === '/api/learning/lessons/' + item.lessonId);
       if (src) return json({ lesson: { ...lessons[0], id: src.lessonId, questions: [src.question] } });
@@ -145,6 +154,38 @@ async function run(width, height, mode) {
     )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className));
     assert.deepEqual(overflow, []);
     await page.screenshot({ path: resolve(output, width + '-' + name + '.png'), animations: 'disabled' });
+  }
+
+  async function recoverExpired() {
+    const fromReview = mode === 'review-expired';
+    const review = root.locator('.learning-review-card');
+    if (fromReview) {
+      await tab('review', '今日复习');
+      await review.locator('.learning-review-next').click();
+    } else {
+      await tab('wrong', '错题本');
+      await openFind();
+      await input.fill('公转');
+      await count(1);
+      await button(cards, '重新练习').click();
+    }
+    const answer = (fromReview ? review : practice).getByLabel('你的回答');
+    await answer.fill('刷新后保留的练习');
+    await more.click();
+    await root.getByText(/错题记录已变化/).waitFor();
+    const reload = button(root, '重新加载');
+    await reload.waitFor();
+    assert.equal(await more.count(), 0);
+    await shot(mode);
+    await reload.click();
+    await more.waitFor();
+    await more.click();
+    await more.waitFor({ state: 'detached' });
+    assert.equal(await answer.inputValue(), '刷新后保留的练习');
+    if (!fromReview) assert.equal(await input.inputValue(), '公转');
+    assert.equal(reads.filter(url => url.includes('before=')).length, 2);
+    assert.equal(posts.length, 0);
+    checks.push('expired cursor retired, first page reloaded, fresh cursor, draft and search preserved');
   }
 
   async function normal() {
@@ -337,7 +378,8 @@ async function run(width, height, mode) {
     await page.goto(app.server);
     await page.locator('.pa-conversation').waitFor();
     await plugin();
-    if (mode === 'normal') await normal();
+    if (expiry) await recoverExpired();
+    else if (mode === 'normal') await normal();
     else {
       await tab('wrong', '错题本');
       if (mode === 'empty') {

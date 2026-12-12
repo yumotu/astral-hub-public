@@ -1009,7 +1009,7 @@ export function LearningPage({
     refreshVersion = useRef({ lessons: 0, wrong: 0 }),
     currentFilter = useRef(resolved),
     selection = useRef(selected),
-    generation = useRef<{ signature: string; id: string } | null>(saved.generation ?? null);
+    generation = useRef<{ signature: string; id: string; accepted?: boolean } | null>(saved.generation ?? null);
   selection.current = selected;
   currentFilter.current = resolved;
   useEffect(() => {
@@ -1019,6 +1019,13 @@ export function LearningPage({
     };
   }, []);
   useEffect(() => {
+    // A submitted request may still be running, or its receipt may have been lost.
+    // Retire its retry key only after an acknowledged generation reaches ready.
+    const submitted = generation.current;
+    if (submitted?.accepted && (
+      (lesson?.id === submitted.id && lesson.status === 'ready') ||
+      lessons.some(row => row.id === submitted.id && row.status === 'ready')
+    )) generation.current = null;
     try {
       sessionStorage.setItem(
         viewKey,
@@ -1026,7 +1033,7 @@ export function LearningPage({
           generation: generation.current }),
       );
     } catch {}
-  }, [viewKey, topic, level, choiceCount, shortCount, tab, selected, busy]);
+  }, [viewKey, topic, level, choiceCount, shortCount, tab, selected, busy, lesson, lessons]);
   useEffect(() => {
     let live = true;
     if (session)
@@ -1141,7 +1148,16 @@ export function LearningPage({
         }
       }
     } catch (e) {
-      if (alive.current && version === refreshVersion.current[kind]) setError((e as Error).message);
+      if (!alive.current || version !== refreshVersion.current[kind] ||
+          (kind === 'wrong' && filter !== currentFilter.current)) return;
+      const message = (e as Error).message || '读取失败';
+      if ((e as { status?: number }).status === 404) {
+        // The cursor row can leave the current filter when graded elsewhere.
+        // Leave mounted editors intact until the user explicitly reloads this list.
+        if (kind === 'lessons') setLessonsNext(null);
+        else setWrongNext(null);
+        setListErrors(old => ({ ...old, [kind]: message }));
+      } else setError(message);
     } finally {
       if (alive.current) setMoreBusy(false);
     }
@@ -1306,6 +1322,8 @@ export function LearningPage({
         { timeout: 210000 },
       );
       if (r.lesson?.id !== id) throw new Error('生成回执不匹配，请核对学习记录。');
+      if (generation.current?.id === id)
+        generation.current = r.lesson.status === 'ready' ? null : { signature, id, accepted: true };
       setAPICache(settings, '/learning/lessons/' + r.lesson.id, r);
       if (alive.current) {
         focusLesson.current = true;

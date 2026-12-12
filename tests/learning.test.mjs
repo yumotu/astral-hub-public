@@ -286,6 +286,27 @@ test('learning generation is authenticated, account-scoped, idempotent and hides
   );
 });
 
+test('an explicit new lesson on the same topic creates a second record, retries only read it', async (t) => {
+  const f = await fixture(t);
+  const send = (input) => f.request('/learning/lessons', input, f.owner.token);
+  const first = await send(f.input);
+  assert.equal(first.status, 201);
+  assert.equal((await send(f.input)).status, 200);
+  assert.equal(f.calls(), 2);
+  f.replies([
+    { title: '再次练习', explanation: generated.explanation },
+    { questions: generated.questions },
+  ]);
+  const other = { ...f.input, id: randomUUID() };
+  const created = await send(other);
+  assert.equal(created.status, 201);
+  assert.equal(created.body.lesson.id, other.id);
+  assert.equal((await send(other)).status, 200);
+  assert.equal(f.calls(), 4);
+  const list = (await f.request('/learning/lessons', undefined, f.owner.token)).body.lessons;
+  assert.deepEqual(list.map(item => item.id).sort(), [f.input.id, other.id].sort());
+});
+
 test('choice grading persists wrong answers and review progress exactly once, without model grading', async (t) => {
   const f = await fixture(t);
   const lesson = (await f.request('/learning/lessons', f.input, f.owner.token)).body.lesson;
@@ -575,6 +596,27 @@ test('wrong-answer pages retain older exercises and reject another account curso
     (await f.request('/learning/wrong?before=' + first.next, undefined, f.other.token)).status,
     404,
   );
+
+  // A second client masters the item that anchored the current page.
+  const submit = (lessonId, choiceIndex) => f.request('/learning/attempts', {
+    id: randomUUID(), lessonId, questionId: 'q1', answer: { choiceIndex },
+  }, f.owner.token);
+  assert.equal((await submit(f.input.id, 1)).status, 201);
+  const read = async (cursor = '') =>
+    f.request('/learning/wrong' + (cursor ? '?before=' + cursor : ''), undefined, f.owner.token);
+  const open = (await read()).body;
+  const mastered = open.items.at(-1).lessonId;
+  assert.equal((await submit(mastered, 0)).body.attempt.passed, true);
+  assert.equal((await read(open.next)).status, 404);
+  const fresh = (await read()).body;
+  assert.equal(fresh.items.length, 200);
+  assert.ok(fresh.next && fresh.next !== open.next);
+  const remainder = (await read(fresh.next)).body;
+  assert.equal(remainder.next, null);
+  assert.equal(remainder.items.length, 1);
+  const recovered = new Set([...fresh.items, ...remainder.items].map(item => item.lessonId));
+  assert.equal(recovered.size, 201);
+  assert.equal(recovered.has(mastered), false);
 });
 
 test('learning accepts twenty and forty questions in batches, reports progress and keeps answers private', async (t) => {
