@@ -12,14 +12,17 @@ import {
   ArrowRight,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   CircleAlert,
   CircleCheck,
+  Compass,
   GraduationCap,
   CalendarCheck,
   ListFilter,
   History,
   LoaderCircle,
   RotateCcw,
+  Search,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
@@ -32,6 +35,7 @@ import { useOptionalMobilePanels } from './MobilePanels';
 import { ToolbarPopover } from './shell/ToolbarPopover';
 import { PageSectionPanel } from './PageSectionPanel';
 import type { AuthSession, Settings } from './types';
+import { findLibraryLessons } from './learning-library-find';
 import { useLearningReview } from './learning-review-session';
 import {
   clearConfirmedAnswer,
@@ -711,6 +715,101 @@ function Skeleton() {
   );
 }
 
+function LibraryHeader({ query, setQuery, exploreOnly, setExploreOnly, level, matches, total, more, clear }: {
+  query: string;
+  setQuery: (text: string) => void;
+  exploreOnly: boolean;
+  setExploreOnly: (value: boolean) => void;
+  level: string;
+  matches: number;
+  total: number;
+  more: boolean;
+  clear: () => void;
+}) {
+  const [open, setOpen] = useState(!!query);
+  const [composition, setComposition] = useState<string | null>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const active = !!query.trim() || exploreOnly || !!level;
+  const label = open ? '收起查找并清空关键词' : '查找课程';
+
+  function reset() {
+    clear();
+    (field.current ?? toggle.current)?.focus({ preventScroll: true });
+  }
+
+  function close() {
+    setComposition(null);
+    setQuery('');
+    setOpen(false);
+    toggle.current?.focus({ preventScroll: true });
+  }
+
+  return <>
+    <div className="page-card-head learning-library-head">
+      <h2 id="learning-records-title">
+        <History size={16} aria-hidden="true" />
+        学习记录
+      </h2>
+      {(total > 0 || more) && <>
+        <small role="status">{active && '匹配 '}{matches} 条{more && ' · 仅已加载'}</small>
+        <button type="button" className="icon-btn" ref={toggle}
+          aria-label={label} title={label} aria-expanded={open}
+          aria-controls={open ? 'learning-library-find' : undefined}
+          onClick={() => {
+            if (open) return close();
+            setOpen(true);
+            requestAnimationFrame(() => field.current?.focus());
+          }}>
+          {open ? <ChevronUp aria-hidden="true" /> : <Search aria-hidden="true" />}
+        </button>
+      </>}
+    </div>
+    {open && (total > 0 || more) && (
+      <div id="learning-library-find" className="learning-library-find" role="search" aria-label="查找学习记录">
+        <input ref={field} className="standard-input" type="search"
+          aria-label="按课程标题或主题查找" placeholder="查找已加载的标题或主题"
+          autoComplete="off" spellCheck={false} autoCapitalize="none"
+          value={composition ?? query}
+          onCompositionStart={event => setComposition(event.currentTarget.value)}
+          onCompositionEnd={event => {
+            setComposition(null);
+            setQuery(event.currentTarget.value);
+          }}
+          onChange={event => {
+            if (composition !== null) setComposition(event.target.value);
+            else setQuery(event.target.value);
+          }}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229 || composition !== null) return;
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              if (query) setQuery('');
+              else close();
+            }
+          }}
+        />
+        <button type="button" className="secondary" aria-pressed={exploreOnly}
+          onClick={() => setExploreOnly(!exploreOnly)}>
+          <Compass aria-hidden="true" />来自探索
+        </button>
+        {level && <small>{LEVELS.find(([value]) => value === level)?.[1]}</small>}
+        {active && matches > 0 && (
+          <button type="button" className="page-link" onClick={reset}>清除条件</button>
+        )}
+      </div>
+    )}
+    {!matches && (total > 0 || more) && (
+      <div className="learning-empty learning-library-empty">
+        <strong>{more ? '已加载的课程中没有匹配的卡片' : '没有匹配的课程'}</strong>
+        {more && <p>还有更早的记录，可继续加载。</p>}
+        {active && <button type="button" className="page-link" onClick={reset}>查看全部卡片</button>}
+      </div>
+    )}
+  </>;
+}
+
 export function LearningPage({
   settings,
   session,
@@ -744,6 +843,8 @@ export function LearningPage({
     id: string; message: string; retry: () => void;
   } | null>(null);
   const failedLesson = detailFailure?.id === selected ? detailFailure : null;
+  // Find only narrows the record list. Never include the query in the saved view or API calls.
+  const [libraryQuery, setLibraryQuery] = useState('');
   const [lessonLevel, setLessonLevel] = useState('');
   const [exploreOnly, setExploreOnly] = useState(false);
   const [questionKind, setQuestionKind] = useState('');
@@ -1168,9 +1269,12 @@ export function LearningPage({
     answered = grades.filter(Boolean).length,
     mastered = grades.filter((grade) => grade?.passed).length,
     generating = busy === 'generate';
-  const cards = lessons.filter((item) =>
-    (!lessonLevel || item.level === lessonLevel) && (!exploreOnly || item.source === 'explore'),
-  );
+  const cards = findLibraryLessons(lessons, libraryQuery, lessonLevel, exploreOnly);
+  function clearLibraryFilters() {
+    setLibraryQuery('');
+    setLessonLevel('');
+    setExploreOnly(false);
+  }
   const exercises = wrong.filter((item) => !questionKind || item.question.kind === questionKind);
   const exploreReview = lessons.filter((item) => item.source === 'explore');
   const showExploreReview = tab === 'review' && exploreReview.length > 0;
@@ -1270,7 +1374,7 @@ export function LearningPage({
           icon={<ListFilter size={18} />}
           active={
             tab === 'learn'
-              ? !!lessonLevel || exploreOnly
+              ? !!lessonLevel || exploreOnly || !!libraryQuery.trim()
               : !!questionKind || (tab === 'wrong' && resolved)
           }
         >
@@ -1332,8 +1436,7 @@ export function LearningPage({
                 type="button"
                 onClick={() => {
                   if (tab === 'learn') {
-                    setLessonLevel('');
-                    setExploreOnly(false);
+                    clearLibraryFilters();
                   } else {
                     setQuestionKind('');
                     if (tab === 'wrong') setResolved(false);
@@ -1392,6 +1495,7 @@ export function LearningPage({
             <div className="page-card-head">
               <h2><BookOpen size={16} aria-hidden="true" />来自探索</h2>
               <button type="button" className="page-link" onClick={() => {
+                setLibraryQuery('');
                 setLessonLevel('');
                 setExploreOnly(true);
                 switchTab('learn', true);
@@ -1634,13 +1738,12 @@ export function LearningPage({
                   </section>
                 )}
                 <section className="page-card learning-card learning-card-sectioned learning-records" aria-labelledby="learning-records-title">
-                  <div className="page-card-head">
-                    <h2 id="learning-records-title">
-                      <History size={16} aria-hidden="true" />
-                      学习记录
-                    </h2>
-                    {lessons.length > 0 && <small>{cards.length} 条{lessonsNext ? ' · 仅已加载' : ''}</small>}
-                  </div>
+                  <LibraryHeader
+                    query={libraryQuery} setQuery={setLibraryQuery} level={lessonLevel}
+                    exploreOnly={exploreOnly} setExploreOnly={setExploreOnly}
+                    total={lessons.length} matches={cards.length} more={!!lessonsNext}
+                    clear={clearLibraryFilters}
+                  />
                   {cards.length ? (
                     <ul className="learning-record-list">
                       {cards.map((l) => (
@@ -1672,6 +1775,9 @@ export function LearningPage({
                             <span className="learning-record-copy">
                               {l.source === 'explore' && <small className="learning-source">来自探索</small>}
                               <b>{l.title}</b>
+                              {libraryQuery.trim() && l.topic && l.topic !== l.title && (
+                                <small className="learning-library-topic">{l.topic}</small>
+                              )}
                               <small>
                                 {l.status === 'ready'
                                   ? '讲解与练习已保存'
@@ -1714,15 +1820,7 @@ export function LearningPage({
                         </li>
                       ))}
                     </ul>
-                  ) : lessons.length ? (
-                    <div className="learning-empty">
-                      <strong>已加载的课程中没有匹配的卡片</strong>
-                      <button type="button" className="page-link" onClick={() => {
-                        setExploreOnly(false);
-                        setLessonLevel('');
-                      }}>查看全部卡片</button>
-                    </div>
-                  ) : error && !lessons.length ? (
+                  ) : lessons.length || lessonsNext ? null : error ? (
                     <LoadFailed what="学习记录" onRetry={() => void retryLoad()} />
                   ) : (
                     <div className="learning-empty">

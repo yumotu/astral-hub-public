@@ -1259,3 +1259,61 @@
     width: 100%;
   }
 }
+
+/* 查找只影响学习记录，保持已打开课程的阅读位置。 */
+.learning-library-head h2 {
+  flex: none;
+}
+.learning-library-head small {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.learning-page .learning-library-head .icon-btn {
+  flex: none;
+  width: 38px;
+  height: 38px;
+}
+.learning-library-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.learning-library-find .standard-input {
+  flex: 1 1 260px;
+  min-width: 0;
+  max-width: 100%;
+}
+.learning-page .learning-library-find button {
+  min-height: 38px;
+}
+.learning-library-find .secondary[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.learning-library-find small {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.learning-library-topic {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.learning-records .learning-library-empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 18px 14px;
+  text-align: center;
+}
+.learning-library-empty p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
