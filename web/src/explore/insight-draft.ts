@@ -50,16 +50,19 @@ export function outcomeFor(draft: InsightDraft, insight: string, target: Destina
   return draft.attempts.find((entry) => matches(entry, draft.ids, text, target))?.outcome;
 }
 
-// syncInsight checks the exact deterministic ID, source and topic before issuing a receipt.
-// A failed status refresh may retain an old receipt for retries, never for navigation.
-export function openableLessonId(draft: InsightDraft, insight: string) {
-  if (!draft.lesson || !draft.ids.size || !insight.trim()) return;
-  const outcome = outcomeFor(draft, insight, 'lesson');
+// syncInsight verifies the deterministic ID and payload before issuing a receipt.
+// Failed checks can retain an old receipt for retries, never for navigation.
+function openableId(draft: InsightDraft, insight: string, target: Destination) {
+  const length = insight.trim().length;
+  if (!draft[target] || !draft.ids.size || length < (target === 'memory' ? 1 : 2) || length > 2000)
+    return;
+  const outcome = outcomeFor(draft, insight, target);
   const receipt = outcome?.receipt;
+  if (!receipt || outcome.error !== undefined) return;
   if (
-    outcome?.error !== undefined ||
-    !receipt ||
-    (receipt.status !== 'generating' && receipt.status !== 'ready')
+    target === 'memory'
+      ? receipt.status !== 'saved'
+      : receipt.status !== 'generating' && receipt.status !== 'ready'
   )
     return;
   if (
@@ -69,10 +72,26 @@ export function openableLessonId(draft: InsightDraft, insight: string) {
     return receipt.id;
 }
 
+export function openableLessonId(draft: InsightDraft, insight: string) {
+  return openableId(draft, insight, 'lesson');
+}
+
+export function openableMemoryId(draft: InsightDraft, insight: string) {
+  return openableId(draft, insight, 'memory');
+}
+
 export function hasOtherInsightWork(collections: Map<string, InsightDraft>, current: string) {
   for (const [id, draft] of collections) {
     if (draft.attempts.some(({ outcome }) => outcome.error !== undefined)) return true;
-    if (id !== current && (draft.edited !== undefined || draft.memory || draft.lesson)) return true;
+    if (
+      id !== current &&
+      (draft.edited !== undefined ||
+        draft.memory ||
+        draft.lesson ||
+        draft.ids.size !== 1 ||
+        !draft.ids.has(id))
+    )
+      return true;
   }
   return false;
 }

@@ -5,6 +5,7 @@ import {
   editInsight,
   hasOtherInsightWork,
   openableLessonId,
+  openableMemoryId,
   outcomeFor,
   pruneDrafts,
   recordOutcome,
@@ -186,4 +187,69 @@ test('other cards and outstanding attempts survive until explicit departure or d
   assert.equal(hasOtherInsightWork(drafts, 'a'), true);
   drafts.set('a', recordOutcome(drafts.get('a'), text, 'memory', saved));
   assert.equal(hasOtherInsightWork(drafts, 'a'), false);
+});
+
+test('saved memory is addressable only for the same cards, content and destination', async () => {
+  const draft = {
+    ...selectCards(startDraft('a'), new Set(['a', 'b'])),
+    memory: true,
+    lesson: true,
+  };
+  const receipt = await syncInsight(
+    async (_, memory) => ({ memory }),
+    'memory',
+    [{ id: 'a' }, { id: 'b' }],
+    text,
+  );
+  const submitted = recordOutcome(draft, text, 'memory', { receipt });
+  assert.equal(openableMemoryId(submitted, ' ' + text + ' '), receipt.id);
+  assert.equal(openableMemoryId({ ...submitted, ids: new Set(['b', 'a']) }, text), receipt.id);
+  assert.equal(openableLessonId(submitted, text), undefined);
+  assert.equal(openableMemoryId({ ...submitted, memory: false }, text), undefined);
+  assert.equal(openableMemoryId({ ...submitted, ids: new Set(['a', 'c']) }, text), undefined);
+  assert.equal(openableMemoryId(submitted, text + '变化'), undefined);
+  assert.equal(
+    openableMemoryId(recordOutcome(draft, text, 'lesson', { receipt }), text),
+    undefined,
+  );
+  assert.equal(
+    openableMemoryId(recordOutcome(submitted, text, 'memory', { receipt, error: '503' }), text),
+    undefined,
+  );
+  const one = await syncInsight(
+    async (_, memory) => ({ memory }),
+    'memory',
+    [{ id: 'a' }, { id: 'b' }],
+    '潮',
+  );
+  assert.equal(
+    openableMemoryId(recordOutcome(draft, '潮', 'memory', { receipt: one }), '潮'),
+    one.id,
+  );
+});
+
+test('memory navigation rejects missing, malformed and non-saved receipts', () => {
+  const draft = { ...startDraft('a'), memory: true };
+  const id = '12345678-1234-8abc-9abc-123456789abc';
+  for (const outcome of [
+    {},
+    { error: 'not confirmed' },
+    ...['error', 'generating', 'ready'].map((status) => ({ receipt: { status, id } })),
+    ...[
+      '',
+      null,
+      undefined,
+      [id],
+      42,
+      id + '?next',
+      id + '/path',
+      '../' + id,
+      '00000000-0000-0000-0000-000000000000',
+    ].map((value) => ({ receipt: { id: value, status: 'saved' } })),
+  ])
+    assert.equal(openableMemoryId(recordOutcome(draft, text, 'memory', outcome), text), undefined);
+  assert.equal(
+    hasOtherInsightWork(new Map([['b', selectCards(startDraft('b'), new Set(['a']))]]), 'a'),
+    true,
+  );
 });

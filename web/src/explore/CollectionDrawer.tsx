@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
-import { BookOpen, Copy, Download, X } from 'lucide-react';
+import { BookOpen, Copy, Download, NotebookText, X } from 'lucide-react';
 import { treeRows } from './ExploreTreeRail';
 import { collectionMarkdown, suggestedInsight, type Destination, type Receipt } from './collection';
 import {
   adoptSuggestion,
   editInsight,
   openableLessonId,
+  openableMemoryId,
   outcomeFor,
   recordOutcome,
   selectCards,
@@ -25,6 +26,7 @@ type Props = {
   onClose: () => void;
   hasOtherDraft: boolean;
   onOpenLesson?: (id: string) => void;
+  onOpenMemory?: (id: string) => void;
   onSync: (
     target: Destination,
     cards: Conversation[],
@@ -54,13 +56,18 @@ export function CollectionDrawer({
   onClose,
   hasOtherDraft,
   onOpenLesson,
+  onOpenMemory,
   onSync,
 }: Props) {
   const rows = useMemo(() => treeRows(cards), [cards]);
   const { ids, edited, memory, lesson } = draft;
   const [discarding, setDiscarding] = useState(false);
-  const [leaving, setLeaving] = useState<InsightDraft>();
-  const lessonButton = useRef<HTMLButtonElement>(null);
+  const [leaving, setLeaving] = useState<{
+    draft: InsightDraft;
+    target: Destination;
+    id: string;
+    trigger: HTMLButtonElement;
+  }>();
   const selected = useMemo(
     () => rows.map((row) => row.card).filter((card) => ids.has(card.id)),
     [rows, ids],
@@ -81,18 +88,37 @@ export function CollectionDrawer({
   if (memory && !outcomes.memory?.receipt) targets.push('memory');
   if (lesson && (!outcomes.lesson?.receipt || outcomes.lesson.receipt.status === 'error'))
     targets.push('lesson');
-  const lessonId = invalid ? undefined : openableLessonId(draft, insight);
-  const pendingMemory = targets.includes('memory');
-  const protectDraft = pendingMemory || hasOtherDraft;
+  const openIds = {
+    memory: missing ? undefined : openableMemoryId(draft, insight),
+    lesson: missing ? undefined : openableLessonId(draft, insight),
+  };
+  const openers = { memory: onOpenMemory, lesson: onOpenLesson };
   const blockOpen = !online || busy || !!pending || discarding;
-  function openLesson(confirmed: boolean) {
-    if (!lessonId || !onOpenLesson || blockOpen || lock.current) return;
-    if (protectDraft && (!confirmed || leaving !== draft)) {
-      setLeaving(draft);
+
+  function warningFor(target: Destination) {
+    if (target === 'lesson' && targets.includes('memory')) return '账号记忆尚未确认保存。';
+    if (target === 'memory') {
+      if (lesson && !outcomes.lesson?.receipt) return '学习任务尚未确认提交。';
+      if (outcomes.lesson?.receipt?.status === 'error') return '学习生成失败，尚未重试。';
+      if (draft.attempts.some((entry) => entry.target === 'lesson' && entry.outcome.receipt))
+        return '本次整理还有学习回执。';
+    }
+    return hasOtherDraft ? '还有其他探索输入或整理进度。' : '';
+  }
+
+  function openReceipt(target: Destination, trigger?: HTMLButtonElement) {
+    const id = openIds[target];
+    const open = openers[target];
+    if (!id || !open || blockOpen || lock.current) return;
+    if (trigger && warningFor(target)) {
+      setLeaving({ draft, target, id, trigger });
       return;
     }
-    onOpenLesson(lessonId);
+    if (!trigger && (leaving?.draft !== draft || leaving.target !== target || leaving.id !== id))
+      return;
+    open(id);
   }
+
   const readyId =
     !targets.length && outcomes.lesson?.receipt?.status === 'ready'
       ? outcomes.lesson.receipt.id
@@ -134,6 +160,7 @@ export function CollectionDrawer({
     if ((checkId ? busy || !online || invalid || discarding : disabled) || lock.current) return;
     const work: Destination[] = checkId ? ['lesson'] : targets;
     lock.current = true;
+    setLeaving(undefined);
     let next = draft;
     setLocalMessage('');
     setPending(work[0]);
@@ -317,6 +344,9 @@ export function CollectionDrawer({
         )}
         {(['memory', 'lesson'] as const).map((target) => {
           const outcome = missing ? undefined : outcomes[target];
+          const canOpen = openIds[target] && openers[target];
+          const canRefresh = target === 'lesson' && outcome?.receipt?.status === 'generating';
+          const Icon = target === 'memory' ? NotebookText : BookOpen;
           return (
             <div key={target}>
               <label className="explore-check">
@@ -338,40 +368,38 @@ export function CollectionDrawer({
                   : '调用系统模型，以洞见为主题生成中级讲义、1 道选择题和 1 道简答题，会消耗模型额度。'}
               </small>
               {outcome?.receipt && <p role="status">{results[outcome.receipt.status]}</p>}
-              {target === 'lesson' &&
-                (outcome?.receipt?.status === 'generating' || (lessonId && onOpenLesson)) && (
-                  <div className="explore-collection-row">
-                    {outcome?.receipt?.status === 'generating' && (
-                      <button
-                        type="button"
-                        className="explore-button"
-                        disabled={blockOpen}
-                        onClick={() => void sync(outcome.receipt?.id)}
-                      >
-                        刷新生成状态
-                      </button>
-                    )}
-                    {lessonId && onOpenLesson && (
-                      <button
-                        type="button"
-                        className="explore-button"
-                        ref={lessonButton}
-                        disabled={blockOpen}
-                        onClick={() => openLesson(false)}
-                      >
-                        <BookOpen size={15} aria-hidden="true" /> 查看学习卡
-                      </button>
-                    )}
-                  </div>
-                )}
-              {target === 'lesson' &&
-                onOpenLesson &&
-                lessonId &&
-                protectDraft &&
-                leaving === draft && (
+              {(canRefresh || canOpen) && (
+                <div className="explore-collection-row">
+                  {canRefresh && (
+                    <button
+                      type="button"
+                      className="explore-button"
+                      disabled={blockOpen}
+                      onClick={() => void sync(outcome.receipt?.id)}
+                    >
+                      刷新生成状态
+                    </button>
+                  )}
+                  {canOpen && (
+                    <button
+                      type="button"
+                      className="explore-button"
+                      disabled={blockOpen}
+                      onClick={(event) => openReceipt(target, event.currentTarget)}
+                    >
+                      <Icon size={15} aria-hidden="true" />
+                      {target === 'memory' ? '查看账号回忆' : '查看学习卡'}
+                    </button>
+                  )}
+                </div>
+              )}
+              {canOpen &&
+                leaving?.draft === draft &&
+                leaving.target === target &&
+                leaving.id === openIds[target] && (
                   <div className="explore-collection-row" role="group" aria-label="离开探索前确认">
                     <p role="alert">
-                      {pendingMemory ? '账号记忆尚未确认保存。' : '还有其他探索输入或整理进度。'}
+                      {warningFor(target)}
                       离开探索将清除未发送的内容和暂存的整理进度，已提交的内容会保留。
                     </p>
                     <button
@@ -380,7 +408,7 @@ export function CollectionDrawer({
                       autoFocus
                       onClick={() => {
                         setLeaving(undefined);
-                        lessonButton.current?.focus();
+                        leaving.trigger.focus();
                       }}
                     >
                       继续整理
@@ -389,7 +417,7 @@ export function CollectionDrawer({
                       type="button"
                       className="explore-button"
                       disabled={blockOpen}
-                      onClick={() => openLesson(true)}
+                      onClick={() => openReceipt(target)}
                     >
                       放弃草稿并查看
                     </button>
