@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { projectCaptureCursor, projectProgressId } from './project-progress.mjs';
 
 export const captureProjectPath = '/assistant/project-progress';
 export const captureAgendaPath = '/superagent/agenda';
@@ -42,6 +43,20 @@ const journalSchema = z.object({ items: z.array(itemSchema), dismissed: z.array(
 /** @typedef {z.infer<typeof entrySchema>} CaptureEntry */
 /** @typedef {z.infer<typeof itemSchema>} CaptureItem */
 /** @typedef {z.infer<typeof operationSchema>} CaptureOperation */
+/** @typedef {{kind: 'agenda', id: string} | {kind: 'project', projectId: string, captureId: string, id: string}} CaptureDestination */
+
+/**
+ * Reopen a confirmed result without rebuilding or replaying its write request.
+ * @param {CaptureItem} item
+ * @returns {CaptureDestination | null}
+ */
+export function captureDestination({ id, archived, operation, receipt }) {
+  if (!receipt || !operation || archived) return null;
+  if (operation.kind === 'agenda') return receipt === id ? { kind: 'agenda', id } : null;
+  const record = projectCaptureCursor.safeParse(receipt);
+  if (!record.success || !projectProgressId.safeParse(operation.projectId).success) return null;
+  return { kind: 'project', projectId: operation.projectId, captureId: id, id: record.data };
+}
 
 /** Remembers delivery identifiers across WebView restarts without recording their text or account. */
 export function createCaptureDeliveries(storage = () => globalThis.localStorage) {

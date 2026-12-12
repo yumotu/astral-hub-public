@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   captureRequest,
   captureReceipt,
+  captureDestination,
   createCaptureDeliveries,
   createCaptureInbox,
 } from '../shared/capture-inbox.mjs';
@@ -27,6 +28,29 @@ const capture = (text = '  https://example.invalid/raw\r\n下一行  ') => ({
 });
 const project = { kind: 'project', projectId: 'current-project', title: '标题' };
 const agenda = { kind: 'agenda', date: '2099-12-09', time: '17:00', title: '提醒' };
+
+test('only confirmed receipts open their exact project record or unarchived agenda item', async () => {
+  const inbox = createCaptureInbox(memoryStorage(), 's', 'u');
+  const entry = await inbox.save(capture());
+  assert.equal(captureDestination(entry), null);
+  const prepared = await inbox.prepare(entry.id, project);
+  assert.equal(captureDestination(prepared), null);
+  const receipt = randomUUID();
+  await inbox.complete(entry.id, receipt);
+  const [confirmed] = inbox.read();
+  assert.deepEqual(captureDestination(confirmed), {
+    kind: 'project', projectId: project.projectId, id: receipt, captureId: entry.id,
+  });
+  assert.equal(captureDestination({ ...confirmed, receipt: 'bad-id' }), null);
+  assert.equal(captureDestination({ ...confirmed, operation: { ...project, projectId: '' } }), null);
+  const reminder = await inbox.save(capture('会议'));
+  const pending = await inbox.prepare(reminder.id, agenda);
+  assert.equal(captureDestination({ ...pending, receipt: receipt }), null);
+  await inbox.complete(reminder.id, reminder.id);
+  const saved = inbox.read().find(item => item.id === reminder.id);
+  assert.deepEqual(captureDestination(saved), { kind: 'agenda', id: reminder.id });
+  assert.equal(captureDestination({ ...saved, archived: true }), null);
+});
 
 test('receipts must bind the correct delivery and destination before a local item is completed', async () => {
   const storage = memoryStorage();

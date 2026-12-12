@@ -12,12 +12,14 @@ import { createPortal } from 'react-dom';
 import { Search, X } from 'lucide-react';
 import {
   captureAgendaNotesLimit,
+  captureDestination,
   captureProjectPath,
   captureProjectTextLimit,
   captureReceipt,
   captureRequest,
   captureTitleLimit,
   createCaptureInbox,
+  type CaptureDestination,
   type CaptureEntry,
   type CaptureItem,
   type CaptureOperation,
@@ -44,6 +46,8 @@ type Props = {
   clearIncoming: (id: string) => void;
   request: CaptureRequest;
   agendaChanged?: () => void;
+  onOpenAgenda?: (id: string) => void;
+  onOpenProject?: (target: Extract<CaptureDestination, { kind: 'project' }>) => void;
   children?: ReactNode;
 };
 const InboxControls = createContext<{ open: boolean; hasNew: boolean; show: () => void } | null>(
@@ -95,6 +99,8 @@ export function CaptureInbox({
   clearIncoming,
   request,
   agendaChanged,
+  onOpenAgenda,
+  onOpenProject,
   children,
 }: Props) {
   const store = useRef(createCaptureInbox(localStorage, server, owner)).current;
@@ -469,6 +475,11 @@ export function CaptureInbox({
                 const draft = drafts.current.get(draftKey);
                 const complete = !!item.receipt;
                 const staged = item.operation;
+                const target = captureDestination(item);
+                const view = target?.kind === 'agenda' && onOpenAgenda
+                  ? () => onOpenAgenda(target.id)
+                  : target?.kind === 'project' && onOpenProject
+                    ? () => onOpenProject(target) : null;
                 return (
                   <article
                     key={item.id}
@@ -646,13 +657,24 @@ export function CaptureInbox({
                           </button>
                         </div>
                       ) : (
-                        <button
-                          type="button"
-                          className="capture-inbox-remove"
-                          onClick={() => setRemoveId(item.id)}
-                        >
-                          从本机移除
-                        </button>
+                        <div className="capture-inbox-actions">
+                          {view && (
+                            <button type="button" disabled={!online || busy} onClick={() => {
+                              dialog.current?.close();
+                              closeInbox();
+                              view();
+                            }}>
+                              {target?.kind === 'agenda' ? '查看日程' : '查看项目记录'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="capture-inbox-remove"
+                            onClick={() => setRemoveId(item.id)}
+                          >
+                            从本机移除
+                          </button>
+                        </div>
                       ))}
                   </article>
                 );

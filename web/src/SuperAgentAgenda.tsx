@@ -62,7 +62,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const focused = useRef<string | null>(null);
+  const focused = useRef<{ id: string; missing: boolean } | null>(null);
   const signedIn = demo || !!settings.sessionToken;
   // Mirroring into the phone calendar exists only in the signed-in Android app.
   const phoneCalendar = useAgendaCalendar();
@@ -81,7 +81,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     const { first, last } = monthBounds(month);
     setLoading(true);
     setError('');
-    const focusPending = !!focusId && focused.current !== focusId;
+    const focusPending = !!focusId && focused.current?.id !== focusId;
     const path = '/superagent/agenda' + (focusPending ? '' : '?' + new URLSearchParams({ from: first, to: last }));
     void api<{ items: AgendaItem[] }>(settings, path,
       undefined, 'GET', false, { fresh: true, signal: controller.signal })
@@ -89,14 +89,17 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
         if (controller.signal.aborted) return;
         setItems(next);
         if (focusPending) {
-          focused.current = focusId!;
           const item = next.find(value => value.id === focusId);
+          focused.current = { id: focusId, missing: !item };
           if (item) {
             setDay(item.date ?? today);
             setView(item.kind === 'todo' ? 'todos' : 'calendar');
             setDraft(itemDraft(item));
             setArchive(false);
-          } else setError('此事项已归档或暂时无法访问。');
+          } else {
+            setDraft(null);
+            setError('此事项已归档或暂时无法访问。');
+          }
         }
       })
       .catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message); })
@@ -330,7 +333,16 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
           <button type="button" className="sa-personal-action" disabled={disabled || !!draft} aria-label={'编辑 ' + item.title} onClick={() => { setDraft(itemDraft(item)); setArchive(false); }}>编辑</button>
         </li>)}
       </ul>}
-      {error && <div className="sa-planning-error" role="alert">{error}<button type="button" className="sa-personal-action" disabled={busy} onClick={() => { setDraft(null); setRefresh(current => current + 1); }}>重新读取</button></div>}
+      {error && <div className="sa-planning-error" role="alert">
+        <span>{error}</span>
+        <button type="button" className="sa-personal-action" disabled={busy} onClick={() => {
+          // A receipt may now point to a different month. Only retry a failed
+          // lookup on explicit request, never when browsing another month.
+          if (focused.current?.missing) focused.current = null;
+          setDraft(null);
+          setRefresh(current => current + 1);
+        }}>重新读取</button>
+      </div>}
       {notice && <p className="sa-planning-notice" role="status">{notice}</p>}
     </>}
     {calendar && calendarSheet && <AgendaCalendarSheets sheet={calendarSheet} snapshot={calendar} busy={calendarBusy} error={calendarError}

@@ -1296,6 +1296,7 @@ function Workspace({
         body ? 'POST' : 'GET', false, { signal, fresh: true },
       )}
       agendaChanged={() => window.dispatchEvent(new Event('astral:agenda-changed'))}
+      onOpenAgenda={(agendaItemId) => openPersonal({ tab: 'agenda', agendaItemId }, 'personal-agent')}
     >
       {view}
     </CaptureInbox>

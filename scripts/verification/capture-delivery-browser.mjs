@@ -24,9 +24,9 @@ const journal = [];
 const externalOrigins = new Set();
 let browser;
 
-async function api(path, body) {
+async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
   const response = await fetch(app.server + path, {
-    method: body === undefined ? 'GET' : 'POST',
+    method,
     headers: { Authorization: 'Bearer ' + app.owner.token, 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -48,19 +48,43 @@ async function context(viewport, theme) {
 
 function installShareBridge() {
   let callback;
+  const notificationCalls = [];
+  const notifications = {
+    checkPermissions: { display: 'prompt', sound: 'prompt' },
+    checkExactNotificationSetting: { exact_alarm: 'denied' },
+    getPending: { notifications: [] },
+    getDeliveredNotifications: { notifications: [] },
+    listChannels: { channels: [] },
+    requestPermissions: { display: 'denied', sound: 'denied' },
+    schedule: { notifications: [] },
+  };
   window.androidBridge = {};
   window.Capacitor = {
     PluginHeaders: [{ name: 'AstralEntry', methods: [
       { name: 'addListener', rtype: 'callback' },
       { name: 'removeListener', rtype: 'callback' },
-    ] }],
+    ] }, {
+      name: 'LocalNotifications',
+      methods: [
+        { name: 'addListener', rtype: 'callback' },
+        { name: 'removeListener', rtype: 'callback' },
+        ...Object.keys(notifications).map(name => ({ name, rtype: 'promise' })),
+      ],
+    }],
     nativeCallback(plugin, method, _options, receive) {
       if (plugin === 'AstralEntry' && method === 'addListener') callback = receive;
       return Promise.resolve('share-entry-listener');
     },
-    nativePromise() { return Promise.resolve({}); },
+    nativePromise(plugin, method) {
+      if (plugin === 'LocalNotifications') {
+        notificationCalls.push(method);
+        return Promise.resolve(notifications[method]);
+      }
+      return Promise.resolve({});
+    },
   };
   window.captureDeliveryBridge = {
+    notificationCalls,
     ready: () => typeof callback === 'function',
     share: (id, value) => callback({ deliveryId: id, draft: { source: 'share', text: value } }),
   };
@@ -69,6 +93,77 @@ function installShareBridge() {
 async function action(label, run) {
   await run();
   journal.push(label);
+}
+
+async function checkAgendaLink(width, height, errors) {
+  const ctx = await context({ width, height }, width < 500 ? 'dark' : 'light');
+  await ctx.addInitScript(installShareBridge);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(10_000);
+  page.on('pageerror', error => errors.push(error.message));
+  const path = '/api/superagent/agenda';
+  const writes = [];
+  page.on('request', req => {
+    if (req.method() !== 'GET' && new URL(req.url()).pathname.startsWith(path)) writes.push(req.method());
+  });
+  await page.goto(app.server);
+  await page.waitForFunction(() => window.captureDeliveryBridge?.ready());
+  const id = randomUUID();
+  const original = '跟进分享的阅读材料';
+  await page.evaluate(([id, value]) => window.captureDeliveryBridge.share(id, value), [id, original]);
+  await page.waitForFunction(value => Array.from(document.querySelectorAll('.assistant-composer textarea'))
+    .some(el => el.offsetWidth > 0 && el.value === value), original);
+  const trigger = page.locator('button.capture-inbox-trigger:visible').first();
+  await trigger.click();
+  const inbox = page.getByRole('dialog', { name: '待整理' });
+  await inbox.getByRole('button', { name: '保存到待整理' }).click();
+  await inbox.getByRole('button', { name: '转成提醒' }).click();
+  await inbox.getByLabel('日期').fill('2099-11-18');
+  await inbox.getByLabel('时间').fill('13:35');
+  const view = inbox.getByRole('button', { name: '查看日程' });
+  assert.equal(await view.count(), 0);
+  await inbox.getByRole('button', { name: '确认创建提醒' }).click();
+  await view.waitFor();
+  assert.deepEqual(writes, ['POST']);
+  const saved = (await api(path)).result.items.find(item => item.id === id);
+  assert.ok(saved);
+  const latest = (await api(path + '/' + id, {
+    revision: saved.revision, title: '另一端已修改 ' + width, date: '2100-04-01',
+  }, 'PATCH')).result.item;
+  assert.equal(latest.id, id);
+  await ctx.setOffline(true);
+  await inbox.getByText(/当前离线/).waitFor();
+  assert.ok(await view.isDisabled());
+  await ctx.setOffline(false);
+  await view.click();
+  await inbox.waitFor({ state: 'hidden' });
+  const agenda = page.getByRole('dialog', { name: '日程与待办' });
+  const editor = agenda.getByRole('form', { name: '编辑事项' });
+  await editor.waitFor();
+  assert.equal(await editor.getByLabel('名称').inputValue(), latest.title);
+  assert.equal(await editor.getByLabel('日期').inputValue(), latest.date);
+  assert.equal(await editor.getByLabel('备注').inputValue(), original);
+  assert.ok(await agenda.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.screenshot({ path: join(output, 'receipt-agenda-' + width + '.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await agenda.waitFor({ state: 'hidden' });
+  assert.equal((await api(path + '/' + id, { revision: latest.revision }, 'DELETE')).status, 200);
+  await trigger.click();
+  await view.click();
+  const missing = agenda.getByRole('alert').filter({ hasText: '此事项已归档或暂时无法访问。' });
+  await missing.waitFor();
+  await missing.getByText('此事项已归档或暂时无法访问。', { exact: true }).waitFor();
+  assert.equal(await editor.count(), 0);
+  assert.equal(await agenda.getByRole('alert').count(), 1);
+  const reread = page.waitForResponse(res => res.request().method() === 'GET' && new URL(res.url()).pathname === path);
+  await missing.getByRole('button', { name: '重新读取' }).click();
+  assert.equal((await reread).url(), app.server + path, '重新读取须保留跨月目标');
+  await missing.waitFor();
+  const notifications = await page.evaluate(() => window.captureDeliveryBridge.notificationCalls);
+  assert.ok(notifications.includes('checkPermissions'));
+  assert.deepEqual(notifications.filter(method => ['requestPermissions', 'schedule'].includes(method)), []);
+  assert.deepEqual(writes, ['POST']);
+  await ctx.close();
 }
 
 try {
@@ -175,6 +270,10 @@ try {
     await main.getByText(nextStep, { exact: true }).filter({ visible: true }).waitFor();
     await main.getByText('证据 · 未核验', { exact: true }).waitFor();
   });
+  for (const [width, height] of [[320, 680], [1360, 900]]) {
+    await action(width + 'px 离线禁用查看，联网精确打开已改期日程，归档后不重建',
+      () => checkAgendaLink(width, height, errors));
+  }
   assert.equal(externalOrigins.has('https://example.invalid'), false, '原文链接不可自动请求');
   assert.deepEqual(errors, []);
   await writeFile(join(output, 'result.json'), JSON.stringify({ passed: journal, externalOrigins: [...externalOrigins] }, null, 2) + '\n');
