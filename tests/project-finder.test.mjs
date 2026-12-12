@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { findProjects } from '../web/src/project-finder.ts';
+
+const projects = Array.from({ length: 100 }, (_, i) => ({
+  id: 'project-' + i,
+  name: i === 99 ? '长中文名称'.repeat(28) + ' ＡＰＩ [a+b]?' : '工作台 ' + i,
+  nextStep: '不能搜索的内容',
+}));
+
+test('search is literal and name-only, supports mixed scripts and preserves the directory order', () => {
+  assert.deepEqual(findProjects([], 'a'), []);
+  assert.deepEqual(
+    findProjects(projects, '　 ').map((row) => row.project),
+    projects,
+  );
+  assert.deepEqual(
+    findProjects(projects, '  [a+b]?　Api  中文 ').map((row) => row.project),
+    [projects[99]],
+  );
+  for (const query of ['不能搜索', 'project-', '.*', '不存在', '一'.repeat(10000)])
+    assert.deepEqual(findProjects(projects, query), []);
+  assert.equal(findProjects(projects, '工作台').length, 99);
+  assert.equal(projects[0].id, 'project-0');
+});
+
+test('identical labels keep distinguishable ID suffixes and stable identities after sorting', () => {
+  const left = { id: 'linked-left-12345678', name: ' 同名　Ａ' };
+  const right = { id: 'linked-right-12345678', name: '同名 a' };
+  const result = findProjects([left, right], '同名');
+  assert.equal(result[0].project, left);
+  assert.equal(result[1].project, right);
+  assert.notEqual(result[0].suffix, result[1].suffix);
+  assert.deepEqual(findProjects([right, left], 'a'), result.toReversed());
+  assert.equal(findProjects([left], 'A')[0].suffix, '');
+});
+
+test('stale projects stay out of results without consulting other fields', () => {
+  const hidden = {
+    id: 'invalid',
+    briefStale: true,
+    get name() {
+      throw new Error('stale name');
+    },
+  };
+  const valid = {
+    id: 'valid',
+    name: '可见',
+    get stages() {
+      throw new Error('progress read');
+    },
+  };
+  assert.deepEqual(findProjects([hidden, valid], ''), [{ project: valid, suffix: '' }]);
+});

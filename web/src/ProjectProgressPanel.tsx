@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
-import { ArrowLeft, ChevronRight, FileText, FolderPlus, Plus } from 'lucide-react';
+import { ArrowLeft, Check, ChevronRight, FileText, FolderPlus, Plus, Search, X } from 'lucide-react';
 import { useBackLayer } from './back-navigation';
 import { api } from './data';
 import { loadSession, serverIdentity } from './session';
 import { projectProgressCreate } from '../../shared/project-progress.mjs';
 import type { Settings } from './types';
 import { ProjectBrief } from './ProjectBrief';
+import { findProjects } from './project-finder';
 import { projectActions, statuses } from './project-brief';
 import './project-progress.css';
 
@@ -71,7 +72,7 @@ function readCreation(key: string): Creation | null {
   } catch { /* The current form can still retry with its in-memory ID. */ }
   return null;
 }
-type Screen = 'details' | 'brief' | 'create' | 'edit' | 'confirm' | 'captures';
+type Screen = 'find' | 'details' | 'brief' | 'create' | 'edit' | 'confirm' | 'captures';
 
 const projectPath = (id: string) => `${endpoint}/projects/${encodeURIComponent(id)}`;
 const emptyEvidence: EvidenceInput = { label: '', reference: '', version: '', commit: '' };
@@ -267,6 +268,67 @@ function DraftFields({ draft, onChange }: { draft: Draft; onChange: (draft: Draf
   </>;
 }
 
+function ProjectFinder({ projects, activeId, loading, onSelect }: {
+  projects: Project[];
+  activeId?: string;
+  loading: boolean;
+  onSelect: (id: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const results = findProjects(projects, query);
+  const stale = projects.some(item => item.briefStale);
+
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = 0;
+  }, [query]);
+
+  function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing || !list.current) return;
+    const inField = event.target === input.current;
+    const buttons = [...list.current.querySelectorAll('button')];
+    const index = buttons.findIndex(button => button === event.target);
+    if (!inField && index < 0) return;
+    let next: HTMLElement | null | undefined;
+    if (event.key === 'ArrowDown' || (inField && event.key === 'Enter')) next = buttons[index + 1];
+    else if (event.key === 'ArrowUp') next = inField ? buttons.at(-1) : buttons[index - 1] ?? input.current;
+    else if (!inField && event.key === 'Home') next = buttons[0];
+    else if (!inField && event.key === 'End') next = buttons.at(-1);
+    else return;
+    event.preventDefault();
+    next?.focus();
+  }
+
+  return <div className="project-finder" onKeyDown={navigate}>
+    <div className="project-finder-field">
+      <input ref={input} type="text" role="searchbox" aria-label="查找项目名称" placeholder="输入项目名称"
+        autoComplete="off" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)} />
+      {query && <button type="button" className="secondary" aria-label="清空查找" onClick={() => {
+        setQuery('');
+        input.current?.focus();
+      }}><X size={16} aria-hidden="true" /></button>}
+    </div>
+    <p className="project-progress-muted" role="status">
+      {loading ? '正在刷新项目…' : !projects.length ? '暂无项目。'
+        : !results.length ? '没有匹配的项目。' : `共 ${results.length} 个项目 · 仅在本地按名称查找`}
+      {!loading && stale && ' 部分项目已变化，请返回刷新项目。'}
+    </p>
+    {!loading && results.length > 0 && <ul ref={list} className="project-finder-results" aria-label="匹配的项目">
+      {results.map(({ project: item, suffix }) => <li key={item.id}>
+        <button type="button" aria-current={item.id === activeId ? 'true' : undefined}
+          onClick={() => onSelect(item.id)}>
+          <strong>{item.name}</strong>
+          <small>{item.source === 'manual' ? '手工项目' : '已有项目'}
+            {!item.configured && ' · 待维护'}{item.version && ' · 版本 ' + item.version}
+            {suffix && ' · 编号 ' + suffix}</small>
+          {item.id === activeId && <Check size={16} aria-label="当前项目" />}
+        </button>
+      </li>)}
+    </ul>}
+  </div>;
+}
+
 export function ProjectProgressPanel(props: ProgressProps) {
   const { url, sessionToken } = props.settings;
   if (!sessionToken) return <section className="project-progress-panel" aria-label="项目进度">
@@ -279,7 +341,8 @@ export function ProjectProgressPanel(props: ProgressProps) {
 function AccountProgress({ settings, compactFirstScreen, destination, onCloseDestination }: ProgressProps) {
   const [account] = useState(() => ({ ...settings, token: '' }));
   const [projects, setProjects] = useState<Project[] | null>(null);
-  const [selection, selectProject] = useState<Pick<Project, 'id' | 'name'>>();
+  // undefined permits the initial default. null requires an explicit choice after removal.
+  const [selection, selectProject] = useState<Pick<Project, 'id' | 'name'> | null>();
   const [briefId, setBriefId] = useState('');
   const [loadError, setLoadError] = useState('');
   const [panelScreen, setScreen] = useState<Screen | null>(null);
@@ -302,6 +365,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
   const dialog = useRef<HTMLDialogElement>(null);
   const dialogHeading = useRef<HTMLHeadingElement>(null);
   const panelHeading = useRef<HTMLHeadingElement>(null);
+  const projectList = useRef<HTMLUListElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const detailsAction = useRef<string | undefined>(undefined);
   const editField = useRef<string | undefined>(undefined);
@@ -314,7 +378,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
   const result = receipt?.request === request ? receipt : undefined;
   const project = request
     ? projects?.find(item => item.id === request.projectId)
-    : selection ? projects?.find(item => item.id === selection.id) : projects?.[0];
+    : selection === undefined ? projects?.[0] : projects?.find(item => item.id === selection?.id);
   const captures = capturePage && capturePage.projectId === project?.id ? capturePage : null;
   const canPreview = project && !busy && !loadError && !project.briefStale;
   const briefVisible = canPreview && project.id === briefId;
@@ -325,9 +389,22 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
   const confirmStage = project?.stages.find(stage => stage.id === stageId);
   const dialogOpen = screen !== null;
 
+  // Reveal an explicit selection in the desktop list without moving the workbench viewport.
+  useLayoutEffect(() => {
+    const list = projectList.current;
+    const active = list?.querySelector('button[aria-pressed="true"]');
+    if (!list || !active || !list.clientHeight) return;
+    const box = list.getBoundingClientRect();
+    const row = active.getBoundingClientRect();
+    if (row.top < box.top) list.scrollTop += row.top - box.top;
+    else if (row.bottom > box.bottom) list.scrollTop += row.bottom - box.bottom;
+  }, [project?.id, projects]);
+
   // Read the current selection, not the project that happened to be first when refresh started.
   useLayoutEffect(() => {
-    if (!request && selection && projects && !project) closeUnavailableProject(selection);
+    if (request || !projects) return;
+    if (selection === undefined) selectProject(project ? { id: project.id, name: project.name } : null);
+    else if (selection && !project) closeUnavailableProject(selection);
   }, [request, selection, projects, project]);
 
   useEffect(() => {
@@ -426,6 +503,10 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
 
   useEffect(() => {
     if (!screen) return;
+    if (screen === 'find') {
+      dialog.current?.querySelector<HTMLInputElement>('.project-finder-field input')?.focus();
+      return;
+    }
     if (screen === 'edit' && editField.current) {
       const field = document.getElementById(editField.current);
       editField.current = undefined;
@@ -450,7 +531,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
   useEffect(() => () => captureRequest.current?.abort(), []);
 
   function leaveScreen() {
-    if (pending.current) return;
+    if (pending.current && screen !== 'find') return;
     captureRequest.current?.abort();
     captureRequest.current = null;
     setActionError('');
@@ -533,17 +614,27 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
   }
 
   function closeUnavailableProject(unavailable: Pick<Project, 'id' | 'name'>) {
-    selectProject(undefined);
+    selectProject(null);
     if (screen === 'create') return;
     captureRequest.current?.abort();
     captureRequest.current = null;
     setCaptures(null);
     setCaptureBusy(false);
     setCaptureError('');
-    setScreen(null);
+    if (screen !== 'find') setScreen(null);
     setReturnTo(null);
     const retained = editors[unavailable.id] ? '。草稿已保留，项目重新可见后可继续编辑' : '';
     setNotice(`「${unavailable.name}」已不在当前账号的项目列表中${retained}。`);
+  }
+
+  function chooseProject(id: string) {
+    const chosen = projects?.find(item => item.id === id);
+    if (!chosen || request || loadError || (screen === 'find' && (chosen.briefStale || pending.current))) return;
+    if (screen === 'find') leaveScreen();
+    selectProject({ id: chosen.id, name: chosen.name });
+    setNotice('');
+    setCaptures(null);
+    setCaptureError('');
   }
 
   function setEditor(projectId: string, editor: { draft: Draft; conflict: boolean } | null) {
@@ -712,7 +803,12 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
     onEdit: startEdit, onConfirm: beginConfirm, onCaptures: openCaptures,
     onBrief: canPreview ? openBrief : undefined,
   };
-  const screenTitle = screen === 'receipt' ? '捕获记录' : screen === 'create' ? '新建项目' : screen === 'edit' ? '编辑项目进度'
+  const finder = <button type="button" className="secondary project-finder-toggle"
+    aria-label="快速找项目" title="快速找项目" aria-haspopup="dialog"
+    onClick={event => openScreen(event, 'find')}>
+    <Search size={16} aria-hidden="true" /><span>找项目</span>
+  </button>;
+  const screenTitle = screen === 'find' ? '快速找项目' : screen === 'receipt' ? '捕获记录' : screen === 'create' ? '新建项目' : screen === 'edit' ? '编辑项目进度'
     : screen === 'brief' ? '项目进展摘要' : screen === 'confirm' ? '人工确认阶段' : screen === 'captures' ? '捕获内容' : '项目详情';
 
   return <section className="project-progress-panel" aria-labelledby="project-progress-title">
@@ -729,28 +825,32 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
       : loadError ? <div className="project-progress-message" role="alert">
       <p>{loadError}</p><button type="button" className="secondary" disabled={busy} onClick={retry}>重试读取项目</button>
     </div> : !projects ? <p className="project-progress-muted" role="status">正在读取项目…</p>
-      : !project ? <p className="project-progress-muted">暂无项目。新建项目后即可记录下一步、阶段和证据。</p>
+      : !projects.length ? <p className="project-progress-muted">暂无项目。新建项目后即可记录下一步、阶段和证据。</p>
         : <>
-          {compactFirstScreen && <ProjectFirstScreen project={project} onEdit={startEdit} />}
+          {compactFirstScreen && project && <ProjectFirstScreen project={project} onEdit={startEdit} />}
           <div className="project-progress-layout">
-            {!compactFirstScreen && <div className="project-progress-mobile project-progress-next">
+            {!compactFirstScreen && project && <div className="project-progress-mobile project-progress-next">
               <strong>下一步</strong><p>{project.nextStep || '还没有填写下一步。'}</p>
             </div>}
             <div className="project-progress-mobile project-progress-mobile-controls">
-              <label>选择项目<select value={project.id} onChange={event => selectProject(projects.find(item => item.id === event.target.value))}>
+              <label>选择项目<select value={project?.id ?? ''} onChange={event => chooseProject(event.target.value)}>
+                {!project && <option value="" disabled>请选择项目</option>}
                 {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select></label>
-              <button type="button" className="secondary" onClick={event => openScreen(event, 'details')}>项目详情 <ChevronRight size={16} /></button>
+              {finder}
+              <button type="button" className="secondary" disabled={!project} onClick={event => openScreen(event, 'details')}>项目详情 <ChevronRight size={16} /></button>
             </div>
             <div className="project-progress-desktop project-progress-list" role="group" aria-label="项目列表">
-              <ul>{projects.map(item => <li key={item.id}>
-                <button type="button" aria-pressed={project.id === item.id} onClick={() => selectProject(item)}>
+              {finder}
+              <ul ref={projectList}>{projects.map(item => <li key={item.id}>
+                <button type="button" aria-pressed={project?.id === item.id} onClick={() => chooseProject(item.id)}>
                   <strong>{item.name}</strong><small>{item.source === 'manual' ? '手工项目' : '已有项目'}{!item.configured && ' · 待维护'}</small>
                 </button>
               </li>)}</ul>
             </div>
             <div className="project-progress-desktop">
-              <ProjectDetails project={project} split promoted={compactFirstScreen} {...detailActions} />
+              {project ? <ProjectDetails project={project} split promoted={compactFirstScreen} {...detailActions} />
+                : <p className="project-progress-muted">请选择项目以查看进度。</p>}
             </div>
           </div>
         </>}
@@ -759,7 +859,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
     <dialog className="project-progress-dialog" ref={dialog} aria-labelledby="project-progress-dialog-title" aria-modal="true"
       onCancel={event => { event.preventDefault(); leaveScreen(); }} onKeyDown={wrapDialogFocus}>
       <header className="project-progress-dialog-heading">
-        <button type="button" className="secondary" onClick={leaveScreen} disabled={busy}><ArrowLeft size={16} />返回</button>
+        <button type="button" className="secondary" onClick={leaveScreen} disabled={busy && screen !== 'find'}><ArrowLeft size={16} />返回</button>
         <h3 id="project-progress-dialog-title" tabIndex={-1} ref={dialogHeading}>{screenTitle}</h3>
       </header>
       <div className="project-progress-dialog-body" key={screen}>
@@ -775,6 +875,8 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
           </article>)}
         {!request && actionError && <p className="project-progress-message" role="alert">{actionError}</p>}
         {!request && notice && screen && <p className="project-progress-message" role="status">{notice}</p>}
+        {screen === 'find' && (loadError ? <p role="alert">目录读取失败，请返回重试。</p>
+          : <ProjectFinder projects={projects ?? []} activeId={project?.id} loading={busy} onSelect={chooseProject} />)}
         {screen === 'brief' && (briefVisible && project
           ? <ProjectBrief key={project.id} project={project} />
           : <p className="project-progress-message" role="alert">项目进度或访问权限已变化，请返回并刷新项目。</p>)}

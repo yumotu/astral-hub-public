@@ -72,7 +72,7 @@
 .project-progress-list ul {
   display: grid;
   gap: 4px;
-  max-height: 436px;
+  max-height: 386px;
   overflow-y: auto;
   padding: 2px;
 }
@@ -475,4 +475,88 @@
 .project-brief-actions span {
   flex: 1 1 120px;
   font-size: var(--text-xs);
+}
+
+.project-progress-list .project-finder-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 6px;
+  padding-inline: 4px;
+  border-color: var(--border);
+}
+.project-finder {
+  display: grid;
+  height: min(56dvh, 490px);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+  gap: 10px;
+}
+.project-finder-field {
+  display: flex;
+  gap: 6px;
+}
+.project-finder-field input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 7px 10px;
+  background: var(--surface-content);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  font-size: max(16px, var(--text-sm));
+}
+.project-finder-results {
+  margin: 0;
+  padding: 4px;
+  min-height: 0;
+  list-style: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.project-finder-results button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+  padding: 10px;
+  border: 0;
+  text-align: left;
+  border-radius: var(--radius-control);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: transparent;
+  color: var(--text);
+}
+.project-finder-results button:is(:hover, :focus-visible, [aria-current]) {
+  background: var(--surface-group);
+}
+.project-finder-results small {
+  grid-column: 1;
+  color: var(--muted);
+}
+.project-finder-results svg {
+  grid-area: 1 / 2 / span 2;
+}
+@media (max-width: 768px) {
+  .project-progress-mobile-controls {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+  }
+  .project-progress-mobile-controls select {
+    min-height: 40px;
+  }
+  .project-progress-mobile-controls .project-finder-toggle {
+    width: 40px;
+    justify-content: center;
+    padding: 0;
+  }
+  .project-progress-mobile-controls .project-finder-toggle span {
+    display: none;
+  }
+  .project-progress-mobile-controls > button:last-child {
+    grid-column: 1 / -1;
+  }
 }
