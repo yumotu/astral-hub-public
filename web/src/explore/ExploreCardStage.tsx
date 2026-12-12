@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -25,6 +26,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { ReadingOutline } from './ReadingOutline';
+import { readingOutline } from './reading-outline';
 import { trackReading } from './reading-position-dom';
 import {
   citationLocation,
@@ -422,11 +425,24 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
       : [];
   const [flash, setFlash] = useState(props.jump);
   useLayoutEffect(() => {
-    if (!props.jump) return;
     setFlash(props.jump);
-    const timer = window.setTimeout(() => setFlash(undefined), 2200);
-    return () => window.clearTimeout(timer);
   }, [props.jump]);
+  useEffect(() => {
+    if (!flash) return;
+    // Removing the mark replaces its text node and can collapse an active long-press selection.
+    function expire() {
+      if (body.current && readSelection(body.current)) {
+        document.addEventListener('selectionchange', expire);
+        return;
+      }
+      setFlash(undefined);
+    }
+    const timer = window.setTimeout(expire, 2200);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('selectionchange', expire);
+    };
+  }, [flash]);
   useLayoutEffect(() => {
     if (!flash || !body.current) return;
     const mark = body.current.querySelector('mark[data-jump]');
@@ -446,7 +462,14 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
     ownSource.push(highlight);
     sources.set(highlight.messageId, ownSource);
   }
-  const imported = card.importText !== null ? textParts(card.importText, true) : null;
+  const imported = useMemo(
+    () => (card.importText !== null ? textParts(card.importText, true) : null),
+    [card.importText],
+  );
+  const outline = useMemo(
+    () => (imported ? readingOutline(imported.map((part) => part.text).join('')) : []),
+    [imported],
+  );
 
   function onTerm(quote: ExploreQuote, origin: HTMLButtonElement) {
     setQuoteDraft(undefined);
@@ -687,6 +710,15 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
           </p>
         )}
         <div className="explore-composer-box">
+          {outline.length > 0 && (
+            <ReadingOutline
+              entries={outline}
+              onJump={({ text, sourceOffset }) => {
+                setFlash({ text, sourceOffset });
+                body.current?.focus({ preventScroll: true });
+              }}
+            />
+          )}
           <textarea
             ref={composer}
             rows={1}

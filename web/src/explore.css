@@ -1537,3 +1537,74 @@ main:has(> .explore-page) {
     display: none;
   }
 }
+
+.explore-page .explore-composer:has(.explore-outline) {
+  position: relative;
+}
+.explore-page .explore-outline > button {
+  min-height: 38px;
+  padding-inline: 8px;
+  border-color: transparent;
+  color: var(--explore-muted);
+}
+.explore-page .explore-outline > button[aria-expanded='true'] {
+  background: var(--explore-sheet);
+  color: var(--explore-ink);
+}
+.explore-page .explore-outline-panel {
+  position: absolute;
+  left: 8px;
+  bottom: calc(100% + 4px);
+  width: min(360px, calc(100% - 16px));
+  max-height: min(320px, 40dvh);
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border: 1px solid var(--explore-edge);
+  border-radius: var(--radius-control);
+  background: var(--explore-paper);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 20%);
+}
+.explore-page .explore-outline-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  color: var(--explore-muted);
+  font-size: 12px;
+  border-bottom: 1px solid var(--explore-border);
+}
+.explore-page .explore-outline-panel ol {
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  padding: 4px;
+  margin: 0;
+}
+.explore-page .explore-outline-panel li button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 42px;
+  padding-right: 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--explore-ink);
+  font-size: 14px;
+}
+.explore-page .explore-outline-panel li button:is(:hover, :focus-visible) {
+  background: var(--explore-sheet);
+}
+.explore-page .explore-outline-panel li span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.explore-page .explore-outline-panel small {
+  flex: none;
+  color: var(--explore-muted);
+  font-size: 12px;
+}
