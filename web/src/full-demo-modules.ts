@@ -708,6 +708,7 @@ type DemoAttempt = {
   createdAt: string;
 };
 type DemoLesson = {
+  source?: 'explore';
   id: string; topic: string; title: string; level: string; createdAt: string;
   readyAt: number;
   explanation: string; questions: DemoQuestion[]; attempts: DemoAttempt[];
@@ -865,7 +866,8 @@ function createLearningDemo(): Route {
       if (!id || topic.length < 2 || topic.length > 2000 || !['beginner', 'intermediate', 'advanced'].includes(level) ||
           choices < 0 || shorts < 0 || choices + shorts < 1 || choices + shorts > maximum)
         return fail(400, '请输入主题及有效题量。');
-      const signature = JSON.stringify([topic, level, choices, shorts, body.background]);
+      if (body.source !== undefined && body.source !== 'explore') return fail(400, '未知的课程来源。');
+      const signature = JSON.stringify([topic, level, choices, shorts, body.background, body.source]);
       const previous = lessons.find((item) => item.id === id);
       if (previous) {
         if (generations.get(id) !== signature) return fail(409, '同一编号已用于另一项学习请求。');
@@ -873,6 +875,7 @@ function createLearningDemo(): Route {
         return json({ lesson }, lesson.status === 'ready' ? 200 : 202);
       }
       const lesson = makeLesson(id, topic, level, choices, shorts);
+      if (body.source === 'explore') lesson.source = 'explore';
       if (body.background === true) lesson.readyAt = Date.now() + 900;
       lessons.unshift(lesson);
       generations.set(id, signature);

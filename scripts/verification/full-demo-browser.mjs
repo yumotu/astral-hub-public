@@ -72,6 +72,42 @@ async function walk(page, result, mobile) {
   assert.equal(await pa.getByRole('combobox', { name: /发送方式|执行器/ }).count(), 0);
   assert.equal(await pa.getByRole('button', { name: '原管家与计划' }).count(), 0);
 
+  if (mobile) {
+    assert.equal(await page.locator('.mobile-bottom-nav .tab-label').first().innerText(), '星屿');
+    await visible(page.locator('.mobile-bottom-nav').getByRole('button', {name:/^星屿(?:，|$)/}));
+  }
+  const hub = pa.locator('.pa-stream [aria-label="今日简报"]');
+  await button(hub, '展开今日简报').click();
+  await visible(hub.getByText('项目周报等待确认', { exact: true }));
+  await button(hub, '帮我拟回复').click();
+  await visible(hub.getByText('回复草稿 · 未发送'));
+  await page.waitForFunction(() => {
+    const stream = document.querySelector('.pa-stream')?.getBoundingClientRect();
+    const bubble = document.querySelector('.pa-hub-draft')?.getBoundingClientRect();
+    return stream && bubble && bubble.top >= stream.top - 1 && bubble.bottom <= stream.bottom + 1;
+  });
+  await page.screenshot({ path: resolve(output, result.device + '-draft.png') });
+  await button(hub, '归档').click();
+  await button(hub, '取消').click();
+  await button(hub, '标记已读').click();
+  await button(hub, '确认已读').click();
+  await visible(hub.getByText(/已标记为已读/));
+  await button(hub, '刷新速览').click();
+  await visible(hub.getByText('Re: 模型评测消融实验进度', { exact: true }));
+  await button(hub, '归档').click();
+  await button(hub, '确认归档').click();
+  await visible(hub.getByText(/已归档到 Archive/));
+  assert.doesNotMatch(await hub.locator(':scope > p').first().innerText(),/未读邮件|邮件值得先看/);
+  await page.screenshot({ path: resolve(output, result.device + '-inline-mail.png') });
+  await button(hub, '收起今日简报').click();
+  const hubWrites = await page.evaluate(() => window.fullDemoRequests.filter(
+    r => r.method === 'POST' && r.path.startsWith('/api/mail/')).map(r => r.path));
+  assert.equal(hubWrites.filter(path => path.endsWith('/confirm')).length, 2);
+  assert.equal(hubWrites.filter(path => path.endsWith('/deny')).length, 1);
+  assert.equal(hubWrites.filter(path => path.endsWith('/draft')).length, 1);
+  assert.ok(!hubWrites.some(path => path.includes('/send')));
+  result.inlineMail = 'draft, deny, read, archive';
+
   const assistantMessages = pa.locator('.pa-message[data-role="assistant"]');
   await button(assistantMessages, '打开原记录：整理演示项目文档').click();
   const current = pa.locator('#pa-current-task');
@@ -79,6 +115,16 @@ async function walk(page, result, mobile) {
   await visible(current.getByText('已完成', { exact: true }));
 
   const draft = pa.getByRole('textbox', { name: '给 Personal Agent 写消息' });
+  for (const [query, kind] of [['梳理今天的安排','agenda'],['看看未读邮件','mail'],['查看学习进度','learning'],['回顾最近的记录','memory'],['查看探索记录','explore']]) {
+    await draft.fill(query);
+    await button(pa, '发送消息').click();
+    const card = pa.locator('.pa-stream [data-query="' + kind + '"]');
+    await visible(kind === 'mail' ? card.getByText('收件箱暂无未读邮件。', {exact:false}) : card.locator('.pa-inline'));
+    assert.equal(await card.getByText('重试查询').count(), 0);
+  }
+  assert.equal(await pa.locator('.pa-stream [data-query]').count(), 5);
+  assert.equal(await pa.locator('.pa-inline:not(.pa-stream *)').count(), 0);
+  await page.screenshot({ path: resolve(output, result.device + '-inline-lookups.png') });
   await draft.fill('确认对话优先模式能够连续回复。');
   await button(pa, '发送消息').click();
   await visible(pa.locator('.pa-stream').getByText(/如果需要深入比较/));

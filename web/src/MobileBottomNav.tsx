@@ -14,7 +14,7 @@ type Tab = { page: ShellPage; label: string; icon: LucideIcon };
 
 /** The pinned tabs. Every other page is reached through 「更多」. */
 const TABS: readonly Tab[] = [
-  { page: 'personal-agent', label: 'PA', icon: Sparkles },
+  { page: 'personal-agent', label: '星屿', icon: Sparkles },
   { page: 'pi', label: '助手', icon: MessageSquare },
   { page: EXPLORE_PAGE, label: '探索', icon: Orbit },
   { page: 'workspace', label: '工作台', icon: CalendarDays },
@@ -80,7 +80,7 @@ export function MobileBottomNav({
           aria-current={index === current ? 'page' : undefined}
           aria-label={
             index === 0
-              ? superagentUnread ? `Personal Agent，${superagentCount > 99 ? '99+' : superagentCount} 条未读` : 'Personal Agent'
+              ? superagentUnread ? `${label}，${superagentCount > 99 ? '99+' : superagentCount} 条未读` : label
               : undefined
           }
           data-active={index === highlighted ? '' : undefined}

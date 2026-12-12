@@ -17,7 +17,8 @@ import { useTheme } from './Theme';
 import { useBackLayer } from './back-navigation';
 import type { FocusRadarItem } from './FocusRadarPage';
 import type { SuperAgentFollowRequest } from './SuperAgentPersonalPanel';
-import type { Page, Settings } from './types';
+import type { Settings } from './types';
+import type { ShellPage } from './app-entry';
 import './personal-agent.css';
 
 export type PersonalAgentPageProps = {
@@ -28,7 +29,7 @@ export type PersonalAgentPageProps = {
   followRequest?: SuperAgentFollowRequest;
   onAssistant: () => void;
   onLegacy: () => void;
-  onNavigate?: (page: Page) => void;
+  onNavigate?: (page: ShellPage) => void;
   onNotice?: (message: string) => void;
   onOpenSource?: (item: FocusRadarItem) => void;
   onOpenTask?: (conversationId: string, origin?: 'server' | 'computer' | 'remote' | 'dph') => void;
@@ -671,7 +672,7 @@ export function MemoryRecord({
   );
 }
 
-type PaSource = 'task' | 'agenda' | 'briefing' | 'radar' | 'memory' | 'cycle';
+type PaSource = 'task' | 'agenda' | 'briefing' | 'radar' | 'memory' | 'cycle' | 'mail' | 'explore' | 'learning';
 export type PaTimelineItem = {
   id: string;
   kind: PaSource | 'attention';

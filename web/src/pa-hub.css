@@ -1,0 +1,77 @@
+.pa-hub,
+.pa-hub-summary {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.pa-hub-summary {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pa-hub .pa-hub-card {
+  grid-template-columns: minmax(0, 1fr);
+  border: 0;
+  background: var(--surface-group);
+  border-radius: 20px;
+  gap: 6px;
+}
+.pa-hub small,
+.pa-hub-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.pa-hub small svg {
+  flex: none;
+}
+.pa-hub-toggle,
+.pa-hub-card > button,
+.pa-hub p button {
+  padding: 4px 0;
+  text-align: left;
+  min-height: 34px;
+  color: var(--accent);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pa-hub-toggle {
+  justify-self: start;
+}
+.pa-hub-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.pa-hub-card > button {
+  display: grid;
+  gap: 2px;
+  color: inherit;
+}
+.pa-hub-card > button:hover strong,
+.pa-hub-toggle:hover {
+  text-decoration: underline;
+}
+.pa-hub-card span,
+.pa-hub-confirm {
+  font-size: 13px;
+}
+.pa-hub-confirm {
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--pa-confirm);
+}
+.pa-hub-draft {
+  padding: 10px 14px;
+  border-radius: 18px;
+  background: var(--surface-content);
+}
+.pa-hub button {
+  max-width: 100%;
+}
+@media (max-width: 768px) {
+  .pa-hub {
+    width: 100%;
+  }
+  .pa-hub .pa-ideas button,
+  .pa-hub-toggle,
+  .pa-hub-card > button {
+    min-height: 44px;
+  }
+}
