@@ -202,7 +202,7 @@ function MetricNote({ desktop, mobile }: { desktop: string; mobile: string }) {
   );
 }
 
-function ConversationPanel({ runs: allRuns, detailed, onOpenConversation, onViewAll }: { runs: ConversationRun[]; detailed?: boolean; onOpenConversation: (id: string, title: string, origin?: ConversationRun['origin']) => void; onViewAll?: () => void }) {
+function ConversationPanel({ ready, runs: allRuns, detailed, onOpenConversation, onViewAll }: { ready: boolean; runs: ConversationRun[]; detailed?: boolean; onOpenConversation: (id: string, title: string, origin?: ConversationRun['origin']) => void; onViewAll?: () => void }) {
   const open = (run: ConversationRun) => run.conversationId && onOpenConversation(run.conversationId, run.conversationTitle, run.origin);
   if (!detailed) {
     const runs = allRuns.slice(0, 3);
@@ -233,7 +233,7 @@ function ConversationPanel({ runs: allRuns, detailed, onOpenConversation, onView
               </article>
             ))}
           </div>
-          {!runs.length && <div className="mail-schedule-empty"><Bot size={20} /><strong>管家还没有动态</strong><small>委派任务后，进行中、待确认与已完成的动态会出现在这里。</small></div>}
+          {ready && !runs.length && <div className="mail-schedule-empty"><Bot size={20} /><strong>管家还没有动态</strong><small>委派任务后，进行中、待确认与已完成的动态会出现在这里。</small></div>}
         </div>
       </section>
     );
@@ -257,13 +257,13 @@ function ConversationPanel({ runs: allRuns, detailed, onOpenConversation, onView
             </button>
           ))}
         </div>
-        {!allRuns.length && <div className="mail-schedule-empty"><Bot size={20} /><strong>没有对话任务</strong><small>在智能助手或 SuperAgent 发起任务后，这里会统一管理。</small></div>}
+        {ready && !allRuns.length && <div className="mail-schedule-empty"><Bot size={20} /><strong>没有对话任务</strong><small>在智能助手或 SuperAgent 发起任务后，这里会统一管理。</small></div>}
       </div>
     </section>
   );
 }
 
-function LongTasksPanel({ tasks: allTasks, detailed }: { tasks: LongTask[]; detailed?: boolean }) {
+function LongTasksPanel({ ready, tasks: allTasks, detailed }: { ready: boolean; tasks: LongTask[]; detailed?: boolean }) {
   const tasks = detailed ? allTasks : allTasks.slice(0, 2);
   return (
     <section className="mail-schedule-panel workbench-long-panel">
@@ -285,14 +285,14 @@ function LongTasksPanel({ tasks: allTasks, detailed }: { tasks: LongTask[]; deta
             </article>
           ))}
         </div>
-        {!tasks.length && <div className="mail-schedule-empty"><Gauge size={20} /><strong>还没有长期目标</strong><small>设定一个长期目标，管家会拆解步骤并持续跟进。</small></div>}
+        {ready && !tasks.length && <div className="mail-schedule-empty"><Gauge size={20} /><strong>还没有长期目标</strong><small>设定一个长期目标，管家会拆解步骤并持续跟进。</small></div>}
       </div>
     </section>
   );
 }
 
-function SchedulesPanel({ schedules, detailed, briefing, openBriefing }: {
-  schedules: ScheduledTask[]; detailed?: boolean; briefing?: BriefingPlan | null; openBriefing?: () => void;
+function SchedulesPanel({ ready, schedules, detailed, briefing, openBriefing }: {
+  ready: boolean; schedules: ScheduledTask[]; detailed?: boolean; briefing?: BriefingPlan | null; openBriefing?: () => void;
 }) {
   const items = detailed ? schedules : schedules.slice(0, 2);
   return (
@@ -316,7 +316,7 @@ function SchedulesPanel({ schedules, detailed, briefing, openBriefing }: {
               {schedule.source === 'personal' && openBriefing && <button type="button" className="text-link" onClick={openBriefing}>管理<ChevronRight size={14} /></button>}
             </article>
           ))}
-          {!items.length && !briefing && <div className="mail-schedule-empty"><Repeat2 size={20} /><strong>暂无周期计划</strong><small>设置周期简报或定时任务后，这里会显示运行状态。</small></div>}
+          {ready && !items.length && !briefing && <div className="mail-schedule-empty"><Repeat2 size={20} /><strong>暂无周期计划</strong><small>设置周期简报或定时任务后，这里会显示运行状态。</small></div>}
         </div>
         {!briefing && openBriefing && <button type="button" className="text-link workbench-panel-link" onClick={openBriefing}>设置周期简报<ArrowRight size={14} /></button>}
       </div>
@@ -324,14 +324,14 @@ function SchedulesPanel({ schedules, detailed, briefing, openBriefing }: {
   );
 }
 
-function FinancePanel({ detailed, holdings, summary, marketAreas, onNotice }: { detailed?: boolean; holdings: any[]; summary: Record<string, unknown>; marketAreas: any[]; onNotice: (value: string) => void }) {
+function FinancePanel({ ready, detailed, holdings, summary, marketAreas, onNotice }: { detailed?: boolean; ready: boolean; holdings: any[]; summary: Record<string, unknown>; marketAreas: any[]; onNotice: (value: string) => void }) {
   const dayGain = holdings.reduce((total, holding) => total + (holding.day_gain || 0), 0);
   const total = Number(summary.total_capital || holdings.reduce((sum, holding) => sum + (holding.value || 0), 0));
   return (
     <section className="mail-schedule-panel workbench-finance-panel">
       <PanelHeading title="资产提醒" aside={<Wallet size={18} />} />
       <div className="mail-schedule-panel-body">
-        <div className="workbench-finance-summary"><div><span>当前总资产</span><strong>¥ {money(total)}</strong></div><div><span>相对昨日</span><strong className={gainClass(dayGain)}>{dayGain > 0 ? '+' : ''}¥ {money(dayGain)}</strong></div></div>
+        {ready && <><div className="workbench-finance-summary"><div><span>当前总资产</span><strong>¥ {money(total)}</strong></div><div><span>相对昨日</span><strong className={gainClass(dayGain)}>{dayGain > 0 ? '+' : ''}¥ {money(dayGain)}</strong></div></div>
         <div className="workbench-allocation-bar" aria-label="资产配置比例">
           {Object.entries((summary.buckets || {}) as Record<string, unknown>).map(([type, value]) => <span key={type} style={{ width: `${total ? (Number(value) / total) * 100 : 0}%` }} className={`allocation-${type}`} />)}
         </div>
@@ -343,8 +343,9 @@ function FinancePanel({ detailed, holdings, summary, marketAreas, onNotice }: { 
               <ChevronRight size={14} />
             </button>
           ))}
-          {!holdings.length && <div className="mail-schedule-empty"><Wallet size={20} /><strong>暂无持仓数据</strong><small>在投资研究页录入或同步持仓后，这里会显示真实账户数据。</small></div>}
+          {ready && !holdings.length && <div className="mail-schedule-empty"><Wallet size={20} /><strong>暂无持仓数据</strong><small>在投资研究页录入或同步持仓后，这里会显示真实账户数据。</small></div>}
         </div>
+        </>}
         <div className="workbench-market-areas">{marketAreas.slice(0, detailed ? 5 : 3).map((area) => <span key={area.id}><i className={area.market?.regime || ''} />{area.title} <b className={typeof area.quote?.change_1d === 'number' ? gainClass(area.quote.change_1d) : ''}>{typeof area.quote?.change_1d === 'number' ? `${area.quote.change_1d > 0 ? '+' : ''}${area.quote.change_1d}%` : '—'}</b></span>)}</div>
         <button className="secondary workbench-small-action" onClick={() => onNotice('请从投资研究页查看完整持仓和行情。')}><TrendingUp size={14} />打开投资研究</button>
       </div>
@@ -506,29 +507,103 @@ function realWorkbenchData(payload: {
 // Another click creates a fresh object, including for the same record.
 const consumedCaptures = new WeakSet<CaptureDestination>();
 
-export function MailSchedulePage({ settings, openMail, openConversation, openPersonal, initialCapture }: {
+// A source owns its request. Retrying a failed mailbox must not refresh unrelated
+// tasks, restart subscriptions or replace a locally completed todo.
+function useSource<T>(account: Settings, label: string, route: string | null, list?: string) {
+  const path = account.sessionToken || account.token ? route : null;
+  const [data, setData] = useState<T>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  useEffect(() => {
+    if (!path) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void api<T>(account, path, undefined, 'GET', false, { fresh: true, signal })
+      .then(value => {
+        if (signal.aborted) return;
+        if (!value || typeof value !== 'object' || (list && !Array.isArray(Reflect.get(value, list))))
+          throw new Error('数据源返回格式不完整。');
+        setData(value);
+        setFailed(false);
+      })
+      .catch(() => { if (!signal.aborted) setFailed(true); })
+      .finally(() => { if (!signal.aborted) setRetrying(false); });
+    return () => controller.abort();
+  }, [account, path, list, attempt]);
+  return {
+    label, data, setData, failed, retrying, ready: !path || data !== undefined,
+    retry() {
+      if (!failed || retrying) return;
+      setRetrying(true);
+      setAttempt(n => n + 1);
+    },
+  };
+}
+
+type WorkbenchProps = {
   initialCapture?: CaptureDestination;
   settings: Settings;
   openMail: () => void;
   openConversation?: (id: string, title: string, origin?: ConversationRun['origin']) => void;
   openPersonal?: (tab: 'agenda' | 'briefings', agendaItemId?: string) => void;
-}) {
+};
+
+export function MailSchedulePage(props: WorkbenchProps) {
+  const { url, sessionToken, token } = props.settings;
+  return <AccountWorkbench key={JSON.stringify([url, sessionToken || token, !!sessionToken])} {...props} />;
+}
+
+function AccountWorkbench({ settings, openMail, openConversation, openPersonal, initialCapture }: WorkbenchProps) {
   const [view, setView] = useState<View>('overview');
   const shortViewport = useMediaQuery('(max-height: 640px)');
   const compactFirstScreen = shortViewport && !!window.astralDesktop;
-  const [tasks, setTasks] = useState<ScheduleTask[]>([]);
-  const [conversationRuns, setConversationRuns] = useState<ConversationRun[]>([]);
-  const [longTasks, setLongTasks] = useState<LongTask[]>([]);
-  const [schedules, setSchedules] = useState<ScheduledTask[]>([]);
-  const [mails, setMails] = useState<ScheduleMail[]>([]);
-  const [personalAgenda, setPersonalAgenda] = useState<AgendaItem[]>([]);
-  const [briefingSchedule, setBriefingSchedule] = useState<BriefingPlan | null>(null);
+  const [account] = useState(settings);
+  const signedIn = !!(account.sessionToken || account.token);
+  const pi = useSource<{ tasks: any[] }>(account, '助手任务', '/pi/tasks', 'tasks');
+  const conversations = useSource<{ conversations: any[] }>(account, '会话列表', '/pi/conversations', 'conversations');
+  const superagent = useSource<{ tasks: any[] }>(account, '委派任务', '/superagent/tasks', 'tasks');
+  const goals = useSource<{ goals: any[] }>(account, '长期目标', '/goals', 'goals');
+  const investment = useSource<{ holdings: any[]; summary?: Record<string, unknown> }>(account, '持仓', '/investment/holdings', 'holdings');
+  const dashboard = useSource<Record<string, unknown>>(account, '行情', '/investment/dashboard?risk_profile=balanced');
+  const investmentPlans = useSource<{ schedules: any[] }>(account, '投研计划', '/investment/schedules', 'schedules');
+  const mailbox = useSource<{ account?: unknown }>(account, '邮箱账号', '/mail/account');
+  const inbox = useSource<{ messages: any[] }>(account, '收件箱摘要',
+    mailbox.data?.account ? '/mail/messages?mailbox=INBOX&limit=8' : null, 'messages');
+  const agenda = useSource<{ items: AgendaItem[] }>(account, '日程与待办', account.sessionToken ? '/superagent/agenda' : null, 'items');
+  const briefing = useSource<{ schedule: BriefingPlan | null }>(account, '每日简报', account.sessionToken ? '/superagent/briefing' : null);
+  const cycles = useSource<{ plans: import('./SuperAgentCycles').CyclePlan[] }>(account, '周期计划',
+    account.sessionToken ? '/superagent/cycles' : null, 'plans');
+  const sources = [pi, conversations, superagent, goals, investment, dashboard, investmentPlans, mailbox, inbox, agenda, briefing, cycles];
+  const failures = sources.filter(source => source.failed);
+  const loading = sources.some(source => !source.ready && !source.failed);
+  const dataError = !signedIn || failures.length > 0;
+  const mailReady = signedIn && mailbox.ready && inbox.ready;
+  const scheduleReady = signedIn && cycles.ready && briefing.ready && investmentPlans.ready;
+  const timelineReady = signedIn && pi.ready && agenda.ready;
+  const conversationReady = signedIn && pi.ready && superagent.ready && conversations.ready;
+  const mapped = useMemo(() => realWorkbenchData({
+    pi: { tasks: pi.data?.tasks, conversations: conversations.data?.conversations },
+    superagent: superagent.data ?? {}, goals: goals.data ?? {},
+    investment: { ...investment.data, dashboard: dashboard.data, schedules: investmentPlans.data?.schedules },
+    mail: inbox.data ?? {},
+  }), [pi.data, conversations.data, superagent.data, goals.data, investment.data, dashboard.data, investmentPlans.data, inbox.data]);
+  const { mails, longTasks, conversationRuns, holdings, summary: investmentSummary, marketAreas } = mapped;
+  const [completed, setCompleted] = useState<Set<string>>(() => new Set());
+  const tasks = useMemo(() => mapped.tasks.map(task => completed.has(task.id)
+    ? { ...task, status: '已完成' as const } : task), [mapped.tasks, completed]);
+  const personalAgenda = agenda.data?.items ?? [];
+  const briefingSchedule = briefing.data?.schedule ?? null;
   const [busyAgenda, setBusyAgenda] = useState<string | null>(null);
-  const [holdings, setHoldings] = useState<any[]>([]);
-  const [investmentSummary, setInvestmentSummary] = useState<Record<string, unknown>>({});
-  const [marketAreas, setMarketAreas] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [dataError, setDataError] = useState('');
+  const cyclePlans: ScheduledTask[] = (cycles.data?.plans ?? []).map(plan => ({
+    id: plan.id, title: plan.name, target: plan.target.kind === 'computer' ? '固定电脑项目' : plan.target.runtime==='DPH' ? 'DPH' : 'Pi（兼容）',
+    cadence: (plan.cadence === 'once' ? '一次性' : plan.cadence === 'weekly' ? '每周' : '每天') + ' ' + plan.time,
+    nextRun: plan.nextRunAt ? new Date(plan.nextRunAt).toLocaleString('zh-CN', { timeZone: plan.timezone }) : '—',
+    lastRun: plan.activeRunId ? '本期进行中' : '查看报告', status: plan.enabled ? '启用' : '已暂停',
+    action: plan.authorization?.active ? '后台授权有效' : plan.target.kind === 'computer' && plan.target.access === 'edit' ? '执行前核对后台授权' : '每期独立 subagent',
+    conversationId: plan.conversationId, conversationTitle: plan.name, source: 'personal',
+  }));
+  const schedules = [...cyclePlans, ...mapped.schedules];
   const [selectedTask, setSelectedTask] = useState<ScheduleTask | null>(null);
   const [drawerLeaving, setDrawerLeaving] = useState(false);
   const drawer = useRef<HTMLElement>(null);
@@ -551,71 +626,6 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
 
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
-  useEffect(() => {
-    if (!(settings.sessionToken || settings.token)) {
-      setDataError('请先登录账号，工作台才会读取真实数据。');
-      return;
-    }
-    let active = true;
-    setLoading(true);
-    setDataError('');
-    const get = <T,>(path: string) => api<T>(settings, path, undefined, undefined, false, { fresh: true });
-    void Promise.allSettled([
-      get<{ tasks?: any[] }>('/pi/tasks'),
-      get<{ conversations?: any[] }>('/pi/conversations'),
-      get<{ tasks?: any[] }>('/superagent/tasks'),
-      get<{ goals?: any[] }>('/goals'),
-      get<{ holdings?: any[]; summary?: Record<string, unknown> }>('/investment/holdings'),
-      get<any>('/investment/dashboard?risk_profile=balanced'),
-      get<{ schedules?: any[] }>('/investment/schedules'),
-      get<{ account?: unknown }>('/mail/account'),
-      settings.sessionToken ? get<{ items: AgendaItem[] }>('/superagent/agenda') : Promise.resolve({ items: [] }),
-      settings.sessionToken ? get<{ schedule: BriefingPlan | null }>('/superagent/briefing') : Promise.resolve({ schedule: null }),
-      settings.sessionToken ? get<{ plans: import('./SuperAgentCycles').CyclePlan[] }>('/superagent/cycles') : Promise.resolve({ plans: [] }),
-    ]).then(async (results) => {
-      if (!active) return;
-      const [pi, conversations, superagent, goals, investment, dashboard, scheduleResult, account, agenda, briefing, cycles] = results;
-      let mailResult: { messages?: any[] } = {};
-      if (account.status === 'fulfilled' && account.value.account) {
-        const mail = await Promise.allSettled([get<{ messages?: any[] }>('/mail/messages?mailbox=INBOX&limit=8')]);
-        if (mail[0].status === 'fulfilled') mailResult = mail[0].value;
-      }
-      if (!active) return;
-      const mapped = realWorkbenchData({
-        pi: { tasks: pi.status === 'fulfilled' ? pi.value.tasks : [], conversations: conversations.status === 'fulfilled' ? conversations.value.conversations : [] },
-        superagent: superagent.status === 'fulfilled' ? superagent.value : {},
-        goals: goals.status === 'fulfilled' ? goals.value : {},
-        investment: { holdings: investment.status === 'fulfilled' ? investment.value.holdings : [], summary: investment.status === 'fulfilled' ? investment.value.summary : {}, dashboard: dashboard.status === 'fulfilled' ? dashboard.value : {}, schedules: scheduleResult.status === 'fulfilled' ? scheduleResult.value.schedules : [] },
-        mail: mailResult,
-      });
-      setTasks(mapped.tasks);
-      setMails(mapped.mails);
-      setPersonalAgenda(agenda.status === 'fulfilled' ? agenda.value.items : []);
-      setBriefingSchedule(briefing.status === 'fulfilled' ? briefing.value.schedule : null);
-      setConversationRuns(mapped.conversationRuns);
-      setLongTasks(mapped.longTasks);
-      const cyclePlans: ScheduledTask[] = cycles.status === 'fulfilled' ? cycles.value.plans.map(plan => ({
-        id: plan.id, title: plan.name, target: plan.target.kind === 'computer' ? '固定电脑项目' : plan.target.runtime==='DPH' ? 'DPH' : 'Pi（兼容）',
-        cadence: (plan.cadence === 'once' ? '一次性' : plan.cadence === 'weekly' ? '每周' : '每天') + ' ' + plan.time,
-        nextRun: plan.nextRunAt ? new Date(plan.nextRunAt).toLocaleString('zh-CN', { timeZone: plan.timezone }) : '—',
-        lastRun: plan.activeRunId ? '本期进行中' : '查看报告', status: plan.enabled ? '启用' : '已暂停',
-        action: plan.authorization?.active ? '后台授权有效' : plan.target.kind === 'computer' && plan.target.access === 'edit' ? '执行前核对后台授权' : '每期独立 subagent',
-        conversationId: plan.conversationId, conversationTitle: plan.name, source: 'personal',
-      })) : [];
-      setSchedules([...cyclePlans, ...mapped.schedules]);
-      setHoldings(mapped.holdings);
-      setInvestmentSummary(mapped.summary);
-      setMarketAreas(mapped.marketAreas);
-      const failures = results.filter((result) => result.status === 'rejected').length;
-      if (failures && !mapped.conversationRuns.length && !mapped.holdings.length) setDataError('部分真实数据暂时不可用，请检查对应插件连接。');
-    }).catch((error) => {
-      if (active) setDataError(error instanceof Error ? error.message : '工作台读取失败。');
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
-    return () => { active = false; };
-  }, [settings]);
-
   /* 抽屉退场：只播 transform/opacity，结束后再卸载；reduced-motion 由全局兜底瞬时完成。 */
   useEffect(() => {
     if (!drawerLeaving) return;
@@ -707,12 +717,12 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
   const openBriefing = openPersonal && (() => openPersonal('briefings'));
   // 栏目面板里各项右侧的数量；没有明确数量的栏目不显示。
   const sectionCounts: Partial<Record<View, number>> = {
-    overview: timeline.filter((item) => !item.done).length,
-    conversations: activeConversationCount,
-    long: activeLongTaskCount,
-    schedules: enabledScheduleCount,
-    tasks: tasks.filter((task) => task.status !== '已完成').length,
-    inbox: mails.filter((mail) => mail.needsReply || mail.type === '未读邮件').length,
+    overview: timelineReady ? timeline.filter((item) => !item.done).length : undefined,
+    conversations: conversationReady ? activeConversationCount : undefined,
+    long: goals.ready ? activeLongTaskCount : undefined,
+    schedules: scheduleReady ? enabledScheduleCount : undefined,
+    tasks: pi.ready ? tasks.filter((task) => task.status !== '已完成').length : undefined,
+    inbox: mailReady ? mails.filter((mail) => mail.needsReply || mail.type === '未读邮件').length : undefined,
   };
 
   async function togglePersonalTodo(item: AgendaItem) {
@@ -721,7 +731,7 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
     try {
       const { item: next } = await api<{ item: AgendaItem }>(settings, '/superagent/agenda/' + item.id,
         { revision: item.revision, done: !item.done }, 'PATCH');
-      setPersonalAgenda(current => current.map(value => value.id === next.id ? next : value));
+      agenda.setData(current => current && ({ items: current.items.map(value => value.id === next.id ? next : value) }));
       window.dispatchEvent(new Event('astral:agenda-changed'));
       setNotice(next.done ? '已完成待办，日历和简报会同步更新。' : '已恢复待办。');
     } catch (error) {
@@ -730,9 +740,7 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
   }
 
   function completeTask(id: string) {
-    setTasks((current) =>
-      current.map((task) => (task.id === id ? { ...task, status: '已完成' as const } : task)),
-    );
+    setCompleted(current => new Set(current).add(id));
     setSelectedTask((current) => (current?.id === id ? { ...current, status: '已完成' } : current));
     setNotice('已在当前工作台标记完成；原始任务状态仍由对应插件管理。');
   }
@@ -746,33 +754,33 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
     <section className="mail-schedule-metrics workbench-metrics" aria-label="工作台摘要">
       <article>
         <span>今天待处理</span>
-        <strong>{timeline.filter((item) => !item.done).length}</strong>
+        <strong>{timelineReady ? timeline.filter((item) => !item.done).length : '—'}</strong>
         <MetricNote desktop="按截止时间排序" mobile="按截止时间" />
       </article>
       <article>
         <span>对话执行中</span>
-        <strong>{activeConversationCount}</strong>
+        <strong>{conversationReady ? activeConversationCount : '—'}</strong>
         <MetricNote desktop="Pi / DPH 统一管理" mobile="Pi / DPH" />
       </article>
       <article>
         <span>长期目标</span>
-        <strong>{activeLongTaskCount}</strong>
-        <small>{longTasks.filter(task => task.status === '待验收').length} 项待验收</small>
+        <strong>{goals.ready ? activeLongTaskCount : '—'}</strong>
+        {goals.ready && <small>{longTasks.filter(task => task.status === '待验收').length} 项待验收</small>}
       </article>
       <article>
         <span>定时计划</span>
-        <strong>{enabledScheduleCount}</strong>
-        <small>{pausedScheduleCount} 项已暂停</small>
+        <strong>{scheduleReady ? enabledScheduleCount : '—'}</strong>
+        {scheduleReady && <small>{pausedScheduleCount} 项已暂停</small>}
       </article>
       <article>
         <span>未来 7 天</span>
-        <strong>{upcoming.length}</strong>
+        <strong>{timelineReady ? upcoming.length : '—'}</strong>
         <MetricNote desktop="日程与任务合并" mobile="日程与任务" />
       </article>
       <article className={overdueCount ? 'is-danger' : ''}>
         <span>需要回复</span>
-        <strong>{replyCount}</strong>
-        <small>{overdueCount ? `${overdueCount} 项逾期` : '暂无逾期'}</small>
+        <strong>{pi.ready ? replyCount : '—'}</strong>
+        {timelineReady && <small>{overdueCount ? `${overdueCount} 项逾期` : '暂无逾期'}</small>}
       </article>
     </section>
   );
@@ -794,21 +802,38 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
           <button className="primary" onClick={() => setView('conversations')}>
             <CheckCircle2 size={16} />
             <span className="mail-schedule-label-desktop">查看运行中的任务</span>
-            <span className="mail-schedule-label-mobile">运行中的任务 {activeConversationCount}</span>
+            <span className="mail-schedule-label-mobile">运行中的任务 {conversationReady ? activeConversationCount : '—'}</span>
           </button>
         </div>
       </header>
 
-      <div className="mail-schedule-live-banner" data-state={loading ? 'loading' : dataError ? 'partial' : 'ready'}>
+      <div className="mail-schedule-live-banner" data-state={dataError ? 'partial' : loading ? 'loading' : 'ready'}>
         <span className="mail-schedule-live-dot" aria-hidden="true" />
-        <span role="status" title="工作台不会生成合成任务；未连接的数据源会显示为空。">
-          {loading ? '正在读取账号数据…' : dataError ? '部分数据源暂不可用' : '当前账号数据'}
+        <span role="status" title="工作台不会生成合成任务，读取失败时可单独重试。">
+          {dataError ? '部分数据源暂不可用' : loading ? '正在读取账号数据…' : '当前账号数据'}
         </span>
         <button className="text-link" onClick={openMail}>
           打开邮件插件 <ArrowRight size={14} />
         </button>
       </div>
-      {dataError && <div className="mail-schedule-inline-notice" role="alert">{dataError}</div>}
+      {!signedIn && <p className="workbench-sources" role="alert">请先登录账号，工作台才会读取真实数据。</p>}
+      {!!failures.length && (
+        <details className="workbench-sources">
+          <summary>
+            <span role="alert"><span>部分真实数据暂时不可用</span>（{failures.length}）</span>
+            <span>查看并重试</span>
+          </summary>
+          <div>
+            {failures.map(source => (
+              <button type="button" className="secondary" key={source.label} disabled={source.retrying}
+                aria-label={'重新读取' + source.label} onClick={source.retry}>
+                <RefreshCw size={14} aria-hidden="true" />
+                {source.label}{source.retrying && ' · 正在读取'}
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
 
       <PageSectionPanel
         title="工作台栏目"
@@ -878,7 +903,7 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
                     </button>
                   ))}
                 </div>
-                {!timeline.length && <div className="mail-schedule-empty"><CalendarDays size={20} /><strong>今天暂无安排</strong><small>添加日程或待办后，这里会按时间排序展示。</small></div>}
+                {timelineReady && !timeline.length && <div className="mail-schedule-empty"><CalendarDays size={20} /><strong>今天暂无安排</strong><small>添加日程或待办后，这里会按时间排序展示。</small></div>}
                 {openPersonal && <div className="mail-schedule-panel-actions">
                   <button className="secondary" onClick={() => openPersonal('agenda')}><CalendarDays size={15} />日程与待办</button>
                   <button className="secondary" onClick={() => openPersonal('briefings')}><Repeat2 size={15} />周期简报</button>
@@ -906,11 +931,11 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
                     </button>
                   ))}
                 </div>
-                {!mails.length && <div className="mail-schedule-empty"><Mail size={20} /><strong>没有可展示的邮件事项</strong><small>配置邮箱后，工作台会读取当前账号的收件箱摘要。</small></div>}
+                {mailReady && !mails.length && <div className="mail-schedule-empty"><Mail size={20} /><strong>没有可展示的邮件事项</strong><small>配置邮箱后，工作台会读取当前账号的收件箱摘要。</small></div>}
               </div>
             </section>
 
-            <ConversationPanel runs={conversationRuns} onOpenConversation={openTargetConversation} onViewAll={() => setView('conversations')} />
+            <ConversationPanel ready={conversationReady} runs={conversationRuns} onOpenConversation={openTargetConversation} onViewAll={() => setView('conversations')} />
           </div>
 
           <div className="workbench-overview-grid">
@@ -934,12 +959,12 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
                       </button>
                     ))}
                 </div>
-                {!tasks.some((task) => task.status === '待确认' || task.uncertain || task.status === '已逾期') && (
+                {pi.ready && !tasks.some((task) => task.status === '待确认' || task.uncertain || task.status === '已逾期') && (
                   <div className="mail-schedule-empty"><CheckCircle2 size={20} /><strong>暂时没有需要留意的事</strong><small>逾期、待确认的任务会汇总到这里。</small></div>
                 )}
                 <div className="mail-schedule-confidence">
                   <Sparkles size={15} />
-                  <span>当前账号共有 {tasks.length} 项对话任务和 {personalAgenda.filter(item => item.kind === 'todo' && !item.done).length} 项未完成待办</span>
+                  {timelineReady ? <span>当前账号共有 {tasks.length} 项对话任务和 {personalAgenda.filter(item => item.kind === 'todo' && !item.done).length} 项未完成待办</span> : <span>任务和待办尚未全部加载</span>}
                 </div>
               </div>
             </section>
@@ -965,25 +990,25 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
                     </button>
                   ))}
                 </div>
-                {!upcoming.length && <div className="mail-schedule-empty"><CalendarDays size={20} /><strong>未来 7 天暂无安排</strong><small>新建日程或任务后会出现在这里。</small></div>}
+                {timelineReady && !upcoming.length && <div className="mail-schedule-empty"><CalendarDays size={20} /><strong>未来 7 天暂无安排</strong><small>新建日程或任务后会出现在这里。</small></div>}
               </div>
             </section>
           </div>
 
           <div className="workbench-overview-grid">
-            <LongTasksPanel tasks={longTasks} />
-            <SchedulesPanel schedules={schedules} briefing={briefingSchedule} openBriefing={openBriefing} />
+            <LongTasksPanel ready={goals.ready} tasks={longTasks} />
+            <SchedulesPanel ready={scheduleReady} schedules={schedules} briefing={briefingSchedule} openBriefing={openBriefing} />
           </div>
-          <FinancePanel holdings={holdings} summary={investmentSummary} marketAreas={marketAreas} onNotice={setNotice} />
+          <FinancePanel ready={investment.ready} holdings={holdings} summary={investmentSummary} marketAreas={marketAreas} onNotice={setNotice} />
         </>
       ) : view === 'conversations' ? (
-        <ConversationPanel runs={conversationRuns} detailed onOpenConversation={openTargetConversation} />
+        <ConversationPanel ready={conversationReady} runs={conversationRuns} detailed onOpenConversation={openTargetConversation} />
       ) : view === 'long' ? (
-        <LongTasksPanel tasks={longTasks} detailed />
+        <LongTasksPanel ready={goals.ready} tasks={longTasks} detailed />
       ) : view === 'schedules' ? (
-        <SchedulesPanel schedules={schedules} detailed briefing={briefingSchedule} openBriefing={openBriefing} />
+        <SchedulesPanel ready={scheduleReady} schedules={schedules} detailed briefing={briefingSchedule} openBriefing={openBriefing} />
       ) : view === 'finance' ? (
-        <FinancePanel detailed holdings={holdings} summary={investmentSummary} marketAreas={marketAreas} onNotice={setNotice} />
+        <FinancePanel ready={investment.ready} detailed holdings={holdings} summary={investmentSummary} marketAreas={marketAreas} onNotice={setNotice} />
       ) : view === 'tasks' ? (
         <section className="mail-schedule-panel mail-schedule-all-tasks">
           <PanelHeading
@@ -1026,7 +1051,7 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
                   <ChevronRight size={16} />
                 </div>
               ))}
-              {!filteredTasks.length && !personalTodos.length && <div className="mail-schedule-empty"><ListChecks size={20} /><strong>没有匹配的任务</strong><small>当前账号还没有任务或待办。</small></div>}
+              {timelineReady && !filteredTasks.length && !personalTodos.length && <div className="mail-schedule-empty"><ListChecks size={20} /><strong>没有匹配的任务</strong><small>当前账号还没有任务或待办。</small></div>}
             </div>
           </div>
         </section>
@@ -1034,7 +1059,7 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
         <section className="mail-schedule-panel mail-schedule-inbox">
           <PanelHeading
             title="邮件事项"
-            aside={<span className="mail-schedule-inbox-count"><Inbox size={15} /> {mails.length} 封邮件事项</span>}
+            aside={<span className="mail-schedule-inbox-count"><Inbox size={15} /> {mailReady ? `${mails.length} 封邮件事项` : '收件箱摘要未加载'}</span>}
           />
           <div className="mail-schedule-panel-body">
             <div className="mail-schedule-mail-list expanded">
@@ -1049,7 +1074,7 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
                   {mail.needsReply ? <StatusPill label="待回复" /> : <span className="mail-schedule-mail-open">查看</span>}
                 </button>
               ))}
-              {!mails.length && <div className="mail-schedule-empty"><Mail size={20} /><strong>没有可展示的邮件事项</strong><small>配置邮箱后，工作台会读取当前账号的收件箱摘要。</small></div>}
+              {mailReady && !mails.length && <div className="mail-schedule-empty"><Mail size={20} /><strong>没有可展示的邮件事项</strong><small>配置邮箱后，工作台会读取当前账号的收件箱摘要。</small></div>}
             </div>
             <div className="mail-schedule-inbox-note"><MessageSquareText size={15} /> 这里显示当前账号邮箱摘要；打开邮件插件可查看正文和执行操作。</div>
           </div>

@@ -100,6 +100,33 @@
 .mail-schedule-live-banner[data-state='partial'] .mail-schedule-live-dot {
   background: var(--warning);
 }
+.workbench-sources {
+  font-size: var(--text-sm);
+  background: var(--warning-bg);
+  color: var(--text);
+  border-radius: var(--radius-md);
+  padding: 0 12px;
+}
+.workbench-sources summary {
+  cursor: pointer;
+  padding: 10px 0;
+  line-height: 1.5;
+}
+.workbench-sources summary > span:last-child {
+  display: inline-block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  margin-left: 4px;
+}
+.workbench-sources > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 10px;
+}
+.workbench-sources button {
+  min-height: 36px;
+}
 .mail-schedule-inline-notice {
   position: fixed;
   right: 22px;

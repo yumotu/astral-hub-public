@@ -15,7 +15,7 @@ const [dist = resolve(repoRoot, 'dist'), output = resolve(tmpdir(), 'astral-work
 const outputDir = resolve(output);
 const widths = [[320, 568], [375, 812], [1360, 900]];
 const themes = ['light', 'dark'];
-const modes = ['normal', 'empty', 'partial-failure'];
+const modes = ['normal', 'empty', 'partial-failure', 'source-retry'];
 const scenarioFilter = process.env.ASTRAL_WORKBENCH_SCENARIO;
 const taskTitle = '工作台验收：核对项目计划';
 const emptyData = new Map([
@@ -99,13 +99,27 @@ async function showWorkbench(page, app, mobile) {
   await page.locator('.workbench-metrics').waitFor();
 }
 
-async function mockScenario(context, app, mode, external) {
+async function mockScenario(context, app, mode, external, counts = new Map(), failed = new Set()) {
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== app.server) {
       external.push(url.origin);
       await route.abort();
       return;
+    }
+    if (mode === 'source-retry') {
+      const key = url.pathname;
+      counts.set(key, (counts.get(key) || 0) + 1);
+      if (failed.has(key)) return route.fulfill({ status: 503, json: { error: '暂不可用' } });
+      if (key === '/api/pi/tasks') return route.fulfill({ json: { tasks: [{
+        id: 'healthy-task', conversationId: 'synthetic-session', createdAt: new Date().toISOString(),
+        input: '正常的运行中对话', status: 'running',
+      }] } });
+      if (key === '/api/mail/account') return route.fulfill({ json: { account: { configured: true } } });
+      if (key === '/api/mail/messages') return route.fulfill({ json: { messages: [
+        { uid: 17, subject: '恢复后的收件箱', seen: false },
+      ] } });
+      if (emptyData.has(key)) return route.fulfill({ json: emptyData.get(key) });
     }
     if (mode === 'empty' && emptyData.has(url.pathname)) {
       if (url.pathname === '/api/mail/messages') {
@@ -150,7 +164,9 @@ async function runScenario(app, width, height, theme, mode) {
   const context = await newContext(app, width, height, theme);
   const errors = [];
   const external = [];
-  await mockScenario(context, app, mode, external);
+  const counts = new Map();
+  const failed = new Set(['/api/superagent/agenda', '/api/superagent/cycles', '/api/mail/messages']);
+  await mockScenario(context, app, mode, external, counts, failed);
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
   page.on('pageerror', (error) => errors.push(error.message));
@@ -161,6 +177,40 @@ async function runScenario(app, width, height, theme, mode) {
       getComputedStyle(node).gridTemplateColumns.split(' ').length,
     );
     check('首屏栏目排列', columns === (width === 320 ? 1 : width === 375 ? 2 : 3), String(columns));
+
+    if (mode === 'source-retry') {
+      const retry = label => workspace.getByRole('button', { name: '重新读取' + label, exact: true });
+      await workspace.locator('.workbench-agent-title').filter({ hasText: '正常的运行中对话' }).waitFor();
+      // The status banner is desktop-only. Recovery controls must be visible at all widths.
+      await workspace.locator('.mail-schedule-live-banner:not([data-state="loading"])').waitFor({ state: 'attached' });
+      check('有运行中的会话时仍标出接口失败', await workspace.locator('[data-state="partial"]').count() === 1);
+      check('未读成功不能显示空状态', !await workspace.getByText(/暂无周期计划|没有可展示的邮件事项|0 封邮件事项/).count());
+      await workspace.getByText(/部分真实数据暂时不可用/).first().click();
+      await retry('收件箱摘要').waitFor();
+      await checkHorizontalOverflow(page, check, '按来源重试');
+      await shot(page, 'sources');
+      const calls = key => counts.get('/api/' + key);
+      const accountCalls = calls('mail/account');
+      const taskCalls = calls('pi/tasks');
+      const cycleCalls = calls('superagent/cycles');
+      failed.delete('/api/mail/messages');
+      await retry('收件箱摘要').click();
+      await workspace.getByText('恢复后的收件箱').first().waitFor();
+      check('只重读收件箱，不重查邮箱账号或其他来源', calls('mail/account') === accountCalls &&
+        calls('pi/tasks') === taskCalls && calls('superagent/cycles') === cycleCalls);
+      failed.delete('/api/superagent/cycles');
+      await retry('周期计划').click();
+      await workspace.getByText('暂无周期计划', { exact: true }).waitFor();
+      check('最后一个来源恢复前仍提示失败', await retry('日程与待办').isVisible());
+      failed.clear();
+      await retry('日程与待办').click();
+      await workspace.getByText('当前账号数据', { exact: true }).waitFor({ state: 'attached' });
+      await workspace.getByText(/部分真实数据暂时不可用/).waitFor({ state: 'detached' });
+      check('健康的对话未重新请求', calls('pi/tasks') === taskCalls);
+      check('全部恢复后清掉错误', !await workspace.locator('[data-state="partial"]').count());
+      await shot(page, 'recovered');
+      return;
+    }
 
     if (mode === 'normal') {
       await workspace.locator('.mail-schedule-mail-row').first().waitFor();
