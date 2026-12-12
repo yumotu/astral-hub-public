@@ -147,7 +147,10 @@ function MailPeek({
         save();
         throw new Error(result.error || '邮件操作未完成。');
       }
-      save({ done: result.action === 'read' ? '已标记为已读' : '已归档到 ' + result.destination });
+      save({
+        completedRead: result.action === 'read',
+        done: result.action === 'read' ? '已标记为已读' : '已归档到 ' + result.destination,
+      });
       await refreshMailCache(hub, item.uid, result.destination);
     });
   }

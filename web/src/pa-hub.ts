@@ -20,7 +20,12 @@ export type MailChange = 'read' | 'move';
 type Receipt = Pick<MailActionPreview, 'id' | 'action' | 'mailbox' | 'destination'> & {
   messages: { uid: number }[];
 };
-type MailStatus = { preview?: Receipt; uncertain?: boolean; done?: string };
+type MailStatus = {
+  preview?: Receipt;
+  uncertain?: boolean;
+  done?: string;
+  completedRead?: boolean;
+};
 type MailEntry = Readonly<MailStatus & { busy?: string }>;
 export function mailKey(scope: string, box: Inbox, mail: Mail) {
   return JSON.stringify([
@@ -56,6 +61,12 @@ export function createMailJournal(storage = () => sessionStorage) {
       return () => listeners.delete(notify);
     },
     snapshot: (): ReadonlyMap<string, MailEntry> => snapshot,
+    reconcileUnread(key: string, before: ReadonlyMap<string, MailEntry>) {
+      const previous = before.get(key);
+      // Only a new inbox read begun after the confirmed read can supersede it.
+      // A pending receipt must survive any number of stale unread responses.
+      if (previous?.completedRead && !previous.busy && previous === snapshot.get(key)) update(key);
+    },
     async restore(key: string, uid: number) {
       if (snapshot.has(key)) return;
       try {
@@ -160,6 +171,7 @@ export async function inbox(
   signal?: AbortSignal,
   scope?: string,
 ): Promise<Inbox> {
+  const before = mailJournal.snapshot();
   const account = await mailAccount(request, signal);
   if (!account) return { account, validity: null, messages: [] };
   const value = await request<{ messages: Mail[]; uidValidity: string | null }>(
@@ -173,9 +185,14 @@ export async function inbox(
     validity: value.uidValidity,
     messages: value.messages.filter((m) => !m.seen).sort((a, b) => rank(a) - rank(b)),
   };
+  signal?.throwIfAborted();
   if (scope)
     await Promise.all(
-      box.messages.map((item) => mailJournal.restore(mailKey(scope, box, item), item.uid)),
+      box.messages.map((item) => {
+        const key = mailKey(scope, box, item);
+        mailJournal.reconcileUnread(key, before);
+        return mailJournal.restore(key, item.uid);
+      }),
     );
   return box;
 }

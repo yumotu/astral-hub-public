@@ -86,6 +86,14 @@ try {
       messages: [letters[0]],
       expiresAt: new Date(Date.now() + 600000).toISOString(),
     };
+    const readReceipt = {
+      ...receipt,
+      id: randomUUID(),
+      action: 'read',
+      destination: null,
+      messages: [letters[1]],
+    };
+    const readCalls = [];
     const memory = {
       id: 'fixture-memory',
       kind: 'memory',
@@ -178,6 +186,14 @@ try {
       if (mailReady && pathname === '/api/mail/mailboxes')
         return json({ mailboxes: [{ path: 'Archive', specialUse: '\\Archive' }] });
       if (pathname.startsWith('/api/mail/actions/')) {
+        if (pathname.endsWith('/prepare') && req.postDataJSON().action === 'read') {
+          readCalls.push('prepare');
+          return json({ ...readReceipt, state: 'prepared' });
+        }
+        if (pathname.endsWith('/' + readReceipt.id + '/confirm')) {
+          readCalls.push('confirm');
+          return json({ ...readReceipt, state: 'done' });
+        }
         mailCalls.push(method + ' ' + pathname.slice('/api/mail/actions/'.length));
         if (pathname.endsWith('/prepare')) return json({ ...receipt, state: 'prepared' });
         if (pathname.endsWith('/confirm')) return json({ error: '合成回执中断' }, 503);
@@ -485,6 +501,19 @@ try {
         'POST ' + receipt.id + '/confirm',
         ...Array(3).fill('GET ' + receipt.id),
       ]);
+      await mailButton(brief, '下一封未读').click();
+      await mailButton(brief, '标记已读').click();
+      await mailButton(brief, '确认已读').click();
+      await brief.getByText(/已标记为已读/).waitFor();
+      await brief.getByText('正在核对结果…').waitFor({ state: 'hidden' });
+      // Simulate the mail page setting this UID back to unread.
+      await mailButton(brief, '刷新速览').click();
+      await mailButton(brief, '核对回执').waitFor();
+      await mailButton(brief, '下一封未读').click();
+      await brief.getByText('合成来信 2').waitFor();
+      await mailButton(brief, '标记已读').waitFor();
+      assert.equal(await brief.getByText(/已标记为已读/).count(), 0);
+      assert.deepEqual(readCalls, ['prepare', 'confirm']);
       assert.deepEqual(errors, []);
       assert.deepEqual(external, []);
       evidence.push({
@@ -495,6 +524,7 @@ try {
         uploads,
         decisions,
         mailCalls,
+        readCalls,
         revisions,
         errors,
         external,

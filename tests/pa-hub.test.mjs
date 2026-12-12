@@ -202,6 +202,24 @@ test('shared mail confirmations outlive cards and only the original receipt can 
   await blocked.run(key, undefined, 'confirm', async (save) => save({ preview, uncertain: true }));
   assert.deepEqual(blocked.snapshot().get(key), original);
 });
+test('only newer unread snapshots supersede a read receipt, never an unknown or archived action', async () => {
+  const journal = createMailJournal();
+  const key = 'same-mail';
+  const before = journal.snapshot();
+  const done = { done: '已标记为已读', completedRead: true };
+  await journal.run(key, undefined, 'confirm', async (save) => save(done));
+  journal.reconcileUnread(key, before);
+  assert.equal(journal.snapshot().get(key), done);
+  journal.reconcileUnread(key, journal.snapshot());
+  assert.equal(journal.snapshot().has(key), false);
+  for (const protectedState of [{ uncertain: true }, { done: '已归档' }]) {
+    await journal.run(key, journal.snapshot().get(key), 'check', async (save) =>
+      save(protectedState),
+    );
+    journal.reconcileUnread(key, journal.snapshot());
+    assert.equal(journal.snapshot().get(key), protectedState);
+  }
+});
 test('a lost write receipt triggers one read and never a second mutation', async () => {
   const preview = {
     id: 'test',
