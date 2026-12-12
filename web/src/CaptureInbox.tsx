@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, X } from 'lucide-react';
+import { Inbox, Search, X } from 'lucide-react';
 import {
   captureAgendaNotesLimit,
   captureDestination,
@@ -68,7 +68,8 @@ export function CaptureInboxButton() {
       aria-expanded={controls.open}
       onClick={controls.show}
     >
-      待整理
+      <Inbox size={16} aria-hidden="true" className="capture-inbox-icon" />
+      <span className="capture-inbox-label">待整理</span>
       {controls.hasNew && <span className="capture-inbox-indicator" aria-hidden="true" />}
     </button>
   );

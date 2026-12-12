@@ -1935,7 +1935,9 @@ function ServerPiPage({
                     : '正在核验连接'
                 }
               />
-              {computerGroup?.device.name || '远程电脑'} · {computerProject?.name || '读取项目中'}
+              <span className="pi-model-name">
+                {computerGroup?.device.name || '远程电脑'} · {computerProject?.name || '读取项目中'}
+              </span>
             </small>
           ) : (
             <small
@@ -1950,7 +1952,7 @@ function ServerPiPage({
               }
             >
               <span className={`assistant-status-dot ${status?.available ? 'ready' : ''}`} />
-              {status?.model || 'DeepSeek'}
+              <span className="pi-model-name">{status?.model || 'DeepSeek'}</span>
               <span className="assistant-connection-label">
                 {' '}
                 ·{' '}

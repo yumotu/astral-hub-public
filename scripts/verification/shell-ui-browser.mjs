@@ -199,6 +199,20 @@ function measureShell(theme) {
     .map(({ el, view }) => ({ className: el.className, y: view.y, height: view.height, right: view.right }));
   const actions = pick('.topbar-actions');
   const pill = pick('.connection-pill');
+  const info = document.querySelector('.assistant-workspace-heading .pi-heading-info');
+  const headingTitle = info?.querySelector('h1');
+  const model = info?.querySelector('.pi-model-status');
+  const modelName = model?.querySelector('.pi-model-name') ?? model;
+  const assistantHeading = info && headingTitle && model && describe(info).visible ? {
+    width: info.clientWidth,
+    titleWidth: headingTitle.scrollWidth,
+    statusWidth: model.scrollWidth,
+    shortTitleClipped: headingTitle.textContent.trim() === '新对话' &&
+      headingTitle.scrollWidth > headingTitle.clientWidth + 1,
+    shortStatusClipped: modelName.textContent.trim().startsWith('DeepSeek') &&
+      (model.scrollWidth > model.clientWidth + 1 || modelName.scrollWidth > modelName.clientWidth + 1),
+    inbox: pick('.assistant-workspace-heading button[aria-label="待整理"]').visibleCount,
+  } : null;
   const bottomNav = document.querySelector('[class*="mobile-bottom-nav"]');
   const pet = document.querySelector('.pet-overlay');
   const sprite = document.querySelector('.pet-overlay-sprite');
@@ -293,6 +307,7 @@ function measureShell(theme) {
     },
     header,
     headers,
+    assistantHeading,
     topbarActions: { count: actions.count, visibleCount: actions.visibleCount, rect: actions.view },
     connectionPill: {
       count: pill.count,
@@ -734,7 +749,14 @@ function summarize(results) {
     httpErrorGroups: [...groups].sort().map(([key, n]) => ({ key, count: n })),
     requestFailures: count('requestFailures'),
     layoutFailures: runs
-      .filter((r) => r.metrics && (r.metrics.overflowX || r.metrics.theme.actual !== r.theme))
+      .filter((r) => {
+        if (!r.metrics) return false;
+        const info = r.metrics.assistantHeading;
+        const compact = r.page === 'pi' && r.width <= 375;
+        return r.metrics.overflowX || r.metrics.theme.actual !== r.theme ||
+          (compact && (!info || info.inbox !== 1 || info.width < 60 ||
+            info.shortTitleClipped || info.shortStatusClipped));
+      })
       .map((r) => `${r.width}x${r.height}/${r.theme}/${r.page}`),
     abortedRequests: runs.reduce((n, r) => n + r.abortedRequests, 0),
     averageMsPerPage: timing,
@@ -1029,7 +1051,7 @@ console.log(
 console.log(
   `  平均每页耗时：导航 ${results.summary.averageMsPerPage.navigate}ms，等待稳定 ${results.summary.averageMsPerPage.settle}ms，截图 ${results.summary.averageMsPerPage.screenshot}ms`,
 );
-if (layoutFailures.length) console.log('  布局断言失败（横向溢出或主题不符）：' + layoutFailures.join('，'));
+if (layoutFailures.length) console.log('  布局断言失败（横向溢出、主题或窄屏助手顶栏）：' + layoutFailures.join('，'));
 if (results.summary.navMissing.length) console.log('  未找到入口：' + results.summary.navMissing.join('，'));
 if (results.summary.timeouts.length) console.log('  超时：' + results.summary.timeouts.join('，'));
 if (results.summary.errors.length) console.log('  其他错误：' + results.summary.errors.join('；'));

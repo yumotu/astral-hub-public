@@ -94,6 +94,12 @@
   white-space: nowrap;
 }
 
+.assistant-workspace-heading .pi-model-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .assistant-status-dot {
   width: 5px;
   height: 5px;
@@ -440,6 +446,21 @@
     justify-content: center;
     width: 30px;
     padding: 0;
+  }
+}
+/* Leave room for the two-line conversation identity at 320px, without
+   removing actions or increasing the toolbar height above the keyboard. */
+@media (max-width: 374px) {
+  .assistant-workspace .assistant-workspace-heading {
+    padding-inline: 6px;
+    gap: 2px;
+  }
+  .assistant-workspace-heading .topbar-actions {
+    gap: 3px;
+  }
+  .assistant-workspace-heading .topbar-actions .connection-pill {
+    width: 32px;
+    height: 32px;
   }
 }
 @media (max-width: 700px) {

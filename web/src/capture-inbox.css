@@ -38,6 +38,17 @@
   font-size: var(--text-xs);
   white-space: nowrap;
 }
+.capture-inbox-trigger .capture-inbox-icon {
+  display: none;
+}
+@media (max-width: 374px) {
+  .assistant-workspace-heading .capture-inbox-icon {
+    display: block;
+  }
+  .assistant-workspace-heading .capture-inbox-label {
+    display: none;
+  }
+}
 .capture-inbox-trigger:hover,
 .capture-inbox-trigger[aria-expanded='true'] {
   background: var(--surface-state);
