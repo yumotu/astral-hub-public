@@ -17,7 +17,7 @@ try {
     [1280, 800],
     [390, 844],
   ]) {
-    const app = await startOfflineApp({ repoRoot, distDir, tag: 'pa-links' });
+    const app = await startOfflineApp({ repoRoot, distDir, tag: 'pa-links', pages: 'normal' });
     const mobile = width < 600;
     const context = await browser.newContext({
       viewport: { width, height },
@@ -101,9 +101,40 @@ try {
       await go(/^探索$/);
       await heading.waitFor();
       assert.equal(await heading.innerText(), second.title);
+      const { lessons } = await api('/learning/lessons');
+      const lessonTitle = page.locator('#learning-lesson-title');
+      for (const index of [0, 1]) {
+        await go(/^星屿(?:，|$)/);
+        const choices = await query('learning', '查看学习进度');
+        assert.equal(await choices.nth(index).locator('strong').innerText(), lessons[index].title);
+        await choices.nth(index).click();
+        await lessonTitle.waitFor();
+        assert.equal(await lessonTitle.innerText(), lessons[index].title);
+      }
+      await capture('exact-lesson');
+      await go(/^星屿(?:，|$)/);
+      const old = await query('learning', '查看学习进度');
+      // Invalidate a previously cached detail to exercise the vanished-record case.
+      await page.route('**/api/learning/lessons/' + lessons[0].id, (route) =>
+        route.fulfill({ status: 404, json: { error: '学习记录不存在。' } }),
+      );
+      await old.first().click();
+      await page
+        .locator('.learning-page')
+        .getByText(/这条学习记录已删除或不可用/)
+        .waitFor();
+      assert.equal(await lessonTitle.count(), 0);
+      await capture('missing-lesson');
       assert.deepEqual(errors, []);
       assert.deepEqual(external, []);
-      results.push({ width, height, explore: ['exact', 'missing', 'return'], errors, external });
+      results.push({
+        width,
+        height,
+        explore: ['exact', 'missing', 'return'],
+        learning: ['exact', 'missing'],
+        errors,
+        external,
+      });
     } finally {
       await context.close();
       await app.close();

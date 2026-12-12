@@ -1168,6 +1168,7 @@ function Workspace({
               ) : page === 'learning' ? (
                 <LearningPage
                   key={`${serverIdentity(settings)}:${session?.user.id || 'guest'}`}
+                  initialLessonId={recordTarget?.page === 'learning' ? recordTarget.id : undefined}
                   settings={settings}
                   session={session}
                   login={() => navigate('account')}

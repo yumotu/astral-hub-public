@@ -691,10 +691,12 @@ export function LearningPage({
   settings,
   session,
   login,
+  initialLessonId,
 }: {
   settings: Settings;
   session: AuthSession | null;
   login: () => void;
+  initialLessonId?: string;
 }) {
   const mobilePanels = useOptionalMobilePanels();
   const viewKey =
@@ -711,9 +713,9 @@ export function LearningPage({
     [level, setLevel] = useState<string>(saved.level || 'beginner'),
     [choiceCount, setChoiceCount] = useState<string>(String(saved.choiceCount ?? 2)),
     [shortCount, setShortCount] = useState<string>(String(saved.shortCount ?? 1)),
-    [tab, setTab] = useState<Tab>(TABS.includes(saved.tab) ? saved.tab : 'learn'),
-    [selected, setSelected] = useState<string>(saved.selected || '');
-  const [formOpen, setFormOpen] = useState(!!saved.topic && !saved.selected);
+    [tab, setTab] = useState<Tab>(!initialLessonId && TABS.includes(saved.tab) ? saved.tab : 'learn'),
+    [selected, setSelected] = useState<string>(initialLessonId || saved.selected || '');
+  const [formOpen, setFormOpen] = useState(!!saved.topic && !selected);
   const [lessonLevel, setLessonLevel] = useState('');
   const [exploreOnly, setExploreOnly] = useState(false);
   const [questionKind, setQuestionKind] = useState('');
@@ -721,9 +723,8 @@ export function LearningPage({
       () => peekAPI<{ lessons: Lesson[] }>(settings, '/learning/lessons')?.lessons || [],
     ),
     [lesson, setLesson] = useState<Lesson | null>(
-      () =>
-        peekAPI<{ lesson: Lesson }>(settings, '/learning/lessons/' + (saved.selected || ''))
-          ?.lesson || null,
+      () => initialLessonId ? null :
+        peekAPI<{ lesson: Lesson }>(settings, '/learning/lessons/' + selected)?.lesson || null,
     ),
     [wrong, setWrong] = useState<Wrong[]>(
       () => peekAPI<{ items: Wrong[] }>(settings, '/learning/wrong')?.items || [],
@@ -911,20 +912,23 @@ export function LearningPage({
   useEffect(() => {
     if (!selected || !session) return;
     let live = true;
-    const cached = peekAPI<{ lesson: Lesson }>(settings, '/learning/lessons/' + selected);
+    const direct = selected === initialLessonId;
+    const path = '/learning/lessons/' + encodeURIComponent(selected);
+    const cached = direct ? undefined : peekAPI<{ lesson: Lesson }>(settings, path);
     setLesson(cached?.lesson || null);
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function load(fresh = false) {
       try {
         const r = await api<{ lesson: Lesson }>(
           settings,
-          '/learning/lessons/' + selected,
+          path,
           undefined,
           undefined,
           false,
           { fresh },
         );
         if (!live) return;
+        if (r.lesson?.id !== selected) throw new Error('学习记录不匹配，请重新打开。');
         setLesson(r.lesson);
         setLessons((old) =>
           old.map((l) =>
@@ -941,16 +945,21 @@ export function LearningPage({
         );
         if (r.lesson.status === 'generating') timer = setTimeout(() => void load(true), 3000);
       } catch (e) {
-        if (live) setError((e as Error).message);
+        if (!live) return;
+        if (direct && (e as { status?: number }).status === 404) {
+          setSelected('');
+          setLesson(null);
+          setError('这条学习记录已删除或不可用。请从列表中重新选择。');
+        } else setError((e as Error).message);
       }
     }
-    void load(cached?.lesson.status === 'generating');
+    void load(direct || cached?.lesson.status === 'generating');
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [settings, session, selected]);
-  const focusLesson = useRef(false);
+  }, [settings, session, selected, initialLessonId]);
+  const focusLesson = useRef(!!initialLessonId);
   useLayoutEffect(() => {
     if (!focusLesson.current || tab !== 'learn' || !lesson || lesson.id !== selected) return;
     const title = document.getElementById('learning-lesson-title');
