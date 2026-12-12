@@ -207,6 +207,8 @@ export function SuperAgentCycles({
   const [catalogVersion, setCatalogVersion] = useState(0);
   const [readingOptions, setReadingOptions] = useState(false);
   const [readError, setReadError] = useState('');
+  const [missingReport, setMissingReport] = useState<string>();
+  const [reload, setReload] = useState(0);
   const [conflict, setConflict] = useState(false);
   const [editing, setEditing] = useState<CyclePlan | null>(null);
   const [confirming, setConfirming] = useState<{
@@ -238,10 +240,21 @@ export function SuperAgentCycles({
   }, [settings.url, settings.sessionToken, demo]);
   const reports = useRef(new Map<string, HTMLDetailsElement>());
   const signedIn = demo || !!settings.sessionToken;
+  const targetRun = reportId === missingReport ? undefined : reportId;
   async function read() {
     const path =
-      '/superagent/cycles' + (reportId ? '?' + new URLSearchParams({ run: reportId }) : '');
+      '/superagent/cycles' + (targetRun ? '?' + new URLSearchParams({ run: targetRun }) : '');
     return api<Snapshot>(settings, path, undefined, 'GET', false, { fresh: true });
+  }
+  function readFailed(cause: unknown) {
+    if (targetRun && (cause as { status?: number })?.status === 404) {
+      // A missing link must not prevent reading the ordinary list or open a different report.
+      setMissingReport(targetRun);
+      setRequestedReport(undefined);
+      setReadError('');
+      return;
+    }
+    setReadError(cause instanceof Error ? cause.message : '读取周期计划失败。');
   }
   useEffect(() => {
     if (!active || demo || !settings.sessionToken) return;
@@ -258,8 +271,7 @@ export function SuperAgentCycles({
           setReadError('');
         }
       } catch (e) {
-        if (!disposed && version.current === current)
-          setReadError(e instanceof Error ? e.message : '读取周期计划失败。');
+        if (!disposed && version.current === current) readFailed(e);
       } finally {
         fetching = false;
       }
@@ -270,7 +282,7 @@ export function SuperAgentCycles({
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [active, demo, settings, reportId]);
+  }, [active, demo, settings, targetRun, reload]);
 
   useEffect(() => {
     if (!active || demo || !settings.sessionToken) return;
@@ -310,6 +322,8 @@ export function SuperAgentCycles({
     return () => controller.abort();
   }, [active, demo, settings, catalogVersion]);
   useEffect(() => {
+    setMissingReport(undefined);
+    setReadError('');
     setRequestedReport(active ? reportId : undefined);
   }, [active, reportId]);
   useEffect(() => {
@@ -341,7 +355,7 @@ export function SuperAgentCycles({
           setSnapshot(await read());
           setReadError('');
         } catch (cause) {
-          setReadError(cause instanceof Error ? cause.message : '读取周期计划失败。');
+          readFailed(cause);
         }
       }
     } catch (e) {
@@ -535,7 +549,16 @@ export function SuperAgentCycles({
         </button>
       </header>
       {!signedIn && <p className="sa-personal-empty">请登录后管理周期计划。</p>}
-      {readError && <p className="sa-personal-error" role="alert">{readError}</p>}
+      {reportId && missingReport === reportId && (
+        <p className="sa-personal-empty" role="status">通知指向的周期报告已不可用。你仍可查看其他计划和最近运行。</p>
+      )}
+      {readError && (
+        <div className="sa-personal-error" role="alert">
+          {readError}{' '}
+          <button type="button" className="sa-personal-action" disabled={busy}
+            onClick={() => { setReadError(''); setReload(n => n + 1); }}>重新读取</button>
+        </div>
+      )}
       {error && (
         <p className="sa-personal-error" role="alert">
           {error}

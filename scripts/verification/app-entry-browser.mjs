@@ -69,10 +69,6 @@ try {
   for (const [account, title] of [[owner, ownerAgenda], [other, otherAgenda]]) {
     await req('/superagent/agenda', account.token, { id: randomUUID(), kind: 'todo', title, date });
   }
-  const userId = owner.user.id;
-  const conversation = randomUUID();
-  await req('/pi/conversations', owner.token, { id: conversation, projectId: null, access: 'read' });
-  await req('/pi/conversations/' + conversation, owner.token, { title: '入口验收对话' }, 'PATCH');
   // Notices are written straight to the store; the app reads them through its normal routes.
   const insert = app.store.db.prepare(
     'INSERT INTO app_notifications(owner,id,dedupe,payload,created_at) VALUES(?,?,?,?,?)',
@@ -82,38 +78,51 @@ try {
     insert.run(ownerId, id, id, JSON.stringify({ ...payload, id }), new Date().toISOString());
     return id;
   };
-  const mail = notice(userId, {
-    kind: 'mail',
-    title: '入口验收邮件',
-    body: '正文',
-    target: { type: 'mail', mailbox: 'INBOX', uid: 7, revision: 'a'.repeat(64), uidValidity: '1' },
-  });
-  const contacts = notice(userId, { kind: 'friend', title: '入口验收申请', body: '正文', target: { type: 'contacts' } });
-  const task = notice(userId, {
-    kind: 'completed',
-    title: '入口验收完成',
-    body: '正文',
-    conversationId: conversation,
-    taskId: null,
-  });
-  const briefingRun = randomUUID();
-  const cycleRun = randomUUID();
-  const now = Date.now();
-  app.store.db.prepare('INSERT INTO personal_briefing_runs VALUES(?,?,?,?,?,?,?,?)')
-    .run(userId, briefingRun, 'scheduled', 'test-slot', 'succeeded', now, now, '入口验收旧简报正文');
-  app.store.db.prepare(`
-    INSERT INTO personal_schedule_runs(owner,id,plan_id,slot,task_id,status,summary,scheduled_at,finished_at,config)
-    VALUES(?,?,?,?,?,'succeeded',?,?,?,?)
-  `).run(userId, cycleRun, randomUUID(), 'test-slot', randomUUID(), '入口验收周期正文', now, now,
-    JSON.stringify({ name: '入口验收周期', target: { kind: 'server' } }));
-  const briefing = notice(userId, {
-    kind: 'briefing', title: '入口验收旧简报', body: '正文',
-    target: { type: 'superagent-briefing', runId: briefingRun },
-  });
-  const cycle = notice(userId, {
-    kind: 'briefing', title: '入口验收周期报告', body: '正文',
-    target: { type: 'superagent-cycle', runId: cycleRun },
-  });
+  async function seedEntries(account) {
+    const userId = account.user.id;
+    const conversation = randomUUID();
+    await req('/pi/conversations', account.token, { id: conversation, projectId: null, access: 'read' });
+    await req('/pi/conversations/' + conversation, account.token, { title: '入口验收对话' }, 'PATCH');
+    const mail = notice(userId, {
+      kind: 'mail',
+      title: '入口验收邮件',
+      body: '正文',
+      target: { type: 'mail', mailbox: 'INBOX', uid: 7, revision: 'a'.repeat(64), uidValidity: '1' },
+    });
+    const contacts = notice(userId, { kind: 'friend', title: '入口验收申请', body: '正文', target: { type: 'contacts' } });
+    const task = notice(userId, {
+      kind: 'completed',
+      title: '入口验收完成',
+      body: '正文',
+      conversationId: conversation,
+      taskId: null,
+    });
+    const briefingRun = randomUUID();
+    const cycleRun = randomUUID();
+    const now = Date.now();
+    app.store.db.prepare('INSERT INTO personal_briefing_runs VALUES(?,?,?,?,?,?,?,?)')
+      .run(userId, briefingRun, 'scheduled', 'test-slot', 'succeeded', now, now, '入口验收旧简报正文');
+    app.store.db.prepare(`
+      INSERT INTO personal_schedule_runs(owner,id,plan_id,slot,task_id,status,summary,scheduled_at,finished_at,config)
+      VALUES(?,?,?,?,?,'succeeded',?,?,?,?)
+    `).run(userId, cycleRun, randomUUID(), 'test-slot', randomUUID(), '入口验收周期正文', now, now,
+      JSON.stringify({ name: '入口验收周期', target: { kind: 'server' } }));
+    const briefing = notice(userId, {
+      kind: 'briefing', title: '入口验收旧简报', body: '正文',
+      target: { type: 'superagent-briefing', runId: briefingRun },
+    });
+    const cycle = notice(userId, {
+      kind: 'briefing', title: '入口验收周期报告', body: '正文',
+      target: { type: 'superagent-cycle', runId: cycleRun },
+    });
+    const missingRun = randomUUID();
+    const missingCycle = notice(userId, {
+      kind: 'briefing', title: '已失效的周期通知', body: '正文',
+      target: { type: 'superagent-cycle', runId: missingRun },
+    });
+    return { userId, conversation, mail, contacts, task, briefing, briefingRun, cycle, cycleRun, missingCycle, missingRun };
+  }
+  const { conversation, briefing } = await seedEntries(owner);
   const foreignConversation = randomUUID();
   const foreign = notice(other.user.id, {
     kind: 'completed',
@@ -132,6 +141,14 @@ try {
   });
   for (const width of [375, 320])
     for (const theme of ['light', 'dark']) {
+      // Each cold-start matrix performs repeated launches. Isolate its recipient
+      // from the other viewports and the native owner, leaving real rate limits in force.
+      const account = await req('/auth/register', owner.token, {
+        username: 'entry' + width + theme, displayName: '入口矩阵' + width + theme,
+        password: 'isolated-ui-password', invite: (await req('/auth/invitations', owner.token, {})).code,
+      });
+      const { userId, conversation, mail, contacts, task, briefing, briefingRun, cycle, cycleRun,
+        missingCycle, missingRun } = await seedEntries(account);
       const context = await browser.newContext({
         viewport: { width, height: 900 },
         timezoneId: 'Asia/Shanghai',
@@ -148,12 +165,15 @@ try {
           style.textContent = '.pet-overlay{display:none!important}';
           document.addEventListener('DOMContentLoaded', () => document.head.appendChild(style));
         },
-        { account: { ...owner, server }, theme },
+        { account: { ...account, server }, theme },
       );
       const page = await context.newPage();
       page.setDefaultTimeout(18000);
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
+      page.on('response', res => {
+        if (res.status() === 429) errors.push('Unexpected rate limit on ' + new URL(res.url()).pathname);
+      });
       const where = () =>
         page.evaluate(
           (userId) => ({
@@ -226,9 +246,51 @@ try {
         checks.push('notification-run-' + endpoint);
       }
 
+      if (theme === 'light') {
+        const index = server + '/api/superagent/cycles';
+        const target = index + '?run=' + cycleRun;
+        const stale = index + '?run=' + missingRun;
+        const panel = page.getByRole('dialog', { name: '周期计划' });
+        const report = panel.locator('.sa-cycle-report').filter({ hasText: '入口验收周期' });
+        const requests = [];
+        page.on('request', req => {
+          if (req.url().startsWith(index)) requests.push([req.method(), req.url()]);
+        });
+        const gone = page.waitForResponse(res => res.url() === stale && res.status() === 404);
+        await Promise.all([launch('?notification=' + missingCycle), gone]);
+        await report.locator('summary').waitFor({ timeout: 4000 });
+        await panel.getByText(/通知指向的周期报告已不可用/).waitFor();
+        assert.equal(await panel.locator('.sa-cycle-report[open]').count(), 0);
+        const poll = page.waitForResponse(res => res.url() === index && res.ok());
+        await poll;
+        assert.equal(requests.filter(([, url]) => url === stale).length, 1);
+        assert.ok(await panel.getByText(/通知指向的周期报告已不可用/).isVisible());
+        assert.equal((await where()).overflow, false);
+        await page.screenshot({ path: join(output, `entry-cycle-missing-${width}.png`) });
+        checks.push('missing-report-retains-recent-list-without-redirect-or-repeat');
+
+        // A transient outage must retry the specific report, never a different row.
+        await page.route(target, route => route.fulfill({ status: 503, json: { error: '合成读取中断' } }), { times: 1 });
+        const interrupted = page.waitForResponse(res => res.url() === target && res.status() === 503);
+        await Promise.all([launch('?notification=' + cycle), interrupted]);
+        const retry = panel.getByRole('button', { name: '重新读取', exact: true });
+        await retry.waitFor({ timeout: 2000 });
+        const recovered = page.waitForResponse(res => res.url() === target && res.ok());
+        await retry.click();
+        await recovered;
+        await report.getByText('入口验收周期正文', { exact: true }).waitFor();
+        await report.locator('summary').click();
+        await page.waitForResponse(res => res.url() === target && res.ok());
+        assert.equal(await panel.locator('.sa-cycle-report[open]').count(), 0);
+        assert.equal(await retry.count(), 0);
+        assert.ok(requests.every(([method]) => method === 'GET'));
+        checks.push('retry-specific-cycle-after-outage-without-reopening-or-writing');
+      }
+
       // Warm start: the app is open on another page when a notice is tapped.
       await page.goto(server + '/?notification=' + contacts);
-      await page.locator('.topbar .crumb b').waitFor();
+      // Wait for the notification destination, not the initial startup page's crumb.
+      await page.locator('.topbar .crumb b').filter({ hasText: /^联系人$/ }).waitFor();
       await page.locator('.notification-center > summary').click();
       await page.locator('.notification-list button').filter({ hasText: '入口验收邮件' }).click();
       await page.waitForFunction(() => document.querySelector('.topbar .crumb b')?.textContent === '邮件');
