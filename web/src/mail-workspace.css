@@ -101,35 +101,28 @@
   color: var(--text);
   font: inherit;
 }
-.mail-history-options {
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--border);
-  padding: 8px;
-  font-size: 12px;
-}
-.mail-history-options summary {
-  cursor: pointer;
-  color: var(--muted);
-}
 .mail-history-filter {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 8px;
-  margin-top: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 8px;
 }
-.mail-history-filter button {
+.mail-history-filter .mail-unread-option,
+.mail-history-filter small {
   grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  min-height: 32px;
+}
+.mail-history-filter input[type='checkbox'] {
+  width: auto;
+  accent-color: var(--accent);
+}
+.mail-history-filter small {
+  color: var(--danger);
 }
 .mail-history-more {
   padding: 12px;
   text-align: center;
-}
-.mail-filter-bar .text-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-  font-size: var(--text-xs);
 }
 @media (max-width: 480px) {
   .mail-cache-fields {
@@ -145,25 +138,91 @@
     width: 110px;
   }
 }
-.mail-heading h1 {
-  flex-wrap: wrap;
-  min-width: 0;
+.mail-page .mail-heading {
+  position: relative;
+  z-index: var(--z-popover);
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
 }
-.mail-account {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.mail-heading h1 {
+  margin: 0;
+  gap: 6px;
+  font-size: var(--text-xl);
+  white-space: nowrap;
+}
+.mail-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.mail-toolbar > :is(.primary, .secondary) {
+  min-height: 38px;
+  padding: 8px 12px;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.mail-toolbar .mail-account {
+  overflow-wrap: anywhere;
+  padding: 8px;
+}
+.mail-list-tools > span {
+  margin-right: auto;
+}
+.mail-toolbar .mail-remove-account summary {
+  padding: 8px;
+  cursor: pointer;
+}
+.mail-toolbar .mail-remove-account {
+  color: var(--danger);
+}
+.mail-page .mail-list-tools {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mail-list-tools label {
+  display: grid;
+  place-items: center;
+  min-height: 32px;
+  min-width: 20px;
+}
+.mail-list-tools input {
+  accent-color: var(--accent);
+}
+.mail-page .mail-row {
+  padding: 16px 14px;
+  gap: 10px;
+}
+.mail-page .mail-row-top {
+  margin-bottom: 7px;
+}
+.mail-page .mail-row-meta {
+  margin-top: 7px;
+}
+.mail-page .mail-detail-panel .mail-body {
+  max-width: min(100%, 72ch);
+  margin-inline: auto;
+  box-sizing: border-box;
+  line-height: 1.8;
+}
+.mail-page .mail-summary-card {
+  padding: 10px 12px;
+  background: var(--surface-group);
+  border-radius: var(--radius-md);
+}
+.mail-summary-card .pi-markdown > :first-child {
+  margin-top: 0;
+}
+.mail-summary-card .pi-markdown > :last-child {
+  margin-bottom: 0;
 }
 .mail-detail-heading > div {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.mail-heading > .action-row {
-  flex-wrap: wrap;
-  margin: 0;
-}
 .mail-manage-buttons,
-.mail-filter-bar,
 .mail-folder-editor {
   display: flex;
   align-items: center;
@@ -194,18 +253,6 @@
 .mail-manage-buttons select {
   flex: 1;
   min-width: 90px;
-}
-.mail-filter-bar {
-  justify-content: space-between;
-  font-size: 12px;
-}
-.mail-filter-bar label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.mail-filter-bar input {
-  accent-color: var(--accent);
 }
 .mail-folder-editor {
   margin-bottom: 9px;
@@ -268,9 +315,6 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
 }
 .mail-agent-dialog {
   width: min(760px, 100%);
-}
-.mail-agent-short {
-  display: none;
 }
 .mail-agent-dialog textarea {
   width: 100%;
@@ -432,58 +476,64 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
 .mail-digest > .pi-markdown {
   padding: 0 16px 16px;
 }
-@media (max-width: 768px) {
-  .mail-heading > .action-row {
-    display: grid;
-    grid-template-columns: 1fr 1fr repeat(3, 36px);
-    gap: 5px;
-  }
-  .mail-heading .mail-readonly {
-    display: none;
-  }
-  .mail-heading .primary,
-  .mail-heading .mail-agent-open {
-    padding: 8px;
-    min-width: 0;
-    font-size: 12px;
-  }
-  .mail-agent-label,
-  .mail-account-settings span {
-    display: none;
-  }
-  .mail-agent-short {
-    display: inline;
-  }
-  .mail-heading .mail-account-settings {
-    width: 36px;
-    padding: 8px;
-  }
-  .mail-page {
-    padding: 8px;
-  }
-  .mail-heading {
-    gap: 9px;
+/* 中等宽度下将文件夹选择放到列表上方，给正文保留足够宽度。 */
+@media (max-width: 1200px) {
+  .mail-mobile-folder {
+    grid-column: 1;
+    grid-row: 1;
+    display: flex;
     align-items: center;
-    margin-bottom: 9px;
-  }
-  .mail-heading > div:first-child {
-    flex: 1 1 100%;
-  }
-  .mail-heading h1 {
-    margin: 0;
-    font-size: 20px;
-  }
-  .mail-heading > .action-row {
-    width: 100%;
-    gap: 7px;
-  }
-  .mail-heading .mail-readonly {
-    margin-left: auto;
-  }
-  .mail-heading .primary,
-  .mail-heading .secondary {
+    gap: 8px;
     padding: 8px 12px;
-    min-height: 40px;
+    border-bottom: 1px solid var(--border);
+  }
+  .mail-mobile-folder select {
+    flex: 1;
+    width: 0;
+    border: 0;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    min-height: 32px;
+  }
+  .mail-layout .mail-folders {
+    display: none;
+  }
+}
+@media (min-width: 769px) and (max-width: 1200px) {
+  .mail-workspace .mail-layout {
+    grid-template-columns: clamp(260px, 36%, 320px) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .mail-mobile-folder {
+    border-right: 1px solid var(--border);
+  }
+  .mail-list-panel {
+    grid-column: 1;
+    grid-row: 2;
+    min-height: 0;
+  }
+  .mail-detail-panel {
+    grid-column: 2;
+    grid-row: 1 / -1;
+  }
+}
+@media (max-width: 768px) {
+  .mail-workspace .mail-page {
+    padding: 8px;
+  }
+  .mail-toolbar {
+    gap: 3px;
+  }
+  .mail-toolbar > :is(.primary, .secondary) {
+    min-width: 38px;
+    padding: 8px;
+  }
+  .mail-heading .mail-agent-open > span {
+    display: none;
+  }
+  .mail-page .mail-heading-title {
+    font-size: var(--text-md);
   }
   /* 列表与详情同格叠放：切换只动 transform/opacity，
      隐藏一侧的 visibility 延迟到过渡结束（reduced-motion 由全局兜底瞬时）。 */
@@ -494,9 +544,6 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
     flex: 1;
     height: auto;
     min-height: 240px;
-  }
-  .mail-layout .mail-folders {
-    display: none;
   }
   .mail-section-account {
     margin: 0 2px 10px;
@@ -521,13 +568,6 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
     grid-row: 1;
   }
   .mail-mobile-folder {
-    grid-column: 1;
-    grid-row: 1;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--border);
     transform: translate3d(0, 0, 0);
     opacity: 1;
     visibility: visible;
@@ -535,15 +575,6 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
       transform var(--dur-drawer) var(--ease-out-expo),
       opacity var(--dur-drawer) var(--ease-standard),
       visibility 0s;
-  }
-  .mail-mobile-folder select {
-    flex: 1;
-    width: 0;
-    border: 0;
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-    min-height: 32px;
   }
   .mail-workspace .mail-list-panel {
     grid-column: 1;
@@ -607,8 +638,8 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
   .mail-search input {
     font-size: 16px;
   }
-  .mail-row {
-    padding: 12px 10px;
+  .mail-page .mail-row {
+    padding: 14px 10px;
   }
   .mail-row-top b {
     font-size: var(--text-xs);
@@ -644,10 +675,14 @@ html[data-mobile-viewport] .mail-digest-overlay .mail-digest {
   .mail-summary-card {
     scroll-margin: 8px;
   }
-  .mail-heading button.primary,
-  .mail-heading button.mail-agent-open,
-  .mail-heading button.mail-account-settings {
-    padding: 8px;
+}
+@media (max-width: 360px) {
+  .mail-page:not(.has-phone-sections) .mail-toolbar > .primary span,
+  .mail-heading-identity.has-back .mail-heading-title {
+    display: none;
+  }
+  .mail-history-filter label:not(.mail-unread-option) {
+    grid-column: 1 / -1;
   }
 }
 @media (max-width: 1000px) {

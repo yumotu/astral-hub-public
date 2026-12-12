@@ -1,0 +1,46 @@
+button.toolbar-popover-trigger {
+  flex: none;
+  width: 38px;
+  height: 38px;
+}
+.toolbar-popover-trigger:is([aria-expanded='true'], [data-active]) {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.toolbar-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: var(--z-popover);
+  width: min(310px, 100%);
+  max-height: min(60dvh, 420px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-content);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.toolbar-popover > button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+}
+.toolbar-popover > button:hover {
+  background: var(--surface-state);
+}
+.toolbar-popover :is(button, input, select):focus-visible {
+  outline: 2px solid var(--focus-ring);
+}

@@ -12,14 +12,15 @@ const mediaWidths = (css) => [
 
 test('the plugins page uses the page kit and keeps drag ordering with button alternatives', async () => {
   const main = await read('main.tsx');
+  const plugins = await read('PluginsPage.tsx');
   const css = await read('plugins.css');
   assert.match(main, /import '\.\/page-kit\.css';\nimport '\.\/tarot\.css';\nimport '\.\/plugins\.css';/);
   assert.match(main, /page === 'plugins' \? 'plugins-main page-kit'/);
   // 整张卡片可以拖动，菜单里保留上移、下移作为不用拖动的办法。
-  assert.match(main, /draggable=\{!editor && !wishOpen\}/);
-  assert.match(main, /className="plugin-drag-handle"\s+role="img"\s+aria-label="拖动插件排序"/);
-  assert.match(main, /aria-label=\{`将插件 \$\{p\.name\} 上移`\}/);
-  assert.match(main, /aria-label=\{`将插件 \$\{p\.name\} 下移`\}/);
+  assert.match(plugins, /draggable=\{!editor && !wishOpen\}/);
+  assert.match(plugins, /className="plugin-drag-handle"\s+role="img"\s+aria-label="拖动插件排序"/);
+  assert.match(plugins, /aria-label=\{`将插件 \$\{p\.name\} 上移`\}/);
+  assert.match(plugins, /aria-label=\{`将插件 \$\{p\.name\} 下移`\}/);
   assert.match(css, /\.plugin-item-draggable\.is-drag-over \{/);
   assert.match(css, /\.plugin-drag-handle \{/);
   // 网格：宽于 1100px 三列，769–1100px 两列，不宽于 768px 一列。
@@ -27,14 +28,15 @@ test('the plugins page uses the page kit and keeps drag ordering with button alt
   assert.match(css, /@media \(max-width: 1100px\) \{\s*\.plugin-grid \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
   assert.match(css, /@media \(max-width: 768px\) \{\s*\.plugin-grid \{\s*grid-template-columns: minmax\(0, 1fr\);/);
   // 许愿与接入面板的按钮会展开、收起，关闭后焦点回到按钮。
-  assert.match(main, /aria-expanded=\{wishOpen\}\s+aria-controls="plugin-panel-wish"/);
-  assert.match(main, /aria-expanded=\{editor\}\s+aria-controls="plugin-panel-editor"/);
-  assert.match(main, /aria-label="关闭许愿面板"\s+onClick=\{\(\) => closePanel\('wish'\)\}/);
-  assert.match(main, /\(which === 'wish' \? wishButton : editorButton\)\.current\?\.focus\(\);/);
+  assert.match(plugins, /aria-expanded=\{wishOpen\}\s+aria-controls="plugin-panel-wish"/);
+  assert.match(plugins, /aria-expanded=\{editor\}\s+aria-controls="plugin-panel-editor"/);
+  assert.match(plugins, /aria-label="关闭许愿面板"\s+onClick=\{\(\) => closePanel\('wish'\)\}/);
+  assert.match(plugins, /\(which === 'wish' \? wishButton : editorButton\)\.current\?\.focus\(\);/);
 });
 
 test('the plugins page reports the server sync instead of failing silently', async () => {
   const main = await read('main.tsx');
+  const plugins = await read('PluginsPage.tsx');
   // 插件列表读不到时，连接状态保留，插件页单独提示并可以重新同步。
   assert.match(main, /const \[pluginSync, setPluginSync\] = useState<'idle' \| 'loading' \| 'error'>\('idle'\);/);
   assert.match(main, /setPluginSync\('loading'\);[\s\S]*?setPluginSync\('idle'\);[\s\S]*?\} catch \{\s*setPluginSync\('error'\);/);
@@ -43,12 +45,12 @@ test('the plugins page reports the server sync instead of failing silently', asy
   const refresh = /const refresh = useCallback\(([\s\S]*?)\n  \);/.exec(main)?.[1] ?? '';
   assert.doesNotMatch(refresh, /\/plugins/);
   assert.match(refresh, /await syncPlugins\(s\);/);
-  assert.match(main, /const syncing = connected && pluginSync === 'loading';/);
-  assert.match(main, /<span role="status">正在同步服务器上的插件…<\/span>/);
-  assert.match(main, /className="page-alert plugins-sync-error" role="alert"/);
-  assert.match(main, /<button type="button" className="secondary" onClick=\{syncPlugins\}>\s*重新同步/);
+  assert.match(plugins, /const syncing = connected && pluginSync === 'loading';/);
+  assert.match(plugins, /<span role="status">正在同步服务器上的插件…<\/span>/);
+  assert.match(plugins, /className="page-alert plugins-sync-error" role="alert"/);
+  assert.match(plugins, /<button type="button" className="secondary" onClick=\{syncPlugins\}>\s*重新同步/);
   // 三个内置插件始终在，没有自定义插件时虚线卡片说明这一点。
-  assert.match(main, /<b>\{plugins\.length \? '许愿一个新插件' : '还没有自定义插件'\}<\/b>/);
+  assert.match(plugins, /<b>\{plugins\.length \? '许愿一个新插件' : '还没有自定义插件'\}<\/b>/);
 });
 
 test('plugin styles live in their own file and use tokens', async () => {

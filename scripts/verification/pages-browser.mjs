@@ -145,6 +145,8 @@ async function freshPage(browser, app) {
     colorScheme: 'light',
   });
   await signInContext(context, { server: app.server, owner: app.owner, theme: 'light', autoSync: true });
+  await context.route('**/*', (route) => new URL(route.request().url()).origin === app.server
+    ? route.continue() : route.abort());
   const page = await context.newPage();
   const errors = [];
   // 这里只记录脚本异常；故意制造的失败请求会在控制台留下记录，不算页面异常。
@@ -213,6 +215,8 @@ async function scrollAwayFixed(page) {
 const PHONE_SECTIONS = {
   'social-tab-contacts': '联系人',
   'social-tab-map': '地图',
+  'learning-tab-review': '今日复习',
+  'learning-tab-learn': '知识卡片',
   'learning-tab-wrong': '错题本',
   'tarot-tab-gallery': '图鉴',
   'tarot-tab-history': '手记',
@@ -225,6 +229,7 @@ async function selectTab(page, id) {
     has: page.locator('b').getByText(PHONE_SECTIONS[id], { exact: true }),
   });
   await item.click();
+  await page.locator('.page-section-panel').first().waitFor({ state: 'hidden' });
 }
 async function tabKeys(page, from, to) {
   const fromTab = page.locator(`#${from}`);
@@ -484,7 +489,13 @@ async function learning(page, ctx) {
     selected: document.getElementById('learning-tab-learn')?.getAttribute('aria-selected'),
   }));
   await page.screenshot({ path: resolve(outputDir, `learning-top-${ctx.name}.png`) });
+  ctx.expect(await page.locator('.learning-tab').allTextContents().then((tabs) =>
+    tabs.length === 3 && tabs[0] === '今日复习' && tabs[1] === '知识卡片' && tabs[2].startsWith('错题本')),
+    '学习栏目或顺序不正确');
   if (ctx.mode === 'empty') {
+    await selectTab(page, 'learning-tab-review');
+    await page.getByText('当前没有待复习的题目').waitFor();
+    await selectTab(page, 'learning-tab-learn');
     out.empty = await page.evaluate(() => ({
       records: document.querySelector('.learning-records .learning-empty')?.textContent.trim() ?? '',
       title: document.querySelector('.learning-head h1')?.textContent,
@@ -508,12 +519,29 @@ async function learning(page, ctx) {
     return out;
   }
   ctx.expect(out.top.records >= 3, `学习记录 ${out.top.records} 条`);
+  const filters = page.getByRole('button', { name: '筛选学习内容' });
+  await filters.click();
+  await page.getByLabel('只看来自探索').check();
+  ctx.expect(await page.locator('.learning-record-row').count() === 1 &&
+    await page.locator('.learning-source').innerText() === '来自探索', '探索来源筛选错误');
+  await page.getByRole('button', { name: '清除筛选' }).click();
+  ctx.expect(await page.locator('.learning-record-row').count() === out.top.records, '清空筛选未恢复课程');
+  await selectTab(page, 'learning-tab-review');
+  await page.locator('.learning-wrong-item').first().waitFor();
+  const review = page.locator('.learning-wrong-item');
+  ctx.expect(await review.count() <= 5 && await page.locator('.learning-wrong-item[data-resolved="true"]').count() === 0,
+    '今日复习只应展示最多五道待复习题');
+  await page.locator('.learning-panel').evaluate((panel) => Promise.all(panel.getAnimations().map((a) => a.finished)));
+  await page.screenshot({ path: resolve(outputDir, `review-${ctx.name}.png`) });
+  await selectTab(page, 'learning-tab-learn');
   // 1. 空主题不能生成。
+  await page.getByRole('button', { name: '生成新的讲解' }).click();
   out.formDisabled = await page
     .locator('.learning-form')
     .getByRole('button', { name: '生成讲解与练习' })
     .isDisabled();
   ctx.expect(out.formDisabled, '没有填写主题时也可以生成');
+  await page.getByRole('button', { name: '收起表单' }).click();
   // 2. 打开课程，作答一道还没答过的选择题。
   await page.locator('.learning-record-row').first().click();
   await page.waitForTimeout(1200);
@@ -781,9 +809,9 @@ async function tarot(page, ctx) {
 
 const PET_DOM = '.pet-overlay, .pet-page, [aria-label*="桌宠"]';
 const PET_API = /^\/api\/(?:pets?|yushe\/pet)(?:\/|$)/i;
-const LAZY_ASSET = /\/(?:PiPage|PiMarkdown|MailPage|MailSchedulePage|InvestmentPage|SocialPage|LearningPage|YushePage|ExplorePage|SuperAgentCaretaker|investment-demo|mail-workspace|mail-schedule|investment|social|superagent-caretaker|xterm)-/;
+const LAZY_ASSET = /\/(?:TarotViews|PluginsPage|Gallery|PiPage|PiMarkdown|MailPage|MailSchedulePage|InvestmentPage|SocialPage|LearningPage|YushePage|ExplorePage|SuperAgentCaretaker|investment-demo|mail-workspace|mail-schedule|investment|social|superagent-caretaker|xterm)-/;
 const LAZY_MARKERS = [
-  'pi-message-area', 'mail-detail-panel', 'mail-schedule-page', 'investment-overview-hero',
+  'tarot-draw-page', 'plugins-toolbar', 'pi-message-area', 'mail-detail-panel', 'mail-schedule-page', 'investment-overview-hero',
   'social-conv', 'learning-record-row', 'yushe-hero', 'pet-overlay-sprite', 'pet-page',
 ];
 const assetContents = new Map();
@@ -844,7 +872,135 @@ async function expectBottomNav(page, expect) {
   return geometry;
 }
 
+async function mockMail(page, mode) {
+  const date = '2026-10-12T08:00:00Z';
+  const address = 'reader@example.invalid';
+  const rows = Array.from({ length: mode === 'empty' ? 0 : mode === 'dense' ? 38 : 4 }, (_, i) => ({
+    uid: i + 1, fromAddress: 'team@example.invalid', from: ['项目组', '读书会', '课程助教', '图书馆'][i % 4], to: address,
+    subject: ['本周阅读安排', '周五讨论提纲', '课程资料整理', '借阅提醒'][i % 4].repeat(mode === 'dense' ? 10 : 1),
+    seen: i % 2 === 0, size: 1536, flagged: false, date,
+  }));
+  let fail = mode === 'dense';
+  await page.route('**/api/mail/**', (route) => {
+    const url = new URL(route.request().url());
+    const reply = (json) => route.fulfill({ json });
+    switch (url.pathname.slice('/api/mail/'.length)) {
+      case 'account':
+        return reply({ account: { address, provider: 'qq', providerLabel: 'QQ', createdAt: date, updatedAt: date } });
+      case 'cache':
+        return reply({ settings: { cacheMB: 128, retentionDays: 365, pageSize: 50 }, usage: { entries: 0, bytes: 0 } });
+      case 'mailboxes':
+        return reply({ mailboxes: [
+          { path: 'INBOX', name: '收件箱', unread: rows.length / 2 },
+          { path: 'Archive', name: '归档', unread: 0 },
+        ] });
+      case 'messages': {
+        if (fail && url.searchParams.get('limit') === '50') {
+          fail = false;
+          return route.fulfill({ status: 503, json: { error: '合成邮箱暂时不可用' } });
+        }
+        const messages = url.searchParams.get('mailbox') === 'Archive' ? []
+          : url.searchParams.get('unread') === '1' ? rows.filter((row) => !row.seen) : rows;
+        return reply({ messages, total: messages.length, hasMore: false, uidValidity: '1' });
+      }
+      case 'messages/1':
+        return reply({ ...rows[0], text: '周五下午三点讨论阅读笔记。'.repeat(18), attachments: [], hasHtml: false });
+      case 'messages/1/summarize':
+        return reply({ summary: '周五下午三点讨论阅读笔记。' });
+      default:
+        return route.fallback();
+    }
+  });
+}
+
+async function checkMail(page, ctx) {
+  const { expect, name, mode } = ctx;
+  const toolbar = page.locator('.mail-toolbar');
+  await toolbar.waitFor();
+  const button = (label) => toolbar.getByRole('button', { name: label, exact: true });
+  const shot = (part) => page.screenshot({ path: resolve(outputDir, `mail-${part}-${name}.png`) });
+  const inside = async (loc) => loc.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth + 1 && box.top >= 0 && box.bottom <= innerHeight &&
+      el.scrollWidth <= el.clientWidth + 1;
+  });
+  if (mode === 'dense') {
+    await page.locator('.mail-page [role="alert"]').waitFor();
+    expect(await page.locator('.mail-empty-list').count() === 0, '读取失败时误报空邮箱');
+    await shot('error');
+    await button('邮件同步').click();
+    await button('刷新邮件').click();
+  }
+  await page.locator(mode === 'empty' ? '.mail-empty-list' : '.mail-row').first().waitFor();
+  expect(await inside(page.locator('.mail-heading')) && await toolbar.evaluate((el) =>
+    new Set([...el.querySelectorAll(':scope > button')].map((b) => Math.round(b.getBoundingClientRect().top))).size === 1
+  ), '邮件工具栏换行或超出屏幕');
+  await shot('list');
+  const folder = page.getByLabel('选择邮件文件夹');
+  if (mode === 'normal' && await folder.isVisible()) {
+    await folder.selectOption('Archive');
+    await page.locator('.mail-empty-list').waitFor();
+    await folder.selectOption('INBOX');
+    await page.locator('.mail-row').first().waitFor();
+  }
+  await button('邮件账号').click();
+  const popup = toolbar.getByRole('dialog');
+  expect(await inside(popup) && (await popup.innerText()).includes('reader@example.invalid'), '账号弹层不可达');
+  await page.keyboard.press('Escape');
+  expect(await button('邮件账号').evaluate((el) => document.activeElement === el), '关闭弹层后焦点丢失');
+  await button('筛选邮件').click();
+  expect(await inside(popup), '筛选弹层不可达');
+  await page.getByLabel('邮件开始日期').fill('2026-10-12');
+  await page.getByLabel('邮件结束日期').fill('2026-10-11');
+  expect(await button('应用筛选').isDisabled(), '倒置日期仍允许提交');
+  await shot('filter');
+  await page.getByLabel('邮件结束日期').fill('2026-10-13');
+  await page.getByLabel('只看未读').check();
+  const filter = page.waitForRequest((req) => {
+    const url = new URL(req.url());
+    return url.pathname === '/api/mail/messages' && url.searchParams.get('unread') === '1' &&
+      url.searchParams.get('since') === '2026-10-12' && url.searchParams.get('before') === '2026-10-13';
+  });
+  await button('应用筛选').click();
+  await filter;
+  if (mode === 'empty') {
+    await page.getByText('没有符合条件的邮件。').waitFor();
+    return;
+  }
+  await page.waitForFunction(() => document.querySelectorAll('.mail-row').length > 0 && !document.querySelector('.mail-row:not(.unread)'));
+  await button('筛选邮件').click();
+  await button('清除筛选').click();
+  await page.locator('[data-mail-uid="1"]').click();
+  const body = page.locator('.mail-detail-panel .mail-body');
+  await body.waitFor();
+  await page.getByRole('button', { name: 'AI 速览' }).click();
+  await page.locator('#mail-message-summary').waitFor();
+  await shot('summary');
+  expect(await body.evaluate((el) => {
+    const measure = document.createElement('span');
+    measure.style.cssText = 'position:absolute;visibility:hidden;width:72ch';
+    el.append(measure);
+    const limit = measure.getBoundingClientRect().width;
+    measure.remove();
+    return el.scrollWidth <= el.clientWidth + 1 && el.clientWidth <= limit + 1 &&
+      (innerWidth <= 768 || el.clientWidth >= 300);
+  }), '邮件正文横向溢出、过窄或超过 72ch');
+  await page.getByRole('button', { name: '收起摘要' }).click();
+  if (ctx.phone) {
+    await page.getByRole('button', { name: '返回邮件列表' }).click();
+    await page.locator('[data-mail-uid="1"]').waitFor();
+  }
+}
+
 async function mockPageData(page, mode) {
+  // Simulate the optional source field without touching the server's fixture or schema.
+  await page.route('**/api/learning/lessons', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    if (data.lessons?.length) data.lessons[0].source = 'explore';
+    return route.fulfill({ response, json: data });
+  });
+  await mockMail(page, mode);
   const connection = {
     configured: true, mode: 'bridge', state: 'connected', enabled: true, label: '合成鱼社',
     capabilities: ['memory', 'pet', 'chat', 'qq'],
@@ -1103,10 +1259,11 @@ async function shellPages(page, ctx, cold) {
         await checkExploreQuote(page, ctx);
       }
     }
+    if (id === 'mail') await checkMail(page, ctx);
     if (id === 'yushe') await checkYushe(page, ctx, ctx.mutations);
   }
   await navTo(page, '载入插件', ctx.phone);
-  await page.locator('.plugins-main').waitFor();
+  await page.locator('.plugins-main .plugins-toolbar').waitFor();
   expect(!(await page.locator('main').innerText()).includes('桌宠'), '插件管理仍显示桌宠');
   await noPet('插件管理');
   if (ctx.phone) await page.getByRole('navigation', { name: '底部导航' }).getByRole('button', { name: /^更多/ }).click();
@@ -1178,7 +1335,8 @@ try {
         const mutations = await mockPageData(page, round.tag);
         page.on('pageerror', (e) => errors.push(String(e.message).slice(0, 200)));
         page.on('console', (m) => {
-          const expected = round.tag === 'dense' && m.location().url === app.server + '/api/yushe' &&
+          const expected = round.tag === 'dense' && (m.location().url === app.server + '/api/yushe' ||
+            m.location().url === app.server + '/api/mail/messages?mailbox=INBOX&limit=50') &&
             m.text().includes('503');
           if (m.type() === 'error' && !expected) errors.push(m.text().slice(0, 200));
         });

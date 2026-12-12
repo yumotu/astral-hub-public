@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 const read = (name) => readFile(new URL(`../web/src/${name}`, import.meta.url), 'utf8');
 
-test('shell mounts motion.css before style.css and keeps the four-tab navigation contract', async () => {
+test('shell mounts motion.css before style.css and keeps the primary navigation contract', async () => {
   const main = await read('main.tsx');
   const panels = await read('MobilePanels.tsx');
 
@@ -14,14 +14,15 @@ test('shell mounts motion.css before style.css and keeps the four-tab navigation
   assert.match(main, /<MobileBottomNav\b/);
   assert.match(main, /<CommandPalette\b/);
   assert.match(main, /superagent: caretakerUnread/);
-  // 主导航四项带副标题、短标签、aria-current 与可访问名称。
-  for (const label of ['Personal Agent', '智能助手', '工作台', '联系人'])
-    assert.ok(main.includes(`label: '${label}'`), `missing nav label ${label}`);
-  assert.match(main, /rail: '管家'/);
+  const navigation = await read('shell/navigation.ts');
+  // 主导航五项带副标题、短标签、aria-current 与可访问名称。
+  for (const label of ['星屿', '智能助手', '探索', '工作台', '联系人'])
+    assert.ok(navigation.includes(`label: '${label}'`), `missing nav label ${label}`);
+  assert.match(navigation, /rail: '星屿'/);
   assert.match(main, /aria-current=\{page === n\.id \? 'page' : undefined\}/);
   assert.match(main, /className=\{`nav-item \$\{page === n\.id \? 'active' : ''\}`\}/);
   // 关注雷达明确是 SuperAgent 的动态视图。
-  assert.match(main, /name: '关注雷达', description: 'SuperAgent 动态视图'/);
+  assert.match(navigation, /name: '关注雷达', description: 'SuperAgent 动态视图'/);
   // 冗余装饰块彻底移除。
   assert.doesNotMatch(main, /sidebar-note/);
   // 汉堡按钮保留在 DOM 供原生测试点击，但不再由 CSS 显示。
@@ -67,7 +68,7 @@ test('command palette exposes Cmd/Ctrl+K, the shared trigger and grouped entries
 });
 
 test('sidebar plugin shelf collapses to an icon grid with a per-account preference', async () => {
-  const main = await read('main.tsx');
+  const main = await read('shell/SidebarPluginShelf.tsx');
   const css = await read('assistant-deepseek.css');
 
   assert.match(main, /aria-label=\{collapsed \? '展开插件入口' : '折叠插件入口'\}/);
@@ -149,4 +150,21 @@ test('reduced motion preference is mirrored onto the document element', async ()
   assert.match(main, /removeAttribute\('data-motion'\)/);
   assert.match(main, /query\.addEventListener\('change', sync\)/);
   assert.match(main, /query\.removeEventListener\('change', sync\)/);
+});
+
+test('the shell defers tarot, gallery and plugin management until navigation', async () => {
+  const main = await read('main.tsx');
+  assert.ok(main.trimEnd().split('\n').length < 1600);
+  for (const [component, module] of [
+    ['TarotHeader', 'TarotViews'],
+    ['Tarot', 'TarotViews'],
+    ['History', 'TarotViews'],
+    ['Gallery', 'Gallery'],
+    ['Plugins', 'PluginsPage'],
+  ]) {
+    assert.ok(main.includes(`const ${component} = lazy(() => import('./${module}')`), component);
+    assert.ok(main.indexOf(`<${component}`) > main.indexOf('<Suspense fallback={<PageLoading'));
+  }
+  assert.doesNotMatch(main, /function (?:Tarot|ReadingView|ReadingDetail|History|Plugins|SidebarPluginShelf)\(/);
+  assert.match(main, /import \{ SidebarPluginShelf \} from '\.\/shell\/SidebarPluginShelf'/);
 });

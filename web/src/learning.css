@@ -53,10 +53,38 @@
   top: 0;
   z-index: var(--z-sticky);
   display: flex;
-  margin: 0 -20px;
-  padding: 0 20px;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
   background: var(--surface-group);
   border-bottom: 1px solid var(--border);
+}
+.learning-tabs {
+  position: relative;
+  display: flex;
+}
+.learning-tabbar > .toolbar-popover-trigger {
+  margin-left: auto;
+}
+.learning-tabs + .learning-new {
+  margin-left: auto;
+  min-height: 38px;
+}
+.learning-new ~ .toolbar-popover-trigger {
+  margin-left: 0;
+}
+.learning-running {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.learning-form[hidden] {
+  display: none;
+}
+#learning-lesson-title {
+  scroll-margin-top: 72px;
 }
 .learning-tab {
   display: inline-flex;
@@ -664,26 +692,32 @@
 /* ---------- 学习记录 ---------- */
 .learning-record-list {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 12px;
   margin: 0;
-  padding: 0;
+  padding: 14px;
   list-style: none;
 }
 .learning-record {
-  border-top: 1px solid var(--border);
-}
-.learning-record:first-child {
-  border-top: 0;
+  min-width: 0;
 }
 .learning-record-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 4px 12px;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  gap: 12px;
   align-items: start;
   width: 100%;
-  padding: 12px 14px;
+  height: 100%;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-group);
   color: var(--text);
   text-align: left;
   transition: background-color var(--dur-fast) var(--ease-standard);
+}
+.learning-record-copy .learning-source {
+  color: var(--accent);
 }
 .learning-record-row:hover {
   background: var(--surface-soft);
@@ -736,10 +770,11 @@
   color: var(--muted);
 }
 .learning-record-side {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 6px 10px;
 }
 .learning-record-toggle {
@@ -1025,17 +1060,27 @@
     padding-inline: 12px;
   }
   .deepseek-shell .learning-head,
-  .deepseek-shell .learning-tabbar {
+  .deepseek-shell .learning-tabs {
     display: none;
   }
+  .deepseek-shell .learning-tabs + .learning-new {
+    margin-left: 0;
+    margin-right: auto;
+  }
   .deepseek-shell .learning-panel {
-    padding-top: 0;
+    padding-top: 12px;
   }
 }
 
 /* ---------- 窄屏手机 ---------- */
 @media (max-width: 480px) {
+  .learning-tab > svg,
+  .learning-tab-count {
+    display: none;
+  }
   .learning-tab {
+    font-size: var(--text-xs);
+    padding-inline: 5px;
     flex: 1;
     justify-content: center;
     margin-right: 0;
@@ -1057,12 +1102,8 @@
     padding-left: 12px;
     padding-right: 12px;
   }
-  .learning-record-row {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-  .learning-record-side {
-    grid-column: 2;
-    justify-content: flex-start;
+  .learning-record-list {
+    padding: 10px;
   }
   .learning-wrong-head {
     grid-template-columns: minmax(0, 1fr) auto;

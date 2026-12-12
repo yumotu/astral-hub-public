@@ -1,3 +1,4 @@
+import { ToolbarPopover } from './shell/ToolbarPopover';
 import { useBackLayer } from './back-navigation';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -15,6 +16,7 @@ import {
   Mail,
   PenLine,
   RefreshCw,
+  ListFilter,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -84,6 +86,69 @@ type MailMessage = {
   truncated?: boolean;
   attachments: { filename: string; size: number; contentType: string }[];
 };
+
+type MailFilters = { since: string; before: string; unread: boolean };
+
+function MailFilterForm({
+  current,
+  busy,
+  apply,
+}: {
+  current: MailFilters;
+  busy: boolean;
+  apply: (filters: MailFilters) => void;
+}) {
+  const [draft, setDraft] = useState(current);
+  const invalid = draft.since && draft.before && draft.since >= draft.before;
+  return (
+    <form
+      className="mail-history-filter"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!invalid && !busy) apply(draft);
+      }}
+    >
+      <label>
+        开始日期
+        <input
+          type="date"
+          aria-label="邮件开始日期"
+          value={draft.since}
+          onChange={(event) => setDraft({ ...draft, since: event.target.value })}
+        />
+      </label>
+      <label>
+        结束日期（不含）
+        <input
+          type="date"
+          aria-label="邮件结束日期"
+          value={draft.before}
+          onChange={(event) => setDraft({ ...draft, before: event.target.value })}
+        />
+      </label>
+      {invalid && <small role="alert">结束日期须晚于开始日期</small>}
+      <label className="mail-unread-option">
+        <input
+          type="checkbox"
+          checked={draft.unread}
+          onChange={(event) => setDraft({ ...draft, unread: event.target.checked })}
+        />
+        只看未读
+      </label>
+      <button
+        className="secondary"
+        type="button"
+        disabled={busy}
+        onClick={() => apply({ since: '', before: '', unread: false })}
+      >
+        清除筛选
+      </button>
+      <button className="primary" disabled={busy || !!invalid}>
+        应用筛选
+      </button>
+    </form>
+  );
+}
 
 function formatBytes(value: number) {
   if (!value) return '';
@@ -503,6 +568,18 @@ export function MailPage({
     setDigest('');
     setDigestMessages([]);
     setBusy((current) => (current === 'digest' ? '' : current));
+  }
+
+  function applyFilters({ unread, ...range }: MailFilters) {
+    resetSelection();
+    setUnread(unread);
+    setSince(range.since);
+    setBefore(range.before);
+    setBusy('list');
+    setError('');
+    void loadMessages(mailbox, query, true, unread, false, range)
+      .catch((e) => setError(e.message))
+      .finally(() => setBusy(''));
   }
 
   function mailBack() {
@@ -1050,56 +1127,123 @@ export function MailPage({
                 <ChevronLeft size={18} />
               </button>
             )}
-            <span className="mail-heading-title">邮件 <span className="mail-account">{account.address}</span></span>
+            <span className="mail-heading-title">邮件</span>
           </h1>
         </div>
-        <div className="action-row">
-          <button className="primary" onClick={(event) => openComposer(event.currentTarget, null)}>
-            <PenLine size={15} />
-            写邮件
+        <div className="mail-toolbar">
+          <button
+            className="primary"
+            aria-label="写邮件"
+            onClick={(event) => openComposer(event.currentTarget, null)}
+          >
+            <PenLine size={16} />
+            <span>写邮件</span>
           </button>
           <button
             className="secondary mail-agent-open"
             aria-label="打开邮件 Agent"
+            title="打开邮件 Agent"
             onClick={() => {
               setAgentSuggestion('');
               setAgentOpen(true);
             }}
           >
-            <Bot size={15} />
-            <span className="mail-agent-label">邮件 Agent</span>
-            <span className="mail-agent-short">Agent</span>
+            <Bot size={17} />
+            <span>邮件 Agent</span>
           </button>
-          <span className="mail-readonly">
-            <ShieldCheck size={14} />
-            移动/删除需确认
-          </span>
-          <button
-            className="icon-btn"
-            aria-label="刷新邮件"
-            disabled={!!busy}
-            onClick={() => void refreshMail()}
+          <ToolbarPopover
+            label="筛选邮件"
+            icon={<ListFilter size={18} />}
+            active={!!(unread || since || before)}
           >
-            <RefreshCw size={17} />
-          </button>
-          <button
-            className="secondary mail-account-settings"
-            aria-label="邮件账号设置"
-            onClick={() => setSetup(true)}
+            {(close) => (
+              <MailFilterForm
+                current={{ since, before, unread }}
+                busy={!!busy}
+                apply={(filters) => {
+                  close();
+                  applyFilters(filters);
+                }}
+              />
+            )}
+          </ToolbarPopover>
+          <ToolbarPopover
+            label="邮件同步"
+            icon={
+              busy === 'list' ? (
+                <LoaderCircle className="spin" size={17} />
+              ) : (
+                <RefreshCw size={17} />
+              )
+            }
           >
-            <UserRound size={16} />
-            <span>账号</span>
-          </button>
-          <button
-            className="icon-btn"
-            aria-label="整理邮件文件夹"
-            onClick={() => setFolderEditor(!folderEditor)}
-          >
-            <FolderCog size={17} />
-          </button>
+            {(close) => (
+              <>
+                <small>
+                  {cachedAt
+                    ? `列表更新于 ${new Date(cachedAt).toLocaleString('zh-CN')}`
+                    : '暂无缓存'}
+                </small>
+                <button
+                  disabled={!!busy}
+                  onClick={() => {
+                    close();
+                    void refreshMail();
+                  }}
+                >
+                  <RefreshCw size={16} /> 刷新邮件
+                </button>
+                <button
+                  onClick={() => {
+                    close();
+                    setCacheOpen(!cacheOpen);
+                  }}
+                >
+                  <SlidersHorizontal size={16} /> 缓存设置
+                </button>
+              </>
+            )}
+          </ToolbarPopover>
+          <ToolbarPopover label="邮件账号" icon={<UserRound size={18} />}>
+            {(close) => (
+              <>
+                <b className="mail-account">{account.address}</b>
+                <button
+                  onClick={() => {
+                    close();
+                    setSetup(true);
+                  }}
+                >
+                  <UserRound size={16} /> 邮件账号设置
+                </button>
+                <button
+                  onClick={() => {
+                    close();
+                    setFolderEditor(!folderEditor);
+                  }}
+                >
+                  <FolderCog size={16} /> 整理邮件文件夹
+                </button>
+                <details className="mail-remove-account">
+                  <summary>移除账号</summary>
+                  <p>移除后将清除本机邮件缓存。</p>
+                  <button
+                    className="secondary"
+                    disabled={!!busy}
+                    onClick={() => {
+                      close();
+                      void removeAccount();
+                    }}
+                  >
+                    <Trash2 size={16} /> 确认移除
+                  </button>
+                </details>
+                <small className="mail-readonly">移动或删除邮件前需确认</small>
+              </>
+            )}
+          </ToolbarPopover>
         </div>
       </header>
-
       {cacheOpen && (
         <MailCacheSettings
           settings={settings}
@@ -1225,74 +1369,10 @@ export function MailPage({
               <small>{item.path}</small>
             </button>
           ))}
-          <button
-            className="mail-remove-account"
-            disabled={busy === 'remove'}
-            onClick={() => void removeAccount()}
-          >
-            <Trash2 size={14} />
-            移除账号
-          </button>
         </aside>
 
         <section className="mail-list-panel" inert={listHidden} aria-hidden={listHidden || undefined}>
           <div className="mail-list-tools">
-            <span
-              title={
-                cachedAt ? `缓存更新于 ${new Date(cachedAt).toLocaleString('zh-CN')}` : undefined
-              }
-            >
-              {selectedUids.size ? `已选 ${selectedUids.size} 封` : `${messages.length} 封邮件`}
-              {cachedAt > 0 && (
-                <small className="mail-cache-note">{busy === 'list' ? '更新中…' : '已缓存'}</small>
-              )}
-            </span>
-            <button
-              className="secondary"
-              onClick={() => {
-                setAgentSuggestion(
-                  '整理当前选择和筛选范围的邮件，按主题、来源和用途合理分类，优先使用已有文件夹；需要时创建新文件夹。请分页查看历史邮件，保留不确定的邮件，先预览分组方案供我确认，再实际创建和移动，报告实际完成数量。',
-                );
-                setAgentOpen(true);
-              }}
-            >
-              <FolderCog size={14} />
-              分类整理
-            </button>
-            <button
-              className="secondary"
-              disabled={!!busy || !messages.length}
-              onClick={() => void makeDigest()}
-            >
-              {busy === 'digest' ? (
-                <LoaderCircle size={14} className="spin" />
-              ) : (
-                <Sparkles size={14} />
-              )}
-              摘要
-            </button>
-          </div>
-          <div className="mail-filter-bar">
-            <label>
-              <input
-                type="checkbox"
-                checked={unread}
-                onChange={(e) => {
-                  const value = e.target.checked;
-                  setUnread(value);
-                  resetSelection();
-                  setBusy('list');
-                  void loadMessages(mailbox, query, false, value)
-                    .catch((e) => setError(e.message))
-                    .finally(() => setBusy(''));
-                }}
-              />
-              只看未读
-            </label>
-            <button className="text-link" onClick={() => setCacheOpen(!cacheOpen)}>
-              <SlidersHorizontal size={14} />
-              缓存设置
-            </button>
             <label>
               <input
                 type="checkbox"
@@ -1308,8 +1388,41 @@ export function MailPage({
                   )
                 }
               />
-              全选
+              <span className="sr-only">全选</span>
             </label>
+            <span
+              title={
+                cachedAt ? `缓存更新于 ${new Date(cachedAt).toLocaleString('zh-CN')}` : undefined
+              }
+            >
+              {selectedUids.size ? `已选 ${selectedUids.size} 封` : `${messages.length} 封邮件`}
+              {cachedAt > 0 && busy === 'list' && <small className="mail-cache-note">更新中…</small>}
+            </span>
+            <button
+              className="secondary"
+              aria-label="分类整理"
+              onClick={() => {
+                setAgentSuggestion(
+                  '整理当前选择和筛选范围的邮件，按主题、来源和用途合理分类，优先使用已有文件夹；需要时创建新文件夹。请分页查看历史邮件，保留不确定的邮件，先预览分组方案供我确认，再实际创建和移动，报告实际完成数量。',
+                );
+                setAgentOpen(true);
+              }}
+            >
+              <FolderCog size={14} />
+              整理
+            </button>
+            <button
+              className="secondary"
+              disabled={!!busy || !messages.length}
+              onClick={() => void makeDigest()}
+            >
+              {busy === 'digest' ? (
+                <LoaderCircle size={14} className="spin" />
+              ) : (
+                <Sparkles size={14} />
+              )}
+              摘要
+            </button>
           </div>
           {selectedUids.size > 0 && managementButtons([...selectedUids])}
           <form
@@ -1334,43 +1447,6 @@ export function MailPage({
               搜索
             </button>
           </form>
-          <details className="mail-history-options">
-            <summary>按收件日期筛选历史邮件</summary>
-            <form
-              className="mail-history-filter"
-              onSubmit={(event) => {
-                event.preventDefault();
-                resetSelection();
-                setBusy('list');
-                setError('');
-                void loadMessages(mailbox, query, true)
-                  .catch((e) => setError(e.message))
-                  .finally(() => setBusy(''));
-              }}
-            >
-              <label>
-                从
-                <input
-                  type="date"
-                  aria-label="邮件开始日期"
-                  value={since}
-                  onChange={(e) => setSince(e.target.value)}
-                />
-              </label>
-              <label>
-                至（不含当天）
-                <input
-                  type="date"
-                  aria-label="邮件结束日期"
-                  value={before}
-                  onChange={(e) => setBefore(e.target.value)}
-                />
-              </label>
-              <button className="secondary" disabled={!!busy}>
-                筛选
-              </button>
-            </form>
-          </details>
           <div className="mail-list" ref={mailList} role="list">
             {busy === 'list' && !messages.length && (
               <div className="mail-loading" role="status">
@@ -1378,8 +1454,8 @@ export function MailPage({
                 正在读取邮件…
               </div>
             )}
-            {!busy && !messages.length && (
-              <div className="mail-empty-list">这个文件夹没有可显示的邮件。</div>
+            {!busy && !error && !messages.length && (
+              <div className="mail-empty-list">{unread || since || before || query ? '没有符合条件的邮件。' : '这个文件夹没有可显示的邮件。'}</div>
             )}
             {messages.map((item) => (
               <div
@@ -1518,7 +1594,7 @@ export function MailPage({
                   ) : (
                     <Sparkles size={14} />
                   )}
-                  {busy === 'summary' ? '正在生成摘要…' : summary ? '查看摘要' : 'AI 摘要'}
+                  {busy === 'summary' ? '正在生成摘要…' : summaryOpen ? '收起速览' : 'AI 速览'}
                   {summary && (
                     <ChevronDown size={13} className={summaryOpen ? 'mail-summary-expanded' : ''} />
                   )}
@@ -1538,7 +1614,7 @@ export function MailPage({
                   }
                 >
                   <PenLine size={14} />
-                  回复 · Agent 辅助撰写
+                  回复
                 </button>
               </div>
               {managementButtons([message.uid])}
@@ -1551,7 +1627,7 @@ export function MailPage({
                   <div className="mail-ai-card-head">
                     <h3>
                       <Sparkles size={14} />
-                      邮件摘要
+                      AI 速览
                     </h3>
                     <div className="action-row">
                       <button className="text-link" onClick={() => void copy(summary, 'summary')}>

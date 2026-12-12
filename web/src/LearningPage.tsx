@@ -14,6 +14,8 @@ import {
   CircleAlert,
   CircleCheck,
   GraduationCap,
+  CalendarCheck,
+  ListFilter,
   History,
   LoaderCircle,
   RotateCcw,
@@ -26,6 +28,7 @@ import { peekAPI, setAPICache } from './resource-cache';
 import { PiMarkdown } from './PiMarkdown';
 import { useBackLayer } from './back-navigation';
 import { useOptionalMobilePanels } from './MobilePanels';
+import { ToolbarPopover } from './shell/ToolbarPopover';
 import { PageSectionPanel } from './PageSectionPanel';
 import type { AuthSession, Settings } from './types';
 import './learning.css';
@@ -56,6 +59,7 @@ type Attempt = {
   createdAt: string;
 };
 type Lesson = {
+  source?: 'explore';
   id: string;
   topic: string;
   title: string;
@@ -80,11 +84,12 @@ type Wrong = {
   updatedAt: string;
 };
 type Tone = 'accent' | 'success' | 'warning' | 'danger' | undefined;
-const TABS = ['learn', 'wrong'] as const;
+const TABS = ['review', 'learn', 'wrong'] as const;
 type Tab = (typeof TABS)[number];
 // 学习的栏目。手机上从右侧栏目面板切换，不再在页面顶部占一行。
 const LEARNING_SECTIONS = [
-  { id: 'learn', label: '学习与练习', description: '生成讲解与练习题', icon: BookOpen },
+  { id: 'review', label: '今日复习', description: '优先练习易错题', icon: CalendarCheck },
+  { id: 'learn', label: '知识卡片', description: '生成讲解或继续练习', icon: BookOpen },
   { id: 'wrong', label: '错题本', description: '做错过的题目', icon: RotateCcw },
 ] as const;
 const LEVELS = [
@@ -142,7 +147,7 @@ function Inline({
         ) : tone === 'success' ? (
           <CircleCheck />
         ) : (
-          <span className="learning-dot" />
+          <LoaderCircle size={16} className="spin" />
         )}
       </span>
       <span className="learning-inline-copy">
@@ -381,7 +386,7 @@ function Exercise({
       {busy && (
         <div className="learning-feedback" data-tone="info" role="status">
           <b>
-            <span className="learning-dot" aria-hidden="true" />
+            <LoaderCircle size={14} className="spin" aria-hidden="true" />
             正在判题
           </b>
           <p>问答题由 AI 按评分要点批改，通常需要一些时间。</p>
@@ -538,8 +543,12 @@ export function LearningPage({
     [level, setLevel] = useState<string>(saved.level || 'beginner'),
     [choiceCount, setChoiceCount] = useState<string>(String(saved.choiceCount ?? 2)),
     [shortCount, setShortCount] = useState<string>(String(saved.shortCount ?? 1)),
-    [tab, setTab] = useState<Tab>(saved.tab === 'wrong' ? 'wrong' : 'learn'),
+    [tab, setTab] = useState<Tab>(TABS.includes(saved.tab) ? saved.tab : 'learn'),
     [selected, setSelected] = useState<string>(saved.selected || '');
+  const [formOpen, setFormOpen] = useState(!!saved.topic && !saved.selected);
+  const [lessonLevel, setLessonLevel] = useState('');
+  const [exploreOnly, setExploreOnly] = useState(false);
+  const [questionKind, setQuestionKind] = useState('');
   const [lessons, setLessons] = useState<Lesson[]>(
       () => peekAPI<{ lessons: Lesson[] }>(settings, '/learning/lessons')?.lessons || [],
     ),
@@ -639,9 +648,9 @@ export function LearningPage({
     }
   }
   useBackLayer(
-    !!selected || tab === 'wrong',
+    !!selected || tab !== 'learn',
     () => {
-      if (selected) {
+      if (tab === 'learn' && selected) {
         setSelected('');
         setLesson(null);
       } else setTab('learn');
@@ -768,6 +777,15 @@ export function LearningPage({
       clearTimeout(timer);
     };
   }, [settings, session, selected]);
+  const focusLesson = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusLesson.current || tab !== 'learn' || !lesson || lesson.id !== selected) return;
+    const title = document.getElementById('learning-lesson-title');
+    if (!title) return;
+    title.focus({ preventScroll: true });
+    title.scrollIntoView({ block: 'start' });
+    focusLesson.current = false;
+  }, [lesson, selected, tab, formOpen]);
   // 切换标签页时指示条滑到当前标签下方。
   useLayoutEffect(() => {
     const bar = tabbar.current?.querySelector<HTMLElement>('.learning-tab-bar');
@@ -822,6 +840,8 @@ export function LearningPage({
       );
       setAPICache(settings, '/learning/lessons/' + r.lesson.id, r);
       if (alive.current) {
+        focusLesson.current = true;
+        setFormOpen(false);
         setSelected(r.lesson.id);
         setLesson(r.lesson);
         setTab('learn');
@@ -874,8 +894,8 @@ export function LearningPage({
   function tabKeys(event: KeyboardEvent<HTMLButtonElement>) {
     let next: Tab | null = null;
     if (event.key === 'ArrowRight' || event.key === 'ArrowLeft')
-      next = tab === 'learn' ? 'wrong' : 'learn';
-    else if (event.key === 'Home') next = 'learn';
+      next = TABS[(TABS.indexOf(tab) + (event.key === 'ArrowRight' ? 1 : -1) + TABS.length) % TABS.length];
+    else if (event.key === 'Home') next = 'review';
     else if (event.key === 'End') next = 'wrong';
     else return;
     event.preventDefault();
@@ -897,6 +917,17 @@ export function LearningPage({
     mastered = questions.filter((q) => lesson?.attempts?.some((a) => a.questionId === q.id && a.passed))
       .length,
     generating = busy === 'generate';
+  const cards = lessons.filter((item) =>
+    (!lessonLevel || item.level === lessonLevel) && (!exploreOnly || item.source === 'explore'),
+  );
+  const matches = wrong.filter((item) => !questionKind || item.question.kind === questionKind);
+  // 当前接口没有复习日程，按答错次数和最近练习时间排序。
+  const review = matches
+    .filter((item) => !item.resolved)
+    .sort((a, b) => b.wrongCount - a.wrongCount || a.updatedAt.localeCompare(b.updatedAt))
+    .slice(0, 5);
+  const exercises = tab === 'review' ? review : matches;
+  const running = lessons.filter((item) => item.status === 'generating').length;
   const sectionCounts: Partial<Record<Tab, number>> = {
     ...(settled.lessons && !lessonsNext && !(error && !lessons.length) ? { learn: lessons.length } : {}),
     ...(settled.wrong && !wrongNext && !(error && !wrong.length) ? { wrong: pending } : {}),
@@ -906,7 +937,7 @@ export function LearningPage({
       {mobilePanels && (
         <PageSectionPanel
           title="学习栏目"
-          trigger={LEARNING_SECTIONS.find((item) => item.id === tab)?.label ?? '学习与练习'}
+          trigger={LEARNING_SECTIONS.find((item) => item.id === tab)?.label ?? '知识卡片'}
           sections={LEARNING_SECTIONS.map(({ id, label, description, icon: Icon }) => ({
             id,
             label,
@@ -924,49 +955,142 @@ export function LearningPage({
         </span>
         <div className="learning-head-copy">
           <h1>学习</h1>
-          <p>把知识讲明白，练习后再检查哪里需要巩固。</p>
+          <p>从知识卡片继续练习，或复习还没掌握的题目。</p>
         </div>
       </header>
-      <div className="learning-tabbar" role="tablist" aria-label="学习功能" ref={tabbar}>
-        <button
-          type="button"
-          role="tab"
-          className="learning-tab"
-          data-tab="learn"
-          id="learning-tab-learn"
-          aria-selected={tab === 'learn'}
-          aria-controls="learning-panel"
-          tabIndex={tab === 'learn' ? 0 : -1}
-          onClick={() => switchTab('learn')}
-          onKeyDown={tabKeys}
-        >
-          <BookOpen size={16} aria-hidden="true" />
-          <span>学习与练习</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="learning-tab"
-          data-tab="wrong"
-          id="learning-tab-wrong"
-          aria-selected={tab === 'wrong'}
-          aria-controls="learning-panel"
-          tabIndex={tab === 'wrong' ? 0 : -1}
-          onClick={() =>
-            switchTab('wrong')
+      <div className="learning-tabbar">
+        <div className="learning-tabs" role="tablist" aria-label="学习功能" ref={tabbar}>
+          {LEARNING_SECTIONS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              className="learning-tab"
+              data-tab={id}
+              id={`learning-tab-${id}`}
+              aria-selected={tab === id}
+              aria-controls="learning-panel"
+              tabIndex={tab === id ? 0 : -1}
+              onClick={() => switchTab(id)}
+              onKeyDown={tabKeys}
+            >
+              <Icon size={16} aria-hidden="true" />
+              <span>{label}</span>
+              {id === 'wrong' && sectionCounts.wrong !== undefined && (
+                <span className="learning-tab-count" aria-label={`${pending} 道待复习`}>
+                  {pending}
+                </span>
+              )}
+            </button>
+          ))}
+          <span className="learning-tab-bar" aria-hidden="true" />
+        </div>
+        {tab === 'learn' && (
+          <button
+            type="button"
+            className="page-link learning-new"
+            aria-expanded={formOpen}
+            aria-controls="learning-create"
+            onClick={() => {
+              setFormOpen(!formOpen);
+              if (!formOpen)
+                requestAnimationFrame(() =>
+                  document.getElementById('learning-create')?.scrollIntoView({ block: 'nearest' }),
+                );
+            }}
+          >
+            <Sparkles size={16} aria-hidden="true" />
+            {formOpen ? '收起表单' : '生成新的讲解'}
+          </button>
+        )}
+        {(generating || running > 0) && (
+          <small className="learning-running" role="status">
+            <LoaderCircle size={14} className="spin" aria-hidden="true" />
+            {generating ? '提交中' : `${running} 份生成中`}
+          </small>
+        )}
+        <ToolbarPopover
+          key={tab}
+          label="筛选学习内容"
+          icon={<ListFilter size={18} />}
+          active={
+            tab === 'learn'
+              ? !!lessonLevel || exploreOnly
+              : !!questionKind || (tab === 'wrong' && resolved)
           }
-          onKeyDown={tabKeys}
         >
-          <RotateCcw size={16} aria-hidden="true" />
-          <span>错题本</span>
-          {/* 读取失败时还不知道有多少错题，不显示数字。 */}
-          {settled.wrong && !(error && !wrong.length) && (
-            <span className="learning-tab-count" aria-label={`${pending} 道待复习`}>
-              {pending}
-            </span>
+          {(close) => (
+            <>
+              {tab === 'learn' ? (
+                <>
+                  <label className="learning-field">
+                    <span>课程难度</span>
+                    <select
+                      className="standard-input"
+                      value={lessonLevel}
+                      onChange={(event) => setLessonLevel(event.target.value)}
+                    >
+                      <option value="">全部难度</option>
+                      {LEVELS.map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="learning-check">
+                    <input
+                      type="checkbox"
+                      checked={exploreOnly}
+                      onChange={(event) => setExploreOnly(event.target.checked)}
+                    />
+                    只看来自探索
+                  </label>
+                </>
+              ) : (
+                <>
+                  <label className="learning-field">
+                    <span>题型</span>
+                    <select
+                      className="standard-input"
+                      value={questionKind}
+                      onChange={(event) => setQuestionKind(event.target.value)}
+                    >
+                      <option value="">全部题型</option>
+                      <option value="choice">选择题</option>
+                      <option value="short">简答题</option>
+                    </select>
+                  </label>
+                  {tab === 'wrong' && (
+                    <label className="learning-check">
+                      <input
+                        type="checkbox"
+                        checked={resolved}
+                        onChange={(event) => setResolved(event.target.checked)}
+                      />
+                      包含已掌握的题目
+                    </label>
+                  )}
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (tab === 'learn') {
+                    setLessonLevel('');
+                    setExploreOnly(false);
+                  } else {
+                    setQuestionKind('');
+                    if (tab === 'wrong') setResolved(false);
+                  }
+                  close();
+                }}
+              >
+                清除筛选
+              </button>
+            </>
           )}
-        </button>
-        <span className="learning-tab-bar" aria-hidden="true" />
+        </ToolbarPopover>
       </div>
       {error && (
         <div className="page-alert" role="alert">
@@ -988,6 +1112,8 @@ export function LearningPage({
         {tab === 'learn' ? (
           <>
             <form
+              id="learning-create"
+              hidden={!formOpen}
               className="page-card learning-card learning-card-sectioned learning-form"
               noValidate
               aria-labelledby="learning-form-title"
@@ -1114,10 +1240,11 @@ export function LearningPage({
                     <div className="learning-lesson-head">
                       <div className="learning-lesson-heading">
                         <span className="learning-kicker">讲解与题目</span>
-                        <h2 id="learning-lesson-title">{lesson.title}</h2>
+                        <h2 id="learning-lesson-title" tabIndex={-1}>{lesson.title}</h2>
                         <p className="learning-lesson-meta">
                           {lesson.status === 'ready' ? '讲解与练习已保存' : '讲解已保存 · 练习准备中'} ·{' '}
                           {dateLabel(lesson.createdAt)}生成
+                          {lesson.source === 'explore' && <Pill tone="accent">来自探索</Pill>}
                           <button
                             type="button"
                             className="page-link"
@@ -1204,21 +1331,28 @@ export function LearningPage({
                       <History size={16} aria-hidden="true" />
                       学习记录
                     </h2>
-                    {lessons.length > 0 && <small>共 {lessons.length} 条 · 生成在后台继续</small>}
+                    {lessons.length > 0 && <small>{cards.length} 条{lessonsNext ? ' · 仅已加载' : ''}</small>}
                   </div>
-                  {lessons.length ? (
+                  {cards.length ? (
                     <ul className="learning-record-list">
-                      {lessons.map((l) => (
+                      {cards.map((l) => (
                         <li className="learning-record" data-status={l.status} key={l.id}>
                           <button
                             type="button"
                             className="learning-record-row"
                             aria-current={selected === l.id ? 'true' : undefined}
-                            onClick={() => setSelected(l.id)}
+                            onClick={() => {
+                              if (selected === l.id && lesson) {
+                                document.getElementById('learning-lesson-title')?.scrollIntoView({ block: 'start' });
+                              } else {
+                                focusLesson.current = true;
+                                setSelected(l.id);
+                              }
+                            }}
                           >
                             <span className="learning-record-icon" aria-hidden="true">
                               {l.status === 'generating' ? (
-                                <span className="learning-dot" />
+                                <LoaderCircle size={16} className="spin" />
                               ) : l.status === 'ready' ? (
                                 <BookOpen />
                               ) : (
@@ -1226,6 +1360,7 @@ export function LearningPage({
                               )}
                             </span>
                             <span className="learning-record-copy">
+                              {l.source === 'explore' && <small className="learning-source">来自探索</small>}
                               <b>{l.title}</b>
                               <small>
                                 {l.status === 'ready'
@@ -1269,6 +1404,14 @@ export function LearningPage({
                         </li>
                       ))}
                     </ul>
+                  ) : lessons.length ? (
+                    <div className="learning-empty">
+                      <strong>已加载的课程中没有匹配的卡片</strong>
+                      <button type="button" className="page-link" onClick={() => {
+                        setExploreOnly(false);
+                        setLessonLevel('');
+                      }}>查看全部卡片</button>
+                    </div>
                   ) : error && !lessons.length ? (
                     <LoadFailed what="学习记录" onRetry={() => void retryLoad()} />
                   ) : (
@@ -1364,27 +1507,31 @@ export function LearningPage({
         ) : wrong.length ? (
           <section className="learning-wrong">
             <div className="learning-wrong-toolbar">
-              <label className="learning-check">
-                <input
-                  type="checkbox"
-                  checked={resolved}
-                  onChange={(e) => setResolved(e.target.checked)}
-                />
-                包含已掌握的题目
-              </label>
-              <span className="learning-wrong-summary">
-                待复习 <b className="learning-num">{pending}</b> · 已掌握{' '}
-                <b className="learning-num">{wrong.length - pending}</b>
-              </span>
+              {tab === 'review' ? (
+                <span className="learning-wrong-summary">今日复习 · {review.length} 题</span>
+              ) : (
+                <span className="learning-wrong-summary">
+                  {wrongNext && '已加载 · '}待复习 <b className="learning-num">{pending}</b>
+                  {resolved && <> · 已掌握 <b className="learning-num">{wrong.length - pending}</b></>}
+                </span>
+              )}
             </div>
             <p className="learning-note">
-              未达到 80 分自动收录；再练达到 80 分后标为已掌握，历史仍保留。
+              {tab === 'review'
+                ? '从已加载的待复习题目中，优先选出答错次数最多的 5 题。'
+                : '未达到 80 分自动收录，再练达到 80 分后标为已掌握。'}
             </p>
-            <ul className="learning-wrong-list">
-              {wrong.map((w) => (
-                <WrongItem key={w.lessonId + w.questionId} item={w} viewKey={viewKey} onGrade={grade} />
-              ))}
-            </ul>
+            {exercises.length ? (
+              <ul className="learning-wrong-list">
+                {exercises.map((w) => (
+                  <WrongItem key={w.lessonId + w.questionId} item={w} viewKey={viewKey} onGrade={grade} />
+                ))}
+              </ul>
+            ) : (
+              <div className="page-card learning-card learning-empty">
+                {questionKind ? '已加载的题目中没有匹配项' : '当前没有待复习的题目'}
+              </div>
+            )}
             {wrongNext && (
               <button
                 type="button"
@@ -1405,11 +1552,11 @@ export function LearningPage({
             <span className="learning-empty-icon" aria-hidden="true">
               <BookOpen />
             </span>
-            <strong>错题本是空的</strong>
+            <strong>{tab === 'review' ? '当前没有待复习的题目' : '错题本是空的'}</strong>
             <p>练习中答错的题会自动收进错题本；重新练习答对后标为已掌握。</p>
             <button type="button" className="secondary" onClick={() => switchTab('learn')}>
               <BookOpen size={16} aria-hidden="true" />
-              去学习与练习
+              去知识卡片
             </button>
           </div>
         )}

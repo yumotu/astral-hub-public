@@ -64,16 +64,22 @@ test('tabs in the three pages are real tabs that follow the arrow keys', async (
     assert.match(text, /role="tabpanel"/);
     // 只数 JSX 里的标签元素，不数字符串里的选择器。
     const tabs = (text.match(/^\s+role="tab"$/gm) || []).length;
-    assert.ok(tabs >= 2, `${name} 的标签不足两个`);
+    if (name === 'LearningPage.tsx') {
+      assert.equal(tabs, 1, '学习栏目使用统一的标签模板');
+      assert.match(text, /LEARNING_SECTIONS\.map\(\(\{ id, label, icon: Icon \}\) => \(\s*<button/);
+      for (const label of ['今日复习', '知识卡片', '错题本'])
+        assert.ok(text.includes(`label: '${label}'`), `缺少学习栏目 ${label}`);
+    } else assert.ok(tabs >= 2, `${name} 的标签不足两个`);
     assert.equal((text.match(new RegExp(`aria-controls="${panel}"`, 'g')) || []).length, tabs);
     assert.match(text, /onKeyDown=\{tabKeys\}/);
     assert.match(text, /event\.key === 'ArrowRight'/);
   }
   const main = await read('main.tsx');
-  assert.match(main, /className="tarot-tabs"\s+role="tablist"/);
-  assert.match(main, /role="tab"\s+aria-selected=\{page === t\.id\}\s+aria-controls="tarot-panel"/);
+  const views = await read('TarotViews.tsx');
+  assert.match(views, /className="tarot-tabs"\s+role="tablist"/);
+  assert.match(views, /role="tab"\s+aria-selected=\{page === t\.id\}\s+aria-controls="tarot-panel"/);
   assert.match(main, /<div id="tarot-panel" role="tabpanel" aria-labelledby=\{`tarot-tab-\$\{page\}`\}>/);
-  assert.match(main, /e\.key === 'ArrowRight'/);
+  assert.match(views, /e\.key === 'ArrowRight'/);
   // 图鉴与手记的标签显示真实的数量。
   assert.match(main, /counts=\{\{ gallery: deck\.length, history: history\.length \}\}/);
 });
@@ -104,7 +110,7 @@ test('the learning page shows a loading state and keeps its form padding', async
 });
 
 test('the tarot pages wrap titles between phrases and stack spreads on narrow phones', async () => {
-  const main = await read('main.tsx');
+  const main = await read('TarotViews.tsx');
   assert.match(main, /<span>\{head\.title\[0\]\}<\/span> <em>\{head\.title\[1\]\}<\/em>/);
   const css = await read('tarot.css');
   assert.match(css, /\.tarot-title span,\s*\.tarot-title em \{\s*display: inline-block;/);
@@ -150,7 +156,7 @@ test('styles that only matched the old contacts and tarot markup are gone', asyn
   for (const name of ['.surface {', '.section-title {', '.text-link {', '.action-row {', '.card-gallery {', '.classic-card {'])
     assert.ok(base.includes(name), `style.css 丢失了通用规则 ${name}`);
   // 打开详情后关闭时，焦点回到打开它的位置。
-  const main = await read('main.tsx');
+  const main = await read('TarotViews.tsx');
   assert.match(main, /\.tarot-note\[data-note="\$\{openerRef\.current\}"\] \.tarot-note-open/);
   assert.match(await read('Gallery.tsx'), /openerRef\.current\.focus\(\);/);
 });
