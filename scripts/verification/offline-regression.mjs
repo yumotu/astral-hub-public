@@ -67,6 +67,7 @@ const suites = {
     'agenda-limit',
     'agenda-calendar-export',
     'cycle-editor',
+    'cycle-confirm',
     'cycle-history',
     'cycle-receipts',
   ],

@@ -16,7 +16,7 @@ import {
 import { api } from './data';
 import { manualFeedback, manualRequests } from './cycle-receipts';
 import { loadSession, serverIdentity } from './session';
-import { cycleFields, cycleState, cycleTargetValue, hasCycleTarget, rebaseCycle } from './cycle-editor';
+import { canConfirmCycle, cycleFields, cycleState, cycleTargetValue, hasCycleTarget, rebaseCycle } from './cycle-editor';
 import type { Settings } from './types';
 import { executionUsageLabel } from '../../shared/superagent-presentation.mjs';
 import { cycleOccurrence } from '../../shared/cycle-timing.mjs';
@@ -81,7 +81,12 @@ type Template = {
   time: string;
 };
 type ReportPage = { runs: Run[]; nextReport?: string | null };
-type Snapshot = ReportPage & { plans: CyclePlan[]; templates: Template[] };
+type Snapshot = ReportPage & {
+  plans: CyclePlan[];
+  templates: Template[];
+  waitingCount?: number;
+  olderWaiting?: Run[];
+};
 type Computer = {
   deviceId: string;
   projectId: string;
@@ -174,6 +179,7 @@ export function SuperAgentCycles({
   demo = false,
   reportId,
   onOpenTask,
+  onViewTask,
   onReturnChat,
 }: {
   settings: Settings;
@@ -181,6 +187,7 @@ export function SuperAgentCycles({
   demo?: boolean;
   reportId?: string;
   onOpenTask?: (id: string, origin?: 'server' | 'computer' | 'remote' | 'dph') => void;
+  onViewTask?: (id: string) => void;
   onReturnChat?: (taskId?: string) => void;
 }) {
   const demoState = usePersonalDemo();
@@ -213,13 +220,14 @@ export function SuperAgentCycles({
   const [conflict, setConflict] = useState(false);
   const [editing, setEditing] = useState<CyclePlan | null>(null);
   const [confirming, setConfirming] = useState<{
-    planId: string;
+    plan: CyclePlan;
     action: 'delete' | 'revoke';
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [showAllRuns, setShowAllRuns] = useState(false);
+  const [showWaiting, setShowWaiting] = useState(false);
   const [requestedReport, setRequestedReport] = useState<string>();
   // Polling owns the latest snapshot. History keeps only one page and the IDs
   // needed to go back, so a newer run cannot shift an open older page.
@@ -236,9 +244,11 @@ export function SuperAgentCycles({
     setPaging(false);
     setPageError(null);
     setHistory(null);
+    setShowWaiting(false);
   }
   useLayoutEffect(() => {
     latestReports();
+    setConfirming(null);
     return () => { pageRead.current?.abort(); };
   }, [active, settings.url, settings.sessionToken, demo, reportId]);
   useLayoutEffect(() => {
@@ -382,7 +392,7 @@ export function SuperAgentCycles({
   }, [active, reportId]);
   useEffect(() => {
     if (!active || !requestedReport) return;
-    if ((history || pageRead.current || pageError) && !reports.current.has(requestedReport)) {
+    if ((showWaiting || history || pageRead.current || pageError) && !reports.current.has(requestedReport)) {
       latestReports();
       return;
     }
@@ -398,7 +408,7 @@ export function SuperAgentCycles({
       // Subsequent polling must not reopen a collapsed report or steal focus.
       setRequestedReport(undefined);
     }
-  }, [active, requestedReport, snapshot.runs, showAllRuns, history, pageError, paging]);
+  }, [active, requestedReport, snapshot.runs, showAllRuns, history, pageError, paging, showWaiting]);
   async function perform(action?: () => Promise<void>, saving = false) {
     if (operation.current) return;
     operation.current = true;
@@ -419,7 +429,10 @@ export function SuperAgentCycles({
     } catch (e) {
       if (saving && editing && [404, 409].includes((e as { status?: number })?.status ?? 0))
         setConflict(true);
-      else setError(e instanceof Error ? e.message : '操作失败，请刷新核对。');
+      else {
+        setError(e instanceof Error ? e.message : '操作失败，请刷新核对。');
+        if (!saving && (e as { status?: number })?.status === 409) setReload(n => n + 1);
+      }
     } finally {
       operation.current = false;
       setBusy(false);
@@ -581,7 +594,9 @@ export function SuperAgentCycles({
           })()
         : '电脑 ' + target.deviceId + ' / ' + target.projectId;
   const page = history ?? snapshot;
-  const displayedRuns = showAllRuns
+  const waiting = [...snapshot.runs.filter(run => run.status === 'waiting_user'), ...(snapshot.olderWaiting ?? [])];
+  const waitingCount = snapshot.waitingCount ?? waiting.length;
+  const displayedRuns = showWaiting ? waiting : showAllRuns
     ? page.runs
     : [...snapshot.runs]
         .sort((a, b) => Number(b.status === 'waiting_user') - Number(a.status === 'waiting_user'))
@@ -592,10 +607,17 @@ export function SuperAgentCycles({
         <div>
           <h3>周期跟进</h3>
           <p>
-            {snapshot.plans.length
-              ? `${snapshot.plans.length} 个计划 · ${snapshot.runs.filter((run) => run.status === 'waiting_user').length} 项待确认`
+            {snapshot.plans.length || waitingCount
+              ? `${snapshot.plans.length} 个计划 · ${waitingCount} 项待确认`
               : '按时整理，结果回到管家。'}
           </p>
+          {!!waiting.length && !showWaiting && <button type="button" className="sa-personal-action"
+            onClick={() => {
+              latestReports();
+              setShowAllRuns(true);
+              setShowWaiting(true);
+              setRequestedReport(waiting[0].id);
+            }}>查看待确认运行</button>}
         </div>
         <button
           type="button"
@@ -914,18 +936,18 @@ export function SuperAgentCycles({
       )}
       <div className="sa-cycle-reports">
         <div className="sa-cycle-reports-heading">
-          <h3 ref={reportHeading} tabIndex={-1}>{history ? '历史运行' : '最近运行'}</h3>
-          {(history || snapshot.runs.length > 2) && (
+          <h3 ref={reportHeading} tabIndex={-1}>{showWaiting ? '待确认运行' : history ? '历史运行' : '最近运行'}</h3>
+          {(showWaiting || history || snapshot.runs.length > 2) && (
             <button
               type="button"
               className="sa-personal-action"
               onClick={() => { latestReports(); setShowAllRuns(!showAllRuns); }}
             >
-              {showAllRuns ? '收起记录' : '查看全部运行'}
+              {showWaiting ? '返回最近运行' : showAllRuns ? '收起记录' : '查看全部运行'}
             </button>
           )}
         </div>
-        {showAllRuns && (history || page.nextReport || pageError) && (
+        {!showWaiting && showAllRuns && (history || page.nextReport || pageError) && (
           <div className="sa-cycle-pager" role="group" aria-label="运行记录翻页" aria-busy={paging}>
             {history && <small>第 {history.trail.length + 1} 页 · 按打开时的状态显示</small>}
             {(history || pageError) && <button type="button" className="sa-personal-action"
@@ -958,7 +980,12 @@ export function SuperAgentCycles({
               </small>
             </summary>
             <p>{run.summary || run.attention || '结果将自动同步到这里和管家对话。'}</p>
-            {run.status === 'waiting_user' && onReturnChat && (
+            {run.status === 'waiting_user' && run.taskId && onViewTask && (
+              <button type="button" className="sa-personal-action" onClick={() => onViewTask(run.taskId)}>
+                查看待确认任务
+              </button>
+            )}
+            {run.status === 'waiting_user' && !onViewTask && onReturnChat && (
               <button
                 type="button"
                 className="sa-personal-action"
@@ -982,8 +1009,8 @@ export function SuperAgentCycles({
             )}
           </details>
         ))}
-        {!displayedRuns.length && <p className="sa-personal-empty">{history ? '没有更早的运行。' : '暂无运行报告。'}</p>}
-        {showAllRuns && displayedRuns.length > 8 && (history || page.nextReport) && (
+        {!displayedRuns.length && <p className="sa-personal-empty">{showWaiting ? '当前没有待确认的运行。' : history ? '没有更早的运行。' : '暂无运行报告。'}</p>}
+        {!showWaiting && showAllRuns && displayedRuns.length > 8 && (history || page.nextReport) && (
           <button type="button" className="sa-personal-action" onClick={() => {
             reportHeading.current?.focus({ preventScroll: true });
             reportHeading.current?.scrollIntoView({ block: 'start' });
@@ -993,6 +1020,8 @@ export function SuperAgentCycles({
       <div className="sa-cycle-list">
         <h3 className="sa-cycle-section-title">我的计划</h3>
         {snapshot.plans.map((plan) => {
+          const confirmed = confirming?.plan.id === plan.id ? confirming : null;
+          const stale = confirmed && !canConfirmCycle(confirmed.plan, plan, confirmed.action);
           const pending = !demo && requests.read(plan.id);
           const matchesPending = (run: Run) => run.planId === plan.id && run.slot === 'manual:' + pending;
           const report = pending && (snapshot.runs.find(matchesPending) ?? history?.runs.find(matchesPending));
@@ -1044,10 +1073,10 @@ export function SuperAgentCycles({
                     : '本期触发后将向你申请独立后台授权'}
               </p>
             )}
-            {confirming?.planId === plan.id ? (
+            {confirmed ? (
               <div className="sa-cycle-confirm" role="alert">
                 <span>
-                  {confirming.action === 'delete'
+                  {stale ? '计划或授权已更新，原确认已失效。请取消后核对最新内容。' : confirmed.action === 'delete'
                     ? '确认删除计划？（历史报告保留）'
                     : '确认撤销后台授权？（在途任务将停止）'}
                 </span>
@@ -1063,14 +1092,14 @@ export function SuperAgentCycles({
                   <button
                     type="button"
                     className="sa-cycle-confirm-danger"
-                    disabled={busy}
+                    disabled={busy || !!stale}
                     onClick={() => {
-                      const action = confirming.action;
+                      if (stale) return;
                       setConfirming(null);
-                      void change(plan, action);
+                      void change(confirmed.plan, confirmed.action);
                     }}
                   >
-                    {confirming.action === 'delete' ? '确认删除' : '确认撤销'}
+                    {confirmed.action === 'delete' ? '确认删除' : '确认撤销'}
                   </button>
                 </div>
               </div>
@@ -1120,7 +1149,7 @@ export function SuperAgentCycles({
                   type="button"
                   className="sa-cycle-danger-trigger"
                   disabled={busy}
-                  onClick={() => setConfirming({ planId: plan.id, action: 'delete' })}
+                  onClick={() => setConfirming({ plan, action: 'delete' })}
                 >
                   <Trash2 size={13} />
                   删除
@@ -1130,7 +1159,7 @@ export function SuperAgentCycles({
                     type="button"
                     className="sa-cycle-danger-trigger"
                     disabled={busy}
-                    onClick={() => setConfirming({ planId: plan.id, action: 'revoke' })}
+                    onClick={() => setConfirming({ plan, action: 'revoke' })}
                   >
                     撤销后台授权
                   </button>

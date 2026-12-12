@@ -83,7 +83,11 @@ export function createDemoCycles(dataset, tasks, agendaItems) {
         runs.push(requested);
       }
       const nextReport = state.runs.length > 50 ? runs[49].id : null;
-      return reply({ plans: state.plans, runs, nextReport, templates: state.templates });
+      const waiting = state.runs.filter(run => run.status === 'waiting_user');
+      const visible = new Set(runs.map(run => run.id));
+      const olderWaiting = waiting.filter(run => !visible.has(run.id));
+      return reply({ plans: state.plans, runs, nextReport, templates: state.templates,
+        waitingCount: waiting.length, olderWaiting });
     }
     const lookup = key => state.plans.find(p => p.id === key);
     const existing = id && lookup(id);

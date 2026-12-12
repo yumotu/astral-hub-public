@@ -628,7 +628,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const priorCards = useRef(new Set<string>());
   const sourceTrigger = useRef<HTMLButtonElement | null>(null);
   const sourceRead = useRef<AbortController | null>(null);
-  const [sourceState, setSourceState] = useState<{ item: Item; error?: string } | null>(null);
+  const [sourceState, setSourceState] = useState<{ item: Pick<Item, 'sourceRef'>; error?: string } | null>(null);
   useEffect(() => {
     if (!available) setSourceState(null);
     return () => sourceRead.current?.abort();
@@ -1292,6 +1292,10 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             active: true,
             reportId: follow.reportId,
             onOpenTask: props.onOpenTask,
+            onViewTask: (id: string) => {
+              closeDetail();
+              void readSource({ sourceRef: { type: 'task', id } });
+            },
           });
       setDetail({ title: follow.legacyReport ? '简报' : '周期计划', body });
     } else {
@@ -1355,7 +1359,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     setSourceState(null);
   }
 
-  async function readSource(item: Item) {
+  async function readSource(item: Pick<Item, 'sourceRef'>) {
     const { type, id } = item.sourceRef;
     const controller = new AbortController();
     sourceRead.current?.abort();
@@ -1533,6 +1537,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       h('small', { role: 'status' }, taskStatus),
       h('strong', null, task.title),
       task.attention && h('p', null, task.attention),
+      task.authorizationRequest?.backgroundPlanId &&
+        h('p', null, '这项申请仅限对应的周期计划。请在原管家中核对权限与时长。'),
       task.status === 'running' &&
         (piDelegation?.output || (reply?.id === task.id && reply.text)) &&
         h('p', null, piDelegation?.output || reply?.text),
@@ -1551,6 +1557,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           task.authorizationRequest.projectId,
         ),
       actions(
+        task.authorizationRequest?.backgroundPlanId &&
+          button('前往原管家核对', props.onLegacy),
         openCurrent && button('打开执行记录', () => openTask(task)),
         active(task) &&
           !!task.revision &&

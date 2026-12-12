@@ -21,6 +21,12 @@ export function cycleFields(plan: CyclePlan): CycleDraft {
   };
 }
 
+export function canConfirmCycle(original: CyclePlan, current: CyclePlan, action: 'delete' | 'revoke') {
+  if (original.id !== current.id || original.revision !== current.revision) return false;
+  return action === 'delete' || (!!original.authorization?.active && !!current.authorization?.active &&
+    original.backgroundLeaseId === current.backgroundLeaseId);
+}
+
 export function cycleTargetValue(target: CycleDraft['target']) {
   if (target.kind === 'computer') return target.deviceId + ':' + target.projectId;
   return (target.runtime === 'DPH' ? 'dph:' : 'server:') + (target.projectId ?? '');

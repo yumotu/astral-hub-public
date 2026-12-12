@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createApp } from '../server/index.mjs';
 import { cycleOccurrence } from '../shared/cycle-timing.mjs';
 import { cycleSummary } from '../server/personal-schedules.mjs';
+import { createSuperAgent } from '../server/superagent.mjs';
 const day = 86400000;
 test('cycle history reads stable fifty-row pages by owner without dispatch or reconciliation', async (t) => {
   const f = await fixture(t);
@@ -43,6 +44,45 @@ test('cycle history reads stable fifty-row pages by owner without dispatch or re
   assert.equal((await older('bad')).code, 400);
   assert.equal((await older(ids[49], '')).code, 401);
   assert.deepEqual(snapshot(), before);
+});
+test('pending cycle approvals include reports at positions 50 and 51, independently of pinned notifications', async t => {
+  const f = await fixture(t);
+  const db = f.app.store.db;
+  const ledger = createSuperAgent(db);
+  const owner = f.owner.user.id;
+  const a = await f.plan({enabled:false});
+  const b = await f.plan({enabled:false});
+  const insert = db.prepare(`INSERT INTO personal_schedule_runs
+    (owner,id,plan_id,slot,task_id,status,scheduled_at,config,notified)
+    VALUES(?,?,?,?,?,?,?,?,1)`);
+  const taskId = randomUUID(), id = randomUUID();
+  ledger.create(owner, {id: taskId, title:'核对历史报告', input:'合成输入', runtime:'Pi'});
+  ledger.report(owner, taskId, {revision:1, status:'waiting_user', attention:'确认合成记录'});
+  insert.run(owner,id,a.id,id,taskId,'waiting_user',1700000000000,JSON.stringify(a));
+  const newer = () => insert.run(owner,randomUUID(),b.id,randomUUID(),randomUUID(),'succeeded',
+    1700000000001,JSON.stringify(b));
+  for (let i=0;i<49;i++) newer();
+  const path = '/superagent/cycles';
+  const at50 = await f.req(path);
+  assert.equal(at50.runs[49].id, id);
+  assert.equal(at50.waitingCount, 1);
+  assert.deepEqual(at50.olderWaiting, []);
+  newer();
+  const at51 = await f.req(path);
+  assert.equal(at51.runs.length, 50);
+  assert.equal(at51.waitingCount, 1);
+  assert.deepEqual(at51.olderWaiting.map(run => run.id), [id]);
+  const pinned = await f.req(path + '?run=' + id);
+  assert.equal(pinned.waitingCount, 1);
+  assert.deepEqual(pinned.olderWaiting, []);
+  assert.equal(pinned.nextReport, at51.nextReport);
+  const other = await f.req(path, null, 'GET', f.other.token);
+  assert.equal(other.waitingCount, 0);
+  assert.deepEqual(other.olderWaiting, []);
+  ledger.report(owner, taskId, {revision:2, status:'cancelled'});
+  const resolved = await f.req(path);
+  assert.equal(resolved.waitingCount, 0);
+  assert.deepEqual(resolved.olderWaiting, []);
 });
 const heldControllers = new Set();
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));

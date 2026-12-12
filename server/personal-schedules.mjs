@@ -322,9 +322,10 @@ export function createPersonalSchedules(
     const { revision } = cycleRevisionSchema.parse(input);
     const row = get(owner, uuid.parse(id));
     if (row.revision !== revision) throw fail(409, '计划已更新，请刷新。');
-    db.prepare(
-      'UPDATE personal_schedules SET archived=1,enabled=0,next_run_at=NULL,pending_slot=NULL,pending_at=NULL,revision=revision+1 WHERE owner=? AND id=?',
-    ).run(owner, id);
+    const saved = db.prepare(
+      'UPDATE personal_schedules SET archived=1,enabled=0,next_run_at=NULL,pending_slot=NULL,pending_at=NULL,revision=revision+1 WHERE owner=? AND id=? AND revision=? AND archived=0',
+    ).run(owner, id, revision);
+    if (!saved.changes) throw fail(409, '计划已更新，请刷新。');
     if (row.lease_id) await computer.revokeBackground(owner, id, row.lease_id);
     const running = activeRun(owner, id);
     if (running) await stopRun(running);
@@ -657,7 +658,15 @@ export function createPersonalSchedules(
       const input = req.method === 'GET' ? null : await body(req, { maxBytes: 20000 });
       if (!id && req.method === 'GET') {
         await reconcile();
-        json(200, snapshot(actor.id, url.searchParams.get('run') || undefined));
+        const current = snapshot(actor.id, url.searchParams.get('run') || undefined);
+        // A notification can pin one older report. Keep the paging boundary and
+        // the model-facing snapshot untouched, and return each waiting run once.
+        const waiting = db.prepare(
+          "SELECT * FROM personal_schedule_runs WHERE owner=? AND status='waiting_user' ORDER BY scheduled_at DESC,rowid DESC",
+        ).all(actor.id);
+        const visible = new Set(current.runs.map(run => run.id));
+        const olderWaiting = waiting.filter(row => !visible.has(row.id)).map(runView);
+        json(200, { ...current, waitingCount: waiting.length, olderWaiting });
       } else if (!id && req.method === 'POST') json(201, { plan: create(actor.id, input) });
       else if (id && !action && req.method === 'PATCH')
         json(200, { plan: await update(actor.id, id, input) });

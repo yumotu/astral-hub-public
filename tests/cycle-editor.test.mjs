@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cycleFields, cycleState, cycleTargetValue, hasCycleTarget, rebaseCycle } from '../web/src/cycle-editor.ts';
+import { canConfirmCycle, cycleFields, cycleState, cycleTargetValue, hasCycleTarget, rebaseCycle } from '../web/src/cycle-editor.ts';
 
 const plan = {
   id: 'p', name: '周报', template: 'custom', prompt: '原提示', cadence: 'weekly', date: null,
@@ -8,6 +8,17 @@ const plan = {
   target: { kind: 'server', projectId: 'P1' }, enabled: true, historyCount: 3, goalId: null,
   conversationId: null, revision: 1, backgroundLeaseId: 'internal', nextRunAt: 'hidden',
 };
+
+test('a confirmation cannot silently follow a newer plan or a different active grant', () => {
+  const opened = { ...plan, authorization: { active: true } };
+  for (const action of ['delete', 'revoke']) {
+    assert.equal(canConfirmCycle(opened, { ...opened }, action), true);
+    assert.equal(canConfirmCycle(opened, { ...opened, id: 'other' }, action), false);
+    assert.equal(canConfirmCycle(opened, { ...opened, revision: 2, prompt: '改说明' }, action), false);
+  }
+  assert.equal(canConfirmCycle(opened, { ...opened, backgroundLeaseId: 'new' }, 'revoke'), false);
+  assert.equal(canConfirmCycle(opened, { ...opened, authorization: null }, 'revoke'), false);
+});
 
 test('a spent one-off is distinct from a paused, scheduled or still running plan', () => {
   const spent = { ...plan, cadence: 'once', nextRunAt: null };
