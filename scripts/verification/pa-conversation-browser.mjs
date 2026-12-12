@@ -148,6 +148,9 @@ try {
         }
         return json({ task: delegated });
       }
+      if (pathname === '/api/mail/account') return json({ account: null });
+      if (pathname === '/api/focus-radar')
+        return json({ items: [{ id: 'test-radar', title: '合成雷达更新', readAt: null }] });
       if (pathname === '/api/personal-agent/home') {
         if (unavailableHome) {
           unavailableHome = false;
@@ -224,6 +227,34 @@ try {
       await stream.getByRole('button', { name: '重试', exact: true }).click();
       await stream.getByText('合成读取故障').waitFor({ state: 'hidden' });
       await page.screenshot({ path: join(output, 'empty-' + tag + '.png') });
+      if (width < 600)
+        assert.equal(
+          await page.locator('.mobile-bottom-nav .tab-label').first().innerText(),
+          '星屿',
+        );
+      assert.equal(await root.locator('.pa-care, .pa-inline:not(.pa-stream *)').count(), 0);
+      const brief = stream.locator('[aria-label="今日简报"]');
+      assert.ok(
+        await root
+          .locator('[aria-label="快捷句"]')
+          .evaluate((el) => el.scrollWidth <= el.clientWidth),
+      );
+      await brief.getByRole('button', { name: '展开今日简报' }).click();
+      await brief.getByText('合成雷达更新').waitFor();
+      await brief.getByText(/尚未连接邮箱/).waitFor();
+      await brief.getByRole('button', { name: '收起今日简报' }).click();
+      await input.fill('回顾最近的记录');
+      await send.click();
+      const inlineMemory = stream.locator('[data-query="memory"]');
+      await inlineMemory.getByText('合成记忆记录').click();
+      const record = page.getByRole('dialog', { name: '合成记忆记录' });
+      await record.getByRole('textbox', { name: '记忆内容' }).waitFor();
+      await page.keyboard.press('Escape');
+      await record.waitFor({ state: 'hidden' });
+      assert.equal(requests.length, 0);
+      assert.equal(tasks.length, 0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.screenshot({ path: join(output, 'inline-' + tag + '.png') });
       await preferences.click();
       const modes = root.getByRole('combobox', { name: '发送方式' });
       assert.equal(await modes.inputValue(), 'conversation');

@@ -48,6 +48,7 @@ export function createDemoPersonal(modules: Route) {
   });
   const receipts = new Map<string, { input: string; task: DelegatedTask }>();
   let memoryEnabled = true;
+  const deletedMemories = new Set<string>();
   const memories = [{
     id: 'demo-memory-review',
     key: '项目回顾偏好',
@@ -192,6 +193,7 @@ export function createDemoPersonal(modules: Route) {
       if (method === 'GET') return json({ memory: record });
       if (record && body.revision !== record.revision) return fail(409, '记忆版本已经变化。');
       if (method === 'DELETE') {
+        deletedMemories.add(record!.id);
         memories.splice(index, 1);
         return json({ memory: record });
       }
@@ -199,7 +201,11 @@ export function createDemoPersonal(modules: Route) {
         const key = text(body.key).trim();
         const content = text(body.content).trim();
         if (!key || !content) return fail(400, '请填写记忆标题与内容。');
-        const memory = { id: record?.id ?? crypto.randomUUID(), key, content, kind: text(body.kind) || 'preference',
+        const id = record?.id ?? (text(body.id) || crypto.randomUUID());
+        if (!record && (deletedMemories.has(id) || memories.some((entry) => entry.id === id)))
+          return fail(409, '记忆编号已使用。');
+        if (memories.some((entry) => entry.id !== id && entry.key === key)) return fail(409, '记忆标题已存在。');
+        const memory = { id, key, content, kind: text(body.kind) || 'preference',
           source: { origin: 'manual' }, scope: 'personal', createdAt: record?.createdAt ?? now(), updatedAt: now(), revision: (record?.revision ?? 0) + 1 };
         if (record) memories[index] = memory;
         else memories.unshift(memory);

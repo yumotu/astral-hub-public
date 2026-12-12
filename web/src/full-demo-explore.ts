@@ -31,6 +31,28 @@ function fail(status: number, message = formatError): never {
   throw new DemoExploreError(status, message);
 }
 
+function locationInSource(
+  offset: unknown,
+  source: Conversation | null,
+  messageId: string | null,
+  quote: string | null,
+) {
+  if (offset === undefined) return {};
+  const message = messageId && source?.messages.find((item) => item.id === messageId);
+  const text = message ? message.text : source?.importText;
+  const rendered =
+    message && message.role === 'user' ? text : text?.replace(/\[\[([^\[\]\r\n]+)\]\]/gu, '$1');
+  if (
+    typeof offset !== 'number' ||
+    !Number.isInteger(offset) ||
+    offset < 0 ||
+    !quote ||
+    !rendered?.startsWith(quote, offset)
+  )
+    fail(400, '选区与来源不符，请重新选择。');
+  return { sourceOffset: offset };
+}
+
 function fields(body: Body, ...allowed: string[]) {
   if (Object.keys(body).some((key) => !allowed.includes(key))) fail(400);
 }
@@ -217,6 +239,7 @@ export function createDemoExplore(): (
       'sourceConversationId',
       'sourceMessageId',
       'anchor',
+      'sourceOffset',
       'importText',
       'mindNodeId',
     );
@@ -254,6 +277,7 @@ export function createDemoExplore(): (
       sourceMessageId: messageId,
       title: title ?? node?.label ?? '新探索',
       anchor: anchor ?? node?.label ?? null,
+      ...locationInSource(body.sourceOffset, source, messageId, anchor),
       importText,
       messages,
       createdAt: stamp,
@@ -264,7 +288,7 @@ export function createDemoExplore(): (
   }
 
   function createHighlight(body: Body) {
-    fields(body, 'conversationId', 'messageId', 'quote');
+    fields(body, 'conversationId', 'messageId', 'quote', 'sourceOffset');
     const conversationId = id(body.conversationId);
     const messageId = optionalId(body.messageId);
     const quote = raw(body.quote, sourceLimit);
@@ -278,6 +302,7 @@ export function createDemoExplore(): (
       conversationId,
       messageId,
       quote,
+      ...locationInSource(body.sourceOffset, conversation, messageId, quote),
       status: 'pending',
       createdAt: now(),
     };
@@ -379,6 +404,7 @@ export function createDemoExplore(): (
       if (highlight.status === 'digested') fail(409, '请先移除与此摘录关联的思维节点。');
       if (quote !== null) {
         highlight.quote = quote;
+        Reflect.deleteProperty(highlight, 'sourceOffset');
         return Response.json({ highlight });
       }
       state.highlights = state.highlights.filter(({ id }) => id !== target);

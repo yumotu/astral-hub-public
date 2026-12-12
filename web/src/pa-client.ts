@@ -34,6 +34,8 @@ import { conversationEntries } from '../../shared/pi-conversation.mjs';
 import { executionStatusLabel } from '../../shared/superagent-presentation.mjs';
 import { api } from './data';
 import { loadSession } from './session';
+import { DailyBrief, HubReply } from './PaHub';
+import { hubIntent, type HubKind } from './pa-hub';
 import { useTheme } from './Theme';
 import { useBackLayer } from './back-navigation';
 import { useMessageOutbox } from './message-outbox';
@@ -74,7 +76,7 @@ const Cycles = lazy(() =>
   import('./SuperAgentCycles').then((module) => ({ default: module.SuperAgentCycles })),
 );
 
-const kinds = {
+const timelineKinds = {
   attention: '待你确认',
   agenda: '日程',
   briefing: '简报',
@@ -83,9 +85,10 @@ const kinds = {
   task: '任务',
   cycle: '周期',
 } as const;
+const kinds = { ...timelineKinds, mail: '邮件', explore: '探索', learning: '学习' } as const;
 type Kind = keyof typeof kinds;
 type Source = Exclude<Kind, 'attention'>;
-const sourceTypes = new Set<string>(['task', 'agenda', 'briefing', 'radar', 'memory', 'cycle']);
+const sourceTypes = new Set<string>(Object.keys(kinds).filter((kind) => kind !== 'attention'));
 type Sources = Partial<Record<Source, 'ok' | 'unavailable'>>;
 type Home = { asOf: string; cards: Item[]; sources: Sources };
 type Timeline = { asOf: string; items: Item[]; next: string | null; sources: Sources };
@@ -540,6 +543,10 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       return '';
     }
   });
+  const [mailResults, setMailResults] = useState<Map<string, string>>(() => new Map());
+  const [lookups, setLookups] = useState<
+    { id: string; after: string; input: string; kind: HubKind }[]
+  >([]);
   const [memory, setMemory] = useState<Item | null>(null);
   const [historySnapshot, setHistorySnapshot] = useState<{ id: string; turns: PiTurn[] } | null>(
     null,
@@ -912,6 +919,19 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     }
     pinned.current = true;
     if (mode === 'conversation') {
+      const kind = files.length ? undefined : hubIntent(input);
+      if (kind) {
+        const after =
+          sendingRows.at(-1)?.payload.id ??
+          remainingTasks.at(-1)?.id ??
+          turns.at(-1)?.turn.id ??
+          '';
+        const entry = { id: crypto.randomUUID(), after, input, kind };
+        setLookups((items) => [...items.slice(-19), entry]);
+        clearDraft();
+        setError('');
+        return;
+      }
       void work('发送', async () => {
         const conversation = choice ?? (await ensureConversation());
         if (!live()) return;
@@ -1039,7 +1059,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     });
   }
 
-  function selectConversation(id: string) {
+  function selectConversation(id: string, created = false) {
+    if (!created && id !== selected) setLookups([]);
     setSelected(id);
     creating.current = null;
     try {
@@ -1059,7 +1080,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     creating.current = null;
     addedConversations.current.unshift(conversation);
     setCatalogue((old) => [conversation, ...old.filter((item) => item.id !== conversation.id)]);
-    selectConversation(conversation.id);
+    selectConversation(conversation.id, true);
     return conversation;
   }
 
@@ -1188,6 +1209,11 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     const lookupId = encodeURIComponent(id);
     if (item.sourceRef.type !== 'task') sourceTrigger.current = trigger;
     switch (item.sourceRef.type) {
+      case 'mail':
+      case 'explore':
+      case 'learning':
+        props.onNavigate?.(item.sourceRef.type);
+        break;
       case 'memory':
         setDetail({
           title: item.title,
@@ -1299,7 +1325,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         ? !!unknownDraft || !executor || (executor === 'Remote' && !target?.online)
         : !!selected && !canSendToConversation));
 
-  const hasConversation = !!(turns.length || remainingTasks.length || sendingRows.length);
   const visibleTask =
     task &&
     (mode === 'delegate' ||
@@ -1381,6 +1406,33 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       : null;
   }
 
+  const hub = {
+    request,
+    settings,
+    owner,
+    mailResults,
+    recordMail: (id: string, status: string) =>
+      setMailResults((previous) => new Map(previous).set(id, status)),
+    onNavigate: props.onNavigate,
+    open: openSource,
+  };
+  const knownTurns = new Set([
+    ...represented,
+    ...taskSnapshots.keys(),
+    ...sendingRows.map((row) => row.payload.id),
+  ]);
+  const inlineResults = (after: string) =>
+    available &&
+    lookups
+      .filter((row) => row.after === after || (!after && !knownTurns.has(row.after)))
+      .map((row) =>
+        h(
+          Fragment,
+          { key: row.id },
+          message('user', row.input),
+          h(HubReply, { kind: row.kind, hub }),
+        ),
+      );
   const history =
     mode === 'delegate'
       ? h(
@@ -1413,6 +1465,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       : h(
           'div',
           { className: 'pa-messages', 'aria-label': '持续对话记录' },
+          inlineResults(''),
           turns.map(({ turn, task: run }) =>
             h(
               'article',
@@ -1425,6 +1478,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                 run && run.status !== 'done' && h('small', { role: 'status' }, taskLabel(run)),
                 run?.status === 'error' && run.error && h('small', null, run.error),
               ),
+              inlineResults(turn.id),
             ),
           ),
           remainingTasks.map((item) =>
@@ -1433,6 +1487,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               { key: item.id, className: 'pa-messages' },
               message('user', item.input, attachments(item.attachmentFiles)),
               message('assistant', '', h('small', { role: 'status' }, taskLabel(item))),
+              inlineResults(item.id),
             ),
           ),
           sendingRows
@@ -1455,6 +1510,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                   row.status === 'rejected' &&
                     actions(button('重试发送', () => void outbox.retry(row.payload.id))),
                 ),
+                inlineResults(row.payload.id),
               ),
             ),
         );
@@ -1496,7 +1552,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           'div',
           { className: 'pa-filters', role: 'group', 'aria-label': '筛选时间线' },
           button('全部', () => setKind(''), { 'aria-pressed': !kind }),
-          ...Object.entries(kinds).map(([id, name]) =>
+          ...Object.entries(timelineKinds).map(([id, name]) =>
             button(name, () => setKind(id as Kind), { key: id, 'aria-pressed': kind === id }),
           ),
         ),
@@ -1618,17 +1674,13 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               (choice &&
                 !canSendToConversation &&
                 notice('此会话使用其他执行器。', button('打开完整对话', openComplete)))),
-          available &&
-            !hasConversation &&
-            !restoring &&
-            mode === 'conversation' &&
-            (!choice || (canSendToConversation && historySnapshot?.id === currentNative)) &&
-            message('assistant', '我在。想聊聊，还是先看看今天的安排？'),
+          available && mode === 'conversation' && !restoring && h(DailyBrief, { hub }),
           h(SourcesNotice, { sources: projection.home?.sources }),
           view === 'home' &&
             projection.error &&
             notice(projection.error, button('重试', projection.reload)),
-          !!projection.home?.cards.length &&
+          available &&
+            !!projection.home?.cards.length &&
             message(
               'assistant',
               '今天的安排和待确认事项',
@@ -1683,7 +1735,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         h(
           'div',
           { className: 'pa-ideas', 'aria-label': '快捷句' },
-          ['梳理今天的安排', '回顾最近的记录'].map((sample) =>
+          ['梳理今天的安排', '未读邮件', '最近回忆'].map((sample) =>
             button(
               sample,
               () => {
