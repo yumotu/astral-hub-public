@@ -30,6 +30,18 @@ const staticFiles = [
   /^pdfjs\/(?:(?:iccs|cmaps|standard_fonts|wasm)\/)?(?:LICENSE[\w-]*|[\w.-]+\.(?:icc|bcmap|pfb|ttf|js|wasm))$/,
 ];
 
+// Only the modern static demo targets WOFF2 exclusively. Keep the whole family,
+// including all math sizes, and leave unrelated CSS and PDF.js resources alone.
+// Let Vite resolve and hash assets after this transformation.
+export function demoMathFonts(css, id) {
+  if (!id.replaceAll('\\', '/').endsWith('/katex/dist/katex.min.css')) return null;
+  const code = css.replace(
+    /(url\(fonts\/(KaTeX_[\w-]+)\.woff2\) format\("woff2"\)),url\(fonts\/\2\.woff\) format\("woff"\),url\(fonts\/\2\.ttf\) format\("truetype"\)/g,
+    '$1',
+  );
+  return code === css ? null : { code, map: null };
+}
+
 // Bundle only emitted application files and supported static resources. Ignore
 // retired pets, obsolete agent downloads, local overrides and build metadata.
 export function demoArchive(root, version, emitted) {
@@ -94,7 +106,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   process.env.VITE_FORCE_FULL_DEMO = '1';
   const { build } = await import('vite');
   const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
-  const built = await build({ build: { outDir: '../dist-demo' } });
+  const built = await build({
+    plugins: [{ name: 'demo-math-fonts', enforce: 'pre', transform: demoMathFonts }],
+    build: { outDir: '../dist-demo' },
+  });
   const emitted = new Set(
     [built].flat().flatMap((bundle) => bundle.output.map((file) => file.fileName)),
   );

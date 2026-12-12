@@ -133,7 +133,7 @@ python3 -m http.server 4173 --bind 127.0.0.1 --directory dist-demo
 
 需要分发静态站点时，运行 `npm run package:demo`。这条命令重新构建强制演示版，在 `release/demo/` 生成 `Astral-Hub-<版本>-demo.zip`，逐文件核对解压内容并输出 ZIP 的 SHA-256。压缩包根目录就是站点根目录，保留牌图、PDF 资源、当前版本的远程执行器下载和许可文件，省略停用的桌宠素材。
 
-解压后在包含 `index.html` 的目录运行 `python3 -m http.server 4173 --bind 127.0.0.1`，用浏览器访问 `http://127.0.0.1:4173/`。ES 模块需要静态 HTTP 服务。建议用独立浏览器配置和合成内容体验。
+解压后在包含 `index.html` 的目录运行 `python3 -m http.server 4173 --bind 127.0.0.1`，用浏览器访问 `http://127.0.0.1:4173/`。ES 模块需要静态 HTTP 服务。分发版面向支持 WOFF2 的现代浏览器，打包时仅保留每种公式字体的 WOFF2 文件。普通构建和 `npm run build:demo` 仍保留备用格式。建议用独立浏览器配置和合成内容体验。
 
 ## Android
 

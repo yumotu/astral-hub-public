@@ -1,10 +1,33 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { unzipSync } from 'fflate';
-import { demoArchive } from '../scripts/package-demo.mjs';
+import { demoArchive, demoMathFonts } from '../scripts/package-demo.mjs';
+
+test('demo keeps every KaTeX WOFF2 face with its original styling and paths', () => {
+  const url = import.meta.resolve('katex/dist/katex.min.css');
+  const css = readFileSync(new URL(url), 'utf8');
+  const transformed = demoMathFonts(css, url);
+  assert.ok(transformed);
+  const faces = (text) => text.match(/url\(fonts\/KaTeX_[\w-]+\.woff2\)/g);
+  assert.equal(faces(css).length, 20);
+  assert.deepEqual(faces(transformed.code), faces(css));
+  assert.doesNotMatch(transformed.code, /\.(woff|ttf)\)/);
+  assert.equal(transformed.code, css.replace(/,url\([^()]+\.(?:ttf|woff)\) format\("[^"]+"\)/g, ''));
+  assert.equal(demoMathFonts(transformed.code, url), null);
+  assert.deepEqual(demoMathFonts(css, url.replaceAll('/', '\\')), transformed);
+});
+
+test('demo leaves other sheets, unmatched fallbacks and PDF fonts intact', () => {
+  const url = import.meta.resolve('katex/dist/katex.min.css');
+  const css = readFileSync(new URL(url), 'utf8');
+  assert.equal(demoMathFonts(css, '/app/pdfjs/fonts.css'), null);
+  const face = css.slice(0, css.indexOf('}') + 1);
+  assert.equal(demoMathFonts(face.replace('Regular.woff)', 'Different.woff)'), url), null);
+  assert.equal(demoMathFonts(face.replace('Regular.woff2', 'Regular.ttf'), url), null);
+});
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'astral demo package '));

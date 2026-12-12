@@ -250,6 +250,14 @@ async function walk(page, result, mobile) {
   await composer.fill('请用一句话概括验收计划。');
   await button(page, '发送给 Pi').click();
   await visible(page.getByText(/如果需要深入比较/));
+  await page.waitForFunction(() => [...document.fonts].some(font => font.family.includes('KaTeX_')));
+  result.mathFonts = await page.evaluate(async () => {
+    const faces = [...document.fonts].filter(font => font.family.includes('KaTeX_'));
+    await Promise.all(faces.map(font => font.load()));
+    return faces.map(font => [font.family, font.style, font.weight, font.status]);
+  });
+  assert.equal(new Set(result.mathFonts.map(face => JSON.stringify(face))).size, 20);
+  assert.ok(result.mathFonts.every(face => face[3] === 'loaded'));
   await screenshot(page, result, 'pi');
   const piQuestion = page.locator('.server-chat-panel [data-message-id]').filter({ hasText: '请用一句话概括验收计划。' }).last();
   await button(piQuestion, '编辑并分支').click();
