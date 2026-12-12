@@ -232,6 +232,7 @@ export function createDemoExplore(): (
   const state = initialSnapshot();
   const now = () => new Date().toISOString();
   const creates = new Map<string, { id: string; input: string }>();
+  const excerpts = new Map<string, { id: string; input: string }>();
   const chats = new Map<string, { id: string; text: string; anchorIds: string[] }>();
 
   function createConversation(body: Body, key: string | null) {
@@ -307,11 +308,18 @@ export function createDemoExplore(): (
     return Response.json({ conversation }, { status: 201 });
   }
 
-  function createHighlight(body: Body) {
+  function createHighlight(body: Body, key: string | null) {
     fields(body, 'conversationId', 'messageId', 'quote', 'sourceOffset');
     const conversationId = id(body.conversationId);
     const messageId = optionalId(body.messageId);
     const quote = raw(body.quote, sourceLimit);
+    const input = JSON.stringify([conversationId, messageId, quote, body.sourceOffset]);
+    const prior = key && excerpts.get(key);
+    if (prior) {
+      const highlight = find(state.highlights, prior.id);
+      if (prior.input !== input) fail(409, '此幂等键已用于其他请求。');
+      return Response.json({ highlight });
+    }
     if (state.highlights.length >= 256) fail(409, '探索摘录已达上限。');
     const conversation = find(state.conversations, conversationId);
     if (messageId && !conversation.messages.some(({ id }) => id === messageId)) {
@@ -327,6 +335,7 @@ export function createDemoExplore(): (
       createdAt: now(),
     };
     state.highlights.push(highlight);
+    if (key) excerpts.set(key, { id: highlight.id, input });
     return Response.json({ highlight }, { status: 201 });
   }
 
@@ -436,6 +445,7 @@ export function createDemoExplore(): (
         return Response.json({ highlight });
       }
       state.highlights = state.highlights.filter(({ id }) => id !== target);
+      for (const item of excerpts.values()) if (item.id === target) item.input = '';
     } else {
       if (patch) fail(405, '修改理解内容前须重新进行费曼复述。');
       const node = find(state.mindNodes, target);
@@ -453,7 +463,7 @@ export function createDemoExplore(): (
       if (method === 'POST') {
         if (key !== null && !/^[\w.-]{1,128}$/.test(key)) fail(400, '幂等键格式不正确。');
         if (path === prefix + '/conversations') return createConversation(body, key);
-        if (path === prefix + '/highlights') return createHighlight(body);
+        if (path === prefix + '/highlights') return createHighlight(body, key);
         if (path === prefix + '/chat') return chat(body, key);
         if (path === prefix + '/feynman-verify') return verify(body);
       }

@@ -421,19 +421,35 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
     );
     if (bytes > maxStoredBytes) throw fail(409, '探索存储已达上限，请先移除不需要的条目。');
   }
-  function makeConversation(owner, input, requestKey) {
+  function createOnce(owner, kind, input, requestKey, insert) {
     return transaction(() => {
-      // Bind the original, validated input, not a mutable card title or its current messages.
+      const card = kind === 'create';
+      const current = (id) =>
+        card
+          ? { conversation: conversationView(owned('conversation', owner, id)) }
+          : { highlight: highlightView(owned('highlight', owner, id)) };
+      // Bind the original, validated input, not a mutable card title or quote.
       const fingerprint = requestKey && createHash('sha256').update(encode(input)).digest('hex');
       if (requestKey) {
-        const prior = receipt(owner, 'create', null, requestKey, fingerprint, Date.now());
-        if (prior) {
-          return {
-            status: 200,
-            conversation: conversationView(owned('conversation', owner, prior.target_id)),
-          };
-        }
+        const prior = receipt(owner, kind, null, requestKey, fingerprint, Date.now());
+        if (prior) return { status: 200, data: current(prior.target_id) };
       }
+      const target = insert();
+      assertCapacity(owner);
+      if (requestKey) {
+        const now = Date.now();
+        const operation = remember(owner, kind, target, requestKey, fingerprint, now);
+        sql('UPDATE explore_operations SET finished=? WHERE owner=? AND id=?').run(
+          now,
+          owner,
+          operation,
+        );
+      }
+      return { status: 201, data: current(target) };
+    });
+  }
+  function makeConversation(owner, input, requestKey) {
+    return createOnce(owner, 'create', input, requestKey, () => {
       const count = sql('SELECT COUNT(*) AS count FROM explore_conversations WHERE owner=?').get(
         owner,
       ).count;
@@ -492,21 +508,11 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
         stamp,
         stamp,
       );
-      assertCapacity(owner);
-      if (requestKey) {
-        const now = Date.now();
-        const operation = remember(owner, 'create', key, requestKey, fingerprint, now);
-        sql('UPDATE explore_operations SET finished=? WHERE owner=? AND id=?').run(
-          now,
-          owner,
-          operation,
-        );
-      }
-      return { status: 201, conversation: conversationView(owned('conversation', owner, key)) };
+      return key;
     });
   }
-  function makeHighlight(owner, input) {
-    return transaction(() => {
+  function makeHighlight(owner, input, requestKey) {
+    return createOnce(owner, 'highlight', input, requestKey, () => {
       const count = sql('SELECT COUNT(*) AS count FROM explore_highlights WHERE owner=?').get(
         owner,
       ).count;
@@ -526,8 +532,7 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
         encodeQuote(input.quote, input.sourceOffset, source, input.messageId),
         timestamp(),
       );
-      assertCapacity(owner);
-      return highlightView(owned('highlight', owner, key));
+      return key;
     });
   }
   function activeOperation(owner, kind, target) {
@@ -857,6 +862,15 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
       },
     );
   }
+  function retireCreation(owner, kind, target) {
+    // Keep a bounded record of recently deleted targets to reject late retries.
+    sql(
+      'UPDATE explore_operations SET finished=?, error_status=404 WHERE owner=? AND kind=? AND target_id=?',
+    ).run(Date.now(), owner, kind, target);
+    sql(`DELETE FROM explore_operations WHERE owner=? AND id IN (
+      SELECT id FROM explore_operations WHERE owner=? AND kind=? AND error_status=404
+      ORDER BY finished DESC, rowid DESC LIMIT -1 OFFSET 96)`).run(owner, owner, kind);
+  }
   function updateOrDelete(owner, bucket, target, patch) {
     transaction(() => {
       if (bucket === 'conversations') {
@@ -887,14 +901,7 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
             target,
           );
           sql('DELETE FROM explore_conversations WHERE owner=? AND id=?').run(owner, target);
-          // Keep recent tombstones so delayed retries cannot recreate deleted cards.
-          sql(
-            "UPDATE explore_operations SET finished=? WHERE owner=? AND kind='create' AND target_id=?",
-          ).run(Date.now(), owner, target);
-          sql(`DELETE FROM explore_operations WHERE owner=? AND kind='create' AND id IN (
-            SELECT id FROM explore_operations WHERE owner=? AND kind='create'
-            AND target_id NOT IN (SELECT id FROM explore_conversations WHERE owner=?)
-            ORDER BY finished DESC, rowid DESC LIMIT -1 OFFSET 96)`).run(owner, owner, owner);
+          retireCreation(owner, 'create', target);
         }
       } else if (bucket === 'highlights') {
         const row = owned('highlight', owner, target);
@@ -911,6 +918,7 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
             target,
           );
           sql('DELETE FROM explore_highlights WHERE owner=? AND id=?').run(owner, target);
+          retireCreation(owner, 'highlight', target);
         }
       } else {
         const row = owned('node', owner, target);
@@ -952,16 +960,13 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
       return;
     }
     if (path === '/api/explore/conversations' && method === 'POST') {
-      const { status, conversation } = makeConversation(
-        owner,
-        await read(conversationInput),
-        readKey(),
-      );
-      json(status, { conversation });
+      const { status, data } = makeConversation(owner, await read(conversationInput), readKey());
+      json(status, data);
       return;
     }
     if (path === '/api/explore/highlights' && method === 'POST') {
-      json(201, { highlight: makeHighlight(owner, await read(inputs.highlight)) });
+      const { status, data } = makeHighlight(owner, await read(inputs.highlight), readKey());
+      json(status, data);
       return;
     }
     const resource = /^\/api\/explore\/(conversations|highlights|mind-nodes)\/([^/]+)$/.exec(path);

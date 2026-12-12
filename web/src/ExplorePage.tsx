@@ -294,7 +294,7 @@ function ExploreSession({
   const [panel, setPanel] = useState<Panel | null>(null);
   const [panelError, setPanelError] = useState('');
   const [importDraft, setImportDraft] = useState(EMPTY_IMPORT);
-  const importAttempt = useRef<{ input: CreateConversation; key: string } | null>(null);
+  const creations = useRef(new Map<string, string>());
   const [extracting, setExtracting] = useState(false);
   const extraction = useRef<AbortController | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -358,6 +358,7 @@ function ExploreSession({
 
   const revokeCollection = useCallback(
     (error: ExploreAccessError) => {
+      creations.current.clear();
       pruneEditors(new Set());
       setCollections(new Map());
       setCollecting('');
@@ -615,6 +616,23 @@ function ExploreSession({
     }
   }
 
+  // Only keep fingerprints of unacknowledged writes in this account's mounted session.
+  // Changing selection or retrying another operation must not displace a lost receipt.
+  async function createEntry<T>(path: '/conversations' | '/highlights', body: object) {
+    return run(path === '/conversations' ? 'create' : 'highlight', async (signal) => {
+      const bytes = new TextEncoder().encode(JSON.stringify([path, body]));
+      const hash = await crypto.subtle.digest('SHA-256', bytes);
+      signal.throwIfAborted();
+      const fingerprint = new Uint8Array(hash).join('.');
+      const pending = creations.current;
+      const key = pending.get(fingerprint) ?? crypto.randomUUID();
+      pending.set(fingerprint, key);
+      const result = await request<T>(settings, path, signal, { method: 'POST', body, key });
+      pending.delete(fingerprint);
+      return result;
+    });
+  }
+
   async function create(
     input: CreateConversation,
     focus: ActiveSelection['focus'],
@@ -629,25 +647,7 @@ function ExploreSession({
       );
     }
     const previous = selectedRef.current;
-    let key: string | undefined;
-    if (input.importText) {
-      const prior = importAttempt.current;
-      key =
-        prior &&
-        prior.input.importText === input.importText &&
-        prior.input.title === input.title &&
-        prior.input.sourceConversationId === input.sourceConversationId
-          ? prior.key
-          : crypto.randomUUID();
-      importAttempt.current = { input, key };
-    }
-    const { conversation } = await run('create', (signal) =>
-      request<{ conversation: Conversation }>(settings, '/conversations', signal, {
-        method: 'POST',
-        body: input,
-        key,
-      }),
-    );
+    const { conversation } = await createEntry<{ conversation: Conversation }>('/conversations', input);
     sessionRef.current?.signal.throwIfAborted();
     writeConversation(conversation);
     if (selectedRef.current === previous) {
@@ -695,17 +695,12 @@ function ExploreSession({
         const highlight =
           existing ??
           (
-            await run('highlight', (signal) =>
-              request<{ highlight: Highlight }>(settings, '/highlights', signal, {
-                method: 'POST',
-                body: {
-                  conversationId: active.id,
-                  messageId: quote.messageId,
-                  quote: quote.text,
-                  sourceOffset: quote.sourceOffset,
-                },
-              }),
-            )
+            await createEntry<{ highlight: Highlight }>('/highlights', {
+              conversationId: active.id,
+              messageId: quote.messageId,
+              quote: quote.text,
+              sourceOffset: quote.sourceOffset,
+            })
           ).highlight;
         sessionRef.current?.signal.throwIfAborted();
         writeHighlight(highlight);
@@ -850,7 +845,6 @@ function ExploreSession({
           'reading',
         );
         sessionRef.current?.signal.throwIfAborted();
-        importAttempt.current = null;
         setImportDraft(EMPTY_IMPORT);
         setPanel(null);
       } else if (panel.card) {

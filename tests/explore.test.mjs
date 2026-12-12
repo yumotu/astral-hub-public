@@ -320,6 +320,32 @@ test('import retries recover the exact card across concurrency, restart and rena
   assert.equal((await f.create(data, { key, token: f.other.token })).status, 200);
 });
 
+test('highlight receipt preserves source positions independently of create and chat keys', async (t) => {
+  const f = await fixture(t);
+  const key = 'shared-key';
+  const quote = '重复摘录';
+  const root = await f.create({ relation: 'root', importText: quote + quote }, { key });
+  const conversationId = root.body.conversation.id;
+  const mark = (sourceOffset, params) => f.request('/explore/highlights',
+    { conversationId, quote, sourceOffset }, { key, ...params });
+  const result = await mark(0);
+  assert.equal(result.status, 201);
+  const { id } = result.body.highlight;
+  assert.equal((await mark(0, { token: f.other.token })).status, 404);
+  assert.equal((await mark(quote.length)).status, 409);
+  const second = await mark(quote.length, { key: 'second' });
+  assert.notEqual(second.body.highlight.id, id);
+  assert.equal((await f.chat(conversationId, '请解释', { key })).status, 200);
+  await f.restart();
+  const replay = await mark(0);
+  assert.equal(replay.status, 200);
+  assert.deepEqual(replay.body, result.body);
+  assert.equal((await f.snapshot()).body.highlights.length, 2);
+  await f.delete('highlights', id);
+  assert.equal((await mark(0)).status, 404);
+  assert.equal((await f.snapshot()).body.highlights.length, 1);
+});
+
 test('paired turns and durable idempotency protect concurrent writes, deletion and ambiguous retries', async (t) => {
   const f = await fixture(t);
   const { id } = (await f.create()).body.conversation;

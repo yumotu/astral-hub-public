@@ -209,6 +209,22 @@ try {
   await float(page).getByRole('textbox', { name: '选区问题' }).fill(question);
   assert.equal(writes.length, 1);
   await page.screenshot({ path: join(output, 'desktop-selection.png') });
+  async function loseFirstWrite(endpoint, text) {
+    const path = '/api/explore/' + endpoint;
+    const keys = [];
+    const statuses = [];
+    await page.route('**' + path, async route => {
+      keys.push(route.request().headers()['idempotency-key']);
+      const response = await route.fetch();
+      statuses.push(response.status());
+      if (statuses.length === 1) await route.fulfill({ status: 503, json: { error: text } });
+      else await route.fulfill({ response });
+    }, { times: 2 });
+    return () => {
+      assert.deepEqual(statuses, [201, 200], endpoint + ' replay');
+      assert.ok(keys[0] && keys[0] === keys[1]);
+    };
+  }
   await page.route(
     '**/api/explore/conversations',
     (route) => route.fulfill({ status: 503, json: { error: '合成短时故障，请重试。' } }),
@@ -217,12 +233,17 @@ try {
   await openQuote(page).click();
   await page.getByRole('alert').getByText('合成短时故障，请重试。').waitFor();
   assert.equal(await float(page).getByRole('textbox').inputValue(), question);
+  const checkChild = await loseFirstWrite('conversations', '开卡响应中断。');
+  await openQuote(page).click();
+  await page.getByRole('alert').getByText('开卡响应中断。').waitFor();
+  assert.equal(await float(page).getByRole('textbox').inputValue(), question);
 
   chatGate = new Promise((done) => {
     releaseChat = done;
   });
   await openQuote(page).click();
   await card(page).getByText('正在等待回复', { exact: false }).waitFor();
+  checkChild();
   assert.equal(writes.at(-2).body.anchor, longQuote);
   assert.equal(writes.at(-1).body.text, question);
   assert.equal(writes.at(-1).path, '/api/explore/chat');
@@ -233,6 +254,7 @@ try {
   const { conversations } = await api('/explore');
   const root = conversations.find(({ title }) => title === '实验记录');
   const child = conversations.find(({ relation }) => relation === 'child');
+  assert.equal(conversations.filter(c => c.relation === 'child').length, 1);
   assert.equal(child.parentId, root.id);
   assert.equal(child.anchor, longQuote);
   assert.equal(modelCalls[0].messages.at(-1).content, question);
@@ -295,12 +317,17 @@ try {
   await page.getByRole('button', { name: '返回上上层：实验记录' }).click();
   await title(page, '实验记录').waitFor();
   await selectText(card(page).locator('[data-explore-source]'), 13);
+  const checkExcerpt = await loseFirstWrite('highlights', '摘录响应中断。');
+  await float(page).getByRole('button', { name: '待消化' }).click();
+  await page.getByRole('alert').getByText('摘录响应中断。').waitFor();
   await float(page).getByRole('button', { name: '待消化' }).click();
   await page
     .getByRole('tabpanel', { name: /待消化/ })
     .getByText('研究记录保留完整标点与换行', { exact: false })
     .waitFor();
   assert.equal((await api('/explore')).highlights[0].conversationId, root.id);
+  checkExcerpt();
+  assert.equal((await api('/explore')).highlights.length, 1);
 
   const mobile = await open({ width: 390, height: 844 }, true);
   const phone = mobile.page;

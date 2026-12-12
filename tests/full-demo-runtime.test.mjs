@@ -31,6 +31,13 @@ test('演示探索重放导入与提问只落一张卡和一轮对话，显式�
   assert.equal(replay.status, 200);
   assert.equal(replay.data.conversation.id, conversationId);
   assert.equal(replay.data.conversation.messages.length, 2);
+  const note = text => ask('/explore/highlights', 'POST', { conversationId, quote: text }, 'sample');
+  const entry = await note('独立合成');
+  assert.equal(entry.status, 201);
+  assert.equal((await note('独立合成')).status, 200);
+  assert.equal((await note('其他正文')).status, 409);
+  await ask('/explore/highlights/' + entry.data.highlight.id, 'DELETE');
+  assert.equal((await note('独立合成')).status, 404);
   assert.notEqual((await create(body, 'another')).data.conversation.id, conversationId);
   await ask('/explore/conversations/' + conversationId, 'DELETE');
   assert.equal((await create(body)).status, 404);
