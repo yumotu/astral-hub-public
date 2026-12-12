@@ -42,7 +42,7 @@ export function NotificationButton({ model }: { model: NotificationModel }) {
       <summary
         aria-label={`通知中心，${model.unread} 条未读`}
         title="通知中心"
-        onClick={() => void model.refresh()}
+        onClick={() => { if (!ref.current?.open) void model.refresh(); }}
       >
         <Bell size={16} />
         {model.unread > 0 && (
@@ -77,7 +77,15 @@ export function NotificationButton({ model }: { model: NotificationModel }) {
             {model.error}
           </p>
         )}
-        {!model.items.length && (
+        {model.inboxError && (
+          <div className="notification-empty" role="status">
+            {model.inboxError}{' '}
+            <button type="button" className="page-link" onClick={() => void model.refresh()}>
+              重新读取通知
+            </button>
+          </div>
+        )}
+        {!model.inboxError && !model.items.length && (
           <p className="notification-empty">新邮件、联系人消息、需要回复和插件通知会保存在这里。</p>
         )}
         {model.items.map((n) => (

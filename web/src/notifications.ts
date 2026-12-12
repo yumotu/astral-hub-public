@@ -134,6 +134,9 @@ export function useNotifications(
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
   const [readingAll, setReadingAll] = useState(false);
+  const [inboxError, setInboxError] = useState('');
+  const inboxRead = useRef(0);
+  const firstInbox = useRef<((cursor: number) => void) | null>(null);
   const inboxCursor = useRef(0);
   const live = useRef({ settings, owner, onOpen, prefs });
   live.current = { settings, owner, onOpen, prefs };
@@ -180,6 +183,7 @@ export function useNotifications(
     setPushWarning('');
     setBusy(false);
     setReadingAll(false);
+    setInboxError('');
     inboxCursor.current = 0;
     setPermission('unknown');
   }, [storageKey]);
@@ -196,19 +200,26 @@ export function useNotifications(
   async function refresh() {
     const current = live.current;
     if (!current.owner) return;
-    const result = await api<{ notifications: AppNotification[]; unread: number; cursor: number }>(
-      current.settings,
-      '/notifications',
-    );
-    if (
+    const version = ++inboxRead.current;
+    const active = () =>
+      version === inboxRead.current &&
       mounted.current &&
       live.current.owner === current.owner &&
       live.current.settings.url === current.settings.url &&
-      live.current.settings.sessionToken === current.settings.sessionToken
-    ) {
+      live.current.settings.sessionToken === current.settings.sessionToken;
+    try {
+      const result = await api<{ notifications: AppNotification[]; unread: number; cursor: number }>(
+        current.settings,
+        '/notifications',
+      );
+      if (!active()) return;
       setItems(result.notifications);
       setUnread(result.unread);
+      setInboxError('');
       inboxCursor.current = result.cursor;
+      firstInbox.current?.(result.cursor);
+    } catch (cause) {
+      if (active()) setInboxError(cause instanceof Error ? cause.message : '通知列表暂时无法读取。');
     }
   }
   async function register(next: Prefs, subscribe = false) {
@@ -387,8 +398,7 @@ export function useNotifications(
       void register(live.current.prefs).catch((e) => {
         if (!cancelled) setError(e.message);
       });
-    let after = Number(stored(storageKey + ':cursor', 0));
-    if (!Number.isSafeInteger(after) || after < 0) after = 0;
+    const savedCursor = stored(storageKey + ':cursor', null);
     const deliveryTransport = transport.current!;
     const syncPermission = () => {
       void permission()
@@ -413,22 +423,7 @@ export function useNotifications(
         .catch(() => {});
     window.addEventListener('focus', syncPermission);
     document.addEventListener('visibilitychange', syncPermission);
-    void (async () => {
-      try {
-        const initial = await api<{
-          notifications: AppNotification[];
-          cursor: number;
-          unread: number;
-        }>(settings, '/notifications');
-        if (cancelled) return;
-        setItems(initial.notifications);
-        setUnread(initial.unread);
-        inboxCursor.current = initial.cursor;
-        if (!after) {
-          after = initial.cursor;
-          localStorage.setItem(storageKey + ':cursor', String(after));
-        }
-      } catch {}
+    async function poll(after: number) {
       while (!cancelled) {
         try {
           const result = await api<{ notifications: AppNotification[]; cursor: number }>(
@@ -440,7 +435,7 @@ export function useNotifications(
             { signal: controller.signal, timeout: 30000 },
           );
           if (cancelled) break;
-          if (result.notifications.length) void refresh().catch(() => {});
+          if (result.notifications.length) void refresh();
           await deliverNotificationBatch(result.notifications, {
             deliver: deliveryTransport.deliver,
             active: () => !cancelled && live.current.owner === owner,
@@ -464,9 +459,35 @@ export function useNotifications(
             });
         }
       }
-    })();
+    }
+    // A failed first inbox read is not an empty inbox. Starting at zero would replay
+    // old notifications. The bell and the automatic retry share the same bootstrap.
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const bootstrap = async () => {
+      await refresh();
+      if (!cancelled && firstInbox.current) retry = setTimeout(bootstrap, 5000);
+    };
+    if (Number.isSafeInteger(savedCursor) && savedCursor >= 0) {
+      void refresh();
+      void poll(savedCursor);
+    } else {
+      firstInbox.current = (cursor) => {
+        firstInbox.current = null;
+        clearTimeout(retry);
+        try {
+          localStorage.setItem(storageKey + ':cursor', String(cursor));
+        } catch {
+          setError('设备无法保存通知进度。');
+        }
+        void poll(cursor);
+      };
+      void bootstrap();
+    }
     return () => {
       cancelled = true;
+      inboxRead.current++;
+      firstInbox.current = null;
+      clearTimeout(retry);
       mounted.current = false;
       controller.abort();
       window.removeEventListener('focus', syncPermission);
@@ -592,6 +613,7 @@ export function useNotifications(
     server,
     systemPermission,
     error,
+    inboxError,
     delivery,
     pushWarning,
     busy,
