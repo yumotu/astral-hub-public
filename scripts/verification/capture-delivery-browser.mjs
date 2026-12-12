@@ -178,6 +178,7 @@ try {
   await phone.addInitScript(installShareBridge);
   const page = await phone.newPage();
   const mutations = [];
+  let projectReceipt;
   const errors = [];
   const offlineScripts = [];
   let disconnected = false;
@@ -236,6 +237,7 @@ try {
     assert.equal(mutations[0].projectId, project.id);
     assert.equal(mutations[0].text, text);
     const receipt = (await response.json()).item;
+    projectReceipt = receipt;
     const replay = await api(progress + '/captures', mutations[0]);
     assert.equal(replay.result.item.id, receipt.id);
   });
@@ -269,6 +271,40 @@ try {
     await editor.waitFor({ state: 'hidden' });
     await main.getByText(nextStep, { exact: true }).filter({ visible: true }).waitFor();
     await main.getByText('证据 · 未核验', { exact: true }).waitFor();
+  });
+  await action('原记录已在第二页，同名项目捕获不串内容，关闭后可以再次打开', async () => {
+    for (let i = 0; i < 20; i++) {
+      const later = await api(progress + '/captures', {
+        projectId: project.id, captureId: randomUUID(), title, text: '后来收到的另一条记录 ' + i,
+      });
+      assert.equal(later.status, 201);
+    }
+    const path = progress + '/projects/' + project.id + '/captures';
+    const first = (await api(path)).result;
+    assert.ok(first.nextCursor && !first.items.some(item => item.id === projectReceipt.id));
+    const inbox = page.getByRole('dialog', { name: '待整理' });
+    const record = page.getByRole('dialog', { name: '捕获记录' });
+    const reads = [];
+    page.on('request', req => {
+      const url = new URL(req.url());
+      if (url.pathname.startsWith(path)) reads.push([req.method(), url.pathname + url.search]);
+    });
+    for (let attempt = 1; attempt <= 2; ++attempt) {
+      if (attempt > 1) await page.locator('button.capture-inbox-trigger:visible').first().click();
+      await inbox.getByRole('button', { name: '查看项目记录' }).click();
+      await inbox.waitFor({ state: 'hidden' });
+      const body = record.getByRole('article', { name: '捕获正文' });
+      await body.getByRole('heading', { name: title, exact: true }).waitFor();
+      assert.equal(await body.locator('p').textContent(), text);
+      assert.ok((await body.innerText()).includes(projectName));
+      assert.equal(await record.getByText(/后来收到的另一条记录/).count(), 0);
+      assert.ok(await record.evaluate(node => node.scrollWidth <= node.clientWidth));
+      if (attempt === 1) await page.screenshot({ path: join(output, 'project-receipt-375.png'), animations: 'disabled' });
+      await page.keyboard.press('Escape');
+      await record.waitFor({ state: 'hidden' });
+      assert.deepEqual(reads, Array(attempt).fill(['GET', path + '/' + projectReceipt.id]));
+      assert.equal(mutations.length, 1);
+    }
   });
   for (const [width, height] of [[320, 680], [1360, 900]]) {
     await action(width + 'px 离线禁用查看，联网精确打开已改期日程，归档后不重建',

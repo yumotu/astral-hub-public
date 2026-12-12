@@ -87,6 +87,7 @@ import { AssistantEntry } from './shell/AssistantEntry';
 import {
   createCaptureDeliveries,
   createCaptureInbox,
+  type CaptureDestination,
   type CaptureEntry,
 } from '../../shared/capture-inbox.mjs';
 import type { ComposerPrefill } from './ComposerNotice';
@@ -221,7 +222,10 @@ function Workspace({
   );
   const mobilePreview = new URLSearchParams(location.search).get('mobile') === '1';
   const [followRequest, setFollowRequest] = useState<SuperAgentFollowRequest>();
-  const [recordTarget, setRecordTarget] = useState<{ page: 'explore' | 'learning'; id: string }>();
+  const [recordTarget, setRecordTarget] = useState<
+    | { page: 'explore' | 'learning'; id: string }
+    | { page: 'workspace'; capture: Extract<CaptureDestination, { kind: 'project' }> }
+  >();
   useEffect(() => {
     if (recordTarget && recordTarget.page !== page) setRecordTarget(undefined);
   }, [recordTarget, page]);
@@ -1154,6 +1158,7 @@ function Workspace({
               ) : page === 'workspace' ? (
                 <MailSchedulePage
                   settings={settings}
+                  initialCapture={recordTarget?.page === 'workspace' ? recordTarget.capture : undefined}
                   openMail={() => navigate('mail')}
                   openPersonal={(tab, agendaItemId) => openPersonal({ tab, agendaItemId })}
                   openConversation={(conversationId, title, origin) => {
@@ -1297,6 +1302,10 @@ function Workspace({
       )}
       agendaChanged={() => window.dispatchEvent(new Event('astral:agenda-changed'))}
       onOpenAgenda={(agendaItemId) => openPersonal({ tab: 'agenda', agendaItemId }, 'personal-agent')}
+      onOpenProject={(capture) => {
+        setRecordTarget({ page: 'workspace', capture });
+        navigate('workspace');
+      }}
     >
       {view}
     </CaptureInbox>
