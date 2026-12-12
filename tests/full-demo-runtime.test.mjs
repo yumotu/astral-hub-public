@@ -400,3 +400,16 @@ test('real workbench, mail, investment, learning and social contracts provide po
   }
   assert.equal((await ask('/not-a-demo-route', 'POST', {})).status, 501);
 });
+
+test('演示卡片改名和删除均检查操作起点的版本', async () => {
+  const ask = session();
+  const first = (await ask('/explore/conversations', 'POST', { relation: 'root', title: '初始' })).data.conversation;
+  const url = c => '/explore/conversations/' + c.id + '?revision=' + encodeURIComponent(c.updatedAt);
+  const next = (await ask('/explore/chat', 'POST', { conversationId: first.id, text: '新对话' })).data.conversation;
+  assert.equal((await ask(url(first), 'DELETE')).status, 409);
+  assert.equal((await ask(url(first), 'PATCH', { title: '过期' })).status, 409);
+  const renamed = (await ask(url(next), 'PATCH', { title: '已核对' })).data.conversation;
+  assert.ok(renamed.updatedAt > next.updatedAt);
+  assert.equal((await ask(url(next), 'DELETE')).status, 409);
+  assert.equal((await ask(url(renamed), 'DELETE')).status, 200);
+});

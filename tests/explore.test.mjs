@@ -921,3 +921,34 @@ test('only the explicit explore lesson source is accepted, persisted and owner s
   assert.equal((await f.request(path + '/' + data.id)).body.lesson.source, 'explore');
   assert.equal((await f.request(path + '/' + data.id, undefined, f.other)).status, 404);
 });
+
+test('captured card revision protects new turns and renamed cards, including clock rollback', async (t) => {
+  const f = await fixture(t);
+  const first = (await f.create({ relation: 'root', title: '原名' })).body.conversation;
+  const version = (c) => c.id + '?revision=' + encodeURIComponent(c.updatedAt);
+  const rename = (c, title) => f.patch('conversations', version(c), { title });
+  const drop = (c, params) => f.delete('conversations', version(c), params);
+  const turn = (await f.chat(first.id, '另一端刚保存的提问')).body.conversation;
+  assert.equal((await drop(first)).status, 409);
+  assert.equal((await rename(first, '过期名称')).status, 409);
+  assert.equal((await drop(first, { token: f.other.token })).status, 404);
+  assert.deepEqual((await f.snapshot()).body.conversations, [turn]);
+  assert.ok(turn.updatedAt > first.updatedAt);
+  const next = (await rename(turn, '新名')).body.conversation;
+  assert.ok(next.updatedAt > turn.updatedAt);
+  assert.equal((await rename(turn, '迟到的旧表单')).status, 409);
+  assert.equal((await drop(turn)).status, 409);
+  assert.equal((await f.delete('conversations', first.id + '?revision=')).status, 409);
+  assert.deepEqual((await f.snapshot()).body.conversations, [next]);
+
+  const future = '2099-01-01T00:00:00.000Z';
+  f.db().prepare('UPDATE explore_conversations SET updated_at=? WHERE id=?').run(future, first.id);
+  const fresh = (await f.chat(first.id, '时钟拨回后提交')).body.conversation;
+  assert.ok(fresh.updatedAt > future);
+  const renamed = (await rename(fresh, '最终名称')).body.conversation;
+  assert.ok(renamed.updatedAt > fresh.updatedAt);
+  await f.restart();
+  assert.equal((await drop(fresh)).status, 409);
+  assert.equal((await drop(renamed)).status, 200);
+  assert.equal((await drop(renamed)).status, 404);
+});

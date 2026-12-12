@@ -233,6 +233,8 @@ export function createDemoExplore(): (
 ) => Response | undefined {
   const state = initialSnapshot();
   const now = () => new Date().toISOString();
+  const nextRevision = (previous: string) =>
+    new Date(Math.max(Date.now(), Date.parse(previous) + 1)).toISOString();
   const creates = new Map<string, { id: string; input: string }>();
   const excerpts = new Map<string, { id: string; input: string }>();
   const chats = new Map<string, { id: string; text: string; anchorIds: string[] }>();
@@ -358,7 +360,7 @@ export function createDemoExplore(): (
       : '';
     const question = Array.from(text.trim()).slice(0, 72).join('');
     const reply = `针对「${question}」，${reference || '先把抽象定义换成一个具体例子。'}在这组黑洞演示中，可以点开[[事件视界]]看边界的含义，再用[[测地线]]解释光沿什么路径传播。`;
-    const stamp = now();
+    const stamp = nextRevision(conversation.updatedAt);
     const messages: Conversation['messages'] = [
       ...conversation.messages,
       { id: crypto.randomUUID(), role: 'user', text, createdAt: stamp },
@@ -419,10 +421,13 @@ export function createDemoExplore(): (
     const patch = method === 'PATCH';
     if (bucket === 'conversations') {
       const conversation = find(state.conversations, target);
+      const revision = url.searchParams.get('revision');
+      if (revision != null && revision !== conversation.updatedAt)
+        fail(409, '卡片已更新，请重新读取后核对。');
       if (patch) {
         fields(body, 'title');
         conversation.title = raw(body.title, titleLimit);
-        conversation.updatedAt = now();
+        conversation.updatedAt = nextRevision(conversation.updatedAt);
         return Response.json({ conversation });
       }
       if (

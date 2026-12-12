@@ -367,6 +367,10 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
     ON explore_operations(owner,kind,target_id) WHERE finished IS NULL;
   `);
   const timestamp = () => new Date(now()).toISOString();
+  // updated_at doubles as the opaque revision returned by all existing card reads.
+  // Concurrent edits can share a millisecond, and the wall clock can move backwards.
+  const nextRevision = (previous) =>
+    new Date(Math.max(now(), Date.parse(previous) + 1)).toISOString();
   const encode = JSON.stringify;
   const size = (data) => Buffer.byteLength(data);
   const sql = (statement) => db.prepare(statement);
@@ -743,7 +747,7 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
       ({ payload }) => model(owner, 'chat', input, payload, signal),
       (answer, { anchorIds }) => {
         const current = conversationView(owned('conversation', owner, target));
-        const stamp = timestamp();
+        const stamp = nextRevision(current.updatedAt);
         current.messages.push(
           { id: randomUUID(), role: 'user', text: input.text, createdAt: stamp },
           { id: randomUUID(), role: 'assistant', text: answer, createdAt: stamp },
@@ -876,11 +880,13 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
   function updateOrDelete(owner, bucket, target, patch, revision) {
     transaction(() => {
       if (bucket === 'conversations') {
-        owned('conversation', owner, target);
+        const current = owned('conversation', owner, target);
+        if (revision != null && revision !== current.updated_at)
+          throw fail(409, '卡片已更新，请重新读取后核对。');
         if (patch) {
           sql('UPDATE explore_conversations SET title=?,updated_at=? WHERE owner=? AND id=?').run(
             encode(patch.title),
-            timestamp(),
+            nextRevision(current.updated_at),
             owner,
             target,
           );

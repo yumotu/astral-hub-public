@@ -888,6 +888,79 @@ try {
     await warning.waitFor({ state: 'hidden' });
     assert.ok(!(await api('/explore')).conversations.some(c => c.id === selectedCard.id));
     console.log(label, 'excerpt dependency, escape focus, retry and lost delete receipt passed');
+    // The second client writes through the same HTTP API while a real form stays open.
+    const createFresh = reader.waitForResponse('**/api/explore/conversations');
+    await blank.click();
+    const initial = (await (await createFresh).json()).conversation;
+    await title(reader, initial.title).waitFor();
+    const targetUrl = server + '/api/explore/conversations/' + initial.id;
+    const storedCard = async () => (await api('/explore')).conversations.find(c => c.id === initial.id);
+    const confirmCard = warning.getByRole('button', { name: '删除卡片', exact: true });
+    await removeCard.click();
+    const text = '另一端刚写入的问题-' + label;
+    const savedTurn = await api('/explore/chat', { conversationId: initial.id, text });
+    const stale = reader.waitForResponse(r => r.url().startsWith(targetUrl));
+    await confirmCard.click();
+    const refused = await stale;
+    assert.equal(refused.status(), 409);
+    assert.equal(new URL(refused.url()).searchParams.get('revision'), initial.updatedAt);
+    await warning.getByText(/有新内容/).waitFor();
+    assert.deepEqual(await storedCard(), savedTurn.conversation);
+    await reader.screenshot({ path: join(output, label + '-card-new-turn.png') });
+    await warning.getByRole('button', { name: '查看最新对话' }).click();
+    await card(reader).getByText(text, { exact: true }).waitFor();
+
+    const rename = reader.getByRole('dialog', { name: '重命名卡片' });
+    await card(reader).getByRole('button', { name: '重命名卡片' }).click();
+    await rename.getByLabel('卡片名称').fill('我的改名-' + label);
+    const other = await fetch(targetUrl, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + owner.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: '远端已改名-' + label }),
+    });
+    assert.equal(other.status, 200);
+    await rename.getByRole('button', { name: '保存', exact: true }).click();
+    await rename.getByText(/远端已改名/).waitFor();
+    assert.equal(await rename.getByLabel('卡片名称').inputValue(), '我的改名-' + label);
+    assert.equal((await storedCard()).title, '远端已改名-' + label);
+    assert.ok(await rename.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await reader.screenshot({ path: join(output, label + '-rename-conflict.png') });
+    await rename.getByRole('button', { name: '用我的名称保存' }).click();
+    await title(reader, '我的改名-' + label).waitFor();
+    assert.equal((await storedCard()).title, '我的改名-' + label);
+
+    await removeCard.click();
+    const note = await api('/explore/highlights', { conversationId: initial.id, quote: text,
+      messageId: savedTurn.conversation.messages[0].id });
+    await confirmCard.click();
+    await warning.getByText(/还有 1 条摘录/).waitFor();
+    await warning.getByRole('button', { name: '查看待消化' }).click();
+    const pending = rail.locator('.explore-digest-item').filter({ hasText: text });
+    await pending.getByRole('button', { name: '移除摘录' }).click();
+    await confirm.click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.ok(!(await api('/explore')).highlights.some(h => h.id === note.highlight.id));
+    if (mobile) await reader.keyboard.press('Escape');
+
+    await removeCard.click();
+    await reader.route(targetUrl + '?*', async route => {
+      assert.equal((await route.fetch()).status(), 200);
+      await route.fulfill({ status: 503, json: { error: '模拟删卡回执中断' } });
+    }, { times: 1 });
+    await confirmCard.click();
+    await warning.getByText('模拟删卡回执中断').waitFor();
+    await reader.route('**/api/explore', route =>
+      route.fulfill({ status: 503, json: { error: '模拟重读失败' } }), { times: 1 });
+    await confirmCard.click();
+    await warning.getByText(/暂时无法核对卡片/).waitFor();
+    assert.equal(await confirmCard.isDisabled(), true);
+    await title(reader, '我的改名-' + label).waitFor();
+    await warning.getByRole('button', { name: '重新读取' }).click();
+    await warning.waitFor({ state: 'hidden' });
+    await reader.getByText(/已重新核对，卡片已不存在/).waitFor();
+    assert.equal(await storedCard(), undefined);
+    assert.equal(await title(reader, '我的改名-' + label).count(), 0);
+    console.log(label, 'card revision, rename recovery, new dependency, lost delete, 404 and reread retry passed');
     await context.close();
     console.log(label, 'import 201→200, model 429→new request→lost reply→same request, one stored turn');
   }

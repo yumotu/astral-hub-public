@@ -52,7 +52,12 @@ export type ExplorePageProps = {
 };
 
 type DialogName = 'import' | 'model' | 'rename' | 'delete' | 'excerpt';
-type Panel = { name: DialogName; card?: Conversation; excerpt?: Highlight };
+type Panel = {
+  name: DialogName;
+  card?: Conversation;
+  excerpt?: Highlight;
+  review?: 'changed' | 'missing' | 'unavailable';
+};
 type ActiveSelection = { id: string; jump?: ExploreQuote; focus?: 'composer' | 'reading' };
 type ImportDraft = { title: string; text: string; sourceId?: string };
 type RequestOptions = {
@@ -85,6 +90,7 @@ function errorText(error: unknown) {
 class ExploreAccessError extends Error {}
 class ExploreModelFailure extends Error {}
 class ExploreMissingEntry extends Error {}
+class ExploreConflict extends Error {}
 
 async function request<T>(
   settings: Settings,
@@ -157,6 +163,7 @@ async function request<T>(
     if (options.model && response.headers.get('Astral-Explore-Result') === 'failed')
       throw new ExploreModelFailure(safe);
     if (response.status === 404) throw new ExploreMissingEntry(safe);
+    if (response.status === 409) throw new ExploreConflict(safe);
     throw new Error(safe);
   }
   return data;
@@ -341,13 +348,17 @@ function ExploreSession({
     ? '查看待消化'
     : hasBranches
       ? '查看知识树'
-      : panel?.name === 'excerpt'
-        ? '确认移除'
-        : panel?.name === 'delete'
-          ? '删除卡片'
-          : panel?.name === 'import'
-            ? '导入'
-            : '保存';
+      : panel?.review === 'changed'
+        ? deleting
+          ? '查看最新对话'
+          : '用我的名称保存'
+        : panel?.name === 'excerpt'
+          ? '确认移除'
+          : panel?.name === 'delete'
+            ? '删除卡片'
+            : panel?.name === 'import'
+              ? '导入'
+              : '保存';
   const draft = active ? (drafts[active.id] ?? '') : '';
   const busy = loading || !!inflight || !online || !auth;
   const backgroundChat =
@@ -850,6 +861,44 @@ function ExploreSession({
     }
   }
 
+  // Reconcile the exact card. A failed read is never evidence that deletion succeeded.
+  async function reviewCard(form: Panel, reason?: string) {
+    const item = form.card;
+    if (!item || busyRef.current || readRef.current) return;
+    try {
+      const { conversations, highlights } = await run('check-card', (signal) =>
+        request<ExploreSnapshot>(settings, '', signal),
+      );
+      sessionRef.current?.signal.throwIfAborted();
+      const latest = conversations.find((c) => c.id === item.id);
+      const available = new Set(conversations.map((c) => c.id));
+      pruneEditors(available);
+      setCollections((current) => pruneDrafts(current, available));
+      setSnapshot({ conversations, highlights });
+      if (!latest) {
+        const fallback = conversations.find((c) => c.id === item.parentId) ?? conversations[0];
+        selectedRef.current = fallback?.id;
+        setSelection(fallback ? { id: fallback.id, focus: 'reading' } : undefined);
+        if (form.name === 'delete') {
+          setPanel(null);
+          setNotice('已重新核对，卡片已不存在。');
+          if (!fallback) restoreFocus(headerFocus.current);
+        } else {
+          setPanel({ ...form, review: 'missing' });
+          setPanelError('此卡片已不存在。输入的名称仍可复制。');
+        }
+        return;
+      }
+      const changed = latest.updatedAt !== item.updatedAt || form.review === 'changed';
+      setPanel({ ...form, card: latest, review: changed ? 'changed' : undefined });
+      setPanelError(changed ? '' : (reason ?? '已重新读取，卡片仍在。'));
+    } catch (error) {
+      if (sessionRef.current?.signal.aborted) return;
+      setPanel({ ...form, review: 'unavailable' });
+      setPanelError('暂时无法核对卡片，请重新读取。' + errorText(error));
+    }
+  }
+
   async function submitPanel() {
     if (extracting) return;
     if (!panel || (panel.name === 'model' ? !auth || !!inflight : busy)) return;
@@ -930,7 +979,8 @@ function ExploreSession({
         setNotice('已移除摘录，原文和对话仍保留。');
       } else if (panel.card) {
         const item = panel.card;
-        const url = `/conversations/${encodeURIComponent(item.id)}`;
+        if (panel.review === 'unavailable' || panel.review === 'missing') return;
+        const url = `/conversations/${encodeURIComponent(item.id)}?revision=${encodeURIComponent(item.updatedAt)}`;
         if (panel.name === 'rename') {
           if (!renameDraft.trim()) throw new Error('请填写卡片名称。');
           const { conversation } = await run('rename', (signal) =>
@@ -940,6 +990,7 @@ function ExploreSession({
             }),
           );
           sessionRef.current?.signal.throwIfAborted();
+          if (conversation?.id !== item.id) throw new Error('改名结果尚未确认，请重新读取。');
           writeConversation(conversation);
           closePanel();
         } else if (dependencies.length || hasBranches) {
@@ -947,11 +998,15 @@ function ExploreSession({
           setRailTab(dependencies.length ? 'digest' : 'tree');
           if (small) setDrawer(true);
           else restoreFocus(dependencies.length ? digestFocus.current : headerFocus.current);
+        } else if (panel.review === 'changed') {
+          setPanel(null);
+          activate(item.id);
         } else {
-          await run('delete', (signal) =>
+          const result = await run('delete', (signal) =>
             request<{ ok: true }>(settings, url, signal, { method: 'DELETE' }),
           );
           sessionRef.current?.signal.throwIfAborted();
+          if (result?.ok !== true) throw new Error('删除结果尚未确认，请重新读取。');
           setSnapshot((current) => ({
             ...current,
             conversations: current.conversations.filter(({ id }) => id !== item.id),
@@ -972,7 +1027,14 @@ function ExploreSession({
         }
       }
     } catch (error) {
-      if (!sessionRef.current?.signal.aborted) setPanelError(errorText(error));
+      if (sessionRef.current?.signal.aborted) return;
+      if (
+        panel.card &&
+        (panel.name === 'delete' || panel.name === 'rename') &&
+        (error instanceof ExploreConflict || error instanceof ExploreMissingEntry)
+      ) {
+        await reviewCard(panel, errorText(error));
+      } else setPanelError(errorText(error));
     }
   }
 
@@ -1453,6 +1515,7 @@ function ExploreSession({
                   ref={initialField}
                   disabled={!!inflight}
                   value={renameDraft}
+                  readOnly={panel.review === 'missing'}
                   onChange={(event) => setRenameDraft(event.target.value)}
                 />
               </label>
@@ -1465,6 +1528,9 @@ function ExploreSession({
                 </blockquote>
               </>
             )}
+            {panel.name === 'rename' && panel.review === 'changed' && (
+              <p role="alert">卡片已更新。最新名称为「{panel.card?.title}」，你的输入已保留。</p>
+            )}
             {deleting &&
               (dependencies.length || hasBranches ? (
                 <>
@@ -1475,6 +1541,10 @@ function ExploreSession({
                   {protectedExcerpts && <p>已消化的摘录关联了知识节点，无法在这里移除。</p>}
                   {hasBranches && <p>还有衍生卡片，请先在知识树中核对。</p>}
                 </>
+              ) : panel.review === 'changed' ? (
+                <p role="alert">
+                  「{deleting.title}」有新内容，本次未删除。请查看最新对话后再决定。
+                </p>
               ) : (
                 <p>删除卡片「{deleting.title}」？</p>
               ))}
@@ -1484,6 +1554,16 @@ function ExploreSession({
               </p>
             )}
             <div className="explore-dialog-actions">
+              {panel.card && panelError && panel.review !== 'missing' && (
+                <button
+                  type="button"
+                  className="explore-button"
+                  disabled={busy}
+                  onClick={() => void reviewCard(panel)}
+                >
+                  重新读取
+                </button>
+              )}
               {panel.name === 'excerpt' && panelError && (
                 <button
                   type="button"
@@ -1507,8 +1587,13 @@ function ExploreSession({
               </button>
               <button
                 type="submit"
-                className={`explore-button ${panel.name === 'excerpt' || (deleting && !dependencies.length && !hasBranches) ? 'explore-danger' : 'explore-primary'}`}
-                disabled={extracting || (panel.name === 'model' ? !!inflight : busy)}
+                className={`explore-button ${panel.name === 'excerpt' || (deleting && !panel.review && !dependencies.length && !hasBranches) ? 'explore-danger' : 'explore-primary'}`}
+                disabled={
+                  extracting ||
+                  panel.review === 'missing' ||
+                  panel.review === 'unavailable' ||
+                  (panel.name === 'model' ? !!inflight : busy)
+                }
               >
                 {inflight ? '正在处理…' : panelButton}
               </button>
