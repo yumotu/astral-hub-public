@@ -355,6 +355,18 @@
   font-weight: 600;
   color: var(--accent);
 }
+.learning-quiz-resume {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  min-width: 0;
+}
+.learning-quiz-resume .learning-quiz-next {
+  gap: 4px;
+  min-height: 40px;
+  color: var(--accent);
+}
 .learning-quiz-progress {
   font-size: var(--text-xs);
   color: var(--muted);
@@ -374,6 +386,13 @@
   padding: 16px;
   border-bottom: 1px solid var(--border);
   animation: learning-rise var(--dur-normal) var(--ease-out-expo) both;
+}
+.learning-questions > .learning-q {
+  scroll-margin-block-start: 56px;
+}
+.learning-questions > .learning-q:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .learning-q:last-child {
   border-bottom: 0;

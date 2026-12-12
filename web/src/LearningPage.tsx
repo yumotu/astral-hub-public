@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -37,11 +38,11 @@ import { PageSectionPanel } from './PageSectionPanel';
 import type { AuthSession, Settings } from './types';
 import { findLibraryLessons } from './learning-library-find';
 import { wrongMatcher } from './learning-wrong-find';
+import { lessonQuiz, type QuizPhase } from './learning-next-question';
 import { useLearningReview } from './learning-review-session';
 import {
   clearConfirmedAnswer,
   keepPracticeResult,
-  latestGrade,
   reviewKey,
   type Question,
   type Answer,
@@ -200,6 +201,7 @@ function Exercise({
   draftKey,
   review,
   hidden,
+  onPhase,
   index,
 }: {
   question: Question;
@@ -207,6 +209,7 @@ function Exercise({
   onGrade: (answer: Answer, id: string) => Promise<Attempt>;
   draftKey: string;
   hidden?: boolean;
+  onPhase?: (question: Question, phase?: QuizPhase) => void;
   review?: { offline: boolean; grading: boolean; reload: () => void };
   /** 有序号时显示题号、题型和作答状态（课程里）；没有时只显示题目（错题本里）。 */
   index?: number;
@@ -266,6 +269,14 @@ function Exercise({
   const busy = submitting || !!review?.grading;
   const locked = busy || !!result;
   const state = !result ? 'none' : result.passed ? 'correct' : 'wrong';
+  // Only the lesson navigator needs this signal. Keep drafts and answers in Exercise.
+  const phase = submitting ? 'grading' : error ? 'pending'
+    : result && !latest ? (result.passed ? 'passed' : 'failed') : undefined;
+  useLayoutEffect(() => {
+    if (!onPhase || !phase) return;
+    onPhase(question, phase);
+    return () => onPhase(question);
+  }, [onPhase, question, phase]);
   async function submit() {
     const signature = JSON.stringify(answer);
     if (attempt.current?.signature !== signature)
@@ -301,6 +312,7 @@ function Exercise({
     <article
       className="learning-q"
       data-state={state}
+      tabIndex={index === undefined ? undefined : -1}
       aria-label={index === undefined ? question.prompt : `第 ${index + 1} 题：${question.prompt}`}
     >
       {index !== undefined && (
@@ -311,7 +323,7 @@ function Exercise({
           <span className="learning-q-kind">{question.kind === 'choice' ? '单项选择' : '问答题'}</span>
           <span className="learning-q-status">
             {state === 'none' ? (
-              <Pill>未作答</Pill>
+              <Pill>{submitting ? '判题中' : error ? '待核对' : '未作答'}</Pill>
             ) : state === 'correct' ? (
               <Pill tone="success">已掌握</Pill>
             ) : (
@@ -958,6 +970,19 @@ export function LearningPage({
     [busy, setBusy] = useState(''),
     [error, setError] = useState('');
   const review = useLearningReview(settings, wrong, lessons, reviewKind);
+  const quizList = useRef<HTMLOListElement>(null);
+  const [quizPhases, setQuizPhases] = useState(() => new Map<string, QuizPhase>());
+  const lessonId = lesson?.id;
+  const reportQuizPhase = useCallback((question: Question, phase?: QuizPhase) => {
+    if (!lessonId) return;
+    const key = reviewKey(lessonId, question.id, question.revision);
+    setQuizPhases(current => {
+      const updated = new Map(current);
+      if (phase) updated.set(key, phase);
+      else updated.delete(key);
+      return updated;
+    });
+  }, [lessonId]);
   const [practiceResults, setPracticeResults] = useState<Reviewed[]>([]);
   const [lessonsNext, setLessonsNext] = useState<string | null>(null),
     [wrongNext, setWrongNext] = useState<string | null>(null),
@@ -1371,12 +1396,17 @@ export function LearningPage({
         </button>
       </section>
     );
-  const pending = wrong.filter((w) => !w.resolved).length,
-    questions = lesson?.status === 'ready' ? lesson.questions || [] : [],
-    grades = questions.map((q) => lesson && latestGrade(lesson, q)),
-    answered = grades.filter(Boolean).length,
-    mastered = grades.filter((grade) => grade?.passed).length,
-    generating = busy === 'generate';
+  const pending = wrong.filter((w) => !w.resolved).length;
+  const generating = busy === 'generate';
+  const { items: questions, answered, mastered, next, grading, pending: uncertain } = lessonQuiz(lesson, quizPhases);
+  function continueQuiz() {
+    if (next === undefined || lessonId !== selected) return;
+    const target = quizList.current?.children.item(next);
+    if (!(target instanceof HTMLElement)) return;
+    // Focus the question first. Tab enters the saved choice or text field without editing it.
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
   const cards = findLibraryLessons(lessons, libraryQuery, lessonLevel, exploreOnly);
   function clearLibraryFilters() {
     setLibraryQuery('');
@@ -1860,18 +1890,28 @@ export function LearningPage({
                           <h3 className="learning-subhead">
                             检验理解<span className="learning-quiz-total learning-num">{questions.length} 题</span>
                           </h3>
-                          <span className="learning-quiz-progress learning-num">
-                            已作答 {answered} / {questions.length}
-                          </span>
+                          <div className="learning-quiz-resume">
+                            <span className="learning-quiz-progress learning-num" role="status">
+                              已作答 {answered} / {questions.length}
+                              {grading > 0 && <> · {grading} 题判题中</>}
+                              {uncertain > 0 && <> · {uncertain} 题待核对</>}
+                            </span>
+                            {next !== undefined && lesson.id === selected && (
+                              <button type="button" className="page-link learning-quiz-next" onClick={continueQuiz}>
+                                继续答题 · 第 {next + 1} 题 <ArrowRight size={15} aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        <ol className="learning-questions">
-                          {questions.map((q, index) => (
+                        <ol className="learning-questions" ref={quizList}>
+                          {questions.map(({ key, question: q, latest }, index) => (
                             <Exercise
-                              key={reviewKey(lesson.id, q.id, q.revision)}
+                              key={key}
                               index={index}
+                              onPhase={reportQuizPhase}
                               draftKey={viewKey + lesson.id + q.id + ':' + (q.revision || 1)}
                               question={q}
-                              latest={grades[index] ?? undefined}
+                              latest={latest}
                               onGrade={(answer, id) => grade(lesson.id, q.id, answer, id, q.revision || 1)}
                             />
                           ))}
