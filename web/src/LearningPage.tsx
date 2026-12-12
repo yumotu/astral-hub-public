@@ -38,6 +38,7 @@ import { PageSectionPanel } from './PageSectionPanel';
 import type { AuthSession, Settings } from './types';
 import { findLibraryLessons } from './learning-library-find';
 import { wrongMatcher } from './learning-wrong-find';
+import { sourceProblem, wrongSource, type WrongSource } from './learning-wrong-source';
 import { lessonQuiz, type QuizPhase } from './learning-next-question';
 import { useLearningReview } from './learning-review-session';
 import {
@@ -712,14 +713,115 @@ function WrongFind({
   </>;
 }
 
+const sourceMessages = {
+  missing: '找不到对应的课程或题目。',
+  outdated: '题目版本已变化，无法核对原题的来源讲解。',
+  empty: '这张知识卡片暂无讲解。',
+  denied: '当前账号无法查看这张知识卡片。',
+  error: '讲解读取失败，请稍后重试。',
+};
+
+function WrongSourceActions({ item, settings, children }: {
+  item: Wrong;
+  settings: Settings;
+  children: ReactNode;
+}) {
+  const [source, setSource] = useState<WrongSource | { status: 'loading' } | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useId();
+  const expanded = !!source;
+  useEffect(() => () => request.current?.abort(), []);
+  // Leave room below the trigger only on explicit expansion. Never move the
+  // page when a late response arrives while the learner is typing elsewhere.
+  useLayoutEffect(() => {
+    if (expanded) trigger.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }, [expanded]);
+
+  function close() {
+    request.current?.abort();
+    request.current = null;
+    setSource(null);
+    trigger.current?.focus({ preventScroll: true });
+  }
+
+  async function read() {
+    if (request.current) return;
+    const problem = sourceProblem(item);
+    if (problem) return setSource({ status: problem });
+    const controller = new AbortController();
+    request.current = controller;
+    setSource({ status: 'loading' });
+    try {
+      // A cancellable GET bypasses stored detail snapshots, including old grades.
+      const response = await api<{ lesson: Lesson }>(
+        settings, '/learning/lessons/' + encodeURIComponent(item.lessonId), undefined, 'GET', false,
+        { signal: controller.signal, timeout: 15000 },
+      );
+      if (!controller.signal.aborted) setSource(wrongSource(item, response?.lesson));
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const status = (error as { status?: number }).status;
+      setSource({ status: status === 404 ? 'missing' : status === 401 || status === 403 ? 'denied' : 'error' });
+    } finally {
+      if (request.current === controller) request.current = null;
+    }
+  }
+
+  return (
+    <div className="learning-wrong-tools" onKeyDown={event => {
+      if (source && event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }
+    }}>
+      <div className="learning-wrong-actions">
+        {children}
+        <button type="button" className="page-link" ref={trigger}
+          aria-expanded={expanded} aria-controls={expanded ? panel : undefined}
+          onClick={() => source ? close() : void read()}>
+          <BookOpen size={15} aria-hidden="true" />
+          {source ? '收起讲解' : '查看讲解'}
+        </button>
+      </div>
+      {source && (
+        <section id={panel} className="learning-wrong-source" aria-label={`来源讲解 · ${item.title}`}
+          tabIndex={source.status === 'ready' ? 0 : undefined}>
+          {source.status === 'ready' ? (
+            <>
+              <h3>来源讲解 · {item.title}</h3>
+              <PiMarkdown text={source.text} />
+            </>
+          ) : source.status === 'loading' ? (
+            <span role="status">正在读取讲解…</span>
+          ) : (
+            <div className="learning-inline">
+              <span role="status">{sourceMessages[source.status]}</span>
+              {source.status === 'error' && (
+                <button type="button" className="page-link" onClick={() => {
+                  trigger.current?.focus({ preventScroll: true });
+                  void read();
+                }}>重试读取讲解</button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
 /** 错题本里的一道题：默认收起，点「重新练习」后展开作答区。 */
 function WrongItem({
   item,
+  settings,
   visible,
   viewKey,
   onGrade,
 }: {
   item: Wrong;
+  settings: Settings;
   visible: boolean;
   viewKey: string;
   onGrade: (answer: Answer, id: string) => Promise<Attempt>;
@@ -754,7 +856,10 @@ function WrongItem({
           />
         </div>
       )}
-      {visible && <div className="learning-wrong-actions">
+      {visible && <WrongSourceActions
+        key={JSON.stringify([viewKey, item.lessonId, item.questionId, item.question.revision ?? 1, sourceProblem(item)])}
+        item={item} settings={settings}
+      >
         <button
           type="button"
           className="secondary"
@@ -765,7 +870,7 @@ function WrongItem({
           <RotateCcw size={15} aria-hidden="true" />
           {open ? '收起练习' : '重新练习'}
         </button>
-      </div>}
+      </WrongSourceActions>}
     </li>
   );
 }
@@ -2129,7 +2234,7 @@ export function LearningPage({
             <ul className="learning-wrong-list" hidden={!exercises.size}>
               {wrong.map((w) => (
                 <WrongItem key={reviewKey(w.lessonId, w.questionId)} item={w} viewKey={viewKey}
-                  visible={exercises.has(w)}
+                  settings={settings} visible={exercises.has(w)}
                   onGrade={async (answer, id) => {
                     const result = await grade(w.lessonId, w.questionId, answer, id, w.question.revision || 1);
                     if (alive.current) setPracticeResults(old => keepPracticeResult(old, w, result));
