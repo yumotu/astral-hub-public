@@ -173,6 +173,15 @@ async function verify(width, height) {
       });
     }
     if (
+      req.method() === 'POST' && path === '/api/mail/compose/send' &&
+      ['expired-client', 'expired-server', 'conflict'].includes(simulate)
+    ) {
+      writes.push('confirm');
+      return json(simulate === 'conflict'
+        ? {error: '已提交，请核对'}
+        : {error: '发送确认已过期', code: 'MAIL_CONFIRMATION_EXPIRED'}, 409);
+    }
+    if (
       req.method() === 'POST' &&
       ['success', 'unknown', 'malformed'].includes(simulate) &&
       path === '/api/mail/compose/send'
@@ -314,7 +323,12 @@ async function verify(width, height) {
     await page.keyboard.press('Shift+Tab');
     assert(await alert.evaluate((node) => node.contains(document.activeElement)));
     await alert.getByRole('checkbox').check();
+    if (simulate === 'expired-client') await page.evaluate(() => {
+      window.originalNow = Date.now;
+      Date.now = () => window.originalNow() + 360000;
+    });
     await button(alert, '确认发送').click();
+    if (simulate === 'expired-client') await page.evaluate(() => { Date.now = window.originalNow; });
   }
   async function legacyIntact() {
     assert(
@@ -573,6 +587,22 @@ async function verify(width, height) {
     await write.click();
     await edit('intended@example.invalid', '账号甲的写信草稿');
     assert.deepEqual(writes, []);
+    for (simulate of ['expired-client', 'expired-server']) {
+      await explicitConfirm();
+      await composer.getByText(/确认已过期/).waitFor();
+      assert.equal(await body.isEditable(), true);
+      assert.equal(await button(composer, '检查并发送').isEnabled(), true);
+      assert.equal(await composer.getByText(/发送结果待核对/).count(), 0);
+      await shot(simulate);
+      await close();
+      await page.reload();
+      await write.click();
+      await edit('intended@example.invalid', '账号甲的写信草稿');
+      assert.equal(await body.isEditable(), true);
+      assert.equal(await subject.inputValue(), '独立主题');
+      assert.deepEqual(writes.splice(0), simulate === 'expired-client' ? ['prepare'] : ['prepare', 'confirm']);
+    }
+    checks.push('expiry before dispatch or on the server retains a fully editable draft');
     simulate = 'mismatch';
     await button(composer, '检查并发送').click();
     await composer.getByText(/请返回核对/).waitFor();
@@ -588,6 +618,16 @@ async function verify(width, height) {
     assert.equal(await button(composer, '检查并发送').count(), 0);
     await shot('unknown');
     assert.deepEqual(writes, ['prepare', 'prepare', 'confirm']);
+    await button(composer, '已核对，清空并另写').click();
+    await edit('');
+    await to.fill('conflict@example.invalid');
+    await subject.fill('确认冲突');
+    await body.fill('未能确认发送结果');
+    simulate = 'conflict';
+    await explicitConfirm();
+    await composer.getByText(/发送结果待核对/).waitFor();
+    assert.equal(await body.isEditable(), false);
+    assert.deepEqual(writes.splice(-2), ['prepare', 'confirm']);
     await button(composer, '已核对，清空并另写').click();
     await edit('');
     await to.fill('another@example.invalid');

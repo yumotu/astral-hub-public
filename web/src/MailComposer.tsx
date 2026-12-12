@@ -229,13 +229,29 @@ function Editor({
       setBusy('');
     }
   }
+  function expirePreview() {
+    setConfirmation(null);
+    setConfirmed(false);
+    setError('发送确认已过期，邮件未发送。请重新检查内容。');
+  }
+  useEffect(() => {
+    if (!confirmation || busy) return;
+    const timer = setTimeout(expirePreview, Math.max(0, confirmation.expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [confirmation, busy]);
   async function send() {
     if (!confirmation || !confirmed || busy || sendUnknown) return;
+    if (confirmation.expiresAt <= Date.now()) return expirePreview();
     setBusy('send');
     setError('');
+    const restoreExpired = () => {
+      pending.current = slot.save({ ...draft, instruction, sendUnknown: false });
+      expirePreview();
+    };
     try {
       // Only this explicit confirmation can send. A lost receipt must reopen as unknown.
       await slot.save({ ...draft, instruction, sendUnknown: true });
+      if (confirmation.expiresAt <= Date.now()) return restoreExpired();
       if (!mounted.current) return;
       const receipt = await api<{ ok: boolean }>(settings, '/mail/compose/send', {
         confirmation: confirmation.confirmation,
@@ -247,6 +263,10 @@ function Editor({
       setNotice('邮件已发送');
       setConfirmation(null);
     } catch (e) {
+      const failure = e as { status?: number; code?: string };
+      // A generic 409 may mean the send was already claimed.
+      if (failure.status === 409 && failure.code === 'MAIL_CONFIRMATION_EXPIRED')
+        return restoreExpired();
       setConfirmation(null);
       setError((e as Error).message);
       setSendUnknown(true);
@@ -608,7 +628,7 @@ function Editor({
                 <button
                   className="primary"
                   disabled={
-                    !confirmed || !!busy || sendUnknown || confirmation.expiresAt <= Date.now()
+                    !confirmed || !!busy || sendUnknown
                   }
                   onClick={() => void send()}
                 >

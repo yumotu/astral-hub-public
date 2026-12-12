@@ -770,11 +770,13 @@ test('compose validates addresses, headers, reply recipient and confirmation exp
   app.store.db
     .prepare('UPDATE mail_send_confirmations SET expires_at=0 WHERE token=?')
     .run(b.body.confirmation);
-  assert.equal(
-    (await request('/mail/compose/send', { confirmation: b.body.confirmation, confirm: true }))
-      .status,
-    409,
-  );
+  const expired = await request('/mail/compose/send', { confirmation: b.body.confirmation, confirm: true });
+  assert.equal(expired.status, 409);
+  assert.equal(expired.body.code, 'MAIL_CONFIRMATION_EXPIRED');
+  assert.equal(mailState.sends.length, 0);
+  const next = await request('/mail/compose/prepare', mail);
+  assert.equal(next.status, 200);
+  assert.notEqual(next.body.confirmation, b.body.confirmation);
   assert.equal(mailState.sends.length, 0);
 });
 test('unknown SMTP results remain non-retryable even with a new confirmation and another account cannot access a confirmation', async (t) => {

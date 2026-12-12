@@ -1092,7 +1092,10 @@ export function createMail(
     if (row.state === 'sent') return JSON.parse(row.result);
     if (row.state !== 'prepared')
       throw fail(409, '这次发送已提交，结果待核对；请检查邮箱，不会自动重复发送。');
-    if (row.expires_at <= now()) throw fail(409, '发送确认已过期，请重新检查内容。');
+    if (row.expires_at <= now())
+      throw Object.assign(fail(409, '发送确认已过期，请重新检查内容。'), {
+        code: 'MAIL_CONFIRMATION_EXPIRED',
+      });
     const data = JSON.parse(decrypt(row.payload)),
       a = secret(owner);
     if (a.address !== data.from) throw fail(409, '邮箱账号已更改，请重新检查发件人。');
@@ -1585,8 +1588,14 @@ export function createMail(
       const input = await readBody(req);
       if (path === '/api/mail/compose/draft') json(200, await composeDraft(owner, input));
       else if (path === '/api/mail/compose/prepare') json(200, await prepareCompose(owner, input));
-      else if (path === '/api/mail/compose/send') json(200, await sendCompose(owner, input));
-      else if (path === '/api/mail/compose/assist')
+      else if (path === '/api/mail/compose/send') {
+        try {
+          json(200, await sendCompose(owner, input));
+        } catch (error) {
+          if (error.status !== 409 || error.code !== 'MAIL_CONFIRMATION_EXPIRED') throw error;
+          json(409, { error: error.message, code: error.code });
+        }
+      } else if (path === '/api/mail/compose/assist')
         json(202, await composeAssist(owner, input, actor));
       else throw fail(404, '邮件编写接口不存在。');
       return true;
