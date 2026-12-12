@@ -1050,6 +1050,7 @@
   overflow-wrap: anywhere;
 }
 .learning-wrong-copy p {
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: var(--text-xs);
   line-height: 1.6;
@@ -1067,9 +1068,42 @@
   border: 0;
   animation: none;
 }
+.learning-wrong-tools {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
 .learning-wrong-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
+  gap: 4px 12px;
+}
+.learning-wrong-actions .page-link {
+  scroll-margin-block: 56px min(48dvh, 22rem);
+  min-height: 38px;
+  gap: 4px;
+}
+.learning-wrong-source {
+  min-width: 0;
+  max-height: min(48dvh, 26rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.learning-wrong-source h3 {
+  margin: 0 0 8px;
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+.learning-wrong-source:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .learning-wrong > .secondary {
   justify-self: center;
