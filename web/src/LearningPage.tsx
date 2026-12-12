@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { api, dateLabel } from './data';
 import { serverIdentity } from './session';
-import { peekAPI, setAPICache } from './resource-cache';
+import { invalidateAPI, peekAPI, setAPICache } from './resource-cache';
 import { PiMarkdown } from './PiMarkdown';
 import { useBackLayer } from './back-navigation';
 import { useOptionalMobilePanels } from './MobilePanels';
@@ -860,7 +860,7 @@ export function LearningPage({
     ),
     // 两份列表各自是否完成过一次读取；完成之前显示加载指示。
     [settled, setSettled] = useState({ lessons: false, wrong: false }),
-    [reloading, setReloading] = useState(false),
+    [listErrors, setListErrors] = useState({ lessons: '', wrong: '' }),
     [resolved, setResolved] = useState(false),
     [busy, setBusy] = useState(''),
     [error, setError] = useState('');
@@ -887,7 +887,7 @@ export function LearningPage({
     total >= 1 &&
     total <= maximum;
   const alive = useRef(true),
-    refreshVersion = useRef(0),
+    refreshVersion = useRef({ lessons: 0, wrong: 0 }),
     currentFilter = useRef(resolved),
     selection = useRef(selected),
     generation = useRef<{ signature: string; id: string } | null>(saved.generation ?? null);
@@ -957,35 +957,42 @@ export function LearningPage({
     },
     30,
   );
-  async function refresh(fresh = false) {
-    const version = ++refreshVersion.current;
+  async function refresh(kind: 'lessons' | 'wrong', fresh = false) {
+    const version = ++refreshVersion.current[kind];
+    const filter = currentFilter.current;
+    const current = () => alive.current && version === refreshVersion.current[kind] &&
+      (kind === 'lessons' || filter === currentFilter.current);
+    setListErrors(old => ({ ...old, [kind]: '' }));
+    setSettled(old => ({ ...old, [kind]: false }));
     try {
-      const [l, w] = await Promise.all([
-        api<{ lessons: Lesson[]; next?: string | null }>(
+      if (kind === 'lessons') {
+        const l = await api<{ lessons: Lesson[]; next?: string | null }>(
           settings, '/learning/lessons', undefined, undefined, false, { fresh },
-        ),
-        api<{ items: Wrong[]; next?: string | null }>(
-          settings,
-          '/learning/wrong' + (resolved ? '?resolved=include' : ''),
-          undefined, undefined, false, { fresh },
-        ),
-      ]);
-      if (alive.current && version === refreshVersion.current) {
+        );
+        if (!current()) return;
         setLessons(l.lessons);
-        setWrong(w.items);
         setLessonsNext(l.next || null);
+      } else {
+        const w = await api<{ items: Wrong[]; next?: string | null }>(
+          settings,
+          '/learning/wrong' + (filter ? '?resolved=include' : ''),
+          undefined, undefined, false, { fresh },
+        );
+        if (!current()) return;
+        setWrong(w.items);
         setWrongNext(w.next || null);
       }
+    } catch (cause) {
+      if (current()) setListErrors(old => ({ ...old, [kind]: (cause as Error).message || '读取失败' }));
     } finally {
-      if (alive.current && version === refreshVersion.current)
-        setSettled((current) => ({ ...current, lessons: true, wrong: true }));
+      if (current()) setSettled(old => ({ ...old, [kind]: true }));
     }
   }
   async function older(kind: 'lessons' | 'wrong') {
-    const version = refreshVersion.current,
+    const version = refreshVersion.current[kind],
       filter = resolved;
     const cursor = kind === 'lessons' ? lessonsNext : wrongNext;
-    if (!cursor || moreBusy) return;
+    if (!cursor || moreBusy || !settled[kind]) return;
     setMoreBusy(true);
     setError('');
     try {
@@ -997,7 +1004,7 @@ export function LearningPage({
       );
       if (
         alive.current &&
-        version === refreshVersion.current &&
+        version === refreshVersion.current[kind] &&
         (kind === 'lessons' || filter === currentFilter.current)
       ) {
         if (kind === 'lessons') {
@@ -1015,29 +1022,35 @@ export function LearningPage({
         }
       }
     } catch (e) {
-      if (alive.current) setError((e as Error).message);
+      if (alive.current && version === refreshVersion.current[kind]) setError((e as Error).message);
     } finally {
       if (alive.current) setMoreBusy(false);
     }
   }
   useEffect(() => {
-    if (session)
-      void refresh().catch((e) => {
-        if (alive.current) setError(e.message);
-      });
-  }, [settings, session, resolved]);
-  // 读取失败后重新加载：等待期间显示骨架屏，不再显示「还没有学习记录」。
-  async function retryLoad() {
-    setError('');
-    setReloading(true);
-    if (tab === 'review') review.resetRead();
-    try {
-      await refresh(true);
-    } catch (e) {
-      if (alive.current) setError((e as Error).message);
-    } finally {
-      if (alive.current) setReloading(false);
+    if (session) void refresh('lessons');
+  }, [settings, session]);
+  const loadedFilter = useRef(resolved);
+  useEffect(() => {
+    if (loadedFilter.current !== resolved) {
+      setWrong([]);
+      setWrongNext(null);
+      loadedFilter.current = resolved;
     }
+    if (session) void refresh('wrong');
+  }, [settings, session, resolved]);
+  function retryLoad() {
+    if (tab !== 'wrong' && listErrors.lessons) void refresh('lessons', true);
+    if (tab !== 'learn' && listErrors.wrong) void refresh('wrong', true);
+  }
+  function retryReview() {
+    const source = review.active || review.next;
+    if (!source) return retryLoad();
+    review.resetRead();
+    // A changed question can return 409 even when both lists loaded.
+    // Wrong answers carry their question; Explore reads it from the lesson.
+    if (source.source === 'wrong') void refresh('wrong', true);
+    else invalidateAPI(settings, '/learning/lessons/' + source.lessonId, true);
   }
   useEffect(() => {
     setDetailFailure(null);
@@ -1180,9 +1193,7 @@ export function LearningPage({
         setSelected(r.lesson.id);
         setLesson(r.lesson);
         setTab('learn');
-        await refresh().catch((error) => {
-          if (alive.current) setError(error.message);
-        });
+        await refresh('lessons');
       }
     } catch (e) {
       if (alive.current && (e as { status?: number }).status === 409) {
@@ -1233,9 +1244,9 @@ export function LearningPage({
       .catch((e) => {
         if (alive.current) setError(e.message);
       });
-    await refresh().catch((e) => {
-      if (alive.current) setError(e.message);
-    });
+    // Answers change the detail and the wrong-answer queue, not the course
+    // directory. Keep its loaded pages, selection, search and cursor intact.
+    if (alive.current) await refresh('wrong', true);
     return r.attempt;
   }
   function switchTab(next: Tab, focus = false) {
@@ -1280,10 +1291,13 @@ export function LearningPage({
   const showExploreReview = tab === 'review' && exploreReview.length > 0;
   const running = lessons.filter((item) => item.status === 'generating').length;
   const noRecords = !lessons.length && !wrong.length;
-  const showReload = tab === 'review' ? !noRecords || !!review.active : noRecords;
+  const listError = tab === 'learn' ? listErrors.lessons : tab === 'wrong' ? listErrors.wrong
+    : [listErrors.lessons, listErrors.wrong].filter(Boolean).join(' · ');
+  const showReload = tab === 'review' ? !noRecords || !!review.active
+    : tab === 'learn' ? !!lessons.length : !!wrong.length;
   const sectionCounts: Partial<Record<Tab, number>> = {
-    ...(settled.lessons && !lessonsNext && !(error && !lessons.length) ? { learn: lessons.length } : {}),
-    ...(settled.wrong && !wrongNext && !(error && !wrong.length) ? { wrong: pending } : {}),
+    ...(settled.lessons && !lessonsNext && !listErrors.lessons ? { learn: lessons.length } : {}),
+    ...(settled.wrong && !wrongNext && !listErrors.wrong ? { wrong: pending } : {}),
   };
   return (
     <div className="learning-page page-kit">
@@ -1450,9 +1464,10 @@ export function LearningPage({
           )}
         </ToolbarPopover>
       </div>
-      {error && (
+      {error && <div className="page-alert" role="alert">{error}</div>}
+      {listError && (
         <div className="page-alert" role="alert">
-          <span>{error}</span>
+          <span>{listError}</span>
           {showReload && (
             <button type="button" className="secondary" onClick={() => void retryLoad()}>
               重新加载
@@ -1476,7 +1491,7 @@ export function LearningPage({
         key={tab}
       >
         {tab === 'review' && (
-          (!settled.wrong || reloading) && noRecords && !error && !review.active
+          (!settled.wrong || !settled.lessons) && noRecords && !listError && !review.active
             ? <Skeleton />
             : <ReviewPanel
                 review={review}
@@ -1485,8 +1500,8 @@ export function LearningPage({
                 filtered={!!questionKind}
                 paginated={!!wrongNext || !!lessonsNext}
                 generating={exploreReview.some((item) => item.status === 'generating')}
-                failed={!!error && noRecords}
-                retry={() => void retryLoad()}
+                failed={!!listError && noRecords}
+                retry={retryReview}
                 openCards={() => switchTab('learn')}
               />
         )}
@@ -1637,7 +1652,7 @@ export function LearningPage({
                 )}
               </div>
             </form>
-            {(!settled.lessons || reloading) && !lessons.length && !error ? (
+            {!settled.lessons && !lessons.length ? (
               <>
                 <span className="sr-only" role="status">
                   正在加载学习记录
@@ -1820,7 +1835,7 @@ export function LearningPage({
                         </li>
                       ))}
                     </ul>
-                  ) : lessons.length || lessonsNext ? null : error ? (
+                  ) : lessons.length || lessonsNext ? null : listErrors.lessons ? (
                     <LoadFailed what="学习记录" onRetry={() => void retryLoad()} />
                   ) : (
                     <div className="learning-empty">
@@ -1914,7 +1929,7 @@ export function LearningPage({
                 onClick={() => void older('lessons')}>加载更早学习记录</button>}
             </div>
           )
-        ) : (!settled.wrong || reloading) && !wrong.length && !error ? (
+        ) : !settled.wrong && !wrong.length ? (
           <>
             <span className="sr-only" role="status">
               正在加载错题本
@@ -1952,7 +1967,7 @@ export function LearningPage({
               </button>
             )}
           </section>
-        ) : error && !wrong.length ? (
+        ) : listErrors.wrong && !wrong.length ? (
           <div className="page-card">
             <LoadFailed what="错题本" onRetry={() => void retryLoad()} />
           </div>

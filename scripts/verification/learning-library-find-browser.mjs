@@ -22,6 +22,8 @@ const lessons = [
   course('broken', '异常示例', 'https://example.invalid/' + 'A'.repeat(1700), { status: 'error' }),
 ];
 const old = course('old', '早期课程', '量子隧穿', { source: 'explore' });
+const pageOne = Array.from({ length: 100 }, (_, i) => course('page-' + i, '合成课程 ' + i, '力学'));
+const astronomy = course('astro', '天文学', '夜空里的恒星');
 const cursor = 'page+before/one=';
 const question = { id: 'q1', kind: 'short', revision: 1, prompt: '请写下你的想法。' };
 const wrong = {
@@ -38,7 +40,8 @@ let browser;
 try {
   browser = await chromium.launch({ executablePath: chromePath });
   for (const [width, height] of [[320, 568], [390, 844], [1360, 900]]) {
-    for (const mode of ['empty', 'error', 'normal']) await verify(width, height, mode);
+    for (const mode of ['empty', 'error', 'normal', 'grade', 'wrong-down', 'lessons-down'])
+      await verify(width, height, mode);
   }
   await writeFile(resolve(output, 'results.json'), JSON.stringify(results, null, 2));
 } finally {
@@ -57,6 +60,8 @@ async function verify(width, height, mode) {
   page.setDefaultTimeout(6000);
   const reads = [], errors = [], checks = [];
   let firstFailure = mode === 'error', olderFailure = true, detailFailure = true;
+  let outage = mode.endsWith('-down');
+  const grades = [];
   let second = false;
   const user = { ...app.owner.user, id: randomUUID(), username: 'second', role: 'user' };
   page.on('pageerror', error => errors.push(error.message));
@@ -77,6 +82,27 @@ async function verify(width, height, mode) {
     }
     if (!path.startsWith('/api/learning/')) return route.continue();
     reads.push(path + url.search);
+    if (mode === 'grade' || mode.endsWith('-down')) {
+      if (req.method() === 'GET' && path === '/api/learning/wrong')
+        return outage && mode === 'wrong-down' ? json({error: '错题暂不可用'}, 503) : json({items: [wrong]});
+      if (req.method() === 'GET' && path === '/api/learning/lessons') {
+        if (outage && mode === 'lessons-down') return json({error: '课程暂不可用'}, 503);
+        if (!url.search) return json({ lessons: pageOne, next: cursor });
+        assert.equal(url.searchParams.get('before'), cursor);
+        return json({ lessons: [astronomy], next: null });
+      }
+      if (req.method() === 'GET' && path === '/api/learning/lessons/astro')
+        return json({ lesson: { ...astronomy, explanation: '恒星的光', questions: [question], attempts: grades } });
+      if (req.method() === 'POST' && path === '/api/learning/attempts') {
+        const answer = req.postDataJSON();
+        assert.equal(answer.lessonId, 'astro');
+        const attempt = { ...answer, score: 100, passed: true, feedback: '恒星答对了',
+          method: 'ai', createdAt: new Date().toISOString(), explanation: '太阳能自行发光。',
+          referenceAnswer: '太阳', rubric: ['恒星自身发光'] };
+        grades.push(attempt);
+        return json({ attempt }, 201);
+      }
+    }
     if (req.method() === 'GET') {
       if (path === '/api/learning/settings') return json({ maxQuestions: 40 });
       if (path === '/api/learning/wrong') return json({ items: mode === 'normal' ? [wrong] : [] });
@@ -288,6 +314,45 @@ async function verify(width, height, mode) {
       await input.fill('火星');
       await count(1);
       checks.push('initial failure and explicit reload');
+    } else if (mode === 'lessons-down') {
+      await list.getByText('学习记录没有加载出来').waitFor();
+      await tab('wrong', '错题本');
+      await root.locator('.learning-wrong-list').getByText('保留这轮复习').waitFor();
+      await tab('learn', '知识卡片');
+      outage = false;
+      await button(list, '重新加载').click();
+      await count(100);
+      assert.equal(reads.filter(x => x === '/api/learning/wrong').length, 1);
+      checks.push('lesson failure does not lose or reload healthy wrong answers');
+    } else if (mode === 'grade' || mode === 'wrong-down') {
+      await count(100);
+      await search();
+      await input.fill('天文');
+      await count(0);
+      await earlier.click();
+      await count(1);
+      await rows.getByText('天文学').waitFor();
+      if (mode === 'grade') {
+        await rows.first().click();
+        await reply.fill('太阳');
+        await button(root.locator('.learning-lesson'), '提交答案').click();
+        await root.getByText('恒星答对了').first().waitFor();
+        assert.equal(grades.length, 1);
+        checks.push('grading the 101st lesson preserves search and the loaded second page');
+      } else {
+        await tab('wrong', '错题本');
+        await root.getByText('错题本没有加载出来').waitFor();
+        outage = false;
+        await button(root.locator('.page-empty'), '重新加载').click();
+        await root.locator('.learning-wrong-list').getByText('保留这轮复习').waitFor();
+        await tab('learn', '知识卡片');
+        checks.push('wrong-list failure and retry retain search and cursor');
+      }
+      assert.equal(await input.inputValue(), '天文');
+      assert.equal(await rows.count(), 1);
+      assert.equal(await earlier.count(), 0);
+      assert.equal(reads.filter(x => x === '/api/learning/lessons').length, 1);
+      await shot(mode);
     } else await normal();
     assert.deepEqual(errors, []);
     results.push({ width, height, mode, reads, checks, errors });
