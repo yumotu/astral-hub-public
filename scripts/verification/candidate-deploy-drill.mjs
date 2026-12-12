@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { Agent, request } from 'node:http';
@@ -36,6 +36,10 @@ const baselines = {
   '0.11.0': {
     commit: 'd2c4335449902288f73f33bcd5a0a296e54bc31a',
     expectedTables: newTablesSince0110,
+  },
+  '0.11.1': {
+    commit: '9549898eff0c3cb6b408bf6416c92423dc479819',
+    expectedTables: [],
   },
 };
 const candidateVersion = candidatePackage.version;
@@ -140,6 +144,7 @@ async function createOldDatabase(root, options, baselineCommit) {
   execFileSync(
     'git',
     [
+      '--no-lazy-fetch',
       'archive',
       '--format=tar',
       `--output=${archive}`,
@@ -193,7 +198,7 @@ async function createOldDatabase(root, options, baselineCommit) {
   // Let the baseline finish its own startup backfills on the seeded historical rows.
   const settled = await createApp(options);
   await closeServer(settled.server);
-  return owner;
+  return { owner, createBaseline: createApp };
 }
 
 async function releaseSource(root, version, commit, platforms) {
@@ -241,17 +246,45 @@ async function releaseSource(root, version, commit, platforms) {
   return { dir, files };
 }
 
-async function verifyUpdates(send, owner, root, updatesDir) {
+async function prepareChannel(root, updatesDir) {
   const { publishUpdates } = await import('../publish-updates.mjs');
+  // A 0.11.1 server already understands mixed channels. Always validate the
+  // client projection with the actual 0.10.0 parser, independent of that server.
+  const legacyClient = join(root, 'baseline-source', 'legacy-update-client.mjs');
+  await writeFile(
+    legacyClient,
+    execFileSync(
+      'git',
+      ['--no-lazy-fetch', 'show', legacyUpdateCommit + ':shared/app-updates.mjs'],
+      { cwd: repo },
+    ),
+    { flag: 'wx' },
+  );
   const { updateManifestSchema: legacySchema, newerVersion } = await import(
-    pathToFileURL(join(root, 'baseline-source', 'shared', 'app-updates.mjs'))
+    pathToFileURL(legacyClient)
   );
   const full = await releaseSource(root, '0.10.0', legacyUpdateCommit, Object.keys(suffixes));
+  const initial = await publishUpdates(full.dir, updatesDir);
+  const manifestPath = join(updatesDir, 'manifest.json');
+  const originalManifest = await readFile(manifestPath);
+  assert.deepEqual(legacySchema.parse(JSON.parse(originalManifest)), initial);
+  return { initial, originalManifest, manifestPath, files: full.files, legacySchema, newerVersion };
+}
+
+async function verifyUpdates(send, owner, root, updatesDir, history, channel) {
+  const { publishUpdates } = await import('../publish-updates.mjs');
+  const { originalManifest, manifestPath, legacySchema, newerVersion } = channel;
+  assert.deepEqual(
+    await readFile(manifestPath),
+    originalManifest,
+    'Startup changed the old update channel',
+  );
   const android = await releaseSource(root, candidateVersion, 'b'.repeat(40), ['android']);
   const { token, user } = (await send('/api/auth/login', { body: account })).json();
   assert.equal(user.id, owner, 'Login must use the migrated account');
   assert.ok(token);
   const auth = { Authorization: `Bearer ${token}` };
+  if (history) await readHistory(send, auth, history);
   const getRelease = async (query = '', userAgent) =>
     (
       await send('/api/updates' + query, {
@@ -263,23 +296,28 @@ async function verifyUpdates(send, owner, root, updatesDir) {
       release.assets.map((asset) => [asset.platform, asset.version ?? release.version]),
     );
 
-  await publishUpdates(full.dir, updatesDir);
-  const manifestPath = join(updatesDir, 'manifest.json');
-  const originalManifest = await readFile(manifestPath);
   const initial = await getRelease();
-  legacySchema.parse(initial);
+  assert.deepEqual(legacySchema.parse(initial), channel.initial);
   assert.equal(initial.version, '0.10.0');
   assert.equal(initial.assets.length, 4);
   assert.deepEqual(
     versions(initial),
     Object.fromEntries(Object.keys(suffixes).map((p) => [p, '0.10.0'])),
   );
-  console.log('0.10.0 initial publication: all four platforms verified over HTTP.');
+  await verifyOriginalFiles(send, auth, channel.files);
+  assert.deepEqual(
+    await readFile(manifestPath),
+    originalManifest,
+    'Reading modified the original manifest',
+  );
+  console.log(
+    '0.10.0 before mixed publication: original manifest bytes, four tickets, ranges and digests verified.',
+  );
 
   await publishUpdates(android.dir, updatesDir, { platforms: ['android'], merge: true });
   const persisted = JSON.parse(await readFile(manifestPath, 'utf8'));
   assert.equal(legacySchema.safeParse(persisted).success, false);
-  const expected = { ...full.files, ...android.files };
+  const expected = { ...channel.files, ...android.files };
   const legacyClients = [
     ['Mozilla/5.0 (Linux; Android 16; Pixel; wv)', ['android'], candidateVersion],
     [
@@ -293,7 +331,10 @@ async function verifyUpdates(send, owner, root, updatesDir) {
   for (const [userAgent, platforms, version] of legacyClients) {
     const legacy = legacySchema.parse(await getRelease('', userAgent));
     assert.equal(legacy.version, version);
-    assert.deepEqual(legacy.assets.map((asset) => asset.platform), platforms);
+    assert.deepEqual(
+      legacy.assets.map((asset) => asset.platform),
+      platforms,
+    );
     assert.equal(newerVersion(legacy.version, '0.10.0'), platforms.includes('android'));
   }
   console.log('Original 0.10.0 schema accepts the Android, macOS and Windows legacy responses.');
@@ -341,8 +382,10 @@ async function verifyUpdates(send, owner, root, updatesDir) {
     body: { platform: 'android', version: '0.10.0' },
   });
   const restoredApk = await send(restoredTicket.json().path);
-  assert.equal(sha256(restoredApk.content), full.files.android.hash);
-  console.log('Manifest rollback: original format restored atomically; Android 0.10.0 digest verified.');
+  assert.equal(sha256(restoredApk.content), channel.files.android.hash);
+  console.log(
+    'Manifest rollback: original format restored atomically; Android 0.10.0 digest verified.',
+  );
   await send('/api/auth/logout', { headers: auth, method: 'POST' });
 }
 
@@ -382,34 +425,9 @@ function requestHTTP(origin, agent) {
     });
 }
 
-async function drill(root, inMemory, baselineVersion) {
-  const { commit, expectedTables } = baselines[baselineVersion];
-  const options = {
-    token: randomBytes(32).toString('hex'),
-    dataDir: join(root, 'data'),
-    updatesDir: join(root, 'updates'),
-    notifications: { start: false },
-    dshRemote: { enabled: false, chatEnabled: false },
-    startInvestmentScheduler: false,
-    startFocusRadar: false,
-    startBriefings: false,
-    startSuperagentDph: false,
-    startPersonalSchedules: false,
-  };
-  const owner = await createOldDatabase(root, options, commit);
-  const database = join(options.dataDir, 'astral.sqlite');
-  const before = inspectDatabase(database, (db) => snapshot(db));
-  console.log(
-    `${baselineVersion} fixture (${commit.slice(0, 7)}): ${Object.keys(before).length} tables, ${Object.values(before).reduce((sum, table) => sum + table.rows.length, 0)} rows.`,
-  );
-  const { createApp } = await import('../../server/index.mjs');
-  const { server } = await createApp(options);
+async function withServer(server, inMemory, run) {
   const agent = new Agent();
   try {
-    verifyMigration(database, before, expectedTables);
-    console.log(
-      `Migration: original rows and primary keys preserved, new tables [${expectedTables.join(', ')}], new columns {}, quick_check ok, foreign_key_check empty.`,
-    );
     let origin = 'http://127.0.0.1';
     if (inMemory) {
       // Explicit fallback for sandboxes that prohibit even loopback bind.
@@ -426,11 +444,150 @@ async function drill(root, inMemory, baselineVersion) {
       origin += `:${server.address().port}`;
       console.log(`HTTP transport: TCP ${origin}.`);
     }
-    await verifyUpdates(requestHTTP(origin, agent), owner, root, options.updatesDir);
-    verifyMigration(database, before, expectedTables);
+    return await run(requestHTTP(origin, agent));
   } finally {
     agent.destroy();
     await closeServer(server);
+  }
+}
+
+const projectPath = '/api/assistant/project-progress';
+async function baselineAccount(send, owner, run) {
+  assert.equal((await send('/api/health')).json().version, '0.11.1');
+  const { token, user } = (await send('/api/auth/login', { body: account })).json();
+  assert.ok(token);
+  assert.equal(user.id, owner);
+  const headers = { Authorization: `Bearer ${token}` };
+  try {
+    return await run(headers);
+  } finally {
+    await send('/api/auth/logout', { headers, method: 'POST' });
+  }
+}
+
+async function seedHistory(send, owner, channel) {
+  return baselineAccount(send, owner, async (headers) => {
+    assert.deepEqual((await send('/api/updates', { headers })).json().release, channel.initial);
+    const post = async (path, body) => (await send(path, { headers, body, status: 201 })).json();
+    const { project } = await post(projectPath + '/projects', { name: '合成项目' });
+    const { item } = await post(projectPath + '/captures', {
+      projectId: project.id,
+      captureId: randomUUID(),
+      title: '合成捕获',
+      text: '第一段\n第二段',
+    });
+    const { conversation } = await post('/api/explore/conversations', {
+      relation: 'root',
+      title: '合成探索',
+      importText: item.text,
+    });
+    assert.equal(conversation.importText, '第一段\n第二段');
+    return { project, item, conversation };
+  });
+}
+
+async function readHistory(send, headers, { project, item, conversation }) {
+  const get = async (path) => (await send(path, { headers })).json();
+  const projects = (await get(projectPath)).projects;
+  const saved = projects.find((row) => row.id === project.id);
+  assert.equal(saved?.name, project.name);
+  assert.equal(saved.revision, project.revision);
+  const captures = await get(projectPath + '/projects/' + project.id + '/captures');
+  assert.deepEqual(captures.items, [item]);
+  const card = (await get('/api/explore')).conversations.find((row) => row.id === conversation.id);
+  assert.equal(card?.title, conversation.title);
+  assert.equal(card.importText, conversation.importText);
+  console.log('Historical HTTP reads: project, capture and Explore source verified.');
+}
+
+async function verifyOriginalFiles(send, headers, files) {
+  for (const [platform, file] of Object.entries(files)) {
+    const ticket = (
+      await send('/api/updates/ticket', {
+        headers,
+        body: { platform, version: file.version },
+      })
+    ).json();
+    assert.equal(ticket.asset.sha256, file.hash);
+    assert.equal(ticket.asset.platform, platform);
+    assert.match(ticket.path, /^\/api\/updates\/download\/[a-f0-9]{64}$/);
+    const part = await send(ticket.path, { headers: { Range: 'bytes=0-15' }, status: 206 });
+    assert.deepEqual(part.content, file.content.subarray(0, 16));
+    assert.equal(sha256((await send(ticket.path)).content), file.hash);
+  }
+}
+
+async function verifyRestoredServer(send, owner, history, release) {
+  await baselineAccount(send, owner, async (headers) => {
+    const current = (await send('/api/updates', { headers })).json().release;
+    assert.deepEqual(current, release.initial);
+    await readHistory(send, headers, history);
+    await verifyOriginalFiles(send, headers, release.files);
+    console.log('Restarted 0.11.1: four original tickets, ranges and digests verified.');
+  });
+}
+
+async function drill(root, inMemory, baselineVersion) {
+  const { commit, expectedTables } = baselines[baselineVersion];
+  const options = {
+    token: randomBytes(32).toString('hex'),
+    dataDir: join(root, 'data'),
+    updatesDir: join(root, 'updates'),
+    notifications: { start: false },
+    dshRemote: { enabled: false, chatEnabled: false },
+    startInvestmentScheduler: false,
+    startFocusRadar: false,
+    startBriefings: false,
+    startSuperagentDph: false,
+    startPersonalSchedules: false,
+  };
+  const { owner, createBaseline } = await createOldDatabase(root, options, commit);
+  const release = await prepareChannel(root, options.updatesDir);
+  const history =
+    baselineVersion === '0.11.1'
+      ? await withServer((await createBaseline(options)).server, inMemory, (send) =>
+          seedHistory(send, owner, release),
+        )
+      : null;
+  const database = join(options.dataDir, 'astral.sqlite');
+  const before = inspectDatabase(database, (db) => snapshot(db));
+  console.log(
+    `${baselineVersion} fixture (${commit.slice(0, 7)}): ${Object.keys(before).length} tables, ${Object.values(before).reduce((sum, table) => sum + table.rows.length, 0)} rows.`,
+  );
+  const databaseObjects = () =>
+    inspectDatabase(database, (db) =>
+      db
+        .prepare(
+          `SELECT type, name, tbl_name, sql FROM sqlite_schema
+                WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name`,
+        )
+        .all(),
+    );
+  const originalObjects = history ? databaseObjects() : null;
+  const { createApp } = await import('../../server/index.mjs');
+  const { server } = await createApp(options);
+  await withServer(server, inMemory, async (send) => {
+    assert.equal((await send('/api/health')).json().version, candidateVersion);
+    verifyMigration(database, before, expectedTables);
+    console.log(
+      `Migration: original rows and primary keys preserved, new tables [${expectedTables.join(', ')}], new columns {}, quick_check ok, foreign_key_check empty.`,
+    );
+    if (history)
+      assert.deepEqual(databaseObjects(), originalObjects, '0.11.1 schema changed on startup');
+    await verifyUpdates(send, owner, root, options.updatesDir, history, release);
+    verifyMigration(database, before, expectedTables);
+  });
+  if (history) {
+    assert.deepEqual(databaseObjects(), originalObjects, '0.11.1 schema changed during upgrade');
+    const manifest = join(options.updatesDir, 'manifest.json');
+    assert.deepEqual(await readFile(manifest), release.originalManifest);
+    await withServer((await createBaseline(options)).server, inMemory, (send) =>
+      verifyRestoredServer(send, owner, history, release),
+    );
+    verifyMigration(database, before, expectedTables);
+    assert.deepEqual(await readFile(manifest), release.originalManifest);
+    assert.deepEqual(databaseObjects(), originalObjects, '0.11.1 schema changed during rollback');
+    console.log('0.11.1 rollback: original rows, schema and manifest bytes preserved.');
   }
 }
 
@@ -440,7 +597,10 @@ const { values } = parseArgs({
     'in-memory-http': { type: 'boolean', default: false },
   },
 });
-assert.ok(Object.hasOwn(baselines, values.baseline), 'Supported database baselines: 0.10.0, 0.11.0');
+assert.ok(
+  Object.hasOwn(baselines, values.baseline),
+  'Supported database baselines: ' + Object.keys(baselines).join(', '),
+);
 const root = await mkdtemp(join(tmpdir(), 'astral-candidate-deploy-'));
 try {
   // This is a standalone process. Import both apps after removing inherited deployment config.
