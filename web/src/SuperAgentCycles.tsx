@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from './data';
+import { cycleFields, cycleTargetValue, hasCycleTarget, rebaseCycle } from './cycle-editor';
 import type { Settings } from './types';
 import { executionUsageLabel } from '../../shared/superagent-presentation.mjs';
 import { cycleOccurrence } from '../../shared/cycle-timing.mjs';
@@ -157,11 +158,7 @@ function draftFor(t: Template = templates[0]): Draft {
     historyCount: 3,
   };
 }
-function planFields(plan: CyclePlan): Draft {
-  return Object.fromEntries(
-    Object.keys(draftFor()).map((key) => [key, plan[key as keyof Draft]]),
-  ) as Draft;
-}
+type SwitchEditor = { template: Template } | { planId: string } | 'close';
 export function SuperAgentCycles({
   settings,
   active,
@@ -198,7 +195,11 @@ export function SuperAgentCycles({
   }, [demo, demoState]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [draftDirty, setDraftDirty] = useState(false);
-  const [discardConfirm, setDiscardConfirm] = useState(false);
+  const [replacement, setReplacement] = useState<SwitchEditor | null>(null);
+  const [catalogVersion, setCatalogVersion] = useState(0);
+  const [readingOptions, setReadingOptions] = useState(false);
+  const [readError, setReadError] = useState('');
+  const [conflict, setConflict] = useState(false);
   const [editing, setEditing] = useState<CyclePlan | null>(null);
   const [confirming, setConfirming] = useState<{
     planId: string;
@@ -209,9 +210,10 @@ export function SuperAgentCycles({
   const [notice, setNotice] = useState('');
   const [showAllRuns, setShowAllRuns] = useState(false);
   function updateDraft(next: Draft) {
+    if (operation.current) return;
     setDraft(next);
     setDraftDirty(true);
-    setDiscardConfirm(false);
+    setReplacement(null);
   }
   useEffect(() => {
     if (!notice) return;
@@ -240,16 +242,28 @@ export function SuperAgentCycles({
         const next = await read();
         if (!disposed && version.current === current) {
           setSnapshot(next);
-          setError('');
+          setReadError('');
         }
       } catch (e) {
-        if (!disposed) setError(e instanceof Error ? e.message : '读取周期计划失败。');
+        if (!disposed && version.current === current)
+          setReadError(e instanceof Error ? e.message : '读取周期计划失败。');
       } finally {
         fetching = false;
       }
     };
     void refresh();
     const timer = window.setInterval(() => void refresh(), 4000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [active, demo, settings, reportId]);
+
+  useEffect(() => {
+    if (!active || demo || !settings.sessionToken) return;
+    const controller = new AbortController();
+    const options = { fresh: true, signal: controller.signal };
+    setReadingOptions(true);
     void Promise.allSettled([
       api<{
         computers?: Computer[];
@@ -262,28 +276,26 @@ export function SuperAgentCycles({
             projectName?: string;
           };
         };
-      }>(settings, '/superagent/tasks', undefined, 'GET'),
+      }>(settings, '/superagent/tasks', undefined, 'GET', false, options),
       api<{ projects: { id: string; name?: string }[] }>(
         settings,
         '/pi/projects',
         undefined,
         'GET',
+        false,
+        options,
       ),
-      api<{ goals: { id: string; title: string }[] }>(settings, '/goals', undefined, 'GET'),
+      api<{ goals: { id: string; title: string }[] }>(settings, '/goals', undefined, 'GET', false, options),
     ]).then(([c, p, g]) => {
-      if (disposed) return;
-      if (c.status === 'fulfilled') {
-        setComputers(c.value.computers ?? []);
-        setDph(c.value.runtimeAvailability?.DPH ?? null);
-      }
-      if (p.status === 'fulfilled') setProjects(p.value.projects);
-      if (g.status === 'fulfilled') setGoals(g.value.goals);
+      if (controller.signal.aborted) return;
+      setComputers(c.status === 'fulfilled' ? c.value.computers ?? [] : []);
+      setDph(c.status === 'fulfilled' ? c.value.runtimeAvailability?.DPH ?? null : null);
+      setProjects(p.status === 'fulfilled' ? p.value.projects ?? [] : []);
+      setGoals(g.status === 'fulfilled' ? g.value.goals ?? [] : []);
+      setReadingOptions(false);
     });
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, [active, demo, settings, reportId]);
+    return () => controller.abort();
+  }, [active, demo, settings, catalogVersion]);
   useEffect(() => {
     if (!active || !reportId) return;
     if (!showAllRuns) {
@@ -296,7 +308,7 @@ export function SuperAgentCycles({
       report.scrollIntoView({ block: 'nearest' });
     }
   }, [active, reportId, snapshot.runs, showAllRuns]);
-  async function perform(action: () => Promise<void>) {
+  async function perform(action?: () => Promise<void>, saving = false) {
     if (operation.current) return;
     operation.current = true;
     version.current++;
@@ -304,16 +316,47 @@ export function SuperAgentCycles({
     setError('');
     setNotice('');
     try {
-      await action();
-      if (!demo) setSnapshot(await read());
+      await action?.();
+      if (!demo) {
+        try {
+          setSnapshot(await read());
+          setReadError('');
+        } catch (cause) {
+          setReadError(cause instanceof Error ? cause.message : '读取周期计划失败。');
+        }
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : '操作失败，请刷新核对。');
+      if (saving && editing && [404, 409].includes((e as { status?: number })?.status ?? 0))
+        setConflict(true);
+      else setError(e instanceof Error ? e.message : '操作失败，请刷新核对。');
     } finally {
       operation.current = false;
       setBusy(false);
     }
   }
-  function newPlan(t: Template) {
+  function replaceEditor(next: SwitchEditor, confirmed = false) {
+    if (operation.current) return;
+    if (next !== 'close' && 'planId' in next && editing?.id === next.planId && draft) return;
+    if (!confirmed && draft && draftDirty) {
+      setReplacement(next);
+      return;
+    }
+    setReplacement(null);
+    const plan = next !== 'close' && 'planId' in next ? snapshot.plans.find(item => item.id === next.planId) : undefined;
+    if (next !== 'close' && 'planId' in next && !plan) {
+      setError('计划已不可用，已保留当前草稿。');
+      return;
+    }
+    setConfirming(null);
+    setConflict(false);
+    setEditing(plan ?? null);
+    setDraftDirty(false);
+    setError('');
+    if (next === 'close' || 'planId' in next) {
+      setDraft(plan ? cycleFields(plan) : null);
+      return;
+    }
+    const t = next.template;
     const data = draftFor(t);
     if (dph?.configured && dph.projectId)
       data.target = { kind: 'server', runtime: 'DPH', projectId: dph.projectId };
@@ -329,15 +372,26 @@ export function SuperAgentCycles({
       else if (projects[0])
         data.target = { kind: 'server', runtime: 'Pi', projectId: projects[0].id };
     }
-    setEditing(null);
     setDraft(data);
-    setDraftDirty(false);
-    setDiscardConfirm(false);
+  }
+  const latest = editing && snapshot.plans.find(item => item.id === editing.id);
+  const stale = !!editing && (conflict || !latest || latest.revision !== editing.revision);
+  const missingTarget = !!draft && !hasCycleTarget(draft.target, dph, projects, computers);
+  const missingGoal = !!draft?.goalId && !goals.some(goal => goal.id === draft.goalId);
+  const saveBlocked = busy || !signedIn || stale || missingTarget || missingGoal || readingOptions;
+  function reconcile(keep: boolean) {
+    if (operation.current || !editing || !draft || !latest || latest.revision <= editing.revision) return;
+    setDraft(keep ? rebaseCycle(editing, draft, latest) : cycleFields(latest));
+    setEditing(latest);
+    setDraftDirty(keep);
+    setConflict(false);
     setError('');
+    setReplacement(null);
+    setNotice(keep ? '已保留本机修改，请核对后再保存。' : '已采用服务器版本。');
   }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!draft) return;
+    if (!draft || saveBlocked) return;
     await perform(async () => {
       const { id, ...fields } = draft;
       if (demo) {
@@ -362,10 +416,11 @@ export function SuperAgentCycles({
         );
       setDraft(null);
       setDraftDirty(false);
-      setDiscardConfirm(false);
+      setReplacement(null);
+      setConflict(false);
       setEditing(null);
       setNotice('计划已保存，结果会按时回到管家。');
-    });
+    }, true);
   }
   async function change(plan: CyclePlan, action: 'pause' | 'delete' | 'run' | 'revoke') {
     await perform(async () => {
@@ -403,17 +458,14 @@ export function SuperAgentCycles({
       );
     });
   }
-  const targetValue =
-    draft?.target.kind === 'computer'
-      ? draft.target.deviceId + ':' + draft.target.projectId
-      : (draft?.target.runtime === 'DPH' ? 'dph:' : 'server:') + (draft?.target.projectId ?? '');
+  const targetValue = draft ? cycleTargetValue(draft.target) : '';
   const targetLabel = (target: Target) =>
     target.kind === 'server'
       ? (target.runtime === 'DPH' ? 'DPH（默认）' : 'Pi（兼容）') +
         (target.projectId
           ? ' / ' +
-            (target.runtime === 'DPH' && dph?.projectId === target.projectId
-              ? dph.projectName
+            (target.runtime === 'DPH'
+              ? (dph?.projectId === target.projectId ? dph.projectName || target.projectId : target.projectId)
               : (projects.find((p) => p.id === target.projectId)?.name ?? target.projectId))
           : '')
       : computers.find((c) => c.deviceId === target.deviceId && c.projectId === target.projectId)
@@ -423,7 +475,7 @@ export function SuperAgentCycles({
             )!;
             return c.deviceName + ' / ' + c.projectName;
           })()
-        : '固定电脑项目';
+        : '电脑 ' + target.deviceId + ' / ' + target.projectId;
   const displayedRuns = showAllRuns
     ? snapshot.runs
     : [...snapshot.runs]
@@ -444,13 +496,14 @@ export function SuperAgentCycles({
           type="button"
           className="sa-personal-action"
           disabled={!signedIn || busy}
-          onClick={() => newPlan(templates[0])}
+          onClick={() => replaceEditor({ template: templates[0] })}
         >
           <Plus size={14} />
           新建计划
         </button>
       </header>
       {!signedIn && <p className="sa-personal-empty">请登录后管理周期计划。</p>}
+      {readError && <p className="sa-personal-error" role="alert">{readError}</p>}
       {error && (
         <p className="sa-personal-error" role="alert">
           {error}
@@ -475,7 +528,7 @@ export function SuperAgentCycles({
             aria-label={t.name}
             title={t.name}
             disabled={!signedIn || busy}
-            onClick={() => newPlan(t)}
+            onClick={() => replaceEditor({ template: t })}
           >
             <FileText size={14} />
             <span>
@@ -496,39 +549,48 @@ export function SuperAgentCycles({
               className="sa-personal-action"
               aria-label="关闭计划编辑"
               disabled={busy}
-              onClick={() => {
-                if (draftDirty) setDiscardConfirm(true);
-                else setDraft(null);
-              }}
+              onClick={() => replaceEditor('close')}
             >
               <X size={16} />
             </button>
           </div>
-          {discardConfirm && (
+          <fieldset disabled={busy}>
+          {replacement && (
             <div className="sa-cycle-confirm" role="alert">
               <span>放弃未保存修改？</span>
               <div>
                 <button
                   type="button"
                   className="sa-personal-action"
-                  onClick={() => setDiscardConfirm(false)}
+                  onClick={() => setReplacement(null)}
                 >
                   继续编辑
                 </button>
                 <button
                   type="button"
                   className="sa-cycle-confirm-danger"
-                  onClick={() => {
-                    setDraft(null);
-                    setDraftDirty(false);
-                    setDiscardConfirm(false);
-                  }}
+                  onClick={() => replaceEditor(replacement, true)}
                 >
                   放弃
                 </button>
               </div>
             </div>
           )}
+          {stale && editing && <div className="sa-cycle-review" role="group" aria-label="核对周期计划">
+            <strong role="alert">计划已更新或不可用，已保留本机草稿。</strong>
+            <button type="button" className="sa-personal-action" onClick={() => void perform()}>重新读取计划</button>
+            {latest && latest.revision > editing.revision && <>
+              <strong>服务器版本 {latest.revision} · {latest.name}</strong>
+              <p>{latest.prompt}</p>
+              <span>{latest.cadence === 'weekly' ? '每周' + latest.weekday : latest.cadence === 'once' ? latest.date : '每天'} {latest.time} · {latest.timezone}</span>
+              <span>{targetLabel(latest.target)} · {latest.enabled ? '已启用' : '已暂停'}</span>
+              <small>保留本机修改会沿用你改过的字段，其他字段采用服务器版本。核对后再保存。</small>
+              <div>
+                <button type="button" className="sa-personal-action" onClick={() => reconcile(true)}>保留我的修改</button>
+                <button type="button" className="sa-personal-action" onClick={() => reconcile(false)}>采用服务器版本</button>
+              </div>
+            </>}
+          </div>}
           <label>
             名称
             <input
@@ -632,7 +694,8 @@ export function SuperAgentCycles({
                     target: { kind: 'server', runtime: 'Pi', projectId: value.slice(7) || null },
                   });
                 else {
-                  const c = computers.find((c) => c.deviceId + ':' + c.projectId === value)!;
+                  const c = computers.find((c) => c.deviceId + ':' + c.projectId === value);
+                  if (!c) return;
                   updateDraft({
                     ...draft,
                     target: {
@@ -646,6 +709,10 @@ export function SuperAgentCycles({
                 }
               }}
             >
+              {missingTarget && <option value={targetValue} disabled>
+                {targetLabel(draft.target)} · {readingOptions ? '核对中' : '暂不可用'}
+              </option>}
+              {targetValue === 'dph:' && dph?.projectId && <option value="dph:">DPH · 未固定项目</option>}
               <option value={'dph:' + (dph?.projectId ?? '')}>
                 DPH（默认）{dph?.projectName ? ' / ' + dph.projectName : ' · 未关联'}
               </option>
@@ -701,6 +768,7 @@ export function SuperAgentCycles({
               onChange={(e) => updateDraft({ ...draft, goalId: e.target.value || null })}
             >
               <option value="">不关联目标</option>
+              {missingGoal && <option value={draft.goalId!} disabled>原目标 {draft.goalId} · 暂不可用</option>}
               {goals.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.title}
@@ -708,6 +776,11 @@ export function SuperAgentCycles({
               ))}
             </select>
           </label>
+          {(missingTarget || missingGoal) && <div className="sa-cycle-review" role="status">
+            <span>{readingOptions ? '正在核对原选项…' : '原选项暂不可用。请重新读取或明确选择其他目标，草稿会保留。'}</span>
+            {!demo && <button type="button" className="sa-personal-action" disabled={readingOptions}
+              onClick={() => setCatalogVersion(value => value + 1)}>重新读取选项</button>}
+          </div>}
           <label>
             关联原对话 ID（选填）
             <input
@@ -719,9 +792,10 @@ export function SuperAgentCycles({
           <small>
             电脑需要在线并在本机开启后台任务权限。写入与命令每期重查独立租约；缺失授权时回到管家等待你确认。
           </small>
-          <button className="primary" type="submit" disabled={busy}>
+          <button className="primary" type="submit" disabled={saveBlocked}>
             {busy ? '保存中…' : '保存计划'}
           </button>
+          </fieldset>
         </form>
       )}
       <div className="sa-cycle-reports">
@@ -875,13 +949,7 @@ export function SuperAgentCycles({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => {
-                    setEditing(plan);
-                    setDraft(planFields(plan));
-                    setDraftDirty(false);
-                    setDiscardConfirm(false);
-                    setConfirming(null);
-                  }}
+                  onClick={() => replaceEditor({ planId: plan.id })}
                 >
                   <Pencil size={13} />
                   编辑
