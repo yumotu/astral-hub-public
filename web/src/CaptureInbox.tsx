@@ -2,13 +2,14 @@ import {
   createContext,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import {
   captureAgendaNotesLimit,
   captureProjectPath,
@@ -21,6 +22,12 @@ import {
   type CaptureOperation,
 } from '../../shared/capture-inbox.mjs';
 import { useBackLayer } from './back-navigation';
+import {
+  captureFilters,
+  filterCaptures,
+  indexCaptures,
+  type CaptureFilter,
+} from './capture-inbox-filter';
 import './capture-inbox.css';
 
 type Project = { id: string; name: string };
@@ -100,7 +107,14 @@ export function CaptureInbox({
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [online, setOnline] = useState(navigator.onLine);
-  const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<CaptureFilter>('all');
+  const [sendingId, setSendingId] = useState('');
+  const [outcomeId, setOutcomeId] = useState('');
+  const busy = !!sendingId;
+  const search = useRef<HTMLInputElement>(null);
+  const firstIncoming = useRef<HTMLElement>(null);
+  const firstRetained = useRef<HTMLElement>(null);
   const [removeId, setRemoveId] = useState('');
   const [form, setForm] = useState<{ id: string; kind: CaptureOperation['kind'] } | null>(null);
   const [projects, setProjects] = useState<Project[] | null>(null);
@@ -140,7 +154,29 @@ export function CaptureInbox({
     if (open && !node.open) node.showModal();
     if (!open && node.open) node.close();
   }, [open]);
-  useBackLayer(open, () => setOpen(false), 110);
+  function changeFilter(text: string, status: CaptureFilter) {
+    setQuery(text);
+    setFilter(status);
+    setOutcomeId('');
+  }
+  function closeInbox() {
+    setOpen(false);
+    changeFilter('', 'all');
+  }
+  useBackLayer(open, closeInbox, 110);
+
+  // The parent keys this inbox by server and account. Search lives only in the open dialog.
+  const index = useMemo(() => indexCaptures(open ? items : []), [items, open]);
+  const { rows, matches, pending, active } = filterCaptures(
+    index, query, filter, new Set([form?.id || '', removeId, sendingId, outcomeId]),
+  );
+  const retainedId = rows.find((row) => row.retained)?.item.id;
+
+  function resetFilters() {
+    changeFilter('', 'all');
+    search.current?.focus();
+    search.current?.scrollIntoView({ block: 'nearest' });
+  }
 
   async function save(entry: CaptureEntry) {
     setNotice('');
@@ -148,6 +184,7 @@ export function CaptureInbox({
     try {
       const result = await store.save(entry);
       if (!alive.current) return;
+      setOutcomeId(result ? entry.id : '');
       clearIncoming(entry.id);
       reload();
       setNotice(result ? '已保存到本机待整理。' : '该分享已在此设备上移除。');
@@ -183,7 +220,7 @@ export function CaptureInbox({
     if (submit.current) return;
     const controller = new AbortController();
     submit.current = controller;
-    setBusy(true);
+    setSendingId(item.id);
     setNotice('');
     setError('');
     try {
@@ -191,7 +228,8 @@ export function CaptureInbox({
       // restart or account switch can only replay this original operation.
       const prepared = await store.prepare(item.id, operation);
       if (controller.signal.aborted) return;
-      setForm(null);
+      setForm((current) => current?.id === item.id ? null : current);
+      setRemoveId((current) => current === item.id ? '' : current);
       reload();
       if (prepared.receipt) return;
       if (!navigator.onLine) throw new Error('当前离线，联网后可重试原请求。');
@@ -210,7 +248,10 @@ export function CaptureInbox({
       if (!controller.signal.aborted) setError(failure(cause));
     } finally {
       if (submit.current === controller) submit.current = null;
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) {
+        setSendingId('');
+        setOutcomeId(item.id);
+      }
     }
   }
   function confirm(
@@ -241,7 +282,8 @@ export function CaptureInbox({
     try {
       await store.dismiss(id);
       if (!alive.current) return;
-      setRemoveId('');
+      setRemoveId((current) => current === id ? '' : current);
+      setForm((current) => current?.id === id ? null : current);
       setError('');
       setNotice('已从本机移除。');
       reload();
@@ -258,17 +300,26 @@ export function CaptureInbox({
         <dialog
           ref={dialog}
           className="capture-inbox"
+          data-many={items.length > 2 || undefined}
           aria-label="待整理"
           onCancel={(event) => {
             event.preventDefault();
-            setOpen(false);
+            closeInbox();
           }}
         >
           {open && (
             <>
               <header className="capture-inbox-heading">
                 <h2>待整理</h2>
-                <button type="button" aria-label="关闭待整理" onClick={() => setOpen(false)}>
+                {incoming.length > 0 && (
+                  <button type="button" onClick={() => firstIncoming.current?.focus()}>
+                    待保存 {incoming.length}
+                  </button>
+                )}
+                {active && (
+                  <button type="button" onClick={resetFilters}>返回全部</button>
+                )}
+                <button type="button" aria-label="关闭待整理" onClick={closeInbox}>
                   <X size={18} aria-hidden="true" />
                 </button>
               </header>
@@ -276,8 +327,14 @@ export function CaptureInbox({
               {storageError && <p role="alert">{storageError}</p>}
               {error && <p role="alert">{error}</p>}
               {notice && <p role="status">{notice}</p>}
-              {incoming.map((entry) => (
-                <section key={entry.id} className="capture-inbox-card" aria-label="刚带入的内容">
+              {incoming.map((entry, position) => (
+                <section
+                  key={entry.id}
+                  ref={position === 0 ? firstIncoming : undefined}
+                  tabIndex={-1}
+                  className="capture-inbox-card"
+                  aria-label="刚带入的内容"
+                >
                   <h3>{sourceLabel[entry.source]} · 待保存</h3>
                   <p className="capture-inbox-text">{entry.text}</p>
                   {entry.truncated && <p>原文带入时已截断，保存后可查看已收到的部分。</p>}
@@ -293,13 +350,78 @@ export function CaptureInbox({
               {!items.length && !incoming.length && !storageError && (
                 <p className="capture-inbox-empty">本机暂无待整理内容。从系统分享或划词带入文字后，可在这里保存。</p>
               )}
-              {items.map((item) => {
+              {(items.length > 0 || active) && (
+                <div className="capture-inbox-filters">
+                  <div className="capture-inbox-search">
+                    <Search size={16} aria-hidden="true" />
+                    <input
+                      ref={search}
+                      type="search"
+                      aria-label="搜索已保存的内容"
+                      placeholder="搜索原文或标题"
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      value={query}
+                      onChange={(event) => changeFilter(event.target.value, filter)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape' && query && !event.nativeEvent.isComposing) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          changeFilter('', filter);
+                        }
+                      }}
+                    />
+                    {query && (
+                      <button
+                        type="button"
+                        aria-label="清除搜索"
+                        onClick={() => {
+                          changeFilter('', filter);
+                          search.current?.focus();
+                        }}
+                      >
+                        <X size={16} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="capture-inbox-states" role="group" aria-label="整理状态">
+                    {captureFilters.map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={value === filter}
+                        onClick={() => changeFilter(query, value)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="capture-inbox-counts">
+                    <p role="status">
+                      {active ? `匹配 ${matches} / ${items.length} 条` : `已保存 ${items.length} 条`}
+                      {pending > 0 && ` · 共 ${pending} 条待核对`}
+                    </p>
+                    {retainedId && (
+                      <button type="button" onClick={() => firstRetained.current?.focus()}>
+                        查看保留项 ({rows.length - matches})
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {active && !rows.length && !storageError && items.length > 0 && (
+                <p className="capture-inbox-empty">没有匹配的记录。可更换关键词或返回全部。</p>
+              )}
+              {rows.map(({ item, retained }) => {
                 const editing = form?.id === item.id ? form.kind : null;
                 const complete = !!item.receipt;
                 const staged = item.operation;
                 return (
                   <article
                     key={item.id}
+                    ref={item.id === retainedId ? firstRetained : undefined}
+                    tabIndex={retained ? -1 : undefined}
                     className="capture-inbox-card"
                     data-state={complete ? 'complete' : staged ? 'pending' : undefined}
                   >
@@ -307,9 +429,19 @@ export function CaptureInbox({
                       {sourceLabel[item.source]} ·{' '}
                       {complete ? '已完成' : staged ? '待确认提交结果' : '本机已保存'}
                     </h3>
+                    {retained && (
+                      <p className="capture-inbox-kept">
+                        {sendingId === item.id ? '提交中' : editing ? '编辑中'
+                          : removeId === item.id ? '待确认移除' : '刚刚更新'}
+                        {' · 暂不受筛选影响'}
+                      </p>
+                    )}
                     <p className="capture-inbox-text">{item.text}</p>
                     {complete ? (
-                      <p>{staged?.kind === 'agenda' ? '已创建日程提醒' : '已写入项目'}</p>
+                      <>
+                        <p>{staged?.kind === 'agenda' ? '已创建日程提醒' : '已写入项目'}</p>
+                        {staged && staged.title !== suggestedTitle(item.text) && <p>{staged.title}</p>}
+                      </>
                     ) : staged ? (
                       <div className="capture-inbox-actions">
                         <span>
@@ -320,7 +452,7 @@ export function CaptureInbox({
                           disabled={busy}
                           onClick={() => void send(item, staged)}
                         >
-                          重试原请求
+                          {sendingId === item.id ? '提交中…' : '重试原请求'}
                         </button>
                       </div>
                     ) : (
