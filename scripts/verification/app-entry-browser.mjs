@@ -240,6 +240,23 @@ try {
         await page.locator('.pa-page').waitFor();
         const dialog = page.getByRole('dialog', { name: endpoint === 'briefing' ? '简报' : '周期计划' });
         await dialog.getByText(body, { exact: true }).waitFor();
+        if (endpoint === 'briefing') {
+          const geometry = await dialog.evaluate((el) => {
+            const form = el.querySelector('form[aria-label="设置周期简报"]');
+            const visible = [...form.querySelectorAll('select, input:not([type="checkbox"]), button')];
+            const box = form.getBoundingClientRect();
+            const bounds = visible.map(control => control.getBoundingClientRect());
+            return {
+              count: bounds.length,
+              clipped: bounds.some(b => b.height < 32 || b.left < box.left - 1 || b.right > box.right + 1),
+              overflow: el.scrollWidth > el.clientWidth + 1 || form.scrollWidth > form.clientWidth + 1,
+              grid: getComputedStyle(form).display,
+            };
+          });
+          assert.ok(geometry.count >= 5);
+          assert.equal(geometry.grid, 'grid', 'briefing styling must load before visiting the agenda');
+          assert.equal(geometry.clipped || geometry.overflow, false, JSON.stringify(geometry));
+        }
         assert.equal(await page.locator('.superagent-caretaker.is-page').count(), 0);
         assert.equal((await where()).overflow, false);
         await page.screenshot({ path: join(output, `entry-${endpoint}-${width}-${theme}.png`) });

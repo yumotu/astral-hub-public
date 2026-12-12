@@ -45,6 +45,37 @@ test('演示通知能从编号读取对应简报，已读回执不虚增消息�
   assert.equal((await session()('/notifications')).data.unread,1);
 });
 
+test('演示简报保存和生成都返回完整快照，保留指定记录并复用请求编号', async () => {
+  const ask = session();
+  const path = '/superagent/briefing';
+  const first = (await ask(path)).data;
+  const { nextRunAt: ignored, ...fields } = first.schedule;
+  const plan = { ...fields, enabled: true, weekday: 3, cadence: 'weekly', time: '21:17', timezone: 'UTC' };
+  const save = body => ask(path, 'PUT', body);
+  assert.equal((await save({ ...plan, time: '24:00' })).status, 400);
+  assert.equal((await save({ ...plan, timezone: 'invalid-zone' })).status, 400);
+  const saved = (await save(plan)).data;
+  assert.equal(saved.schedule.revision, plan.revision + 1);
+  assert.deepEqual(saved.runs, first.runs);
+  const next = new Date(saved.schedule.nextRunAt);
+  assert.equal(next.getUTCDay(), 3);
+  assert.equal(next.toISOString().slice(11, 16), '21:17');
+  assert.deepEqual((await save(plan)).data, saved);
+  assert.equal((await save({ ...plan, time: '22:14' })).status, 409);
+  const run = id => ask(path + '/run', 'POST', { id });
+  assert.equal((await run('x')).status, 400);
+  assert.equal((await run(first.runs[0].id)).status, 409);
+  const id = crypto.randomUUID();
+  const generated = (await run(id)).data;
+  assert.deepEqual(generated.schedule, saved.schedule);
+  assert.equal(generated.runs.length, 2);
+  assert.equal(generated.runs[0].id, id);
+  assert.equal(generated.runs[0].kind, 'manual');
+  assert.deepEqual((await run(id)).data, generated);
+  assert.deepEqual((await ask(path)).data, generated);
+  assert.equal((await session()(path)).data.runs.length, 1);
+});
+
 test('cycle demo checks one-off dates, revisions and manual IDs, retains reports and isolates resets', async () => {
   const ask = session();
   const path = '/superagent/cycles';

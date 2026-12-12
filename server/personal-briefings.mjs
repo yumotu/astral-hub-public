@@ -1,23 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { z } from 'zod';
 import { fail } from './accounts.mjs';
-import { briefingLocalParts as localParts, briefingOccurrence as occurrence, isBriefingTimezone } from '../shared/briefing-timing.mjs';
+import { briefingLocalParts as localParts, briefingOccurrence as occurrence } from '../shared/briefing-timing.mjs';
+import { personalBriefingRunSchema, personalBriefingScheduleSchema } from '../shared/briefing-input.mjs';
+export { personalBriefingRunSchema, personalBriefingScheduleSchema };
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
 const defaultTimezone = 'Asia/Shanghai';
-const timezoneSchema = z.string().trim().min(1).max(100).refine(isBriefingTimezone, '请选择有效的 IANA 时区。');
-
-export const personalBriefingScheduleSchema = z.object({
-  revision: z.number().int().nonnegative(),
-  cadence: z.enum(['daily', 'weekly']),
-  weekday: z.number().int().min(1).max(7),
-  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-  timezone: timezoneSchema,
-  enabled: z.boolean(),
-}).strict();
-export const personalBriefingRunSchema = z.object({ id: z.string().uuid() }).strict();
-
 const iso = (timestamp) => new Date(timestamp).toISOString();
 const dateStart = (date) => Date.parse(`${date}T00:00:00Z`);
 const addDays = (date, count) => iso(dateStart(date) + count * day).slice(0, 10);

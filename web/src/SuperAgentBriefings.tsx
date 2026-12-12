@@ -5,6 +5,7 @@ import { api } from './data';
 import { briefingOccurrence } from '../../shared/briefing-timing.mjs';
 import type { AgendaItem } from './SuperAgentAgenda';
 import type { Settings } from './types';
+import './superagent-agenda.css';
 
 type Schedule = {
   cadence: 'daily' | 'weekly';

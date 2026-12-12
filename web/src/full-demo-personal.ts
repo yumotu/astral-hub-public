@@ -1,6 +1,8 @@
 import dataset from '../../demo/superagent/dataset.json' with { type: 'json' };
 import { parseComputerAuthorization } from '../../shared/computer-authorization.mjs';
 import { agendaCapacity, maxActiveItems } from '../../shared/agenda-capacity.mjs';
+import { personalBriefingRunSchema, personalBriefingScheduleSchema } from '../../shared/briefing-input.mjs';
+import { briefingOccurrence } from '../../shared/briefing-timing.mjs';
 import type { FocusRadarSnapshot } from './FocusRadarPage';
 import type { DelegatedTask } from './SuperAgentCaretaker';
 import type { PaTimelineItem } from './PersonalAgentPage';
@@ -38,6 +40,12 @@ export function createDemoPersonal(modules: Route) {
   }];
   let schedule = { cadence: 'daily', weekday: 1, time: '08:30', timezone: 'Asia/Shanghai',
     enabled: false, revision: 1, nextRunAt: null as string | null };
+  function briefingSnapshot(id?: string) {
+    const runs = briefings.slice(0, 30);
+    const requested = id && briefings.find(item => item.id === id);
+    if (requested && !runs.includes(requested)) runs.push(requested);
+    return json({ schedule, runs });
+  }
 
   const tasks = new Map<string, DemoTask>(dataset.tasks
     .filter((entry) => !entry.authorizationRequest)
@@ -293,25 +301,38 @@ export function createDemoPersonal(modules: Route) {
       return json({ item: updated });
     }
     if (path === '/api/superagent/briefing') {
-      if (method === 'GET') return json({ schedule, runs: briefings });
+      if (method === 'GET') {
+        const requested = url.searchParams.get('run');
+        if (requested === null) return briefingSnapshot();
+        const target = personalBriefingRunSchema.safeParse({ id: requested });
+        return target.success ? briefingSnapshot(target.data.id) : fail(400, '简报编号无效。');
+      }
       if (method === 'PUT') {
-        if (body.revision !== schedule.revision) return fail(409, '简报设置已经变化。');
-        schedule = { cadence: body.cadence === 'weekly' ? 'weekly' : 'daily',
-          weekday: Number(body.weekday) || 1, time: text(body.time) || '08:30',
-          timezone: text(body.timezone) || 'Asia/Shanghai', enabled: body.enabled === true,
-          revision: schedule.revision + 1, nextRunAt: body.enabled ? new Date(Date.now() + 86_400_000).toISOString() : null };
-        return json({ schedule });
+        const input = personalBriefingScheduleSchema.safeParse(body);
+        if (!input.success) return fail(400, '请核对简报频率、时间和时区。');
+        const plan = input.data;
+        const sameTime = plan.cadence === schedule.cadence && plan.time === schedule.time &&
+          plan.timezone === schedule.timezone;
+        const sameDay = plan.weekday === schedule.weekday;
+        if (sameTime && sameDay && plan.enabled === schedule.enabled) return briefingSnapshot();
+        if (plan.revision !== schedule.revision) return fail(409, '简报设置已经变化。');
+        const keepNext = schedule.enabled && sameTime && (plan.cadence === 'daily' || sameDay);
+        schedule = { ...plan, revision: schedule.revision + 1,
+          nextRunAt: !plan.enabled ? null : keepNext ? schedule.nextRunAt :
+            new Date(briefingOccurrence(plan, Date.now(), 1).at).toISOString() };
+        return briefingSnapshot();
       }
     }
     if (path === '/api/superagent/briefing/run' && method === 'POST') {
-      const id = text(body.id);
-      if (!id) return fail(400, '缺少简报编号。');
+      const input = personalBriefingRunSchema.safeParse(body);
+      if (!input.success) return fail(400, '简报编号无效。');
+      const { id } = input.data;
       const existing = briefings.find((item) => item.id === id);
-      if (existing) return json({ run: existing });
+      if (existing) return existing.kind === 'manual' ? briefingSnapshot(id) : fail(409, '该简报编号已用于计划任务。');
       const run = { id, kind: 'manual', status: 'succeeded', startedAt: now(), finishedAt: now(),
         report: [...agendaItems.values()].filter((item) => !item.done).map((item) => '• ' + item.title).join('\n') || '暂无待处理日程。' };
       briefings.unshift(run);
-      return json({ run });
+      return briefingSnapshot(id);
     }
     return cycles.route(path, method, body, url);
   };
