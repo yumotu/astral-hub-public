@@ -3,7 +3,7 @@ import { captureDemoEntry } from './capture-inbox-fixture.ts';
 import { createDemoExplore } from './full-demo-explore.ts';
 import { createDemoModules } from './full-demo-modules.ts';
 import { createDemoPi } from './full-demo-pi.ts';
-import { createDemoPersonal } from './full-demo-personal.ts';
+import { createDemoPersonal, demoBriefingId } from './full-demo-personal.ts';
 
 export type DemoBody = Record<string, unknown>;
 export const DEMO_USER = {
@@ -64,7 +64,8 @@ export function createFullDemoRouter(origin = 'http://localhost') {
   const modules = createDemoModules(DEMO_USER, pi.draftMail);
   const personal = createDemoPersonal(modules);
   const notices = [{
-    id: 'demo-notice-review',
+    id: 'ba1a79fd-c666-47b6-b4f7-6ae08ebfa686',
+    target: { type: 'superagent-briefing', runId: demoBriefingId },
     title: '项目简报已就绪',
     body: '可以在 Personal Agent 查看今天的演示简报。',
     seq: 1,
@@ -72,7 +73,10 @@ export function createFullDemoRouter(origin = 'http://localhost') {
     createdAt: new Date().toISOString(),
     readAt: null as string | null,
   }];
-  let notificationCursor = 1;
+  const notificationCursor = notices[0].seq;
+  const inbox = () => ({
+    notifications: notices, cursor: notificationCursor, unread: notices.filter(n => !n.readAt).length,
+  });
   const homeStatus = {
     syncReady: true,
     aiRequests: 'server',
@@ -110,17 +114,30 @@ export function createFullDemoRouter(origin = 'http://localhost') {
     if (path === '/api/plugins') return json({ plugins: [] });
     if (path === '/api/plugin-packages') return json({ packages: [] });
     if (path === '/api/notifications/status') return json({ scope: 'demo', publicKey: '', webPush: false, androidRemotePush: false, devices: [] });
-    if (path === '/api/notifications') return json({ notifications: notices, cursor: notificationCursor, unread: notices.filter((notice) => !notice.readAt).length });
+    if (path === '/api/notifications') return json(inbox());
     if (path === '/api/notifications/updates') {
       await delay(1200, signal);
       return json({ notifications: notices.filter((notice) => notice.seq > Number(url.searchParams.get('after') ?? 0)), cursor: notificationCursor });
     }
-    if (method === 'POST' && /^\/api\/notifications\/(?:read-all|[^/]+\/read)$/.test(path)) {
+    if (method === 'POST' && path === '/api/notifications/read-all') {
+      const { through } = body;
+      if (typeof through !== 'number' || !Number.isSafeInteger(through) || through < 0)
+        return json({ error: '通知范围无效。' }, 400);
+      let read = 0;
       for (const item of notices) {
-        if (path.endsWith('/read-all') || path.includes('/' + item.id + '/')) item.readAt = new Date().toISOString();
+        if (item.seq > through || item.readAt) continue;
+        item.readAt = new Date().toISOString();
+        read++;
       }
-      notificationCursor++;
-      return json({ ok: true, notifications: notices });
+      return json({ read, ...inbox() });
+    }
+    const notice = path.match(/^\/api\/notifications\/([^/]+)(\/read)?$/);
+    if (notice && method === (notice[2] ? 'POST' : 'GET')) {
+      const notification = notices.find(n => n.id === notice[1]);
+      if (!notification) return json({ error: '通知不存在。' }, 404);
+      if (!notice[2]) return json({ notification });
+      notification.readAt ??= new Date().toISOString();
+      return json({ ok: true });
     }
     const response = explore(path, method, body, url)
       ?? personal(path, method, body, url)

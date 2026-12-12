@@ -4,6 +4,7 @@ import { nativeAppearance } from './native-appearance';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { confirmNativeDelivery } from '../../shared/native-notification-delivery.mjs';
 import { api } from './data';
+import { acknowledgeOne, acknowledgeThrough, type Inbox } from './notification-receipts';
 import { notificationPayload } from '../../shared/notifications.mjs';
 import {
   notificationDelivery,
@@ -125,19 +126,20 @@ export function useNotifications(
 ) {
   const storageKey = `astral.notifications:${settings.url}:${owner || 'guest'}`;
   const [prefs, setPrefs] = useState<Prefs>(() => readPrefs(storageKey));
-  const [items, setItems] = useState<AppNotification[]>([]),
-    [unread, setUnread] = useState(0),
-    [server, setServer] = useState<ServerStatus | null>(null);
+  const [inbox, setInbox] = useState<Inbox>({ notifications: [], unread: 0, cursor: 0 });
+  const [server, setServer] = useState<ServerStatus | null>(null);
   const [systemPermission, setPermission] = useState('unknown'),
     [delivery, setDelivery] = useState(''),
     [pushWarning, setPushWarning] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
   const [readingAll, setReadingAll] = useState(false);
+  const [bulkError, setBulkError] = useState('');
+  const [readErrors, setReadErrors] = useState<Record<string, string>>({});
+  const readsPending = useRef(new Set<string>());
   const [inboxError, setInboxError] = useState('');
   const inboxRead = useRef(0);
   const firstInbox = useRef<((cursor: number) => void) | null>(null);
-  const inboxCursor = useRef(0);
   const live = useRef({ settings, owner, onOpen, prefs });
   live.current = { settings, owner, onOpen, prefs };
   // A tap arrives as a payload of varying shape; only a validated reference is handed on.
@@ -175,8 +177,7 @@ export function useNotifications(
     const next = readPrefs(storageKey);
     live.current.prefs = next;
     setPrefs(next);
-    setItems([]);
-    setUnread(0);
+    setInbox({ notifications: [], unread: 0, cursor: 0 });
     setServer(null);
     setError('');
     setDelivery('');
@@ -184,9 +185,11 @@ export function useNotifications(
     setBusy(false);
     setReadingAll(false);
     setInboxError('');
-    inboxCursor.current = 0;
+    setBulkError('');
+    setReadErrors({});
+    readsPending.current = new Set();
     setPermission('unknown');
-  }, [storageKey]);
+  }, [storageKey, settings.sessionToken]);
   function save(next: Prefs) {
     live.current.prefs = next;
     setPrefs(next);
@@ -201,22 +204,18 @@ export function useNotifications(
     const current = live.current;
     if (!current.owner) return;
     const version = ++inboxRead.current;
-    const active = () =>
-      version === inboxRead.current &&
-      mounted.current &&
-      live.current.owner === current.owner &&
-      live.current.settings.url === current.settings.url &&
-      live.current.settings.sessionToken === current.settings.sessionToken;
+    const active = () => version === inboxRead.current && activeInbox(current);
     try {
-      const result = await api<{ notifications: AppNotification[]; unread: number; cursor: number }>(
-        current.settings,
-        '/notifications',
-      );
+      const result = await api<Inbox>(current.settings, '/notifications');
       if (!active()) return;
-      setItems(result.notifications);
-      setUnread(result.unread);
+      setInbox(result);
+      if (!result.unread) setBulkError('');
+      setReadErrors((errors) => {
+        if (!Object.keys(errors).length) return errors;
+        return Object.fromEntries(Object.entries(errors).filter(([id]) =>
+          result.notifications.some((n) => n.id === id && !n.readAt)));
+      });
       setInboxError('');
-      inboxCursor.current = result.cursor;
       firstInbox.current?.(result.cursor);
     } catch (cause) {
       if (active()) setInboxError(cause instanceof Error ? cause.message : '通知列表暂时无法读取。');
@@ -579,36 +578,77 @@ export function useNotifications(
       setError('请在手机系统设置中打开「应用 → 星屿 → 通知」，允许通知及横幅。');
     }
   }
-  async function open(n: AppNotification) {
-    try {
-      await api(settings, `/notifications/${n.id}/read`, {});
-      await refresh();
-    } catch {}
+  function open(n: AppNotification) {
     void navigate(n);
+    if (!n.readAt) void markRead(n);
   }
-  async function readAll() {
-    if (readingAll) return;
-    const context = live.current,
-      through = inboxCursor.current;
-    if (!context.owner) return;
-    const active = () =>
+  function activeInbox(context: typeof live.current) {
+    return (
       mounted.current &&
       live.current.owner === context.owner &&
       live.current.settings.url === context.settings.url &&
-      live.current.settings.sessionToken === context.settings.sessionToken;
-    setReadingAll(true);
+      live.current.settings.sessionToken === context.settings.sessionToken
+    );
+  }
+  async function markRead(n: AppNotification) {
+    const context = live.current;
+    const pending = readsPending.current;
+    if (!context.owner || pending.has(n.id)) return;
+    pending.add(n.id);
     try {
-      await api(context.settings, '/notifications/read-all', { through });
-      if (active()) await refresh();
+      const result = await api<{ ok: boolean }>(context.settings, `/notifications/${n.id}/read`, {});
+      if (result?.ok !== true) throw new Error('没有收到已读确认。');
+      if (!activeInbox(context)) return;
+      const at = new Date().toISOString();
+      setInbox((current) => acknowledgeOne(current, n.id, at));
+      setReadErrors((errors) => {
+        if (!errors[n.id]) return errors;
+        const next = { ...errors };
+        delete next[n.id];
+        return next;
+      });
+      await refresh();
     } catch (e) {
-      if (active()) setError((e as Error).message);
+      if (activeInbox(context)) {
+        setReadErrors((errors) => ({ ...errors, [n.id]: (e as Error).message || '标为已读失败。' }));
+      }
     } finally {
-      if (active()) setReadingAll(false);
+      pending.delete(n.id);
     }
   }
+  async function readAll() {
+    if (readingAll) return;
+    const context = live.current;
+    const through = inbox.cursor;
+    if (!context.owner) return;
+    setReadingAll(true);
+    try {
+      const receipt = await api<Partial<Inbox> & { read: number }>(
+        context.settings, '/notifications/read-all', { through },
+      );
+      if (!Number.isSafeInteger(receipt?.read) || receipt.read < 0)
+        throw new Error('没有收到全部已读确认。');
+      if (!activeInbox(context)) return;
+      const at = new Date().toISOString();
+      setInbox((current) => acknowledgeThrough(current, through, receipt, at));
+      setBulkError('');
+      await refresh();
+    } catch (e) {
+      if (activeInbox(context)) setBulkError((e as Error).message || '全部标为已读失败。');
+    } finally {
+      if (activeInbox(context)) setReadingAll(false);
+    }
+  }
+  const failed = inbox.notifications.find((n) => !n.readAt && readErrors[n.id]);
   return {
-    items,
-    unread,
+    items: inbox.notifications,
+    unread: inbox.unread,
+    bulkError: inbox.unread ? bulkError : '',
+    readFailure: failed ? {
+      title: failed.title,
+      message: readErrors[failed.id],
+      retry: () => void markRead(failed),
+    } : null,
     prefs,
     server,
     systemPermission,

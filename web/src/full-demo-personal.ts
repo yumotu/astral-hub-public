@@ -20,6 +20,8 @@ const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const compareTimeline = (a: Boundary, b: Boundary) =>
   compare(b.occurredAt, a.occurredAt) || compare(a.kind, b.kind) || compare(a.id, b.id);
 
+export const demoBriefingId = '0c42d7ec-3576-4a33-8f7f-1f73dc5749b8';
+
 export function createDemoPersonal(modules: Route) {
   const computer = dataset.computer;
   const original = dataset.tasks.find((entry) => entry.authorizationRequest)!;
@@ -30,9 +32,8 @@ export function createDemoPersonal(modules: Route) {
     item.id, { ...item, date: item.date ? today : null, createdAt: startedAt, updatedAt: startedAt },
   ]));
   const agendaRequests = new Map<string, string>();
-  const briefingId = '0c42d7ec-3576-4a33-8f7f-1f73dc5749b8';
   const briefings = [{
-    id: briefingId, kind: 'scheduled', status: 'succeeded', startedAt, finishedAt: startedAt,
+    id: demoBriefingId, kind: 'scheduled', status: 'succeeded', startedAt, finishedAt: startedAt,
     report: '今天先核对项目材料，再参加同步会，并为三处引用补充证据。',
   }];
   let schedule = { cadence: 'daily', weekday: 1, time: '08:30', timezone: 'Asia/Shanghai',

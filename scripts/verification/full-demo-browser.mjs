@@ -76,6 +76,20 @@ async function walk(page, result, mobile) {
     assert.equal(await page.locator('.mobile-bottom-nav .tab-label').first().innerText(), '星屿');
     await visible(page.locator('.mobile-bottom-nav').getByRole('button', {name:/^星屿(?:，|$)/}));
   }
+  result.stage = '简报通知';
+  const bell = page.locator('.notification-center summary');
+  await visible(page.getByLabel('通知中心，1 条未读', {exact:true}));
+  await bell.click();
+  await page.locator('.notification-center').getByText('项目简报已就绪', {exact:true}).click();
+  const noticeReport = page.getByRole('dialog', {name:'简报',exact:true});
+  await visible(noticeReport.getByText('今天先核对项目材料，再参加同步会，并为三处引用补充证据。',{exact:true}));
+  await page.getByLabel('通知中心，0 条未读', {exact:true}).waitFor({state:'attached'});
+  await page.screenshot({path:resolve(output,result.device+'-notice-briefing.png'),animations:'disabled'});
+  await page.keyboard.press('Escape');
+  await noticeReport.waitFor({state:'hidden'});
+  await visible(pa.locator('.pa-stream'));
+  result.noticeBriefing = true;
+  result.stage = 'PA';
   const hub = pa.locator('.pa-stream [aria-label="今日简报"]');
   await button(hub, '展开今日简报').click();
   await visible(hub.getByText('项目周报等待确认', { exact: true }));

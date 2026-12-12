@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFullDemoRouter, DEMO_USER } from '../web/src/full-demo-runtime.ts';
+import { destinationFromNotification, destinationFromNotificationRef } from '../shared/app-entry.mjs';
 
 function session() {
   const route = createFullDemoRouter('https://demo.astral.invalid');
@@ -12,6 +13,37 @@ function session() {
     return { status: response.status, data: await (path === '/pi/message' ? response.text() : response.json()) };
   };
 }
+
+test('演示通知能从编号读取对应简报，已读回执不虚增消息序号', async () => {
+  const ask = session();
+  const list = async () => (await ask('/notifications')).data;
+  const { notifications: [notice], cursor, unread } = await list();
+  assert.equal(unread, 1);
+  assert.deepEqual(destinationFromNotificationRef(notice), { type:'notification', id:notice.id });
+  const path = '/notifications/' + notice.id;
+  const detail = (await ask(path)).data.notification;
+  const report = (await ask('/superagent/briefing')).data.runs[0];
+  assert.deepEqual(destinationFromNotification(detail), {
+    type:'target', noticeId:notice.id, target:{type:'superagent-briefing',runId:report.id},
+  });
+  assert.equal((await ask('/notifications/'+crypto.randomUUID())).status,404);
+  assert.equal((await ask('/notifications/'+crypto.randomUUID()+'/read','POST',{})).status,404);
+  const all = through => ask('/notifications/read-all','POST',{ through });
+  assert.equal((await all(-1)).status,400);
+  assert.equal((await all(0)).data.unread,1);
+  const done = (await all(cursor)).data;
+  assert.equal(done.read,1);
+  assert.equal(done.unread,0);
+  assert.equal(done.cursor,cursor);
+  assert.ok(done.notifications[0].readAt);
+  assert.equal((await all(cursor)).data.read,0);
+  assert.deepEqual((await ask(path+'/read','POST',{})).data,{ok:true});
+  assert.equal((await list()).notifications[0].readAt,done.notifications[0].readAt);
+  const next = session();
+  assert.deepEqual((await next(path+'/read','POST',{})).data,{ok:true});
+  assert.equal((await next('/notifications')).data.unread,0);
+  assert.equal((await session()('/notifications')).data.unread,1);
+});
 
 test('cycle demo checks one-off dates, revisions and manual IDs, retains reports and isolates resets', async () => {
   const ask = session();

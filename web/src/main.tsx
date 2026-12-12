@@ -245,6 +245,7 @@ function Workspace({
     null,
   );
   const entryAlive = useRef(true);
+  const navigationIntent = useRef(0);
   useEffect(() => {
     entryAlive.current = true;
     return () => {
@@ -297,6 +298,7 @@ function Workspace({
   }
   // Links, notification taps and other apps enter here. An entry only opens a page or fills the composer.
   async function openEntry(entry: AppEntry | AppDestination, capture?: CaptureEntry) {
+    const intent = ++navigationIntent.current;
     if (entry.type === 'draft') {
       // The text belongs to the account that was signed in when it arrived.
       setComposerPrefill({ ...entry, id: capture?.id ?? crypto.randomUUID(), owner: session?.user.id || '' });
@@ -309,12 +311,17 @@ function Workspace({
       return;
     }
     const identity = entryIdentity.current;
+    const current = () => entryAlive.current && entryIdentity.current === identity &&
+      navigationIntent.current === intent;
     const value = await api<{ notification: import('./notifications').AppNotification }>(
       settings,
       '/notifications/' + entry.id,
-    );
-    // The account may have changed while the request was in flight.
-    if (!entryAlive.current || entryIdentity.current !== identity) return;
+    ).catch((cause) => {
+      if (current()) throw cause;
+    });
+    // A newer tap or a manual navigation supersedes both late destinations and late errors.
+    if (!current()) return;
+    if (value?.notification?.id !== entry.id) throw new Error('通知记录不匹配，请重新打开。');
     applyDestination(destinationFromNotification(value.notification));
   }
   const openEntryRef = useRef(openEntry);
@@ -599,6 +606,7 @@ function Workspace({
     setNotice('本机设置已保存，AI 密钥不会同步。');
   }
   function navigate(p: ShellPage, group?: SettingsGroup) {
+    ++navigationIntent.current;
     if (p === 'pet') p = homePage;
     if (!session && (p === 'personal-agent' || p === 'superagent' || p === 'focus-radar')) p = 'account';
     if (p === 'mail') setMailNotice(null);
@@ -691,6 +699,7 @@ function Workspace({
         setActivePluginId('');
         return;
       }
+      ++navigationIntent.current;
       setPage(pageHistory.current.pop() || 'pi');
       setMobilePanel(null);
       window.scrollTo({ top: 0 });

@@ -77,6 +77,17 @@ export function NotificationButton({ model }: { model: NotificationModel }) {
             {model.error}
           </p>
         )}
+        {model.bulkError && (
+          <p className="notification-empty" role="status">{model.bulkError}</p>
+        )}
+        {model.readFailure && (
+          <div className="notification-empty" role="status">
+            「{model.readFailure.title}」未能标为已读。{model.readFailure.message}{' '}
+            <button type="button" className="page-link" onClick={model.readFailure.retry}>
+              重试标为已读
+            </button>
+          </div>
+        )}
         {model.inboxError && (
           <div className="notification-empty" role="status">
             {model.inboxError}{' '}
