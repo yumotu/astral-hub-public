@@ -475,12 +475,46 @@ async function verifyLive() {
     await dialog.getByRole('textbox', { name: '证据引用' }).fill('verification/local-browser.json');
     await dialog.getByRole('textbox', { name: '证据版本' }).fill('0.10.1');
     await dialog.getByRole('textbox', { name: '证据提交' }).fill('1dcff68');
+    const next = dialog.getByRole('textbox', { name: '项目下一步', exact: true });
+    async function changeSection(name) {
+      await page.locator('.page-section-trigger').click();
+      await page.locator('.page-section-panel .page-section-item').filter({ hasText: name }).click();
+    }
+    async function returnToEditor(checkOther) {
+      await dialog.getByRole('button', { name: '返回', exact: true }).click();
+      await closeDetails(view);
+      await changeSection('对话任务');
+      await panel.waitFor({ state: 'detached' });
+      await changeSection('今日概览');
+      await panel.waitFor();
+      if (checkOther) {
+        await choose(view, existing);
+        await (await openDetails(view)).getByRole('button', { name: '维护进度' }).click();
+        assert.notEqual(await next.inputValue(), liveStep);
+        await next.fill('仅第二个项目的临时草稿');
+        await dialog.getByRole('button', { name: '放弃草稿' }).click();
+        await detail.getByRole('button', { name: '维护进度' }).click();
+        assert.equal(await next.inputValue(), '');
+        await dialog.getByRole('button', { name: '放弃草稿' }).click();
+        await closeDetails(view);
+      }
+      await choose(view, syntheticName);
+      await (await openDetails(view)).getByRole('button', { name: '编辑进度' }).click();
+      assert.equal(await next.inputValue(), liveStep, 'editor survives leaving Today');
+      assert.equal(await dialog.getByRole('textbox', { name: '证据名称' }).inputValue(), '本机浏览器记录');
+    }
+    await returnToEditor(true);
     await request(path, 'PATCH', { revision: manual.revision, version: '', commit: '', nextStep: otherNextStep, stages: [] });
     const stale = page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().method() === 'PATCH');
     await dialog.getByRole('button', { name: '保存进度' }).click();
     assert.equal((await stale).status(), 409);
     await dialog.getByRole('alert').filter({ hasText: '草稿已保留' }).waitFor();
     assert.equal(await dialog.getByRole('textbox', { name: '项目下一步', exact: true }).inputValue(), liveStep);
+    await returnToEditor(false);
+    await dialog.getByText('修订冲突 · 草稿已保留').waitFor();
+    assert.ok(await dialog.getByRole('button', { name: '保存进度' }).isDisabled());
+    await page.screenshot({ path: resolve(output, 'live-375-retained-draft.png') });
+    console.log('PASS project editor drafts across sections, separate projects, discard and 409');
     await dialog.getByRole('button', { name: '刷新服务器进度' }).click();
     await dialog.getByText(/查看服务器当前进度/).click();
     await dialog.locator('.project-progress-detail-next').getByText(otherNextStep).waitFor();

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { ArrowLeft, Check, ChevronRight, FileText, FolderPlus, Plus, Search, X } from 'lucide-react';
 import { useBackLayer } from './back-navigation';
 import { api } from './data';
@@ -41,10 +41,34 @@ type Project = {
   briefStale?: boolean;
 };
 type Draft = Pick<Project, 'revision' | 'version' | 'commit' | 'nextStep'> & { stages: StageInput[] };
+type Editor = { draft: Draft; conflict: boolean };
+
+// Owned by one signed-in workbench, not by the transient overview panel.
+// Only the editor subscribes, so typing need not render the entire workbench.
+export function createProjectEditors() {
+  let entries = new Map<string, Editor>();
+  const listeners = new Set<() => void>();
+  return {
+    entries: () => entries,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    setEditor(id: string, value: Editor | null, expected?: Draft) {
+      // A save from a previous mount must not clear a newer edit.
+      if (expected && entries.get(id)?.draft !== expected) return;
+      entries = new Map(entries);
+      if (value) entries.set(id, value);
+      else entries.delete(id);
+      for (const notify of listeners) notify();
+    },
+  };
+}
 type Capture = { id: string; captureId: string; projectId: string; title: string; text: string; createdAt: string };
 export type CaptureDestination = Pick<Capture, 'projectId' | 'captureId' | 'id'>;
 type Receipt = { request: CaptureDestination } & ({ item: Capture } | { error: string });
 type ProgressProps = {
+  editorStore?: ReturnType<typeof createProjectEditors>;
   settings: Settings;
   compactFirstScreen: boolean;
   destination?: CaptureDestination;
@@ -376,7 +400,7 @@ export function ProjectProgressPanel(props: ProgressProps) {
   return <AccountProgress key={JSON.stringify([url, sessionToken])} {...props} />;
 }
 
-function AccountProgress({ settings, compactFirstScreen, destination, onCloseDestination }: ProgressProps) {
+function AccountProgress({ settings, editorStore, compactFirstScreen, destination, onCloseDestination }: ProgressProps) {
   const [account] = useState(() => ({ ...settings, token: '' }));
   const [projects, setProjects] = useState<Project[] | null>(null);
   // undefined permits the initial default. null requires an explicit choice after removal.
@@ -385,7 +409,9 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
   const [loadError, setLoadError] = useState('');
   const [panelScreen, setScreen] = useState<Screen | null>(null);
   const [returnTo, setReturnTo] = useState<'details' | null>(null);
-  const [editors, setEditors] = useState<Record<string, { draft: Draft; conflict: boolean }>>({});
+  const store = useMemo(() => editorStore ?? createProjectEditors(), [editorStore]);
+  const editors = useSyncExternalStore(store.subscribe, store.entries);
+  const { setEditor } = store;
   const [stageId, setStageId] = useState('');
   const [confirmRevision, setConfirmRevision] = useState<number | null>(null);
   const [pendingKey] = useState(() => creationKey(account));
@@ -420,7 +446,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
   const captures = capturePage && capturePage.projectId === project?.id ? capturePage : null;
   const canPreview = project && !busy && !loadError && !project.briefStale;
   const briefVisible = canPreview && project.id === briefId;
-  const editor = project ? editors[project.id] : undefined;
+  const editor = project ? editors.get(project.id) : undefined;
   const draft = editor?.draft;
   const conflict = !!editor?.conflict;
   const draftIsStale = !!draft && !!project && draft.revision !== project.revision;
@@ -661,7 +687,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
     setCaptureError('');
     if (screen !== 'find') setScreen(null);
     setReturnTo(null);
-    const retained = editors[unavailable.id] ? '。草稿已保留，项目重新可见后可继续编辑' : '';
+    const retained = editors.has(unavailable.id) ? '。草稿已保留，项目重新可见后可继续编辑' : '';
     setNotice(`「${unavailable.name}」已不在当前账号的项目列表中${retained}。`);
   }
 
@@ -673,15 +699,6 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
     setNotice('');
     setCaptures(null);
     setCaptureError('');
-  }
-
-  function setEditor(projectId: string, editor: { draft: Draft; conflict: boolean } | null) {
-    setEditors(current => {
-      const next = { ...current };
-      if (editor) next[projectId] = editor;
-      else delete next[projectId];
-      return next;
-    });
   }
 
   function updateProject(updated: Project) {
@@ -743,12 +760,15 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
     if (!project || !draft || conflict || draftIsStale) return;
     void perform(async () => {
       const { project: updated } = await api<{ project: Project }>(account, projectPath(project.id), draft, 'PATCH');
-      setEditor(project.id, null);
+      // Saving identical content is a successful no-op with the same revision.
+      if (updated?.id !== project.id || ![draft.revision, draft.revision + 1].includes(updated.revision))
+        throw new Error('项目保存回执不匹配，草稿已保留。请刷新项目后核对。');
+      setEditor(project.id, null, draft);
       finish(updated, '项目进度已保存。');
     }, error => {
       const status = (error as { status?: number })?.status;
       if (status === 409 || status === 404) {
-        setEditor(project.id, { draft, conflict: true });
+        setEditor(project.id, { draft, conflict: true }, draft);
         setActionError(status === 404 ? '项目暂不可见，草稿已保留。请刷新项目列表。'
           : '项目已被更新，草稿已保留。请刷新并核对服务器进度。');
       } else setActionError(errorMessage(error));
@@ -761,7 +781,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
       const latest = (await loadProjects()).find(item => item.id === project.id);
       if (!latest) closeUnavailableProject(project);
       else if (draft?.revision === latest.revision) {
-        setEditor(project.id, { draft, conflict: false });
+        setEditor(project.id, { draft, conflict: false }, draft);
         setNotice('项目已恢复可见，草稿可以继续编辑。');
       } else setNotice('已读取服务器进度，可展开核对。');
     });

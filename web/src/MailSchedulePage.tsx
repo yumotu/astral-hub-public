@@ -31,7 +31,7 @@ import { api } from './data';
 import { useBackLayer } from './back-navigation';
 import { localAgendaDate, type AgendaItem } from './SuperAgentAgenda';
 import { PageSectionPanel } from './PageSectionPanel';
-import { ProjectProgressPanel, type CaptureDestination } from './ProjectProgressPanel';
+import { ProjectProgressPanel, createProjectEditors, type CaptureDestination } from './ProjectProgressPanel';
 import { useMediaQuery } from './use-media-query';
 import type { Settings } from './types';
 
@@ -535,6 +535,7 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
   const drawerOpener = useRef<HTMLButtonElement>(null);
   const drawerOpen = selectedTask !== null;
   const captureScope = useMemo(() => ({}), [settings.url, settings.sessionToken]);
+  const projectEditors = useMemo(createProjectEditors, [settings.url, settings.sessionToken]);
   const [capture, setCapture] = useState(() =>
     initialCapture && !consumedCaptures.has(initialCapture)
       ? { scope: captureScope, target: initialCapture } : undefined,
@@ -845,7 +846,7 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
               {overviewMetrics}
             </details>
           ) : overviewMetrics}
-          <ProjectProgressPanel settings={settings} compactFirstScreen={compactFirstScreen}
+          <ProjectProgressPanel settings={settings} editorStore={projectEditors} compactFirstScreen={compactFirstScreen}
             destination={capture?.scope === captureScope ? capture.target : undefined}
             onCloseDestination={() => setCapture(undefined)} />
 
