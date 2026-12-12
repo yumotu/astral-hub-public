@@ -18,6 +18,12 @@ type Confirmation = {
   subject: string;
   text: string;
 };
+
+function matchingTask(task: PiTask | null | undefined, draft: Draft): task is PiTask {
+  return !!task && !!draft.taskId && task.id === draft.taskId &&
+    task.conversationId === draft.conversationId &&
+    (taskPending(task) || ['done', 'cancelled', 'error', 'interrupted'].includes(task.status));
+}
 type ComposerProps = {
   settings: Settings;
   address: string;
@@ -102,7 +108,9 @@ function Editor({
     [sendUnknown, setSendUnknown] = useState(!!draft.sendUnknown),
     [agentOpen, setAgentOpen] = useState(true);
   const { tasks, connection, failure, reconnect } = usePiTasks(settings, true);
-  const task = tasks.find((t) => t.id === draft.taskId) || localTask;
+  const task = tasks.find((t) => matchingTask(t, draft)) ||
+    (matchingTask(localTask, draft) ? localTask : null);
+  const unresolved = !!draft.pendingAssist && !task;
   const active = !!task && taskPending(task),
     valid = !!draft.to.trim() && !!draft.subject.trim() && !!draft.text.trim();
   const input = useRef<HTMLInputElement>(null);
@@ -112,7 +120,11 @@ function Editor({
   useComposerSize(body, draft.text, { min: 120, max: 440, ratio: 0.42 });
   useComposerSize(agentInput, instruction, { min: 68 });
   useMailEditorFocus(panel);
-  const attempt = useRef<{ id: string; signature: string } | null>(null);
+  useEffect(() => {
+    if (!task || taskPending(task) || !draft.pendingAssist || sent || sendUnknown) return;
+    dirty.current = true;
+    setDraft(current => current.taskId === task.id ? { ...current, pendingAssist: undefined } : current);
+  }, [task, draft.pendingAssist, sent, sendUnknown]);
   useBackLayer(
     true,
     () => {
@@ -243,34 +255,32 @@ function Editor({
     }
   }
   async function assist() {
-    if (!instruction.trim() || active) return;
+    if (busy || sent || sendUnknown || active || (!unresolved && !instruction.trim())) return;
     setBusy('agent');
     setError('');
-    const signature = JSON.stringify([
-      instruction,
-      draft.to,
-      draft.subject,
-      draft.text,
-      reply?.uid,
-      reply?.mailbox,
-    ]);
-    const id = attempt.current?.signature === signature ? attempt.current.id : crypto.randomUUID();
-    attempt.current = { id, signature };
-    dirty.current = true;
-    setDraft((d) => ({ ...d, taskId: id }));
+    const id = unresolved ? draft.taskId! : crypto.randomUUID();
+    const original = unresolved ? draft.pendingAssist! : {
+      instruction, to: draft.to, subject: draft.subject, text: draft.text,
+    };
+    const next = { ...draft, instruction, taskId: id, pendingAssist: original };
+    dirty.current = false;
+    setLocalTask(null);
+    setDraft(next);
     try {
+      // A lost acknowledgement must survive closing the editor. Never substitute
+      // newer text when explicitly retrying the previous operation.
+      pending.current = slot.save(next);
+      await pending.current;
+      if (!mounted.current) return;
+      setTemporary(slot.temporary);
       const r = await api<{ task: PiTask }>(settings, '/mail/compose/assist', {
         id,
         conversationId: draft.conversationId,
-        instruction,
-        to: draft.to,
-        subject: draft.subject,
-        text: draft.text,
+        ...original,
         ...(reply ? { reply: { uid: reply.uid, mailbox: reply.mailbox } } : {}),
       });
+      if (!matchingTask(r.task, next)) throw new Error('起草回执不匹配，请核对原任务。');
       setLocalTask(r.task);
-      setDraft((d) => ({ ...d, taskId: id }));
-      attempt.current = null;
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -422,7 +432,7 @@ function Editor({
                 ) : (
                   <button
                     className="secondary"
-                    disabled={!!busy || !instruction.trim() || sent || sendUnknown}
+                    disabled={!!busy || (!unresolved && !instruction.trim()) || sent || sendUnknown}
                     onClick={() => void assist()}
                   >
                     {busy === 'agent' ? (
@@ -430,10 +440,21 @@ function Editor({
                     ) : (
                       <Sparkles size={14} />
                     )}
-                    让 Agent 协助
+                    {unresolved ? '按原内容重试' : '让 Agent 协助'}
                   </button>
                 )}
               </div>
+              {unresolved && (
+                <div className="field-help" role="status">
+                  起草结果待核对。重试沿用原编号和原文，保留你后来的编辑。
+                  <button className="text-link" type="button" disabled={!!busy || sent || sendUnknown}
+                    onClick={() => {
+                      dirty.current = true;
+                      setDraft(d => ({ ...d, taskId: undefined, pendingAssist: undefined }));
+                      setError('');
+                    }}>已核对，结束等待</button>
+                </div>
+              )}
               {connection !== 'connected' && draft.taskId && (
                 <p className="field-help">
                   {failure || '正在重新连接任务状态…'}{' '}
@@ -517,7 +538,6 @@ function Editor({
                 setError('');
                 setSendUnknown(false);
                 setConfirmed(false);
-                attempt.current = null;
                 pending.current = slot.save(undefined);
               }}
             >

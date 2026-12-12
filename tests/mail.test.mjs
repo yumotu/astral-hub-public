@@ -825,6 +825,20 @@ test('unknown SMTP results remain non-retryable even with a new confirmation and
   assert.equal((await request('/mail/compose/prepare', mail)).status, 409);
   assert.equal(mailState.sends.length, 0);
 });
+test('Pi mail drafting reports an unavailable runner instead of accepting an empty task', async (t) => {
+  const { request, mailState } = await fixture(t);
+  await request('/mail/account', { address: 'me@gmail.com', appPassword: 'app-password-1234' });
+  const owner = (await request('/auth/bootstrap', {
+    username: 'writer', displayName: 'Writer', password: 'test-password-123', adminToken: token,
+  })).body;
+  const result = await request('/mail/compose/assist', {
+    id: randomUUID(), conversationId: randomUUID(), instruction: '仅生成合成草稿',
+  }, { token: owner.token });
+  assert.equal(result.status, 503);
+  assert.equal(result.body.task, undefined);
+  assert.match(result.body.error, /Pi/);
+  assert.equal(mailState.sends.length, 0);
+});
 test('Pi mail drafting is account scoped, runs with no tools or native packages, and never sends mail', async (t) => {
   const bridge = [];
   const { request, mailState } = await fixture(t, {
@@ -862,6 +876,12 @@ test('Pi mail drafting is account scoped, runs with no tools or native packages,
   assert.equal((await request('/mail/compose/assist', data)).status, 401);
   const task = await request('/mail/compose/assist', data, { token: owner.token });
   assert.equal(task.status, 202, JSON.stringify(task.body));
+  assert.equal(task.body.task.id, data.id);
+  assert.equal(task.body.task.conversationId, data.conversationId);
+  assert.ok(['queued', 'running', 'done'].includes(task.body.task.status));
+  const replay = await request('/mail/compose/assist', data, { token: owner.token });
+  assert.equal(replay.status, 202);
+  assert.equal(replay.body.task.id, data.id);
   for (let n = 0; n < 80 && !bridge.length; n++) await new Promise((r) => setTimeout(r, 20));
   assert.equal(bridge.length, 1);
   assert.equal(bridge[0].canManageSkills, false);

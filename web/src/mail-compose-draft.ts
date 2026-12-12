@@ -7,6 +7,7 @@ export type ComposeDraft = {
   text: string;
   conversationId: string;
   taskId?: string;
+  pendingAssist?: { instruction: string; to: string; subject: string; text: string };
   instruction?: string;
   sendUnknown?: boolean;
 };
@@ -86,6 +87,9 @@ async function unseal(sealed: Sealed, scope: string): Promise<ComposeDraft> {
     ![draft.to, draft.subject, draft.text].every((value) => typeof value === 'string') ||
     (draft.instruction !== undefined && typeof draft.instruction !== 'string') ||
     (draft.taskId !== undefined && !present(draft.taskId)) ||
+    (draft.pendingAssist !== undefined &&
+      (!draft.taskId || !present(draft.pendingAssist?.instruction) ||
+        !['to', 'subject', 'text'].every((field) => typeof draft.pendingAssist[field] === 'string'))) ||
     (draft.sendUnknown !== undefined && typeof draft.sendUnknown !== 'boolean')
   )
     throw new Error('无法核对本地邮件草稿。');

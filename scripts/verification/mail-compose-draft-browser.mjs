@@ -133,6 +133,7 @@ async function verify(width, height) {
     fail = false;
   let gate,
     simulate = '';
+  const assistance = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/*', async (route) => {
     const req = route.request();
@@ -148,7 +149,17 @@ async function verify(width, height) {
       return route.abort();
     }
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    // These two in-memory responses simulate UI acknowledgements. No HTTP requests escape.
+    // Only synthetic acknowledgements. No HTTP requests escape.
+    if (req.method() === 'POST' && path === '/api/mail/compose/assist') {
+      const p = req.postDataJSON();
+      assistance.push(p);
+      if (assistance.length === 1) return route.abort();
+      if (assistance.length === 2) return json({ task: {} }, 202);
+      const task = { ...p, status: 'done', output: '合成起草结果' };
+      if (assistance.length === 3) task.id = 'other';
+      if (assistance.length === 4) task.conversationId = 'other';
+      return json({ task }, 202);
+    }
     if (req.method() === 'POST' && simulate && path === '/api/mail/compose/prepare') {
       const { to, subject, text } = req.postDataJSON();
       writes.push('prepare');
@@ -356,6 +367,34 @@ async function verify(width, height) {
     await edit('intended@example.invalid', '账号甲的写信草稿');
     assert.equal(await composer.getByLabel('给邮件助手的要求').inputValue(), '写信专用要求');
     await shot('restored');
+    await button(composer, '让 Agent 协助').click();
+    await composer.getByText(/无法连接服务器/).waitFor();
+    await close();
+    await page.reload();
+    await write.click();
+    await edit('intended@example.invalid', '账号甲的写信草稿');
+    assert.equal(assistance.length, 1);
+    await body.fill('用户继续编辑');
+    await shot('assist-pending');
+    for (let i = 2; i <= 5; i++) {
+      await button(composer, '按原内容重试').click();
+      if (i < 5) {
+        await composer.getByText(/起草回执不匹配/).waitFor();
+        assert.equal(await button(composer, '采用此正文').count(), 0);
+        await close();
+        await write.click();
+        await edit('intended@example.invalid', '用户继续编辑');
+      } else await button(composer, '采用此正文').waitFor();
+      assert.equal(assistance.length, i);
+      assert.deepEqual(assistance.at(-1), assistance[0]);
+    }
+    assert.equal(await body.inputValue(), '用户继续编辑');
+    await body.fill('账号甲的写信草稿');
+    await button(composer, '让 Agent 协助').click();
+    await page.waitForFunction(() => !!document.querySelector('.mail-compose-suggestion'));
+    assert.equal(assistance.length, 6);
+    assert.notEqual(assistance.at(-1).id, assistance[0].id);
+    checks.push('lost and mismatched assist replies keep the original request across close and reload');
     await close();
     checks.push('different server, reload, compose fields, assistant instruction and return focus');
 
