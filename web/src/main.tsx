@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'react';
 import { lazyPage as lazy } from './shell/lazy-page';
 import { createRoot } from 'react-dom/client';
+import type { QuestionDrafts } from './explore/question-drafts';
 import type { PaDrafts } from './pa-unsent-drafts';
 import { DesktopWindowBar } from './DesktopWindowBar';
 import { MobilePanelsProvider, useMobilePanels } from './MobilePanels';
@@ -631,6 +632,10 @@ function Workspace({
   }
   // Scoped to this Workspace, never serialized with account settings or restored on reload.
   const unsentDrafts = useMemo<PaDrafts>(() => ({ entries: new Map() }), [scope, session?.user.id]);
+  const questionDrafts = useMemo<QuestionDrafts>(
+    () => new Map(),
+    [scope, session?.user.id, settings.url, settings.sessionToken],
+  );
   function openRecord(page: 'explore' | 'learning' | 'personal-agent', id: string) {
     setRecordTarget({ page, id });
     navigate(page);
@@ -1140,6 +1145,7 @@ function Workspace({
               ) : page === EXPLORE_PAGE ? (
                 <Suspense fallback={<p role="status">正在打开探索…</p>}>
                   <ExplorePage
+                    questionDrafts={questionDrafts}
                     settings={settings}
                     scope={scope}
                     initialConversationId={recordTarget?.page === 'explore' ? recordTarget.id : undefined}

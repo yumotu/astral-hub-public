@@ -20,6 +20,7 @@ import {
   type InsightDraft,
 } from './explore/insight-draft';
 import { CollectionConflict, suggestedInsight, syncInsight } from './explore/collection';
+import { editQuestion, pruneQuestions, type QuestionDrafts } from './explore/question-drafts';
 import { legacyActiveCard, readingHistory, readingScope } from './explore/reading-position';
 import { ExploreCardStage } from './explore/ExploreCardStage';
 import { ExploreTreeRail, treeRows, type RailTab } from './explore/ExploreTreeRail';
@@ -42,6 +43,7 @@ export type ExplorePageProps = {
   settings: Settings;
   scope: string;
   initialConversationId?: string;
+  questionDrafts?: QuestionDrafts;
   connected?: boolean;
   onTheme: () => void;
   onOpenLesson?: (id: string) => void;
@@ -262,6 +264,7 @@ function ExploreSession({
   themeLabel,
   connected,
   initialConversationId,
+  questionDrafts,
 }: ExplorePageProps) {
   const [snapshot, setSnapshot] = useState(EMPTY);
   const [readingId, setReadingId] = useState('');
@@ -269,7 +272,9 @@ function ExploreSession({
   const [selection, setSelection] = useState<ActiveSelection | undefined>(() =>
     requested.current ? { id: requested.current, focus: 'reading' } : undefined,
   );
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>(() =>
+    Object.fromEntries(questionDrafts ?? []),
+  );
   const [composeErrors, setComposeErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(!!settings.sessionToken);
   const [loadError, setLoadError] = useState('');
@@ -332,13 +337,31 @@ function ExploreSession({
     setNotice(jump ? '' : '已打开来源卡片，旧引用缺少唯一位置，请在卡内核对。');
   }
 
-  const revokeCollection = useCallback((error: ExploreAccessError) => {
-    setCollections(new Map());
-    setCollecting('');
-    setCollectionBlocked(true);
-    setLoadError(error.message);
-    setNotice('');
-  }, []);
+  const pruneEditors = useCallback(
+    (available: ReadonlySet<string>) => {
+      if (questionDrafts) pruneQuestions(questionDrafts, available);
+      for (const id of attempts.current.keys()) {
+        if (!available.has(id)) attempts.current.delete(id);
+      }
+      const retain = (current: Record<string, string>) =>
+        Object.fromEntries(Object.entries(current).filter(([id]) => available.has(id)));
+      setDrafts(retain);
+      setComposeErrors(retain);
+    },
+    [questionDrafts],
+  );
+
+  const revokeCollection = useCallback(
+    (error: ExploreAccessError) => {
+      pruneEditors(new Set());
+      setCollections(new Map());
+      setCollecting('');
+      setCollectionBlocked(true);
+      setLoadError(error.message);
+      setNotice('');
+    },
+    [pruneEditors],
+  );
 
   const refresh = useCallback(
     async (serverSettings: Settings) => {
@@ -357,6 +380,7 @@ function ExploreSession({
         signal.throwIfAborted();
         setCollectionBlocked(false);
         const available = new Set(conversations.map((card) => card.id));
+        pruneEditors(available);
         setCollections((current) => pruneDrafts(current, available));
         setReadingId(id);
         setSnapshot({ conversations, highlights });
@@ -383,7 +407,7 @@ function ExploreSession({
         }
       }
     },
-    [scope, revokeCollection],
+    [scope, pruneEditors, revokeCollection],
   );
 
   useLayoutEffect(() => {
@@ -515,6 +539,7 @@ function ExploreSession({
       if (!removed && !changed) return true;
 
       // A different client may have removed a card or changed the suggested text.
+      pruneEditors(available);
       const retained = pruneDrafts(collections, available);
       const current = retained.get(collecting);
       if (current) retained.set(collecting, selectCards(current, current.ids));
@@ -560,16 +585,18 @@ function ExploreSession({
     if (!text.trim() || text.length > MAX_QUESTION_LENGTH) return;
     const target = `chat:${conversation.id}`;
     try {
-      const result = await run(target, (signal) =>
-        request<{ conversation: Conversation }>(settings, '/chat', signal, {
+      const result = await run(target, (signal) => {
+        // After dispatch, only this mounted editor can retry using its original key.
+        questionDrafts?.delete(conversation.id);
+        return request<{ conversation: Conversation }>(settings, '/chat', signal, {
           method: 'POST',
           body: { conversationId: conversation.id, text, ...(byok ? { byok } : {}) },
-          key: attemptKey(target, text),
+          key: attemptKey(conversation.id, text),
           model: true,
-        }),
-      );
+        });
+      });
       if (sessionRef.current?.signal.aborted) return;
-      attempts.current.delete(target);
+      attempts.current.delete(conversation.id);
       writeConversation(result.conversation);
       setDrafts((current) =>
         current[conversation.id] === text ? { ...current, [conversation.id]: '' } : current,
@@ -778,6 +805,8 @@ function ExploreSession({
           }
           if (!modelDraft.apiKey.trim() || !modelDraft.model.trim())
             throw new Error('请填写 API Key 和模型名称。');
+          // The active prompt now targets a page-only model. Keep other cards independent.
+          if (active) questionDrafts?.delete(active.id);
           setByok({
             baseUrl: url.href,
             apiKey: modelDraft.apiKey.trim(),
@@ -832,6 +861,7 @@ function ExploreSession({
           }));
           const available = new Set(snapshot.conversations.map((card) => card.id));
           available.delete(item.id);
+          pruneEditors(available);
           setCollections((current) => pruneDrafts(current, available));
           const fallback =
             item.parentId ?? snapshot.conversations.find(({ id }) => id !== item.id)?.id;
@@ -1016,7 +1046,16 @@ function ExploreSession({
           sending={!!active && inflight === `chat:${active.id}`}
           composeError={active ? composeErrors[active.id] : undefined}
           onDraft={(text) => {
-            if (active) setDraft(active.id, text);
+            if (!active || collectionBlocked) return;
+            setDraft(active.id, text);
+            if (questionDrafts)
+              editQuestion(
+                questionDrafts,
+                active.id,
+                text,
+                !!byok,
+                attempts.current.get(active.id)?.value,
+              );
           }}
           onSend={() => {
             if (active && !busy) void send(active, draft);
