@@ -1457,3 +1457,83 @@ main:has(> .explore-page) {
   overflow: auto;
   margin-block: 6px;
 }
+
+.explore-page .explore-rail-top [aria-expanded='true'] {
+  background: var(--explore-sheet);
+  color: var(--explore-rel-root);
+}
+
+.explore-page .explore-find {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--explore-border);
+}
+
+.explore-page .explore-find > div {
+  display: flex;
+  gap: 5px;
+}
+
+.explore-page .explore-find input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--explore-edge);
+  border-radius: var(--radius-sm);
+  background: var(--explore-paper);
+  color: var(--explore-ink);
+  font-size: 16px;
+}
+
+.explore-page .explore-find-results {
+  list-style: none;
+  padding: 0 10px 12px;
+  margin: 0;
+}
+
+.explore-page .explore-find-results button {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 6px;
+  text-align: left;
+  font-size: 14px;
+  color: var(--explore-ink);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--explore-border);
+  border-radius: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.explore-page .explore-find-results button:hover,
+.explore-page .explore-find-results button[aria-current] {
+  background: var(--explore-sheet);
+}
+
+.explore-page .explore-find-results mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--explore-rel-root) 20%, transparent);
+  font-weight: 650;
+}
+
+.explore-page :is(.explore-find small, .explore-find-results small, .explore-find-count) {
+  display: block;
+  color: var(--explore-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.explore-page .explore-find small {
+  margin-top: 6px;
+}
+
+.explore-page .explore-find-count {
+  margin: 10px 14px 0;
+}
+
+@media (max-width: 360px), (min-width: 861px) and (max-width: 1000px) {
+  .explore-page .explore-rail-tabs svg {
+    display: none;
+  }
+}

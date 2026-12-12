@@ -1,5 +1,5 @@
-import { useId, useMemo, type KeyboardEvent, type RefObject } from 'react';
-import { Bookmark, Check, Trees, X } from 'lucide-react';
+import { memo, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { Bookmark, Check, Search, Trees, X } from 'lucide-react';
 import {
   citationLocation,
   RELATION_LABELS,
@@ -7,6 +7,14 @@ import {
   type Highlight,
   type Relation,
 } from './explore-types';
+import {
+  FIND_LIMIT,
+  findEntries,
+  findRecords,
+  tooLongToFind,
+  type FindLocation,
+  type FindResult,
+} from './local-find';
 
 export type RailTab = 'tree' | 'digest';
 
@@ -16,7 +24,7 @@ type Props = {
   activeId?: string;
   tab: RailTab;
   onTab: (tab: RailTab) => void;
-  onSelect: (id: string, highlight?: Highlight) => void;
+  onSelect: (id: string, highlight?: FindLocation) => void;
   onClose?: () => void;
   drawerFocus?: RefObject<HTMLButtonElement | null>;
 };
@@ -65,7 +73,7 @@ export function treeRows(cards: Conversation[]) {
 
 const RELATIONS: Relation[] = ['root', 'child', 'divergent', 'branch'];
 
-function Tree({
+const Tree = memo(function Tree({
   conversations,
   activeId,
   onSelect,
@@ -135,13 +143,68 @@ function Tree({
       </div>
     </div>
   );
-}
+});
 
 function waitingTime(createdAt: string) {
   const then = Date.parse(createdAt);
   if (!Number.isFinite(then)) return '待消化';
   const days = Math.max(0, Math.floor((Date.now() - then) / 86_400_000));
   return days === 0 ? '今天标记' : `等待 ${days} 天`;
+}
+
+const Digest = memo(function Digest({
+  conversations,
+  highlights,
+  onSelect,
+}: Pick<Props, 'conversations' | 'highlights' | 'onSelect'>) {
+  const cardTitles = new Map(conversations.map((card) => [card.id, card.title]));
+  return (
+    <>
+      {!highlights.length && (
+        <p className="explore-rail-empty">划选正文并加入待消化，也可以直接摘录一条回复。</p>
+      )}
+      <ul className="explore-digest-list">
+        {[...highlights]
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .map((highlight) => {
+            const digested = highlight.status === 'digested';
+            return (
+              <li className="explore-digest-item" key={highlight.id}>
+                <blockquote>{highlight.quote}</blockquote>
+                <div className="explore-digest-meta">
+                  <button
+                    type="button"
+                    onClick={() => onSelect(highlight.conversationId, highlight)}
+                    title={cardTitles.get(highlight.conversationId)}
+                  >
+                    {cardTitles.get(highlight.conversationId) ?? '探索卡片'}
+                  </button>
+                  <span>
+                    {digested ? (
+                      <>
+                        <Check size={13} aria-hidden="true" /> 已消化
+                      </>
+                    ) : (
+                      waitingTime(highlight.createdAt)
+                    )}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
+      </ul>
+    </>
+  );
+});
+
+function Snippet({ before, match, after }: FindResult['title']) {
+  return (
+    <>
+      {before}
+      {match && <mark>{match}</mark>}
+      {after}
+    </>
+  );
 }
 
 export function ExploreTreeRail({
@@ -156,7 +219,54 @@ export function ExploreTreeRail({
 }: Props) {
   const id = useId();
   const pending = highlights.filter((highlight) => highlight.status === 'pending').length;
-  const cardTitles = new Map(conversations.map((card) => [card.id, card.title]));
+  const [expanded, setExpanded] = useState(false);
+  const [value, setValue] = useState('');
+  const [query, setQuery] = useState('');
+  const composing = useRef(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const entries = useMemo(
+    () => (expanded ? findEntries(conversations, highlights, tab) : []),
+    [expanded, conversations, highlights, tab],
+  );
+  const results = useMemo(() => findRecords(entries, query), [entries, query]);
+  const filtering = !!query;
+  const tooLong = tooLongToFind(query);
+
+  function reset(close: boolean) {
+    composing.current = false;
+    setValue('');
+    setQuery('');
+    if (close) {
+      setExpanded(false);
+      toggle.current?.focus();
+    } else input.current?.focus();
+  }
+
+  function moveResult(event: KeyboardEvent<HTMLElement>) {
+    if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      reset(!value);
+      return;
+    }
+    const inField = event.target === input.current;
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && !(inField && event.key === 'Enter'))
+      return;
+    const buttons = Array.from(
+      list.current?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? [],
+    );
+    if (!buttons.length) return;
+    event.preventDefault();
+    const index = buttons.indexOf(event.target as HTMLButtonElement);
+    if (event.key === 'ArrowUp') {
+      if (inField) buttons.at(-1)?.focus();
+      else if (index === 0) input.current?.focus();
+      else buttons[index - 1]?.focus();
+    } else buttons[index + 1]?.focus();
+  }
 
   function moveTab(event: KeyboardEvent<HTMLButtonElement>) {
     const target = (
@@ -176,7 +286,7 @@ export function ExploreTreeRail({
             id={id + 'tree'}
             type="button"
             role="tab"
-            aria-controls={id + 'tree-panel'}
+            aria-controls={id + (filtering && tab === 'tree' ? 'results' : 'tree-panel')}
             aria-selected={tab === 'tree'}
             tabIndex={tab === 'tree' ? 0 : -1}
             onClick={() => onTab('tree')}
@@ -188,7 +298,7 @@ export function ExploreTreeRail({
             id={id + 'digest'}
             type="button"
             role="tab"
-            aria-controls={id + 'digest-panel'}
+            aria-controls={id + (filtering && tab === 'digest' ? 'results' : 'digest-panel')}
             aria-selected={tab === 'digest'}
             tabIndex={tab === 'digest' ? 0 : -1}
             onClick={() => onTab('digest')}
@@ -198,6 +308,18 @@ export function ExploreTreeRail({
             <span className="explore-count">{pending}</span>
           </button>
         </div>
+        <button
+          ref={toggle}
+          type="button"
+          className="explore-icon"
+          aria-label="查找探索记录"
+          title="查找探索记录"
+          aria-expanded={expanded}
+          aria-controls={expanded ? id + 'find' : undefined}
+          onClick={() => (expanded ? reset(true) : setExpanded(true))}
+        >
+          <Search size={16} aria-hidden="true" />
+        </button>
         {onClose && (
           <button
             ref={drawerFocus}
@@ -210,12 +332,109 @@ export function ExploreTreeRail({
           </button>
         )}
       </div>
+      {expanded && (
+        <div className="explore-find" role="search" id={id + 'find'}>
+          <div>
+            <input
+              ref={input}
+              autoFocus
+              role="searchbox"
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              aria-label={tab === 'tree' ? '查找知识树' : '查找待消化'}
+              aria-describedby={id + 'range'}
+              placeholder={tab === 'tree' ? '查找知识树' : '查找待消化'}
+              value={value}
+              onKeyDown={moveResult}
+              onCompositionStart={() => {
+                composing.current = true;
+              }}
+              onCompositionEnd={(event) => {
+                composing.current = false;
+                setQuery(event.currentTarget.value.trim());
+              }}
+              onChange={(event) => {
+                setValue(event.currentTarget.value);
+                if (!composing.current) setQuery(event.currentTarget.value.trim());
+              }}
+            />
+            {value && (
+              <button
+                type="button"
+                className="explore-icon"
+                aria-label="清空查找"
+                onClick={() => reset(false)}
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <small id={id + 'range'}>
+            {tab === 'tree'
+              ? '本地查找标题、引用、导入原文和已加载对话'
+              : '本地查找摘录和所属标题，含已消化'}
+          </small>
+        </div>
+      )}
+      {filtering && (
+        <div
+          className="explore-rail-content"
+          role="tabpanel"
+          key={tab + query}
+          id={id + 'results'}
+          aria-labelledby={id + tab}
+        >
+          <p className="explore-find-count" role="status">
+            {tooLong
+              ? '查找词过长，请缩短至 ' + FIND_LIMIT + ' 个字符以内。'
+              : !entries.length
+                ? tab === 'tree'
+                  ? '暂无探索卡片。'
+                  : '暂无摘录。'
+                : results.length
+                  ? '找到 ' + results.length + ' 条记录'
+                  : '没有匹配的记录，试试其他关键词。'}
+          </p>
+          <ul
+            className="explore-find-results"
+            ref={list}
+            aria-label="查找结果"
+            onKeyDown={moveResult}
+          >
+            {results.map((result) => (
+              <li key={result.key}>
+                <button
+                  type="button"
+                  disabled={result.unavailable}
+                  aria-current={tab === 'tree' && result.cardId === activeId ? 'true' : undefined}
+                  onClick={() => onSelect(result.cardId, result.jump)}
+                >
+                  <span>
+                    <Snippet {...result.title} />
+                  </span>
+                  <small>
+                    {result.kind} · #{result.number}
+                    {result.context && (
+                      <>
+                        {' '}
+                        · {result.label}　<Snippet {...result.context} />
+                      </>
+                    )}
+                  </small>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div
         className="explore-rail-content"
         role="tabpanel"
         id={id + 'tree-panel'}
         aria-labelledby={id + 'tree'}
-        hidden={tab !== 'tree'}
+        hidden={filtering || tab !== 'tree'}
       >
         <Tree conversations={conversations} activeId={activeId} onSelect={onSelect} />
       </div>
@@ -224,41 +443,9 @@ export function ExploreTreeRail({
         role="tabpanel"
         id={id + 'digest-panel'}
         aria-labelledby={id + 'digest'}
-        hidden={tab !== 'digest'}
+        hidden={filtering || tab !== 'digest'}
       >
-        {!highlights.length && (
-          <p className="explore-rail-empty">划选正文并加入待消化，也可以直接摘录一条回复。</p>
-        )}
-        <ul className="explore-digest-list">
-          {[...highlights]
-            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-            .map((highlight) => {
-              const digested = highlight.status === 'digested';
-              return (
-                <li className="explore-digest-item" key={highlight.id}>
-                  <blockquote>{highlight.quote}</blockquote>
-                  <div className="explore-digest-meta">
-                    <button
-                      type="button"
-                      onClick={() => onSelect(highlight.conversationId, highlight)}
-                      title={cardTitles.get(highlight.conversationId)}
-                    >
-                      {cardTitles.get(highlight.conversationId) ?? '探索卡片'}
-                    </button>
-                    <span>
-                      {digested ? (
-                        <>
-                          <Check size={13} aria-hidden="true" /> 已消化
-                        </>
-                      ) : (
-                        waitingTime(highlight.createdAt)
-                      )}
-                    </span>
-                  </div>
-                </li>
-              );
-            })}
-        </ul>
+        <Digest conversations={conversations} highlights={highlights} onSelect={onSelect} />
       </div>
     </aside>
   );
