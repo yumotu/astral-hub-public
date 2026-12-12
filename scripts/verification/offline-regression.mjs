@@ -43,6 +43,7 @@ const suites = {
     'learning-grade-order',
     'learning-library-find',
     'learning-next-question',
+    'learning-practice-sheet',
     'learning-review',
     'learning-wrong-find',
     'learning-wrong-receipts',
