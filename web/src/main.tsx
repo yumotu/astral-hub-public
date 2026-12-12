@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
+import type { PaDrafts } from './pa-unsent-drafts';
 import { DesktopWindowBar } from './DesktopWindowBar';
 import { MobilePanelsProvider, useMobilePanels } from './MobilePanels';
 import { PiTasksProvider } from './pi-tasks';
@@ -612,7 +613,10 @@ function Workspace({
     navigate(destination);
     setFollowRequest(request);
   }
+  // Scoped to this Workspace, never serialized with account settings or restored on reload.
+  const unsentDrafts = useMemo<PaDrafts>(() => ({ entries: new Map() }), [scope, session?.user.id]);
   const personalAgentProps = {
+    unsentDrafts,
     scope,
     settings,
     connected: !!status,

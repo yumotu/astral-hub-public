@@ -1,0 +1,386 @@
+// node scripts/verification/pa-unsent-drafts-browser.mjs dist /tmp/pa-unsent
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromePath, loadChromium, signInContext, startOfflineApp } from './offline-app.mjs';
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const distDir = resolve(process.argv[2] || join(repoRoot, 'dist'));
+const output = resolve(process.argv[3] || join(tmpdir(), 'astral-pa-unsent'));
+await mkdir(output, { recursive: true });
+const app = await startOfflineApp({ repoRoot, distDir, tag: 'padrafts' });
+const results = [];
+
+function recognitionFixture() {
+  window.SpeechRecognition = class {
+    start() {
+      window.finishSpeech = () => {
+        this.onresult?.({ results: [{ 0: { transcript: '语音补充' }, isFinal: true }] });
+        this.onend?.();
+      };
+    }
+    stop() { this.onend?.(); }
+    abort() {}
+  };
+}
+
+async function run(browser, width, height) {
+  const phone = width < 768;
+  const context = await browser.newContext({
+    viewport: { width, height }, isMobile: phone, hasTouch: phone, reducedMotion: 'reduce',
+  });
+  await signInContext(context, { ...app, theme: phone ? 'dark' : 'light' });
+  await context.addInitScript(recognitionFixture);
+  const page = await context.newPage();
+  page.setDefaultTimeout(7500);
+  const errors = [];
+  const posts = [];
+  const checks = [];
+  const conversations = ['甲会话', '乙会话'].map((title) => ({
+    id: randomUUID(), title,
+    active: { nativeId: randomUUID(), origin: 'server', runtime: { backend: 'pi', projectId: null } },
+  }));
+  const computers = ['甲电脑', '乙电脑'].map((deviceName) => ({
+    deviceName, projectName: '合成项目', deviceId: randomUUID(), projectId: randomUUID(), online: true,
+  }));
+  const firstExecutors = Promise.withResolvers();
+  const alternate = app.server.replace('127.0.0.1', 'localhost');
+  let listGate, sendGate, delegate, reject = false, archived = false;
+  const other = { ...app.owner.user, role: 'user', id: randomUUID(), username: 'second' };
+  page.on('pageerror', (error) => errors.push(error.message));
+  await context.route('**/*', async (route) => {
+    const req = route.request();
+    const { origin, pathname } = new URL(req.url());
+    if (origin !== app.server && origin !== alternate) {
+      errors.push('external origin ' + origin);
+      return route.abort();
+    }
+    const headers = {
+      'Access-Control-Allow-Origin': app.server,
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    };
+    const json = (json, status = 200) => route.fulfill({ json, status, headers });
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (pathname === '/api/auth/logout') return json({ ok: true });
+    if (pathname === '/api/auth/login') {
+      const username = req.postDataJSON().username;
+      return json({ ...app.owner, user: username === 'second' ? other : app.owner.user });
+    }
+    if (pathname === '/api/assistant/conversations') {
+      if (req.method() === 'POST') {
+        posts.push('create');
+        return json({ error: '合成建会话故障' }, 503);
+      }
+      if (listGate) await listGate.promise;
+      return json({ conversations: archived ? conversations.slice(1) : conversations });
+    }
+    if (/^\/api\/pi\/conversations\/[^/]+$/.test(pathname)) return json({ turns: [] });
+    if (pathname === '/api/pi/submissions') {
+      const payload = req.postDataJSON();
+      posts.push(payload.id);
+      if (sendGate) await sendGate.promise;
+      if (reject) return json({ error: '合成发送失败' }, 422);
+      return json({ task: {
+        ...payload, status: 'done', revision: 1, output: '已收到合成内容',
+        attachmentFiles: [], thinking: '', timeline: [], tools: [], createdAt: new Date().toISOString(),
+      } }, 202);
+    }
+    if (pathname === '/api/superagent/tasks' && req.method() === 'GET') {
+      await firstExecutors.promise;
+      return json({ tasks: [], runtimes: ['Pi', 'DPH', 'Remote'], attachmentRuntimes: ['Pi'], computers });
+    }
+    if (pathname === '/api/superagent/tasks' && req.method() === 'POST') {
+      delegate = req.postDataJSON();
+      posts.push(delegate.id);
+      return json({ error: '模拟回执中断' }, 503);
+    }
+    if (delegate && pathname === '/api/superagent/tasks/' + delegate.id)
+      return json({ task: { ...delegate, status: 'done', report: '原委派已完成', revision: 1,
+        createdAt: new Date().toISOString() } });
+    if (req.method() === 'POST' && /\/(files|authorize|computer\/tasks)$/.test(pathname)) {
+      errors.push('unexpected write ' + pathname);
+      return route.abort();
+    }
+    if (origin === alternate) {
+      // A distinct loopback server identity with the same synthetic user. Never leave this fixture.
+      if (pathname.endsWith('/updates')) {
+        await delay(200);
+        return json({ notifications: [], events: [], cursor: 0 });
+      }
+      const response = await route.fetch({ url: req.url().replace(alternate, app.server) })
+        .catch(() => null);
+      if (!response) return route.abort();
+      return route.fulfill({ response, headers: { ...response.headers(), ...headers } });
+    }
+    return route.continue();
+  });
+  const root = page.locator('.pa-conversation');
+  const nav = page.locator(phone ? '.mobile-bottom-nav' : 'aside.sidebar');
+  const button = (parent, name) => parent.getByRole('button', { name, exact: typeof name === 'string' });
+  const input = root.getByRole('textbox', { name: '给 Personal Agent 写消息' });
+  const send = button(root, '发送消息');
+  const menu = button(root, '偏好设置');
+  const select = (name) => root.getByRole('combobox', { name });
+  async function preferences(name, value) {
+    await menu.click();
+    await select(name).selectOption(value);
+    await page.keyboard.press('Escape');
+  }
+  async function expectText(text) {
+    await input.waitFor();
+    assert.equal(await input.inputValue(), text);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  async function leave() {
+    await button(nav, /^工作台/).click();
+    await input.waitFor({ state: 'detached' });
+  }
+  async function back() {
+    await button(nav, /^星屿(?:，|$)/).click();
+    await input.waitFor();
+  }
+  async function roundTrip(text) {
+    const before = posts.length;
+    await leave();
+    await back();
+    await expectText(text);
+    assert.equal(posts.length, before);
+  }
+  const noStorage = async (value) => {
+    assert.equal(await page.evaluate((marker) =>
+      [localStorage, sessionStorage].some((s) => JSON.stringify(s).includes(marker)), value), false);
+  };
+  const shot = (stage) => page.screenshot({ path: join(output, stage + '-' + width + '.png') });
+  const conversation = (index) => preferences('持续对话', index === null ? '' : conversations[index].id);
+  const mode = (value) => preferences('发送方式', value);
+  const runtime = (value) => preferences('执行器', value);
+  const computer = (index) => preferences('电脑项目', computers[index].deviceId + ':' + computers[index].projectId);
+  async function relogin(username, server = app.server) {
+    if (phone) await button(nav, /^更多/).click();
+    await page.locator('aside.sidebar .profile').click();
+    await button(page, '退出登录').click();
+    await page.locator('#account-server').fill(server);
+    await page.locator('#account-username').fill(username);
+    await page.locator('#account-password').fill('Synthetic-Only-2026');
+    await page.locator('#account-password').press('Enter');
+    await input.waitFor();
+    await expectText('');
+  }
+
+  try {
+    await page.goto(app.server);
+    await expectText('');
+    await mode('delegate');
+    await input.fill('执行器读取中输入');
+    assert(await send.isDisabled());
+    firstExecutors.resolve();
+    await root.locator('.pa-send:enabled').waitFor();
+    await expectText('执行器读取中输入');
+    await input.fill('');
+    await mode('conversation');
+    const sample = '  只存在内存的草稿\n下一行 https://example.invalid/path  ';
+    await input.fill(sample);
+    await root.locator('input[type=file]').setInputFiles({
+      name: 'temporary-fixture.txt', mimeType: 'text/plain', buffer: Buffer.from('合成文件'),
+    });
+    await button(root, '移除 temporary-fixture.txt').waitFor();
+    await roundTrip(sample);
+    assert.equal(await root.locator('.pa-attachments').count(), 0);
+    await noStorage('只存在内存的草稿');
+    await noStorage('temporary-fixture.txt');
+    await shot('restored');
+    await input.fill('   \n ');
+    await roundTrip('');
+    await button(root, '梳理今天的安排').click();
+    await roundTrip('梳理今天的安排');
+    await input.fill('语音开始');
+    await button(root, '语音输入').click();
+    await page.waitForFunction(() => !!window.finishSpeech);
+    await input.fill('键盘继续补充');
+    await page.evaluate(() => window.finishSpeech());
+    await roundTrip('键盘继续补充 语音补充');
+    checks.push('page return, whitespace, quick phrase, voice, no files or storage');
+
+    await input.fill('新对话草稿');
+    await conversation(0);
+    await expectText('');
+    await input.fill('甲私有草稿');
+    await conversation(1);
+    await expectText('');
+    await input.fill('乙私有草稿');
+    await conversation(0);
+    await expectText('甲私有草稿');
+    await leave();
+    listGate = Promise.withResolvers();
+    await back();
+    await expectText('甲私有草稿');
+    await input.fill('列表等待期间补充');
+    assert(await send.isDisabled());
+    listGate.resolve();
+    listGate = null;
+    await root.locator('.pa-send:enabled').waitFor();
+    await expectText('列表等待期间补充');
+    archived = true;
+    await roundTrip('列表等待期间补充');
+    await root.getByText(/原对话不可用/).waitFor();
+    assert(await send.isDisabled());
+    archived = false;
+    await roundTrip('列表等待期间补充');
+    await root.locator('.pa-send:enabled').waitFor();
+    await mode('delegate');
+    await expectText('');
+    await input.fill('独立委派草稿');
+    await runtime('DPH');
+    await expectText('');
+    await runtime('Remote');
+    await computer(0);
+    await input.fill('甲电脑未发');
+    await computer(1);
+    await expectText('');
+    await computer(0);
+    await roundTrip('甲电脑未发');
+    await runtime('Pi');
+    await expectText('独立委派草稿');
+    await mode('conversation');
+    await expectText('列表等待期间补充');
+    await conversation(1);
+    await expectText('乙私有草稿');
+    await conversation(null);
+    await expectText('新对话草稿');
+    checks.push('delayed list, conversation, delegation, executor and project isolation');
+
+    await input.fill('授权 ３０ 分钟！');
+    await roundTrip('');
+    await input.fill('撤销授权');
+    await conversation(0);
+    await conversation(null);
+    await expectText('');
+    await noStorage('授权 ３０ 分钟');
+    await noStorage('撤销授权');
+    await root.locator('input[type=file]').setInputFiles({
+      name: 'fixture.txt', mimeType: 'text/plain', buffer: Buffer.from('合成'),
+    });
+    await input.fill('授权本次');
+    await root.getByText('授权指令不能附带文件。').waitFor();
+    assert(await send.isDisabled());
+    await roundTrip('');
+    assert.deepEqual(posts, []);
+    await input.fill('建立失败应保留');
+    await send.click();
+    await root.getByText('合成建会话故障').waitFor();
+    await roundTrip('建立失败应保留');
+    assert.deepEqual(posts, ['create']);
+    checks.push('authorization excluded and failed create retained');
+
+    await conversation(0);
+    await input.fill('明确拒绝后保留');
+    reject = true;
+    await send.click();
+    await button(root, '重试发送').waitFor();
+    await roundTrip('明确拒绝后保留');
+    assert(await send.isDisabled());
+    await shot('rejected');
+    reject = false;
+    await button(root, '重试发送').click();
+    await root.getByText('已收到合成内容').first().waitFor();
+    await expectText('');
+    assert.equal(posts.length, 3);
+    assert.equal(posts[1], posts[2], 'retry must use the original submission');
+    await input.fill('相同文本');
+    sendGate = Promise.withResolvers();
+    await send.click();
+    await root.getByText('等待回执').waitFor();
+    await input.fill('相同文本');
+    await leave();
+    sendGate.resolve();
+    sendGate = null;
+    await back();
+    await root.getByText('已收到合成内容').nth(1).waitFor();
+    await expectText('相同文本');
+    assert.equal(posts.length, 4);
+    await input.fill('');
+    await roundTrip('');
+    checks.push('rejection, explicit same-id retry, late receipt and identical new edit');
+
+    await mode('delegate');
+    await input.fill('回执稍后到达');
+    await send.click();
+    await root.getByText(/提交结果待核对/).waitFor();
+    await roundTrip('回执稍后到达');
+    assert(await send.isDisabled());
+    await input.fill('修改中的内容');
+    await input.fill('回执稍后到达');
+    await button(root, '核对原回执').first().click();
+    await button(root, '核对原回执').first().waitFor({ state: 'detached' });
+    await expectText('回执稍后到达');
+    assert.equal(posts.length, 5);
+    await input.fill('核对期间添加另一份文件');
+    await send.click();
+    await root.getByText(/提交结果待核对/).waitFor();
+    await root.locator('input[type=file]').setInputFiles({
+      name: 'fresh.txt', mimeType: 'text/plain', buffer: Buffer.from('合成文件'),
+    });
+    await button(root, '移除 fresh.txt').waitFor();
+    await button(root, '核对原回执').first().click();
+    await button(root, '核对原回执').first().waitFor({ state: 'detached' });
+    await expectText('');
+    await button(root, '移除 fresh.txt').click();
+    assert.equal(posts.length, 6);
+    checks.push('receipt clears only the sent text and keeps newly added files');
+    await input.fill('刷新前草稿');
+    await page.reload();
+    await expectText('');
+    await mode('delegate');
+    await expectText('');
+    await mode('conversation');
+    checks.push('unknown delegation never replayed, exact snapshot, reload clears drafts');
+
+    await input.fill('退出前的合成草稿');
+    await noStorage('退出前的合成草稿');
+    await relogin('second');
+    await input.fill('另一个账号的合成草稿');
+    await relogin(app.owner.user.username);
+    await expectText('');
+    await conversation(0);
+    await expectText('');
+    assert.equal(posts.length, 6);
+    checks.push('sign out, switch account, original account signs in again');
+    await input.fill('服务器甲的草稿');
+    await relogin(app.owner.user.username, alternate);
+    await input.fill('服务器乙的草稿');
+    await relogin(app.owner.user.username);
+    await conversation(0);
+    await expectText('');
+    assert.equal(posts.length, 6);
+    assert.deepEqual(errors, []);
+    checks.push('same synthetic account on two loopback server identities');
+    results.push({ width, height, checks, errors, explicitWrites: posts.length });
+    console.log('PASS', width, checks.length);
+  } catch (error) {
+    console.error(width, checks, errors, 'writes', posts.length);
+    await shot('failure').catch(() => {});
+    throw error;
+  } finally {
+    firstExecutors.resolve();
+    listGate?.resolve();
+    sendGate?.resolve();
+    await context.unrouteAll({ behavior: 'wait' });
+    await context.close();
+  }
+}
+
+let browser;
+try {
+  browser = await (await loadChromium()).launch({ executablePath: chromePath, headless: true });
+  for (const [width, height] of [[320, 568], [390, 844], [1360, 900]])
+    await run(browser, width, height);
+  await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2));
+} finally {
+  await browser?.close();
+  await app.close();
+}

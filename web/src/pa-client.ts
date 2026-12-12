@@ -39,6 +39,16 @@ import { DailyBrief, HubReply } from './PaHub';
 import { hubIntent, mailJournal, type HubKind } from './pa-hub';
 import { useTheme } from './Theme';
 import { useBackLayer } from './back-navigation';
+import {
+  clearSnapshot,
+  confirmDelegation,
+  conversationKey,
+  delegateKey,
+  editDraft,
+  moveDraft,
+  settleSubmissions,
+  type PaDrafts,
+} from './pa-unsent-drafts';
 import { useMessageOutbox } from './message-outbox';
 import { taskLabel, taskPending, usePiTasks, type PiTask } from './pi-tasks';
 import PaParticles, { type PaVisualState } from './PaParticles';
@@ -521,15 +531,20 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const available = !!owner && props.connected !== false;
   const [view, setView] = useState<'home' | 'chronicle'>('home');
   const [kind, setKind] = useState<Kind | ''>('');
-  const [mode, setMode] = useState<'delegate' | 'conversation'>('conversation');
+  const [drafts] = useState<PaDrafts>(() =>
+    owner && props.unsentDrafts ? props.unsentDrafts : { entries: new Map() },
+  );
+  const [mode, setMode] = useState<'delegate' | 'conversation'>(() =>
+    drafts.resume ? 'delegate' : 'conversation',
+  );
   const [thinking, setThinking] = useState<'off' | 'high'>('off');
   const [preferencesOpen, setPreferencesOpen] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [editor, setEditor] = useState<{ key: string; text: string }>();
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [runtime, setRuntime] = useState<Runtime | ''>('');
-  const [computer, setComputer] = useState('');
+  const [runtime, setRuntime] = useState<Runtime | ''>(() => drafts.resume?.runtime || '');
+  const [computer, setComputer] = useState(() => drafts.resume?.computer || '');
   const [reply, setReply] = useState<{ id: string; text: string } | null>(null);
   const [proactive, setProactive] = useState(false);
   const [detail, setDetail] = useState<{ title: string; body: ReactNode } | null>(null);
@@ -580,14 +595,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const delegation = useDelegation(scope, request, live, available);
   const { tasks: piTasks } = usePiTasks(settings, available);
   const { manager: outbox, rows } = useMessageOutbox(settings, owner || 'guest');
-  const voice = useVoice(available && view === 'home', (text) =>
-    setDraft((value) =>
-      [value, text]
-        .filter(Boolean)
-        .join(value.endsWith('\n') ? '' : ' ')
-        .slice(0, 8000),
-    ),
-  );
   const choice = catalogue.find((item) => item.id === selected);
   const canSendToConversation =
     choice?.active.origin === 'server' && choice.active.runtime.backend === 'pi';
@@ -633,6 +640,46 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const target = snapshot?.computers?.find(
     (item) => item.deviceId + ':' + item.projectId === computer,
   );
+  const draftKey = mode === 'conversation'
+    ? conversationKey(selected)
+    : delegateKey(executor || runtime, computer);
+  const saved = drafts.entries.get(draftKey);
+  const delivery = saved?.submission && rows.find((row) => row.payload.id === saved.submission);
+  const retryOnly = delivery && (delivery.status === 'rejected' || delivery.status === 'unknown');
+  const restored = saved?.submission && !retryOnly ? '' : saved?.text ?? '';
+  const draft = editor?.key === draftKey ? editor.text : restored;
+  const latestDraft = useRef({ key: draftKey, text: draft });
+
+  function setDraft(text: string) {
+    editDraft(drafts, draftKey, text);
+    setEditor({ key: draftKey, text });
+    latestDraft.current = { key: draftKey, text };
+  }
+
+  useLayoutEffect(() => {
+    // The first task listing can arrive after typing in an unassigned delegation.
+    if (!runtime && executor) {
+      moveDraft(drafts, drafts.entries.get(delegateKey('', '')), delegateKey(executor, computer));
+      setRuntime(executor);
+    }
+  }, [runtime, executor, computer, drafts]);
+
+  useLayoutEffect(() => {
+    latestDraft.current = { key: draftKey, text: draft };
+    if (editor && editor.key !== draftKey) setEditor(undefined);
+    drafts.resume = mode === 'delegate' && saved
+      ? { runtime: executor || runtime, computer }
+      : undefined;
+  }, [draftKey, draft, editor, mode, saved, executor, runtime, computer, drafts]);
+
+  useEffect(() => settleSubmissions(drafts, rows), [drafts, rows]);
+
+  // Recognition can finish after a later keystroke. Append only to its original editor.
+  const voice = useVoice(available && view === 'home', (text) => {
+    const current = latestDraft.current;
+    if (current.key !== draftKey) return;
+    setDraft([current.text, text].filter(Boolean).join(current.text.endsWith('\n') ? '' : ' ').slice(0, 8000));
+  });
   const restoring = !!selected && !choice;
   const canAttach =
     mode === 'conversation'
@@ -777,8 +824,10 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   }, [available, catalogueRefresh]);
 
   useEffect(() => {
-    if (restoring && catalogueState === 'ready') selectConversation('');
-  }, [restoring, catalogueState]);
+    // Never silently redirect typed text or attachments to a new conversation.
+    if (mode === 'conversation' && restoring && catalogueState === 'ready' && !draft && !files.length)
+      selectConversation('');
+  }, [mode, restoring, catalogueState, draft, files.length]);
 
   useEffect(() => {
     if (!available || mode !== 'conversation' || !currentNative) return;
@@ -815,7 +864,12 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   }
 
   function clearDraft() {
-    setDraft('');
+    clearSnapshot(drafts, saved);
+    resetComposer();
+  }
+
+  function resetComposer() {
+    setEditor((current) => current === editor ? undefined : current);
     setFiles([]);
     pending.current = null;
     preparedFiles.current = null;
@@ -889,11 +943,11 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           payload,
         );
         accept(
-          { id: payload.id, role: 'user', text, createdAt: new Date().toISOString() },
+          { id: payload.id, role: 'user', text: '已确认权限变更。', createdAt: new Date().toISOString() },
           result.task,
         );
         approval.current = null;
-        if (draft.trim() === text) setDraft('');
+        if (draft.trim() === text) setEditor(undefined);
       } catch (error) {
         if (statusCode(error) === 409) {
           approval.current = null;
@@ -960,7 +1014,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           },
           attached,
         );
-        clearDraft();
+        if (saved) saved.submission = attempt.id;
+        resetComposer();
       });
       return;
     }
@@ -991,6 +1046,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       };
       const remote = executor === 'Remote' && target;
       // Save the original ID before sending so a reload can reconcile without replaying.
+      if (saved) saved.delegation = entry.id;
       delegation.append([{ ...entry, state: 'unknown' }]);
       try {
         const result = await request<{ task: DelegatedTask }>(
@@ -1030,7 +1086,11 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       );
       if (result.task) {
         accept(entry, result.task);
-        if (draft.trim() === entry.text) clearDraft();
+        const confirmed = confirmDelegation(drafts, entry.id);
+        const sameText = confirmed && confirmed === saved;
+        const sameFiles = pending.current?.id === entry.id && pending.current.files === files;
+        if ((sameText || !draft) && sameFiles) resetComposer();
+        else if (sameText) setEditor((current) => current === editor ? undefined : current);
       } else {
         // Only an explicit send after a negative lookup can reuse the prepared request ID.
         delegation.append([{ ...entry, state: undefined }]);
@@ -1081,6 +1141,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     creating.current = null;
     addedConversations.current.unshift(conversation);
     setCatalogue((old) => [conversation, ...old.filter((item) => item.id !== conversation.id)]);
+    moveDraft(drafts, saved, conversationKey(conversation.id));
     selectConversation(conversation.id, true);
     return conversation;
   }
@@ -1316,13 +1377,15 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             : visual === 'thinking'
               ? '正在处理'
               : '空闲';
-  const isAuthorization = !files.length && !!parseComputerAuthorization(draft.trim());
+  const isAuthorization = !!parseComputerAuthorization(draft.trim());
   const label = mode === 'delegate' ? '发送委派' : '发送到持续对话';
   const sendDisabled =
     !available ||
     !!busy ||
     voice.status !== 'idle' ||
     (!draft.trim() && !files.length) ||
+    (!!retryOnly && !files.length) ||
+    (isAuthorization && !!files.length) ||
     (!!files.length && !canAttach) ||
     (!isAuthorization &&
       (mode === 'delegate'
@@ -1669,6 +1732,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             ),
           mode === 'conversation' &&
             ((restoring && catalogueState === 'loading' && notice('正在恢复对话…')) ||
+              (restoring && catalogueState === 'ready' && (draft || files.length > 0) &&
+                notice('原对话不可用。已保留输入，请复制后切换对话。')) ||
               (catalogueState === 'error' &&
                 notice(
                   '暂时无法读取会话列表。',
@@ -1731,6 +1796,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         'footer',
         { className: 'pa-dock' },
         error && notice(error),
+        isAuthorization && !!files.length && notice('授权指令不能附带文件。'),
         voice.error && notice(voice.error),
         voice.status === 'starting' && notice('等待语音服务。识别文字会加入草稿。'),
         voice.status === 'stopping' && notice('正在等待识别结果。'),
@@ -1764,7 +1830,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               runtimes,
               computer,
               computers: snapshot?.computers ?? [],
-              busy: !!busy,
+              busy: !!busy || voice.status !== 'idle',
               attaching: !!files.length,
               onMode: (value: typeof mode) => {
                 setError('');
@@ -1815,6 +1881,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               ref: composer,
               rows: 1,
               maxLength: 8000,
+              autoComplete: 'off',
               value: draft,
               readOnly: !!busy,
               'aria-label': '给 Personal Agent 写消息',
