@@ -149,6 +149,33 @@ test('project receipt lookup is read-only and scoped to the exact project and de
   assert.deepEqual(await ask(base), before);
 });
 
+test('PA demo timeline pages share one snapshot and tolerate a removed boundary without mixing filters', async () => {
+  const ask = session();
+  for (let i = 0; i < 25; i++) {
+    const r = await ask('/memory', 'POST', { key: '演示词条 ' + i, content: '仅在内存中' });
+    assert.equal(r.status, 201);
+  }
+  const path = '/personal-agent/timeline?kind=memory';
+  const first = (await ask(path)).data;
+  assert.equal(first.items.length, 20);
+  assert.ok(first.next);
+  const after = '&before=' + encodeURIComponent(first.next);
+  const boundary = first.items.at(-1);
+  await new Promise(resolve => setTimeout(resolve, 12));
+  const second = (await ask(path + after)).data;
+  assert.equal(second.asOf, first.asOf);
+  assert.equal(second.next, null);
+  assert.equal(new Set([...first.items, ...second.items].map(i => i.id)).size, 26);
+  assert.equal((await ask('/memory/' + boundary.sourceRef.id, 'DELETE', { revision: 1 })).status, 200);
+  assert.equal((await ask('/memory', 'POST', { key: '新记忆', content: '下次刷新才出现' })).status, 201);
+  assert.deepEqual((await ask(path + after)).data.items, second.items);
+  assert.equal((await ask('/personal-agent/timeline?kind=agenda' + after)).status, 400);
+  assert.equal((await session()(path + after)).status, 400);
+  for (const invalid of ['limit=51', 'limit=0', 'limit=02', 'kind=bad', 'kind=memory&kind=task', 'before=']) {
+    assert.equal((await ask('/personal-agent/timeline?' + invalid)).status, 400);
+  }
+});
+
 test('PA projections reflect a revision-checked approval, decline and reset', async () => {
   const ask = session();
   const home = (await ask('/personal-agent/home')).data;

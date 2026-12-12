@@ -462,6 +462,38 @@ async function walk(page, result, mobile) {
   await button(pa, '打开原记录：整理演示项目文档').click();
   await button(current, '停止任务').click();
   await visible(current.getByText('已停止', { exact: true }));
+  result.stage = 'recall pagination';
+  // Only seed the in-memory router after verifying that the isolated reset completed.
+  await page.evaluate(async () => {
+    if (window.sessionStorage === window.fullDemoNativeSession ||
+        JSON.parse(sessionStorage.getItem('astral.account')).user.username !== 'astral-demo')
+      throw new Error('Missing isolated demo session');
+    for (let index = 0; index < 24; index++) {
+      const response = await fetch('/api/memory', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: '合成阅读记录 ' + index, content: '静态站点分页验收' }),
+      });
+      if (response.status !== 201) throw new Error('Could not prepare demo timeline');
+    }
+  });
+  await button(pa, /^回忆$/).click();
+  await button(recall, /^记忆$/).click();
+  const rows = recall.locator('.pa-timeline li');
+  await rows.nth(19).waitFor();
+  assert.equal(await rows.count(), 20);
+  await button(recall, '加载更多').click();
+  await rows.nth(24).waitFor();
+  const titles = await rows.locator('strong').allTextContents();
+  assert.equal(titles.length, 25);
+  assert.equal(new Set(titles).size, 25);
+  assert.ok(titles.includes('项目回顾偏好'));
+  assert.equal(await button(recall, '加载更多').count(), 0);
+  assert.ok(await recall.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  result.timelineCount = titles.length;
+  await rows.last().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: resolve(output, result.device + '-recall-page-two.png') });
+  await page.keyboard.press('Escape');
+  await recall.waitFor({ state: 'hidden' });
   result.stage = 'complete';
 }
 

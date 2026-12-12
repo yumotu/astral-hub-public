@@ -14,6 +14,11 @@ const now = () => new Date().toISOString();
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const fail = (status: number, error: string) => json({ error }, status);
 const text = (input: unknown) => typeof input === 'string' ? input : '';
+type Boundary = Pick<PaTimelineItem, 'occurredAt' | 'kind' | 'id'>;
+const timelineKinds = new Set(['attention', 'agenda', 'briefing', 'radar', 'memory', 'task', 'cycle']);
+const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+const compareTimeline = (a: Boundary, b: Boundary) =>
+  compare(b.occurredAt, a.occurredAt) || compare(a.kind, b.kind) || compare(a.id, b.id);
 
 export function createDemoPersonal(modules: Route) {
   const computer = dataset.computer;
@@ -52,6 +57,8 @@ export function createDemoPersonal(modules: Route) {
   const receipts = new Map<string, { input: string; task: DelegatedTask }>();
   let memoryEnabled = true;
   const deletedMemories = new Set<string>();
+  // Session-local cursors keep only sort keys, never copied memory content.
+  const pages = new Map<string, { asOf: string; kind: string | null; boundary: Boundary }>();
   const memories = [{
     id: 'demo-memory-review',
     key: '项目回顾偏好',
@@ -145,20 +152,32 @@ export function createDemoPersonal(modules: Route) {
         ].slice(0, 3) });
         const kind = url.searchParams.get('kind');
         const before = url.searchParams.get('before');
-        const size = Number(url.searchParams.get('limit') || 20);
-        if (!Number.isInteger(size) || size < 1) return fail(400, '分页大小无效。');
-        const limit = Math.min(50, size);
+        const rawLimit = url.searchParams.get('limit') ?? '20';
+        const limit = Number(rawLimit);
+        for (const key of url.searchParams.keys()) {
+          if (!['limit', 'before', 'kind'].includes(key) || url.searchParams.getAll(key).length > 1)
+            return fail(400, '分页参数无效。');
+        }
+        if ((kind !== null && !timelineKinds.has(kind)) || !/^[1-9]\d?$/.test(rawLimit) || limit > 50)
+          return fail(400, '分页参数无效。');
+        const cursor = before ? pages.get(before) : undefined;
+        if (before !== null && (!cursor || cursor.kind !== kind)) return fail(400, '分页游标无效。');
+        const snapshot = cursor?.asOf ?? asOf;
         const cycleReports = cycles.synchronize().map((run: typeof dataset.runs[number]) =>
           project('cycle', run.id, run.title, run.summary || run.attention || '查看本次运行', run.scheduledAt));
         const items = [...taskItems, ...agenda, ...reports, ...cycleReports, ...radarItems, ...memories.map((memory) =>
           project('memory', memory.id, memory.key, memory.content, memory.updatedAt))]
-          .filter((item) => !kind || kind === 'all' || item.kind === kind)
-          .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || a.id.localeCompare(b.id));
-        const start = before ? items.findIndex((item) => (kind ?? '') + '|' + item.id === before) + 1 : 0;
-        if (before && !start) return fail(400, '分页游标无效。');
-        const page = items.slice(start, start + limit);
-        return json({ asOf, sources, items: page,
-          next: start + limit < items.length ? (kind ?? '') + '|' + page.at(-1)!.id : null });
+          .filter(item => (!kind || item.kind === kind) && item.occurredAt <= snapshot &&
+            (!cursor || compareTimeline(item, cursor.boundary) > 0))
+          .sort(compareTimeline);
+        const page = items.slice(0, limit);
+        const next = items.length > limit ? crypto.randomUUID() : null;
+        if (next) {
+          const last = page.at(-1)!;
+          if (pages.size >= 128) pages.delete(pages.keys().next().value!);
+          pages.set(next, { asOf: snapshot, kind, boundary: { occurredAt: last.occurredAt, kind: last.kind, id: last.id } });
+        }
+        return json({ asOf: snapshot, sources, items: page, next });
       })();
     }
     if (path === '/api/superagent/tasks' && method === 'GET') return json({
