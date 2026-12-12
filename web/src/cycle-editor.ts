@@ -4,6 +4,12 @@ export type CycleDraft = Pick<CyclePlan,
   'id' | 'name' | 'template' | 'prompt' | 'cadence' | 'time' | 'date' | 'weekday' |
   'timezone' | 'dstPolicy' | 'target' | 'goalId' | 'conversationId' | 'enabled' | 'historyCount'>;
 
+export function cycleState(plan: Pick<CyclePlan, 'enabled' | 'cadence' | 'nextRunAt' | 'activeRunId' | 'pendingAt'>) {
+  if (!plan.enabled) return '已暂停';
+  if (plan.cadence !== 'once' || plan.nextRunAt) return '已启用';
+  return plan.activeRunId ? '执行中' : plan.pendingAt ? '待运行' : '已结束';
+}
+
 // Historical server targets with no runtime were Pi. A new create defaults to DPH.
 export function cycleFields(plan: CyclePlan): CycleDraft {
   const { id, name, template, prompt, cadence, time, date, weekday, timezone, dstPolicy,

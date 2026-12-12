@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cycleFields, cycleTargetValue, hasCycleTarget, rebaseCycle } from '../web/src/cycle-editor.ts';
+import { cycleFields, cycleState, cycleTargetValue, hasCycleTarget, rebaseCycle } from '../web/src/cycle-editor.ts';
 
 const plan = {
   id: 'p', name: '周报', template: 'custom', prompt: '原提示', cadence: 'weekly', date: null,
@@ -8,6 +8,15 @@ const plan = {
   target: { kind: 'server', projectId: 'P1' }, enabled: true, historyCount: 3, goalId: null,
   conversationId: null, revision: 1, backgroundLeaseId: 'internal', nextRunAt: 'hidden',
 };
+
+test('a spent one-off is distinct from a paused, scheduled or still running plan', () => {
+  const spent = { ...plan, cadence: 'once', nextRunAt: null };
+  assert.equal(cycleState(spent), '已结束');
+  assert.equal(cycleState({ ...spent, enabled: false }), '已暂停');
+  assert.equal(cycleState({ ...spent, activeRunId: 'a' }), '执行中');
+  assert.equal(cycleState({ ...spent, pendingAt: 'time' }), '待运行');
+  assert.equal(cycleState({ ...spent, nextRunAt: 'future' }), '已启用');
+});
 
 test('cycle form preserves legacy Pi and never substitutes a DPH project with the same name or ID', () => {
   const copy = cycleFields(plan);

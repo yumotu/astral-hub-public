@@ -546,6 +546,32 @@ test('each server run has its own subagent, receives only its bounded redacted p
   assert.equal(cycleSummary('ok\nhttps://example.test/?token=abc\n密码: abc\n保留'), 'ok\n保留');
 });
 
+test('enabled one-offs require a future wall time even at submit or resume, but a replay is still a read', async t => {
+  const f = await fixture(t);
+  const path = '/superagent/cycles';
+  const input = { ...f.basePlan(), cadence: 'once', date: '2026-11-30', time: '08:01' };
+  for (const time of ['07:59', '08:00']) {
+    const expired = await f.req(path, { ...input, time });
+    assert.equal(expired.code, 400);
+    assert.match(expired.error, /未来/);
+  }
+  assert.equal((await f.snapshot()).plans.length, 0);
+  const created = await f.req(path, input);
+  assert.equal(created.plan.nextRunAt, '2026-11-30T00:01:00.000Z');
+  const patch = fields => f.req(path + '/' + input.id, fields, 'PATCH');
+  assert.equal((await patch({ revision: 1, time: '07:59' })).code, 400);
+  assert.equal((await patch({ revision: 1, enabled: false })).plan.revision, 2);
+  f.advance(60000);
+  assert.equal((await patch({ revision: 2, enabled: true })).code, 400);
+  const replay = await f.req(path, input);
+  assert.equal(replay.code, 201);
+  assert.equal(replay.plan.revision, 2);
+  assert.equal(replay.plan.enabled, false);
+  const resumed = await patch({ revision: 2, enabled: true, timezone: 'Asia/Bangkok' });
+  assert.equal(resumed.plan.nextRunAt, '2026-11-30T01:01:00.000Z');
+  assert.equal((await f.snapshot()).runs.length, 0);
+});
+
 test('once schedules run once across restart and a once-only background grant cannot authorize the next manual run', async (t) => {
   const f = await fixture(t);
   const p = await f.plan({ cadence: 'once', date: '2026-11-30', target: f.computer });
@@ -562,6 +588,10 @@ test('once schedules run once across restart and a once-only background grant ca
   snapshot = await f.snapshot();
   assert.equal(snapshot.runs.length, 1);
   assert.equal(snapshot.plans[0].nextRunAt, null);
+  const reusedDate = await f.req('/superagent/cycles/' + p.id,
+    { revision: snapshot.plans[0].revision, time: '11:00' }, 'PATCH');
+  assert.equal(reusedDate.code, 400);
+  assert.match(reusedDate.error, /日期/);
   const run = (await f.req('/superagent/cycles/' + p.id + '/run', { id: randomUUID() })).run;
   assert.equal(run.status, 'waiting_user');
   assert.notEqual(run.taskId, first.taskId);

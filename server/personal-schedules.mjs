@@ -257,6 +257,18 @@ export function createPersonalSchedules(
     )
       throw fail(404, '关联对话不存在或不属于当前账号。');
   }
+  function nextForSave(owner, id, config) {
+    if (!config.enabled) return null;
+    const next = cycleOccurrence(config, now(), 1);
+    if (config.cadence === 'once') {
+      if (!next) throw fail(400, '一次性计划的时间已到，请按计划时区选择未来时间。');
+      // A date is a single slot, even if its wall time is later edited.
+      if (db.prepare('SELECT 1 FROM personal_schedule_runs WHERE owner=? AND plan_id=? AND slot=?')
+        .get(owner, id, cycleSlot(config, next)))
+        throw fail(400, '此日期已生成过本期任务，请选择其他日期，或使用立即运行。');
+    }
+    return next?.at ?? null;
+  }
   function create(owner, input) {
     const { id, ...config } = cycleCreateSchema.parse(input);
     checkLinks(owner, config);
@@ -271,7 +283,7 @@ export function createPersonalSchedules(
       .prepare('SELECT count(*) AS n FROM personal_schedules WHERE owner=? AND archived=0')
       .get(owner).n;
     if (count >= 50) throw fail(409, '每个账号最多保留50条周期计划。');
-    const next = config.enabled ? (cycleOccurrence(config, now(), 1)?.at ?? null) : null;
+    const next = nextForSave(owner, id, config);
     db.prepare(
       'INSERT INTO personal_schedules(owner,id,config,enabled,revision,next_run_at,creation) VALUES(?,?,?,?,1,?,?)',
     ).run(owner, id, signature, Number(config.enabled), next, signature);
@@ -302,7 +314,7 @@ export function createPersonalSchedules(
     checkLinks(owner, merged);
     const executionScope = ({ name: _name, enabled: _enabled, ...scope }) => scope;
     const changedExecution = JSON.stringify(executionScope(merged)) !== JSON.stringify(executionScope(JSON.parse(row.config)));
-    const next = merged.enabled ? (cycleOccurrence(merged, now(), 1)?.at ?? null) : null;
+    const next = nextForSave(owner, id, merged);
     const saved = db
       .prepare(
         'UPDATE personal_schedules SET config=?,enabled=?,revision=revision+1,next_run_at=?,pending_slot=NULL,pending_at=NULL,lease_id=? WHERE owner=? AND id=? AND revision=?',

@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from './data';
-import { cycleFields, cycleTargetValue, hasCycleTarget, rebaseCycle } from './cycle-editor';
+import { cycleFields, cycleState, cycleTargetValue, hasCycleTarget, rebaseCycle } from './cycle-editor';
 import type { Settings } from './types';
 import { executionUsageLabel } from '../../shared/superagent-presentation.mjs';
 import { cycleOccurrence } from '../../shared/cycle-timing.mjs';
@@ -159,6 +159,11 @@ function draftFor(t: Template = templates[0]): Draft {
   };
 }
 type SwitchEditor = { template: Template } | { planId: string } | 'close';
+function demoNext(plan: Draft) {
+  const next = cycleOccurrence(plan, Date.now(), 1);
+  if (!next) throw new Error('一次性计划的时间已到，请按计划时区选择未来时间。');
+  return new Date(next.at).toISOString();
+}
 export function SuperAgentCycles({
   settings,
   active,
@@ -394,38 +399,41 @@ export function SuperAgentCycles({
     if (!draft || saveBlocked) return;
     await perform(async () => {
       const { id, ...fields } = draft;
+      let saved: CyclePlan;
       if (demo) {
         const plan: CyclePlan = {
           ...draft,
           revision: (editing?.revision ?? 0) + 1,
-          nextRunAt: draft.enabled
-            ? new Date(cycleOccurrence(draft, Date.now(), 1)?.at ?? Date.now()).toISOString()
-            : null,
+          nextRunAt: draft.enabled ? demoNext(draft) : null,
           authorization: editing?.authorization ?? null,
           backgroundLeaseId: null,
           pendingAt: null,
           activeRunId: null,
         };
         demoAction({ type: 'save', plan });
+        saved = plan;
       } else
-        await api(
+        saved = (await api<{ plan: CyclePlan }>(
           settings,
           '/superagent/cycles' + (editing ? '/' + id : ''),
           editing ? { ...fields, revision: editing.revision } : draft,
           editing ? 'PATCH' : 'POST',
-        );
+        )).plan;
+      if (saved?.id !== id) throw new Error('计划保存结果待核对，请刷新确认。');
       setDraft(null);
       setDraftDirty(false);
       setReplacement(null);
       setConflict(false);
       setEditing(null);
-      setNotice('计划已保存，结果会按时回到管家。');
+      setNotice('计划已保存，' + (saved.enabled && saved.nextRunAt
+        ? '下次运行 ' + when(saved.nextRunAt, saved.timezone) : cycleState(saved)) + '。');
     }, true);
   }
   async function change(plan: CyclePlan, action: 'pause' | 'delete' | 'run' | 'revoke') {
     await perform(async () => {
       if (demo) {
-        demoAction({ type: action, planId: plan.id });
+        const nextRunAt = action === 'pause' && !plan.enabled ? demoNext(plan) : null;
+        demoAction({ type: action, planId: plan.id, nextRunAt });
       } else if (action === 'run') {
         const id = nonces.current.get(plan.id) ?? crypto.randomUUID();
         nonces.current.set(plan.id, id);
@@ -583,7 +591,7 @@ export function SuperAgentCycles({
               <strong>服务器版本 {latest.revision} · {latest.name}</strong>
               <p>{latest.prompt}</p>
               <span>{latest.cadence === 'weekly' ? '每周' + latest.weekday : latest.cadence === 'once' ? latest.date : '每天'} {latest.time} · {latest.timezone}</span>
-              <span>{targetLabel(latest.target)} · {latest.enabled ? '已启用' : '已暂停'}</span>
+              <span>{targetLabel(latest.target)} · {cycleState(latest)}</span>
               <small>保留本机修改会沿用你改过的字段，其他字段采用服务器版本。核对后再保存。</small>
               <div>
                 <button type="button" className="sa-personal-action" onClick={() => reconcile(true)}>保留我的修改</button>
@@ -860,8 +868,8 @@ export function SuperAgentCycles({
             <div className="sa-cycle-heading">
               <CalendarClock size={16} />
               <strong>{plan.name}</strong>
-              <span className={'sa-cycle-state' + (plan.enabled ? ' enabled' : '')}>
-                {plan.enabled ? '已启用' : '已暂停'}
+              <span className={'sa-cycle-state' + (plan.enabled && plan.nextRunAt ? ' enabled' : '')}>
+                {cycleState(plan)}
               </span>
             </div>
             <p>
@@ -876,7 +884,7 @@ export function SuperAgentCycles({
             <p className="sa-cycle-next">
               <Clock3 size={13} />
               {plan.enabled
-                ? '下次 ' + when(plan.nextRunAt, plan.timezone)
+                ? plan.nextRunAt ? '下次 ' + when(plan.nextRunAt, plan.timezone) : '没有后续自动运行'
                 : '暂停期间不会自动运行'}
               {plan.activeRunId && ' · 本期进行中'}
             </p>

@@ -124,6 +124,7 @@ export function reducePersonalDemo(previous, action) {
   }
   if (action.type === 'pause' && plan) {
     plan.enabled = !plan.enabled;
+    if ('nextRunAt' in action) plan.nextRunAt = action.nextRunAt;
     plan.revision++;
     for (const run of state.runs)
       if (run.planId === plan.id && live.has(run.status))
