@@ -1,0 +1,36 @@
+--- a/server/explore.mjs
++++ b/server/explore.mjs
+@@ -228,4 +228,12 @@
+ }
+
++// Keep the legacy wire format without rewriting the newer citation in SQLite.
++function readCitation(encoded) {
++  const value = JSON.parse(encoded);
++  if (value === null || typeof value === 'string') return value;
++  if (typeof value?.text === 'string') return value.text;
++  throw fail(500, '无法读取探索引用。');
++}
++
+ function conversationView(row) {
+   return {
+@@ -236,5 +244,5 @@
+     sourceMessageId: row.source_message_id,
+     title: JSON.parse(row.title),
+-    anchor: JSON.parse(row.anchor),
++    anchor: readCitation(row.anchor),
+     importText: JSON.parse(row.import_text),
+     messages: JSON.parse(row.messages),
+@@ -249,5 +257,5 @@
+     conversationId: row.conversation_id,
+     messageId: row.message_id,
+-    quote: JSON.parse(row.quote),
++    quote: readCitation(row.quote),
+     status: row.node_id ? 'digested' : 'pending',
+     createdAt: row.created_at,
+@@ -744,5 +752,5 @@
+             {
+               role: 'user',
+-              content: encode({ quote: JSON.parse(row.quote), explanation: input.explanation }),
++              content: encode({ quote: readCitation(row.quote), explanation: input.explanation }),
+             },
+           ],
