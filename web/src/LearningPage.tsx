@@ -740,6 +740,10 @@ export function LearningPage({
     [tab, setTab] = useState<Tab>(!initialLessonId && TABS.includes(saved.tab) ? saved.tab : 'learn'),
     [selected, setSelected] = useState<string>(initialLessonId || saved.selected || '');
   const [formOpen, setFormOpen] = useState(!!saved.topic && !selected);
+  const [detailFailure, setDetailFailure] = useState<{
+    id: string; message: string; retry: () => void;
+  } | null>(null);
+  const failedLesson = detailFailure?.id === selected ? detailFailure : null;
   const [lessonLevel, setLessonLevel] = useState('');
   const [exploreOnly, setExploreOnly] = useState(false);
   const [questionKind, setQuestionKind] = useState('');
@@ -935,6 +939,7 @@ export function LearningPage({
     }
   }
   useEffect(() => {
+    setDetailFailure(null);
     if (!selected || !session) return;
     let live = true;
     const direct = selected === initialLessonId;
@@ -942,7 +947,11 @@ export function LearningPage({
     const cached = direct ? undefined : peekAPI<{ lesson: Lesson }>(settings, path);
     setLesson(cached?.lesson || null);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let reading = false;
     async function load(fresh = false) {
+      if (!live || reading) return;
+      reading = true;
+      setDetailFailure(null);
       try {
         const r = await api<{ lesson: Lesson }>(
           settings,
@@ -975,7 +984,19 @@ export function LearningPage({
           setSelected('');
           setLesson(null);
           setError('这条学习记录已删除或不可用。请从列表中重新选择。');
-        } else setError((e as Error).message);
+        } else {
+          setDetailFailure({
+            id: selected,
+            message: (e as Error).message,
+            retry: () => {
+              if (!live) return;
+              focusLesson.current = true;
+              void load(true);
+            },
+          });
+        }
+      } finally {
+        reading = false;
       }
     }
     void load(direct || cached?.lesson.status === 'generating');
@@ -1336,6 +1357,14 @@ export function LearningPage({
           )}
         </div>
       )}
+      {tab === 'learn' && failedLesson && (
+        <div className="page-alert" role="alert">
+          <span>{failedLesson.message}</span>
+          <button type="button" className="secondary" onClick={failedLesson.retry}>
+            重新读取课程
+          </button>
+        </div>
+      )}
       <div
         className="learning-panel"
         role="tabpanel"
@@ -1374,6 +1403,7 @@ export function LearningPage({
                   <button type="button" className="learning-explore-open" onClick={() => {
                     focusLesson.current = true;
                     setFormOpen(false);
+                    if (item.id === failedLesson?.id) failedLesson.retry();
                     setSelected(item.id);
                     switchTab('learn');
                   }}>
@@ -1620,7 +1650,9 @@ export function LearningPage({
                             className="learning-record-row"
                             aria-current={selected === l.id ? 'true' : undefined}
                             onClick={() => {
-                              if (selected === l.id && lesson) {
+                              if (failedLesson?.id === l.id) {
+                                failedLesson.retry();
+                              } else if (selected === l.id && lesson) {
                                 document.getElementById('learning-lesson-title')?.scrollIntoView({ block: 'start' });
                               } else {
                                 focusLesson.current = true;

@@ -112,6 +112,36 @@ try {
         assert.equal(await lessonTitle.innerText(), lessons[index].title);
       }
       await capture('exact-lesson');
+      // A warm list and cached lesson must not hide a failed direct detail GET.
+      // Retry the same record both via its row and the independent error action.
+      await go(/^星屿(?:，|$)/);
+      const retryLinks = await query('learning', '查看学习进度');
+      let reads = 0;
+      await page.route('**/api/learning/lessons/' + lessons[1].id, async (route) => {
+        reads++;
+        if (reads <= 2 || reads === 4)
+          return route.fulfill({ status: 503, json: { error: '合成课程读取中断 ' + reads } });
+        if (reads === 3)
+          return route.fulfill({ json: { lesson: { ...lessons[1], status: 'generating' } } });
+        await route.continue();
+      });
+      await retryLinks.nth(1).click();
+      const section = page.locator('.learning-page');
+      await section.getByText(/合成课程读取中断 1/).waitFor();
+      assert.equal(await lessonTitle.count(), 0);
+      await section.locator('.learning-record-row[aria-current="true"]').click();
+      await section.getByText(/合成课程读取中断 2/).waitFor();
+      const retry = section.getByRole('button', { name: '重新读取课程' });
+      await retry.click();
+      await section.locator('.learning-generating').waitFor();
+      await section.getByText(/合成课程读取中断 4/).waitFor();
+      await capture('lesson-poll-interrupted');
+      await retry.click();
+      await section.locator('.learning-lesson .learning-q').first().waitFor();
+      assert.equal(await lessonTitle.innerText(), lessons[1].title);
+      assert.equal(await retry.count(), 0);
+      assert.equal(reads, 5);
+      await capture('lesson-recovered');
       await go(/^星屿(?:，|$)/);
       const old = await query('learning', '查看学习进度');
       // Invalidate a previously cached detail to exercise the vanished-record case.
@@ -131,7 +161,8 @@ try {
         width,
         height,
         explore: ['exact', 'missing', 'return'],
-        learning: ['exact', 'missing'],
+        learning: ['exact', 'same-row-retry', 'detail-retry', 'poll-retry', 'missing'],
+        recoveryReads: reads,
         errors,
         external,
       });
