@@ -1,3 +1,27 @@
+.pa-chronicle .pa-ideas > .pa-recall-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pa-recall-find {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+.pa-recall-find input {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 14px;
+  background: var(--surface-group);
+  color: var(--text);
+  font-size: 16px;
+  border: 0;
+  border-radius: var(--radius-control);
+}
+.pa-recall-find small {
+  line-height: 1.5;
+  color: var(--muted);
+}
 .pa-hub,
 .pa-hub-summary {
   display: grid;

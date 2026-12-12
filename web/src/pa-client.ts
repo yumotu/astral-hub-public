@@ -7,6 +7,7 @@ import {
   lazy,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -22,6 +23,7 @@ import {
   Mic,
   Moon,
   Paperclip,
+  Search,
   SlidersHorizontal,
   Sun,
   X,
@@ -38,6 +40,7 @@ import { executionStatusLabel } from '../../shared/superagent-presentation.mjs';
 import { api } from './data';
 import { loadSession } from './session';
 import { DailyBrief, HubReply } from './PaHub';
+import { findRecall } from './pa-recall';
 import { hubIntent, mailJournal, type HubKind } from './pa-hub';
 import { useTheme } from './Theme';
 import { useBackLayer } from './back-navigation';
@@ -149,7 +152,6 @@ function validItem(item: Item) {
 }
 
 function mergeTimeline(page: Timeline, previous?: Timeline): Timeline {
-  if (previous && page.asOf !== previous.asOf) throw new Error('时间线已变化，请刷新。');
   const byId = new Map<string, Item>();
   for (const item of [...(previous?.items ?? []), ...page.items]) {
     if (validItem(item) && !byId.has(itemKey(item))) byId.set(itemKey(item), item);
@@ -263,6 +265,7 @@ function useProjection(
 ) {
   const [home, setHome] = useState<Home | null>(null);
   const [feed, setFeed] = useState<{ kind: Kind | ''; value: Timeline } | null>(null);
+  const [pageFailure, setPageFailure] = useState<{ message: string; before?: string } | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -276,6 +279,7 @@ function useProjection(
     query.current = controller;
     setLoading(true);
     setError('');
+    setPageFailure(null);
     try {
       if (view === 'home') {
         const result = await request<Home>(
@@ -297,12 +301,20 @@ function useProjection(
           controller.signal,
         );
         controller.signal.throwIfAborted();
+        if (before && page.asOf !== timeline?.asOf) {
+          setPageFailure({ message: '时间线已变化，请刷新。' });
+          return;
+        }
         setFeed({ kind, value: mergeTimeline(page, before ? (timeline ?? undefined) : undefined) });
       }
     } catch (error) {
-      if (!controller.signal.aborted && (error as Error).name !== 'AbortError')
-        setError(
-          before && statusCode(error) === 400 ? '此页游标已失效，请刷新时间线。' : messageOf(error),
+      if (controller.signal.aborted || (error as Error).name === 'AbortError') return;
+      if (!before) setError(messageOf(error));
+      else
+        setPageFailure(
+          statusCode(error) === 400
+            ? { message: '此页游标已失效，请刷新时间线。' }
+            : { message: messageOf(error), before },
         );
     } finally {
       if (query.current === controller) {
@@ -314,6 +326,7 @@ function useProjection(
 
   useEffect(() => {
     setError('');
+    setPageFailure(null);
     setLoading(false);
     void load();
     const changed = () => {
@@ -330,7 +343,11 @@ function useProjection(
       window.removeEventListener('astral:task-report', changed);
     };
   }, [view, kind, refresh, available]);
-  return { home, timeline, loading, error, reload: () => setRefresh((value) => value + 1), load };
+  const reload = () => setRefresh((value) => value + 1);
+  const next = timeline?.next;
+  const cursor = pageFailure ? pageFailure.before : next;
+  const loadMore = cursor ? () => void load(cursor) : null;
+  return { home, timeline, loading, error, pageFailure, reload, loadMore };
 }
 
 function useDelegation(scope: string, request: Request, live: () => boolean, enabled: boolean) {
@@ -533,6 +550,11 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const available = !!owner && props.connected !== false;
   const [view, setView] = useState<'home' | 'chronicle'>('home');
   const [kind, setKind] = useState<Kind | ''>('');
+  const [recallQuery, setRecallQuery] = useState<string | null>(null);
+  const findTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (view === 'home') setRecallQuery(null);
+  }, [view]);
   const [drafts] = useState<PaDrafts>(() =>
     owner && props.unsentDrafts ? props.unsentDrafts : { entries: new Map() },
   );
@@ -1630,6 +1652,10 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       h(Icon, { size: 17, 'aria-hidden': true }),
     );
 
+  const visibleItems = useMemo(
+    () => findRecall(projection.timeline?.items ?? [], recallQuery ?? ''),
+    [projection.timeline, recallQuery],
+  );
   const recall =
     view === 'chronicle' &&
     h(PaDialog, {
@@ -1648,6 +1674,19 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           ),
         ),
         actions(
+          h(
+            'button',
+            {
+              ref: findTrigger,
+              type: 'button',
+              className: 'pa-recall-toggle',
+              'aria-expanded': recallQuery !== null,
+              'aria-label': '查找回忆',
+              onClick: () => setRecallQuery(recallQuery === null ? '' : null),
+            },
+            h(Search, { size: 16, 'aria-hidden': true }),
+            '查找',
+          ),
           button('刷新', projection.reload, { disabled: !available || projection.loading }),
           button(
             '管理记忆',
@@ -1659,18 +1698,60 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             { disabled: !available },
           ),
         ),
+        recallQuery !== null &&
+          h(
+            'div',
+            { className: 'pa-recall-find', role: 'search' },
+            h('input', {
+              type: 'search',
+              autoFocus: true,
+              autoComplete: 'off',
+              maxLength: 120,
+              'aria-label': '查找已加载的回忆',
+              placeholder: '查找标题或摘要',
+              value: recallQuery,
+              onChange: (event: ChangeEvent<HTMLInputElement>) =>
+                setRecallQuery(event.target.value),
+              onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+                if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (recallQuery) setRecallQuery('');
+                else {
+                  setRecallQuery(null);
+                  findTrigger.current?.focus();
+                }
+              },
+            }),
+            projection.timeline &&
+              h(
+                'small',
+                { role: 'status' },
+                (visibleItems.length ? `匹配 ${visibleItems.length} 条` : '没有匹配的记录') +
+                  ` · 仅查找已加载的 ${projection.timeline.items.length} 条` +
+                  (projection.timeline.next ? '，还有更早的记录' : ''),
+              ),
+          ),
         h(SourcesNotice, { sources: projection.timeline?.sources }),
         projection.error && notice(projection.error, button('重试', projection.reload)),
         projection.loading && fallback(),
         !available && notice('连接服务器后可查看回忆。'),
         projection.timeline &&
-          (projection.timeline.items.length
-            ? h(TimelineList, { items: projection.timeline.items, labels: kinds, open: openSource })
-            : notice('这个时间线里还没有记录。')),
-        projection.timeline?.next &&
+          (visibleItems.length
+            ? h(TimelineList, { items: visibleItems, labels: kinds, open: openSource })
+            : recallQuery === null && notice('这个时间线里还没有记录。')),
+        projection.pageFailure &&
+          notice(
+            projection.pageFailure.message,
+            projection.loadMore
+              ? button('重试', projection.loadMore)
+              : button('刷新时间线', projection.reload),
+          ),
+        !projection.pageFailure &&
+          projection.loadMore &&
           actions(
-            button('加载更多', () => void projection.load(projection.timeline!.next!), {
-              disabled: projection.loading,
+            button('加载更多', projection.loadMore, {
+              disabled: projection.loading || !available,
             }),
           ),
       ),
