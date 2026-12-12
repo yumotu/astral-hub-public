@@ -345,6 +345,81 @@ test('late startup catches only the latest slot, publishes a linked summary and 
   assert.ok((await f.snapshot()).plans.find((x) => x.id === p.id).nextRunAt);
 });
 
+for (const enabled of [true, false]) {
+  test('renaming a ' + (enabled ? 'scheduled' : 'paused') + ' plan keeps both the active and coalesced manual run', async t => {
+    const held = stream();
+    let calls = 0;
+    const f = await fixture(t, { bridge: () => ++calls === 1 ? held.response :
+      new Response(JSON.stringify({ type: 'done', output: '第二期' }) + '\n', {
+        headers: { 'Content-Type': 'application/x-ndjson' },
+      }) });
+    const { id, ...fields } = { ...f.basePlan(), enabled };
+    const plan = await f.plan({ id, ...fields });
+    const url = '/superagent/cycles/' + id;
+    const a = await f.req(url + '/run', { id: randomUUID() });
+    const b = { id: randomUUID() };
+    assert.equal((await f.req(url + '/run', b)).run.merged, true);
+    const before = (await f.snapshot()).plans[0];
+    assert.ok(before.pendingAt);
+    // A legacy Pi schedule has no explicit runtime. The current editor
+    // round-trips it as Pi even when only the display name changed.
+    if (!enabled) f.app.store.db.prepare(
+      "UPDATE personal_schedules SET config=json_remove(config,'$.target.runtime') WHERE owner=? AND id=?",
+    ).run(f.owner.user.id, id);
+    const saved = await f.req(url, { ...fields, name: '仅更名', revision: plan.revision }, 'PATCH');
+    assert.equal(saved.code, 200);
+    assert.equal(saved.plan.activeRunId, a.run.id);
+    assert.equal(saved.plan.pendingAt, before.pendingAt);
+    assert.equal(saved.plan.nextRunAt, plan.nextRunAt);
+    held.done();
+    for (let i = 0; i < 60 && calls < 2; i++) {
+      await f.tick();
+      await pause(15);
+    }
+    const after = await settled(f);
+    assert.equal(after.runs.length, 2);
+    assert.equal(after.runs[0].slot, 'manual:' + b.id);
+    assert.equal(after.plans[0].pendingAt, null);
+    assert.equal((await f.req(url + '/run', b)).run.id, after.runs[0].id);
+    assert.equal(calls, 2);
+  });
+}
+
+for (const [cadence, expectedDate] of [['once', null], ['daily', '2026-12-01'], ['weekly', '2026-12-07']]) {
+  test(cadence + ' rename at the due boundary and rescheduling after dispatch never skip work or promise a used slot', async t => {
+    const f = await fixture(t);
+    const plan = await f.plan({ cadence, date: cadence === 'once' ? '2026-11-30' : null, target: f.computer });
+    const url = '/superagent/cycles/' + plan.id;
+    f.advance(3601000);
+    const renamed = await f.req(url, { name: '到点后更名', revision: plan.revision }, 'PATCH');
+    assert.equal(renamed.code, 200);
+    assert.equal(renamed.plan.nextRunAt, plan.nextRunAt);
+    await f.tick();
+    const first = (await f.snapshot()).runs[0];
+    assert.equal(first.slot, cadence + ':2026-11-30');
+    await f.approve(first.taskId, '授权');
+    await f.complete();
+    await f.tick();
+    const current = (await f.snapshot()).plans[0];
+    const edited = await f.req(url, { revision: current.revision, time: '10:00' }, 'PATCH');
+    if (!expectedDate) {
+      assert.equal(edited.code, 400);
+      assert.equal(current.nextRunAt, null);
+      return;
+    }
+    assert.equal(edited.plan.nextRunAt, expectedDate + 'T02:00:00.000Z');
+    f.advance(3600000);
+    await f.tick();
+    assert.equal((await f.snapshot()).runs.length, 1);
+    f.set(edited.plan.nextRunAt);
+    await f.tick();
+    const second = (await f.snapshot()).runs;
+    assert.equal(second.length, 2);
+    assert.equal(second[0].scheduledAt, edited.plan.nextRunAt);
+    assert.equal(second[0].slot, cadence + ':' + expectedDate);
+  });
+}
+
 test('busy runs coalesce triggers into one latest slot and repeated manual ids cannot resurrect superseded work', async (t) => {
   const calls = [];
   const first = stream();

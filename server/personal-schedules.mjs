@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { fail } from './accounts.mjs';
 import { cycleOccurrence, cycleSlot } from '../shared/cycle-timing.mjs';
@@ -206,15 +207,26 @@ export function createPersonalSchedules(
     )
       throw fail(404, '关联对话不存在或不属于当前账号。');
   }
+  const usedSlot = db.prepare(
+    'SELECT 1 FROM personal_schedule_runs WHERE owner=? AND plan_id=? AND slot=?',
+  );
+  function nextUnused(owner, id, config, anchor) {
+    let next = cycleOccurrence(config, anchor, 1);
+    // The UNIQUE key is a local date, not the wall time. A later time today
+    // cannot create another automatic run in an already consumed slot.
+    while (next && usedSlot.get(owner, id, cycleSlot(config, next))) {
+      next = cycleOccurrence(config, next.at, 1);
+    }
+    return next;
+  }
   function nextForSave(owner, id, config) {
     if (!config.enabled) return null;
-    const next = cycleOccurrence(config, now(), 1);
-    if (config.cadence === 'once') {
-      if (!next) throw fail(400, '一次性计划的时间已到，请按计划时区选择未来时间。');
-      // A date is a single slot, even if its wall time is later edited.
-      if (db.prepare('SELECT 1 FROM personal_schedule_runs WHERE owner=? AND plan_id=? AND slot=?')
-        .get(owner, id, cycleSlot(config, next)))
-        throw fail(400, '此日期已生成过本期任务，请选择其他日期，或使用立即运行。');
+    const anchor = now();
+    const next = nextUnused(owner, id, config, anchor);
+    if (!next && config.cadence === 'once') {
+      if (!cycleOccurrence(config, anchor, 1))
+        throw fail(400, '一次性计划的时间已到，请按计划时区选择未来时间。');
+      throw fail(400, '此日期已生成过本期任务，请选择其他日期，或使用立即运行。');
     }
     return next?.at ?? null;
   }
@@ -255,23 +267,30 @@ export function createPersonalSchedules(
     const row = get(owner, uuid.parse(id));
     if (row.revision !== patch.revision) throw fail(409, '计划已更新，请刷新后重试。');
     const { revision, ...changes } = patch;
-    const original=JSON.parse(row.config);
-    const legacyServer=original.target.kind==='server' && original.target.runtime===undefined && changes.target===undefined;
-    const merged = cycleCreateSchema.parse({ id,...original,...changes,...(legacyServer?{target:{...original.target,runtime:'Pi'}}:{}) });
-    if(legacyServer)delete merged.target.runtime;
+    const original = JSON.parse(row.config);
+    const legacyServer = original.target.kind === 'server' && original.target.runtime === undefined;
+    const merged = cycleCreateSchema.parse({ id, ...original, ...changes });
+    if (legacyServer && changes.target === undefined) delete merged.target.runtime;
     delete merged.id;
     checkLinks(owner, merged);
-    const executionScope = ({ name: _name, enabled: _enabled, ...scope }) => scope;
-    const changedExecution = JSON.stringify(executionScope(merged)) !== JSON.stringify(executionScope(JSON.parse(row.config)));
-    const next = nextForSave(owner, id, merged);
+    const executionScope = ({ name: _name, enabled: _enabled, target, ...scope }) => ({
+      ...scope,
+      target: target.kind === 'server' ? { ...target, runtime: target.runtime ?? 'Pi' } : target,
+    });
+    const changedExecution = !isDeepStrictEqual(executionScope(merged), executionScope(original));
+    const interrupt = changedExecution || (Boolean(row.enabled) && !merged.enabled);
+    const next = !changedExecution && Boolean(row.enabled) === merged.enabled
+      ? row.next_run_at : nextForSave(owner, id, merged);
     const saved = db
       .prepare(
-        'UPDATE personal_schedules SET config=?,enabled=?,revision=revision+1,next_run_at=?,pending_slot=NULL,pending_at=NULL,lease_id=? WHERE owner=? AND id=? AND revision=?',
+        'UPDATE personal_schedules SET config=?,enabled=?,revision=revision+1,next_run_at=?,pending_slot=?,pending_at=?,lease_id=? WHERE owner=? AND id=? AND revision=?',
       )
       .run(
         JSON.stringify(merged),
         Number(merged.enabled),
         next,
+        interrupt ? null : row.pending_slot,
+        interrupt ? null : row.pending_at,
         changedExecution ? null : row.lease_id,
         owner,
         id,
@@ -279,7 +298,7 @@ export function createPersonalSchedules(
       );
     if (!saved.changes) throw fail(409, '计划已更新。');
     if (changedExecution && row.lease_id) await computer.revokeBackground(owner, id, row.lease_id);
-    if (!merged.enabled || changedExecution) {
+    if (interrupt) {
       const run = activeRun(owner, id);
       if (run) await stopRun(run);
     }
@@ -547,7 +566,7 @@ export function createPersonalSchedules(
         const config = JSON.parse(row.config);
         if (row.next_run_at !== null && row.next_run_at <= now()) {
           const due = cycleOccurrence(config, now(), -1);
-          const next = cycleOccurrence(config, now(), 1);
+          const next = nextUnused(row.owner, row.id, config, now());
           if (due) await trigger(row.owner, row.id, cycleSlot(config, due), due.at);
           if (closed) return;
           db.prepare(
