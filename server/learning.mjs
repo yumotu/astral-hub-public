@@ -148,16 +148,52 @@ export function createLearning(db, { complete }) {
       );
       result.attempts = db
         .prepare(
-          "SELECT result FROM learning_attempts WHERE owner=? AND lesson_id=? AND status='done' ORDER BY created_at,rowid",
+          "SELECT result,created_at FROM learning_attempts WHERE owner=? AND lesson_id=? AND status='done' ORDER BY created_at,rowid",
         )
         .all(row.owner, row.id)
         .map((r) => {
           const a = JSON.parse(r.result);
-          return { ...a, questionRevision: a.questionRevision || 1 };
+          return { ...a, questionRevision: a.questionRevision || 1, submittedAt: r.created_at };
         });
     }
     return result;
   }
+  // Called inside the grade transaction. An older submission can finish last,
+  // even after a question edit. Keep its grade in history without letting it
+  // replace the current question's latest answer or move the pagination cursor.
+  function updatePractice(owner, result) {
+    const { lessonId, questionId, questionRevision } = result;
+    const { data } = storedLesson(owner, lessonId);
+    const question = data.questions[Number(questionId.slice(1)) - 1];
+    if (!question || (question.revision || 1) !== questionRevision) return;
+    const attempts = db.prepare(
+      `SELECT id,created_at,json_extract(result,'$.passed') AS passed
+       FROM learning_attempts
+       WHERE owner=? AND lesson_id=? AND question_id=? AND status='done'
+         AND COALESCE(json_extract(result,'$.questionRevision'),1)=?
+       ORDER BY created_at,rowid`,
+    ).all(owner, lessonId, questionId, questionRevision);
+    const firstMiss = attempts.findIndex((a) => !a.passed);
+    const latest = attempts.at(-1);
+    if (firstMiss < 0) {
+      // A correct answer on an edited question can resolve a previous mistake.
+      // Never create a new mistake from a superseded revision's late grade.
+      db.prepare(
+        `UPDATE learning_wrong SET attempt_id=?,resolved=1,review_count=review_count+1,updated_at=?
+         WHERE owner=? AND lesson_id=? AND question_id=? AND attempt_id<>?`,
+      ).run(latest.id, latest.created_at, owner, lessonId, questionId, latest.id);
+      return;
+    }
+    const misses = attempts.reduce((count, a) => count + (a.passed ? 0 : 1), 0);
+    db.prepare(
+      `INSERT INTO learning_wrong VALUES(?,?,?,?,?,?,?,?)
+       ON CONFLICT(owner,lesson_id,question_id) DO UPDATE SET
+         attempt_id=excluded.attempt_id,wrong_count=excluded.wrong_count,
+         review_count=excluded.review_count,resolved=excluded.resolved,updated_at=excluded.updated_at`,
+    ).run(owner, lessonId, questionId, latest.id, misses, attempts.length - firstMiss,
+      Number(latest.passed), latest.created_at);
+  }
+
   async function aiJSON(messages, schema, maxTokens = 8192, owner) {
     try {
       return schema.parse(
@@ -616,24 +652,7 @@ export function createLearning(db, { complete }) {
             db.prepare(
               "UPDATE learning_attempts SET status='done',result=? WHERE owner=? AND id=?",
             ).run(JSON.stringify(result), owner, p.id);
-            const wrong = db
-              .prepare(
-                'SELECT * FROM learning_wrong WHERE owner=? AND lesson_id=? AND question_id=?',
-              )
-              .get(owner, p.lessonId, p.questionId);
-            if (wrong || !result.passed)
-              db.prepare(
-                `INSERT INTO learning_wrong VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(owner,lesson_id,question_id) DO UPDATE SET attempt_id=excluded.attempt_id,wrong_count=excluded.wrong_count,review_count=excluded.review_count,resolved=excluded.resolved,updated_at=excluded.updated_at`,
-              ).run(
-                owner,
-                p.lessonId,
-                p.questionId,
-                p.id,
-                (wrong?.wrong_count || 0) + (result.passed ? 0 : 1),
-                (wrong?.review_count || 0) + 1,
-                Number(result.passed),
-                result.createdAt,
-              );
+            updatePractice(owner, result);
             db.exec('COMMIT');
           } catch (e) {
             db.exec('ROLLBACK');

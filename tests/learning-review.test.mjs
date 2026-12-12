@@ -107,6 +107,18 @@ test('exploration looks at the latest attempt per revision, never recommends a m
   assert.deepEqual(queue([], [explore('x', { shortCount: 0 })], [], 'short'), []);
 });
 
+test('a late grade cannot hide a newer mistake in exploration practice', () => {
+  const lesson = explore('a', {
+    questions: [{id: 'q1', kind: 'short'}],
+    attempts: [
+      {questionId: 'q1', passed: true, submittedAt: date(1), createdAt: date(4)},
+      {questionId: 'q1', passed: false, submittedAt: date(2), createdAt: date(3)},
+    ],
+  });
+  assert.equal(reviewQuestion(lesson, '').question.id, 'q1');
+  assert.equal(latestGrade(lesson, lesson.questions[0]).passed, false);
+});
+
 test('review previews expose only question fields and never copy solutions or previous answers', () => {
   const row = mistake('old', 1);
   row.question.correctIndex = 0;

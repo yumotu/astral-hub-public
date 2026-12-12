@@ -22,6 +22,7 @@ export type Attempt = {
   rubric?: string[];
   explanation: string;
   createdAt: string;
+  submittedAt?: string;
 };
 export type Lesson = {
   choiceCount?: number;
@@ -96,6 +97,10 @@ function lastPractice(item: Wrong) {
   return timestamp(item.updatedAt) ?? timestamp(item.lastAttempt?.createdAt);
 }
 
+function submitted(attempt: Attempt) {
+  return timestamp(attempt.submittedAt ?? attempt.createdAt);
+}
+
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   month: 'long', day: 'numeric', year: 'numeric',
 });
@@ -115,7 +120,7 @@ export function reviewQuestion(lesson: Lesson, kind: string): ReviewExercise | u
   for (const attempt of lesson.attempts || []) {
     const key = reviewKey(lesson.id, attempt.questionId, attempt.questionRevision);
     const previous = latest.get(key);
-    if (!previous || (timestamp(attempt.createdAt) ?? 0) >= (timestamp(previous.createdAt) ?? 0))
+    if (!previous || (submitted(attempt) ?? 0) >= (submitted(previous) ?? 0))
       latest.set(key, attempt);
   }
   const options = (lesson.questions || [])
@@ -127,7 +132,7 @@ export function reviewQuestion(lesson: Lesson, kind: string): ReviewExercise | u
     .filter(({ attempt }) => !attempt?.passed)
     .sort((a, b) => {
       if (!a.attempt || !b.attempt) return Number(!!b.attempt) - Number(!!a.attempt);
-      return (timestamp(a.attempt.createdAt) ?? Infinity) - (timestamp(b.attempt.createdAt) ?? Infinity);
+      return (submitted(a.attempt) ?? Infinity) - (submitted(b.attempt) ?? Infinity);
     });
   const next = options[0];
   if (!next) return;

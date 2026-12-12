@@ -38,6 +38,7 @@ async function fixture(t) {
             })),
           };
         else reply = replies.shift();
+        if (typeof reply === 'function') reply = await reply();
         if (input.assignedTargets && reply?.questions)
           reply = {
             questions: reply.questions.map((q, i) => ({
@@ -337,6 +338,73 @@ test('choice grading persists wrong answers and review progress exactly once, wi
     2,
   );
 });
+
+for (const edit of [false, true]) {
+  for (const lastScore of [0, 100]) {
+    test(`late grading cannot replace a newer answer (edit=${edit}, lastScore=${lastScore})`, async (t) => {
+      const f = await fixture(t);
+      const request = (path, body, method) => f.request('/learning/' + path, body, f.owner.token, method);
+      const course = (await request('lessons', f.input)).body.lesson;
+      const path = 'lessons/' + course.id;
+      const entered = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      f.replies([
+        async () => {
+          entered.resolve();
+          await release.promise;
+          return { score: 100 - lastScore, feedback: '第一份答卷后完成' };
+        },
+        { score: lastScore, feedback: '第二份答卷先完成' },
+      ]);
+      const first = { id: randomUUID(), lessonId: course.id, questionId: 'q2',
+        questionRevision: 1, answer: { text: '第一份作答' } };
+      const second = { ...first, id: randomUUID(), questionRevision: edit ? 2 : 1,
+        answer: { text: '第二份作答' } };
+      const early = request('attempts', first);
+      try {
+        await Promise.race([entered.promise, early.then(() => assert.fail('expected pending grade'))]);
+        if (edit) {
+          const url = path + '/questions/q2';
+          const { id, revision, ...question } = (await request(url)).body.question;
+          assert.equal((await request(url, {revision, question: {...question,
+            prompt: '修改后的问题，请说明原因。'}}, 'PATCH')).status, 200);
+        }
+        assert.equal((await request('attempts', second)).status, 201);
+      } finally {
+        release.resolve();
+      }
+      assert.equal((await early).status, 201);
+      assert.equal((await request('attempts', first)).status, 200);
+      const attempts = (await request(path)).body.lesson.attempts;
+      assert.deepEqual(attempts.map((a) => a.id), [first.id, second.id]);
+      const active = (await request('wrong')).body.items;
+      assert.equal(active.length, lastScore ? 0 : 1);
+      const all = (await request('wrong?resolved=include')).body.items;
+      if (edit && lastScore) assert.equal(all.length, 0);
+      else {
+        assert.equal(all.length, 1);
+        assert.equal(all[0].lastAttempt.id, second.id);
+        assert.equal(all[0].lastAttempt.questionRevision, second.questionRevision);
+        assert.equal(all[0].resolved, lastScore === 100);
+        assert.equal(all[0].wrongCount, 1);
+        assert.equal(all[0].reviewCount, lastScore ? 2 : 1);
+      }
+      assert.ok(attempts[0].submittedAt <= attempts[1].submittedAt);
+      if (edit) {
+        f.replies([{ score: 100, feedback: '当前题面再次提交' }]);
+        const third = { ...second, id: randomUUID(), answer: { text: '第三份作答' } };
+        assert.equal((await request('attempts', third)).status, 201);
+        const history = (await request('wrong?resolved=include')).body.items;
+        assert.equal(history.length, lastScore ? 0 : 1);
+        if (!lastScore) {
+          assert.equal(history[0].lastAttempt.id, third.id);
+          assert.equal(history[0].reviewCount, 2);
+          assert.equal(history[0].resolved, true);
+        }
+      }
+    });
+  }
+}
 
 test('short-answer grading uses the stored rubric and rejects malformed AI results without false completion', async (t) => {
   const f = await fixture(t);
