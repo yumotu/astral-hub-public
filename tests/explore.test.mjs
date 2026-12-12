@@ -753,3 +753,90 @@ test('client cancellation aborts the system call and Explore uses the shared AI 
   assert.equal((await f.chat(second, '超过分钟配额', { key: 'rate2' })).status, 429);
   assert.equal(f.calls.length, 2);
 });
+
+test('rendered offsets survive restart, isolate duplicates and reject mismatched sources', async (t) => {
+  const f = await fixture(t);
+  const text = '重复引用';
+  const prefix = '𠀀[[术语]]\n重复引用\n';
+  const root = (await f.create({ relation: 'root', importText: prefix + text })).body.conversation;
+  const offset = prefix.length - 4;
+  const input = {
+    relation: 'child',
+    sourceConversationId: root.id,
+    anchor: text,
+    sourceOffset: offset,
+  };
+  for (const sourceOffset of [-1, 1.5, 0, offset - 1, offset + 1, 1e6])
+    assert.equal((await f.create({ ...input, sourceOffset })).status, 400);
+  assert.equal((await f.create(input, f.other)).status, 404);
+  assert.equal((await f.create({ relation: 'root', anchor: text, sourceOffset: 0 })).status, 400);
+  const first = (await f.create({ ...input, sourceOffset: offset - text.length - 1 })).body
+    .conversation;
+  const second = (await f.create(input)).body.conversation;
+  assert.equal(second.sourceOffset, offset);
+  assert.notEqual(first.sourceOffset, second.sourceOffset);
+  const quote = { conversationId: root.id, quote: text, sourceOffset: offset };
+  assert.equal((await f.request('/explore/highlights', { ...quote, sourceOffset: 0 })).status, 400);
+  const highlight = (await f.request('/explore/highlights', quote)).body.highlight;
+  assert.equal(highlight.sourceOffset, offset);
+  f.reply(() => '[[术语]]' + text);
+  const chat = await f.chat(second.id, '自由问题');
+  const assistant = chat.body.conversation.messages.at(-1);
+  const messageInput = {
+    ...input,
+    sourceConversationId: second.id,
+    sourceMessageId: assistant.id,
+    sourceOffset: 2,
+  };
+  assert.equal((await f.create(messageInput)).status, 201);
+  assert.equal((await f.create({ ...messageInput, sourceMessageId: randomUUID() })).status, 404);
+  assert.equal(chat.body.conversation.anchor, text);
+  assert.equal(chat.body.conversation.sourceOffset, offset);
+  assert.equal(JSON.stringify(f.calls).includes('sourceOffset'), false);
+  const before = (await f.snapshot()).body;
+  await f.restart();
+  assert.deepEqual((await f.snapshot()).body, before);
+  assert.deepEqual((await f.snapshot(f.other)).body, empty);
+  const edit = await f.patch('highlights', highlight.id, { quote: '编辑后的摘录' });
+  assert.equal(edit.body.highlight.sourceOffset, undefined);
+});
+
+test('only the explicit explore lesson source is accepted, persisted and owner scoped', async (t) => {
+  const f = await fixture(t);
+  const { learningFixture } = await import('./fixtures/learning.mjs');
+  const { title, explanation, questions } = learningFixture();
+  f.reply((request) =>
+    JSON.stringify(
+      JSON.parse(request.messages[1].content).explanation ? { questions } : { title, explanation },
+    ),
+  );
+  const path = '/learning/lessons';
+  const data = {
+    id: randomUUID(),
+    topic: '哈希冲突测试',
+    level: 'intermediate',
+    choiceCount: 1,
+    shortCount: 1,
+    source: 'explore',
+  };
+  for (const bad of [
+    { source: null },
+    { source: 'Explore' },
+    { source: 'other' },
+    { source: {} },
+    { unknown: true },
+  ])
+    assert.equal((await f.request(path, { ...data, ...bad })).status, 400);
+  assert.equal(f.calls.length, 0);
+  const created = await f.request(path, data);
+  assert.equal(created.status, 201);
+  assert.equal(created.body.lesson.source, 'explore');
+  assert.equal(created.body.lesson.status, 'ready');
+  assert.equal((await f.request(path, data)).status, 200);
+  assert.equal((await f.request(path, { ...data, source: undefined })).status, 409);
+  assert.equal(f.calls.length, 2);
+  await f.restart();
+  assert.equal((await f.request(path)).body.lessons[0].source, 'explore');
+  assert.equal((await f.request(path + '/' + data.id)).body.lesson.source, 'explore');
+  assert.equal((await f.request(path + '/' + data.id, undefined, f.other)).status, 404);
+});

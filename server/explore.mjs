@@ -17,6 +17,7 @@ const raw = (max) =>
     .refine((value) => value.isWellFormed() && !!value.trim());
 const title = raw(120);
 const quote = raw(24_000);
+const sourceOffset = z.number().int().nonnegative().optional();
 const question = raw(8_000);
 const byokSchema = z.strictObject({
   baseUrl: z.string().min(1).max(400),
@@ -29,12 +30,13 @@ const conversationInput = z.strictObject({
   sourceConversationId: id.nullish(),
   sourceMessageId: id.nullish(),
   anchor: quote.nullish(),
+  sourceOffset,
   importText: quote.nullish(),
   mindNodeId: id.nullish(),
 });
 const inputs = {
   rename: z.strictObject({ title }),
-  highlight: z.strictObject({ conversationId: id, messageId: id.nullish(), quote }),
+  highlight: z.strictObject({ conversationId: id, messageId: id.nullish(), quote, sourceOffset }),
   editHighlight: z.strictObject({ quote }),
   chat: z.strictObject({ conversationId: id, text: question, byok: byokSchema.optional() }),
   verify: z.strictObject({ highlightId: id, explanation: question, byok: byokSchema.optional() }),
@@ -227,7 +229,26 @@ function createByok({
   return { authorize, complete };
 }
 
+// DOM Range offsets count UTF-16 units in rendered text. Old rows store a string or null.
+function readQuote(encoded) {
+  const value = JSON.parse(encoded);
+  return value && typeof value === 'object' ? value : { text: value };
+}
+
+function encodeQuote(text, offset, source, messageId) {
+  if (offset === undefined) return JSON.stringify(text);
+  const message = messageId && source?.messages.find((item) => item.id === messageId);
+  const rawText = message ? message.text : source?.importText;
+  const rendered =
+    message?.role === 'user' ? rawText : rawText?.replace(/\[\[([^\[\]\r\n]+)\]\]/gu, '$1');
+  if (!text || !rendered?.startsWith(text, offset)) {
+    throw fail(400, '选区与来源不符，请重新选择。');
+  }
+  return JSON.stringify({ text, sourceOffset: offset });
+}
+
 function conversationView(row) {
+  const { text: anchor, sourceOffset } = readQuote(row.anchor);
   return {
     id: row.id,
     relation: row.relation,
@@ -235,7 +256,8 @@ function conversationView(row) {
     sourceConversationId: row.source_id,
     sourceMessageId: row.source_message_id,
     title: JSON.parse(row.title),
-    anchor: JSON.parse(row.anchor),
+    anchor,
+    sourceOffset,
     importText: JSON.parse(row.import_text),
     messages: JSON.parse(row.messages),
     createdAt: row.created_at,
@@ -244,11 +266,13 @@ function conversationView(row) {
 }
 
 function highlightView(row) {
+  const { text: quote, sourceOffset } = readQuote(row.quote);
   return {
     id: row.id,
     conversationId: row.conversation_id,
     messageId: row.message_id,
-    quote: JSON.parse(row.quote),
+    quote,
+    sourceOffset,
     status: row.node_id ? 'digested' : 'pending',
     createdAt: row.created_at,
   };
@@ -445,7 +469,12 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
         source?.id ?? null,
         input.sourceMessageId ?? null,
         encode(input.title ?? node?.label ?? '新探索'),
-        encode(input.anchor ?? node?.label ?? null),
+        encodeQuote(
+          input.anchor ?? node?.label ?? null,
+          input.sourceOffset,
+          sourceView,
+          input.sourceMessageId,
+        ),
         encode(input.importText ?? null),
         encodedContext,
         encode(messages),
@@ -462,8 +491,8 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
         owner,
       ).count;
       if (count >= 256) throw fail(409, '探索摘录已达上限。');
-      const { messages } = conversationView(owned('conversation', owner, input.conversationId));
-      if (input.messageId && !messages.some((message) => message.id === input.messageId)) {
+      const source = conversationView(owned('conversation', owner, input.conversationId));
+      if (input.messageId && !source.messages.some((message) => message.id === input.messageId)) {
         throw fail(404, '摘录消息不属于所选卡片。');
       }
       const key = randomUUID();
@@ -474,7 +503,7 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
         key,
         input.conversationId,
         input.messageId ?? null,
-        encode(input.quote),
+        encodeQuote(input.quote, input.sourceOffset, source, input.messageId),
         timestamp(),
       );
       assertCapacity(owner);
@@ -743,7 +772,7 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
             },
             {
               role: 'user',
-              content: encode({ quote: JSON.parse(row.quote), explanation: input.explanation }),
+              content: encode({ quote: readQuote(row.quote).text, explanation: input.explanation }),
             },
           ],
           signal,

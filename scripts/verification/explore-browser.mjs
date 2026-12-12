@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
+import { learningFixture } from '../../tests/fixtures/learning.mjs';
 import { createApp } from '../../server/index.mjs';
 import { chromePath, loadChromium, signInContext } from './offline-app.mjs';
 
@@ -14,6 +15,10 @@ const token = 'explore-synthetic-admin-' + randomUUID();
 const byokBase = 'https://explore-fixture.example.test/v1';
 const byokKey = 'explore-synthetic-byok-' + randomUUID();
 const modelCalls = [];
+const lessonCalls = [];
+const transfers = [];
+const fixture = learningFixture();
+let failNextLesson = false;
 const assetsDir = new URL('../../dist/assets/', import.meta.url);
 const assets = await readdir(assetsDir);
 const hiddenModules = /MindUniverseCanvas|FeynmanModal|feynman-verify|mind-nodes/;
@@ -54,6 +59,27 @@ try {
       model: 'deepseek-flash',
       fetch: async (url, options) => {
         assert.equal(url, 'https://api.deepseek.com/chat/completions');
+        const request = JSON.parse(options.body);
+        if (
+          request.max_tokens === 16384 ||
+          (request.max_tokens === 8192 && request.messages[1]?.content?.startsWith('{'))
+        ) {
+          const input = JSON.parse(request.messages[1].content);
+          lessonCalls.push(input);
+          if (failNextLesson) {
+            failNextLesson = false;
+            return Response.json(reply('{}'));
+          }
+          return Response.json(
+            reply(
+              JSON.stringify(
+                input.explanation
+                  ? { questions: fixture.questions }
+                  : { title: fixture.title, explanation: fixture.explanation },
+              ),
+            ),
+          );
+        }
         modelCalls.push({ provider: 'system', messages: JSON.parse(options.body).messages });
         if (chatGate) await chatGate;
         return Response.json(reply(answer));
@@ -131,6 +157,8 @@ try {
     page.on('request', (request) => {
       const path = new URL(request.url()).pathname;
       requests.push(path);
+      if (['/api/memory', '/api/learning/lessons'].includes(path) && request.method() === 'POST')
+        transfers.push({ path, body: request.postDataJSON() });
       if (path.startsWith('/api/explore') && request.method() !== 'GET')
         writes.push({ path, body: request.postDataJSON() });
     });
@@ -162,6 +190,9 @@ try {
   const page = desktop.page;
   await title(page, '开始一次探索').waitFor();
   await page.screenshot({ path: join(output, 'desktop-empty.png') });
+  const collect = (target) => target.getByRole('button', { name: '整理与沉淀', exact: true });
+  const collection = (target) => target.getByRole('dialog', { name: '整理与沉淀' });
+  assert.ok(await collect(page).isDisabled());
   await page.getByRole('button', { name: '导入文献' }).first().click();
   const importer = page.getByRole('dialog', { name: '导入文献' });
   await importer.getByRole('button', { name: '导入', exact: true }).click();
@@ -334,6 +365,16 @@ try {
   });
   await phone.screenshot({ path: join(output, 'phone-offline-320.png') });
 
+  await collect(phone).tap();
+  const offline = collection(phone);
+  await offline.getByText(/当前离线，仍可复制/).waitFor();
+  await offline.getByLabel('同步到账号记忆').check();
+  assert.ok(await offline.getByRole('button', { name: '确认同步' }).isDisabled());
+  assert.ok(await offline.getByRole('button', { name: '下载 Markdown' }).isEnabled());
+  assert.ok(await offline.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await phone.screenshot({ path: join(output, 'phone-collection-offline.png') });
+  await offline.getByRole('button', { name: '关闭整理与沉淀' }).tap();
+  assert.equal(transfers.length, 0);
   await mobile.context.setOffline(false);
   await phone.getByText('探索当前离线。', { exact: false }).waitFor({ state: 'hidden' });
   assert.equal(
@@ -341,6 +382,227 @@ try {
     '离线草稿',
   );
   assert.equal(writes.length, beforeOffline);
+  await card(phone)
+    .getByRole('button', { name: /回到原文/ })
+    .tap();
+  await card(phone).locator('mark[data-jump]').waitFor();
+  assert.equal(await card(phone).locator('mark[data-jump]').textContent(), '有效范围');
+  await phone.screenshot({ path: join(output, 'phone-message-jump.png') });
+
+  // Read a locally generated PDF through the production PDF worker; no document is uploaded.
+  const pdfPage = await desktop.context.newPage();
+  await pdfPage.setContent(
+    '<p>PDF fixture start</p><p style="break-before:page">PDF fixture end</p>',
+  );
+  const pdf = await pdfPage.pdf();
+  await pdfPage.close();
+  await page.getByRole('button', { name: '导入文献' }).first().click();
+  const file = importer.locator('input[type=file]');
+  await file.setInputFiles({
+    name: 'bad.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('not PDF'),
+  });
+  await importer.getByText(/无法读取 PDF/).waitFor();
+  await file.setInputFiles({ name: '合成文献.pdf', mimeType: 'application/pdf', buffer: pdf });
+  await page.waitForFunction(() =>
+    document.querySelector('.explore-overlay textarea')?.value.includes('PDF fixture end'),
+  );
+  const extracted = await importer.getByLabel('文献原文').inputValue();
+  assert.match(extracted, /PDF fixture start[\s\S]*PDF fixture end/);
+  await importer.getByRole('button', { name: '导入', exact: true }).click();
+  await title(page, '合成文献').waitFor();
+  assert.equal(await card(page).locator('[data-explore-source]').textContent(), extracted);
+  assert.equal(writes.at(-1).body.importText, extracted);
+
+  const repeated = '重复段落的结论';
+  const longText =
+    (repeated + '\n' + '哈希冲突的处理需要比较键值。\n'.repeat(1900)).slice(0, 23970) +
+    '\n' +
+    repeated +
+    '\n文末证据';
+  await page.getByRole('button', { name: '导入文献' }).first().click();
+  await importer.getByLabel('文献标题').fill('长文阅读');
+  const original = importer.getByLabel('文献原文');
+  await original.fill('长'.repeat(24001));
+  await importer.getByRole('button', { name: '导入', exact: true }).click();
+  await importer
+    .getByRole('alert')
+    .getByText(/正文或锚点最多/)
+    .waitFor();
+  assert.equal((await original.inputValue()).length, 24001);
+  await original.fill(longText);
+  await importer.getByRole('button', { name: '导入', exact: true }).click();
+  await title(page, '长文阅读').waitFor();
+  const source = card(page).locator('[data-explore-source]');
+  assert.equal(await source.textContent(), longText);
+  const secondOffset = longText.lastIndexOf(repeated);
+  for (const offset of [0, secondOffset]) {
+    await source.evaluate(
+      (node, [start, length]) => {
+        const body = node.closest('.explore-card-body');
+        body.scrollTop = start ? body.scrollHeight : 0;
+        const range = document.createRange();
+        range.setStart(node.firstChild.firstChild, start);
+        range.setEnd(node.firstChild.firstChild, start + length);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      },
+      [offset, repeated.length],
+    );
+    const free = offset ? '最后一段与开头有哪些不同？' : '先解释开头';
+    await float(page).getByRole('textbox').fill(free);
+    await openQuote(page).click();
+    await title(page, repeated).waitFor();
+    await card(page).getByRole('button', { name: '深挖术语：有效范围' }).waitFor();
+    assert.equal(writes.at(-2).body.sourceOffset, offset);
+    assert.equal(writes.at(-1).body.text, free);
+    if (!offset) await page.getByRole('button', { name: '返回上层：长文阅读' }).click();
+  }
+  const saved = (await api('/explore')).conversations.filter((c) => c.anchor === repeated);
+  assert.deepEqual(
+    saved.map((c) => c.sourceOffset),
+    [0, secondOffset],
+  );
+  await page.reload();
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: '探索', exact: true })
+    .filter({ visible: true })
+    .first()
+    .click();
+  await card(page).getByText('最后一段与开头有哪些不同？').waitFor();
+  const duplicateRows = page.locator('.explore-tree button[title="重复段落的结论"]');
+  assert.notEqual(await duplicateRows.first().innerText(), await duplicateRows.last().innerText());
+  await duplicateRows.last().click();
+  await card(page)
+    .getByRole('button', { name: /回到原文 · 长文阅读/ })
+    .click();
+  const mark = card(page).locator('mark[data-jump]');
+  await mark.waitFor();
+  assert.equal(await mark.textContent(), repeated);
+  assert.equal(
+    await mark.evaluate((el) => {
+      const prefix = document.createRange();
+      prefix.selectNodeContents(el.closest('[data-explore-source]'));
+      prefix.setEndBefore(el);
+      return prefix.toString().length;
+    }),
+    secondOffset,
+  );
+  assert.ok(
+    await mark.evaluate((el) => {
+      const body = el.closest('.explore-card-body').getBoundingClientRect();
+      const bounds = el.getBoundingClientRect();
+      return bounds.top >= body.top && bounds.bottom <= body.bottom;
+    }),
+  );
+  await page.screenshot({ path: join(output, 'desktop-reading-return.png') });
+  await mark.waitFor({ state: 'hidden' });
+  await collect(page).click();
+  const notes = collection(page);
+  const download = notes.getByRole('button', { name: '下载 Markdown' });
+  const copy = notes.getByRole('button', { name: '复制 Markdown' });
+  const insight = notes.getByLabel('核心洞见');
+  const checkbox = notes.getByRole('checkbox', { name: /长文阅读/ });
+  assert.equal(await insight.inputValue(), longText);
+  await checkbox.uncheck();
+  assert.ok((await download.isDisabled()) && (await copy.isDisabled()));
+  await checkbox.check();
+  await notes
+    .getByRole('checkbox', { name: /重复段落的结论/ })
+    .last()
+    .check();
+  await notes.getByText(/超出同步上限/).waitFor();
+  // Use a page-local clipboard so verification cannot change the user's clipboard.
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text) => {
+          window.copiedNote = text;
+        },
+      },
+    }),
+  );
+  await copy.click();
+  const copied = await page.evaluate(() => window.copiedNote);
+  assert.ok(copied.includes(longText) && copied.includes('最后一段与开头有哪些不同？'));
+  assert.doesNotMatch(copied, /先解释开头|PDF fixture|实验记录/);
+  const [artifact] = await Promise.all([page.waitForEvent('download'), download.click()]);
+  assert.equal(artifact.suggestedFilename(), '探索笔记.md');
+  await artifact.saveAs(join(output, 'notes.md'));
+  assert.equal(await readFile(join(output, 'notes.md'), 'utf8'), copied);
+  await notes.getByLabel('同步到账号记忆').check();
+  await notes.getByLabel('加入学习复习队列').check();
+  const sync = notes.getByRole('button', { name: '确认同步' });
+  assert.ok(await sync.isDisabled());
+  const insightText = '合成洞见：哈希冲突时仍应比较完整的键。';
+  await insight.fill(insightText);
+  await page.route(
+    '**/api/learning/lessons',
+    (route) => route.fulfill({ status: 503, json: { error: 'fixture' } }),
+    { times: 1 },
+  );
+  await sync.click();
+  await notes.getByText('记忆已保存').waitFor();
+  await notes.getByRole('alert').getByText(/503/).waitFor();
+  await page.screenshot({ path: join(output, 'desktop-collection-retry.png') });
+  await notes.getByRole('button', { name: '重试未确认项' }).click();
+  await notes.getByText(/学习已入队/).waitFor();
+  assert.equal(transfers.length, 3);
+  assert.deepEqual(transfers[1], transfers[2]);
+  assert.equal(transfers[2].body.source, 'explore');
+  assert.equal(transfers[2].body.topic, insightText);
+  assert.equal(transfers[0].body.content, insightText);
+  assert.ok(transfers.every((t) => !('byok' in t.body)));
+  assert.equal((await api('/memory')).items.length, 1);
+  const lessonPath = '/learning/lessons/' + transfers[2].body.id;
+  let lesson;
+  for (let i = 0; i < 80; i++) {
+    lesson = (await api(lessonPath)).lesson;
+    if (lesson.status !== 'generating') break;
+    await new Promise((done) => setTimeout(done, 50));
+  }
+  assert.equal(lesson.status, 'ready');
+  assert.equal(lesson.source, 'explore');
+  assert.equal(lesson.questions.length, 2);
+  assert.equal(lessonCalls.length, 2);
+  const check = notes.getByRole('button', { name: '刷新生成状态' });
+  await check.click();
+  await notes.getByText('讲义和练习已生成').waitFor();
+  assert.equal(transfers.length, 3);
+  await notes.getByRole('button', { name: '关闭整理与沉淀' }).click();
+  await collect(page).click();
+  await notes
+    .getByRole('checkbox', { name: /重复段落的结论/ })
+    .last()
+    .check();
+  await insight.fill(insightText);
+  await notes.getByLabel('同步到账号记忆').check();
+  await notes.getByLabel('加入学习复习队列').check();
+  await sync.click();
+  await notes.getByText('讲义和练习已生成').waitFor();
+  await notes.getByText('记忆已保存').waitFor();
+  assert.equal((await api('/memory')).items.length, 1);
+  assert.equal((await api('/learning/lessons')).lessons.length, 1);
+  assert.equal(lessonCalls.length, 2);
+  await page.screenshot({ path: join(output, 'desktop-collection-ready.png') });
+  await notes.getByLabel('同步到账号记忆').uncheck();
+  await insight.fill('合成的生成失败与新建重试');
+  failNextLesson = true;
+  await sync.click();
+  await notes.getByText(/学习已入队/).waitFor();
+  await check.click();
+  await notes.getByText(/学习生成失败/).waitFor();
+  const failedId = transfers.at(-1).body.id;
+  await notes.getByRole('button', { name: '新建重试生成' }).click();
+  await notes.getByText(/学习已入队/).waitFor();
+  await check.click();
+  await notes.getByText('讲义和练习已生成').waitFor();
+  assert.notEqual(transfers.at(-1).body.id, failedId);
+  assert.equal((await api('/learning/lessons/' + failedId)).lesson.status, 'error');
+  assert.equal((await api('/memory')).items.length, 1);
   for (const target of [page, phone]) {
     assert.equal(await target.getByRole('button', { name: /思维宇宙|费曼|星图/ }).count(), 0);
   }

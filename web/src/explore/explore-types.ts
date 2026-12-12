@@ -12,6 +12,7 @@ export type Conversation = {
   relation: Relation;
   parentId: string | null;
   sourceConversationId: string | null;
+  sourceOffset?: number;
   sourceMessageId: string | null;
   title: string;
   anchor: string | null;
@@ -25,6 +26,7 @@ export type Highlight = {
   id: string;
   conversationId: string;
   messageId: string | null;
+  sourceOffset?: number;
   quote: string;
   status: 'pending' | 'digested';
   createdAt: string;
@@ -48,13 +50,14 @@ export type CreateConversation = {
   relation: Relation;
   title?: string;
   sourceConversationId?: string;
+  sourceOffset?: number;
   sourceMessageId?: string;
   anchor?: string;
   importText?: string;
   mindNodeId?: string;
 };
 
-export type ExploreQuote = { text: string; messageId?: string };
+export type ExploreQuote = { text: string; messageId?: string; sourceOffset?: number };
 export type ExploreByok = { baseUrl: string; apiKey: string; model: string };
 export type FeynmanResult = {
   passed: boolean;
@@ -91,4 +94,29 @@ export function displayTitle(text: string, fallback: string) {
   const normalized = text.trim().replace(/\s+/gu, ' ');
   const chars = Array.from(normalized);
   return chars.length > 32 ? chars.slice(0, 32).join('') + '…' : normalized || fallback;
+}
+
+function visibleSource(card: Conversation, quote: Pick<ExploreQuote, 'messageId'>) {
+  const message = quote.messageId ? card.messages.find((m) => m.id === quote.messageId) : null;
+  const raw = quote.messageId ? message?.text : card.importText;
+  if (!raw) return;
+  return message?.role === 'user' ? raw : raw.replace(/\[\[([^\[\]\r\n]+)\]\]/gu, '$1');
+}
+
+export function citationLocation(source: Conversation | undefined, card: Conversation) {
+  if (!source || card.sourceOffset === undefined) return '';
+  const visible = visibleSource(source, { messageId: card.sourceMessageId ?? undefined });
+  if (!visible) return '';
+  const prefix = visible.slice(0, card.sourceOffset).split(/\r\n?|\n/);
+  return `第${prefix.length}行 · 第${Array.from(prefix.at(-1)!).length + 1}字`;
+}
+
+export function locateQuote(card: Conversation, quote: ExploreQuote) {
+  const visible = visibleSource(card, quote);
+  if (!visible || !quote.text) return;
+  const start = quote.sourceOffset ?? visible.indexOf(quote.text);
+  if (start < 0 || !visible.startsWith(quote.text, start)) return;
+  // A legacy quote without a position must never silently jump to the wrong occurrence.
+  if (quote.sourceOffset === undefined && visible.indexOf(quote.text, start + 1) >= 0) return;
+  return { ...quote, sourceOffset: start };
 }
