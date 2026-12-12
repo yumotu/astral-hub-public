@@ -499,6 +499,23 @@ async function verifyLive() {
         await closeDetails(view);
       }
       await choose(view, syntheticName);
+      const documentStart = await page.evaluate(() => performance.timeOrigin);
+      const reads = view.requests.filter(item => item.path === endpoint).length;
+      const refresh = page.locator('.mail-schedule-heading-actions').getByRole('button', { name: /^刷新/ });
+      await refresh.waitFor();
+      const [event] = await Promise.all([
+        Promise.race([
+          page.waitForResponse(r => new URL(r.url()).pathname === endpoint),
+          page.waitForEvent('framenavigated', frame => frame === page.mainFrame()).then(() => null),
+        ]),
+        refresh.click(),
+      ]);
+      assert.ok(event, 'workbench refresh must not navigate away');
+      assert.equal(event.status(), 200);
+      await panel.getByRole('button', { name: '项目详情' }).waitFor();
+      assert.equal(await page.evaluate(() => performance.timeOrigin), documentStart, 'refresh must not reload the app');
+      assert.equal(view.requests.filter(item => item.path === endpoint).length, reads + 1);
+      assert.equal(await panel.getByLabel('选择项目').inputValue(), manual.id);
       await (await openDetails(view)).getByRole('button', { name: '编辑进度' }).click();
       assert.equal(await next.inputValue(), liveStep, 'editor survives leaving Today');
       assert.equal(await dialog.getByRole('textbox', { name: '证据名称' }).inputValue(), '本机浏览器记录');
@@ -672,9 +689,95 @@ async function verifyLiveCaptures() {
   }
 }
 
+async function verifyHeaderRace(view, instance, request, width) {
+  const { page, panel, dialog } = view;
+  const button = (root, name) => root.getByRole('button', { name, exact: true });
+  const refresh = page.locator('.mail-schedule-heading-actions').getByRole('button', { name: /^刷新/ });
+  const url = instance.server + endpoint;
+  // Hold the actual SQLite snapshot until the UI has acknowledged a newer operation.
+  async function hold(failure = false) {
+    const snapshot = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const delivered = Promise.withResolvers();
+    await page.route(url, async route => {
+      try {
+        const response = await route.fetch();
+        assert.equal(response.status(), 200);
+        const json = await response.json();
+        snapshot.resolve();
+        await release.promise;
+        await route.fulfill(failure ? { status: 503, json: { error: '过期的失败' } } : { json });
+      } catch (error) {
+        snapshot.reject(error);
+        if (!route.request().failure()) throw error;
+      } finally { delivered.resolve(); }
+    }, { times: 1 });
+    await Promise.all([page.waitForRequest(url), refresh.click()]);
+    await snapshot.promise;
+    return async () => {
+      release.resolve();
+      await delivered.promise;
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await button(panel, '重试读取项目').count(), 0);
+      assert.equal(await panel.getByText(/已不在当前账号/).count(), 0);
+    };
+  }
+  const createdName = '刷新期间的新项目';
+  const afterCreate = await hold();
+  await button(panel, '新建项目').click();
+  await dialog.getByLabel('项目名称').fill(createdName);
+  await button(dialog, '创建项目').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await panel.getByText('项目已创建。').waitFor();
+  await afterCreate();
+  const rows = (await request(endpoint)).projects.filter(p => p.name === createdName);
+  assert.equal(rows.length, 1);
+  if (view.mobile) assert.equal(await panel.getByLabel('选择项目').inputValue(), rows[0].id);
+  else assert.equal(await panel.getByRole('button', { name: new RegExp(createdName), pressed: true }).count(), 1);
+
+  const afterEdit = await hold();
+  const detail = await openDetails(view);
+  await button(detail, '编辑进度').click();
+  await dialog.getByRole('textbox', { name: '项目下一步', exact: true }).fill('保留更新后的下一步');
+  await button(dialog, '添加阶段').click();
+  await dialog.getByRole('textbox', { name: '阶段标题' }).fill('刷新并发验收');
+  await dialog.getByLabel('运行状态').selectOption('running');
+  await button(dialog, '保存进度').click();
+  const confirm = button(detail, '确认阶段 刷新并发验收');
+  await confirm.waitFor();
+  await afterEdit();
+  assert.ok(await confirm.isVisible());
+  await closeDetails(view);
+
+  const afterConfirm = await hold();
+  await openDetails(view);
+  await confirm.click();
+  await button(dialog, '记录人工确认').click();
+  await detail.getByText('已人工确认', { exact: true }).waitFor();
+  await afterConfirm();
+  assert.ok(await detail.getByText('已人工确认', { exact: true }).isVisible());
+  await button(detail, '编辑进度').click();
+  assert.equal(await dialog.getByRole('textbox', { name: '项目下一步', exact: true }).inputValue(), '保留更新后的下一步');
+  await button(dialog, '放弃草稿').click();
+  await closeDetails(view);
+
+  for (const failure of [false, true]) {
+    const afterManual = await hold(failure);
+    const name = failure ? '更晚的手动刷新' : '手动刷新新增';
+    await request(endpoint + '/projects', 'POST', { name }, 201);
+    await button(panel, '刷新项目').click();
+    const row = view.mobile ? panel.getByLabel('选择项目').locator('option').filter({ hasText: name })
+      : panel.getByRole('button', { name: new RegExp(name) });
+    await row.waitFor({ state: 'attached' });
+    await afterManual();
+    assert.equal(await row.count(), 1);
+  }
+  await page.screenshot({ path: resolve(output, 'refresh-order-' + width + '.png'), animations: 'disabled' });
+}
+
 async function verifyRaces() {
   const errors = [];
-  for (const mode of ['captures', 'edit', 'removed', 'mismatched', 'create']) {
+  for (const mode of ['refresh-order', 'captures', 'edit', 'removed', 'mismatched', 'create']) {
     for (const width of [1360, 375]) {
       const instance = await startOfflineApp({ repoRoot, distDir: resolve(dist), tag: 'project-race' });
       const request = liveRequests(instance, []);
@@ -687,7 +790,9 @@ async function verifyRaces() {
         view = await openWorkbench(width, width === 375 ? 812 : 900, width === 375 ? 'dark' : 'light', undefined, instance);
         const { page, panel, dialog } = view;
         const button = (root, name) => root.getByRole('button', { name, exact: true });
-        if (mode === 'create') {
+        if (mode === 'refresh-order') {
+          await verifyHeaderRace(view, instance, request, width);
+        } else if (mode === 'create') {
           const body = [], codes = [];
           await page.route(instance.server + endpoint + '/projects', async route => {
             body.push(route.request().postDataJSON());

@@ -511,8 +511,12 @@ const consumedCaptures = new WeakSet<CaptureDestination>();
 // tasks, restart subscriptions or replace a locally completed todo.
 function useSource<T>(account: Settings, label: string, route: string | null, list?: string) {
   const path = account.sessionToken || account.token ? route : null;
-  const [data, setData] = useState<T>();
-  const [failed, setFailed] = useState(false);
+  const [result, setResult] = useState<{ account: Settings; data?: T; failed: boolean }>();
+  // A fresh workbench read starts a new batch. In particular, do not request the
+  // previous mailbox's messages until the account lookup succeeds again.
+  const current = path && result?.account === account ? result : undefined;
+  const data = current?.data;
+  const failed = !!current?.failed;
   const [attempt, setAttempt] = useState(0);
   const [retrying, setRetrying] = useState(false);
   useEffect(() => {
@@ -524,15 +528,18 @@ function useSource<T>(account: Settings, label: string, route: string | null, li
         if (signal.aborted) return;
         if (!value || typeof value !== 'object' || (list && !Array.isArray(Reflect.get(value, list))))
           throw new Error('数据源返回格式不完整。');
-        setData(value);
-        setFailed(false);
+        setResult({ account, data: value, failed: false });
       })
-      .catch(() => { if (!signal.aborted) setFailed(true); })
+      .catch(() => { if (!signal.aborted) setResult({ account, failed: true }); })
       .finally(() => { if (!signal.aborted) setRetrying(false); });
     return () => controller.abort();
   }, [account, path, list, attempt]);
   return {
-    label, data, setData, failed, retrying, ready: !path || data !== undefined,
+    label, data, failed, retrying, ready: !path || data !== undefined,
+    update(change: (previous: T) => T) {
+      setResult(previous => previous?.account === account && previous.data !== undefined
+        ? { ...previous, data: change(previous.data) } : previous);
+    },
     retry() {
       if (!failed || retrying) return;
       setRetrying(true);
@@ -558,7 +565,7 @@ function AccountWorkbench({ settings, openMail, openConversation, openPersonal, 
   const [view, setView] = useState<View>('overview');
   const shortViewport = useMediaQuery('(max-height: 640px)');
   const compactFirstScreen = shortViewport && !!window.astralDesktop;
-  const [account] = useState(settings);
+  const [{ account, refreshId }, setBatch] = useState({ account: settings, refreshId: 0 });
   const signedIn = !!(account.sessionToken || account.token);
   const pi = useSource<{ tasks: any[] }>(account, '助手任务', '/pi/tasks', 'tasks');
   const conversations = useSource<{ conversations: any[] }>(account, '会话列表', '/pi/conversations', 'conversations');
@@ -731,7 +738,7 @@ function AccountWorkbench({ settings, openMail, openConversation, openPersonal, 
     try {
       const { item: next } = await api<{ item: AgendaItem }>(settings, '/superagent/agenda/' + item.id,
         { revision: item.revision, done: !item.done }, 'PATCH');
-      agenda.setData(current => current && ({ items: current.items.map(value => value.id === next.id ? next : value) }));
+      agenda.update(current => ({ items: current.items.map(value => value.id === next.id ? next : value) }));
       window.dispatchEvent(new Event('astral:agenda-changed'));
       setNotice(next.done ? '已完成待办，日历和简报会同步更新。' : '已恢复待办。');
     } catch (error) {
@@ -792,7 +799,10 @@ function AccountWorkbench({ settings, openMail, openConversation, openPersonal, 
           <h1>工作台</h1>
         </div>
         <div className="mail-schedule-heading-actions">
-          <button className="secondary" onClick={() => window.location.reload()} disabled={loading}>
+          <button className="secondary" onClick={() => {
+            setBatch({ account: { ...settings }, refreshId: refreshId + 1 });
+            setNotice('');
+          }} disabled={loading || !!busyAgenda || failures.some(source => source.retrying)}>
             <RefreshCw size={16} className={loading ? 'spin' : ''} />
             {loading ? '读取中…' : <>
               <span className="mail-schedule-label-desktop">刷新真实数据</span>
@@ -871,7 +881,7 @@ function AccountWorkbench({ settings, openMail, openConversation, openPersonal, 
               {overviewMetrics}
             </details>
           ) : overviewMetrics}
-          <ProjectProgressPanel settings={settings} editorStore={projectEditors} compactFirstScreen={compactFirstScreen}
+          <ProjectProgressPanel settings={settings} editorStore={projectEditors} refreshId={refreshId} compactFirstScreen={compactFirstScreen}
             destination={capture?.scope === captureScope ? capture.target : undefined}
             onCloseDestination={() => setCapture(undefined)} />
 

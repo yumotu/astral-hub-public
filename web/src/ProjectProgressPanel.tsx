@@ -69,6 +69,7 @@ export type CaptureDestination = Pick<Capture, 'projectId' | 'captureId' | 'id'>
 type Receipt = { request: CaptureDestination } & ({ item: Capture } | { error: string });
 type ProgressProps = {
   editorStore?: ReturnType<typeof createProjectEditors>;
+  refreshId?: number;
   settings: Settings;
   compactFirstScreen: boolean;
   destination?: CaptureDestination;
@@ -400,7 +401,7 @@ export function ProjectProgressPanel(props: ProgressProps) {
   return <AccountProgress key={JSON.stringify([url, sessionToken])} {...props} />;
 }
 
-function AccountProgress({ settings, editorStore, compactFirstScreen, destination, onCloseDestination }: ProgressProps) {
+function AccountProgress({ settings, editorStore, refreshId = 0, compactFirstScreen, destination, onCloseDestination }: ProgressProps) {
   const [account] = useState(() => ({ ...settings, token: '' }));
   const [projects, setProjects] = useState<Project[] | null>(null);
   // undefined permits the initial default. null requires an explicit choice after removal.
@@ -471,9 +472,16 @@ function AccountProgress({ settings, editorStore, compactFirstScreen, destinatio
     else if (selection && !project) closeUnavailableProject(selection);
   }, [request, selection, projects, project]);
 
+  const loadedRefresh = useRef(refreshId);
+  const backgroundRead = useRef<AbortController | null>(null);
   useEffect(() => {
-    if (!request && projects) return;
+    // A project action owns the list until its response is applied. A header
+    // refresh requested in the meantime will read that committed revision.
+    if (busy || pending.current) return;
+    if (!request && projects && loadedRefresh.current === refreshId) return;
     const controller = new AbortController();
+    backgroundRead.current = controller;
+    loadedRefresh.current = refreshId;
     const options = { signal: controller.signal, fresh: true };
     if (request) {
       captureRequest.current?.abort();
@@ -520,8 +528,11 @@ function AccountProgress({ settings, editorStore, compactFirstScreen, destinatio
       else setReceipt({ request, error: [401, 403, 404].includes(error?.status)
         ? '捕获记录不存在或当前账号已无权查看。' : '暂时无法读取捕获记录，请稍后重试。' });
     });
-    return () => controller.abort();
-  }, [account, request, attempt]);
+    return () => {
+      controller.abort();
+      backgroundRead.current = null;
+    };
+  }, [account, request, attempt, refreshId, busy]);
 
   useEffect(() => {
     let request: AbortController | undefined;
@@ -649,6 +660,8 @@ function AccountProgress({ settings, editorStore, compactFirstScreen, destinatio
 
   async function perform(action: () => Promise<void>, onError?: (error: unknown) => void) {
     if (pending.current) return;
+    // Cancel synchronously, including late errors before React's next cleanup.
+    backgroundRead.current?.abort();
     pending.current = true;
     setBusy(true);
     setActionError('');
