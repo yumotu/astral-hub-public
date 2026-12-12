@@ -1446,3 +1446,14 @@ main:has(> .explore-page) {
   font-size: 12px;
   font-weight: 400;
 }
+
+.explore-page .explore-insight-suggestion summary {
+  cursor: pointer;
+  padding-block: 6px;
+}
+.explore-page .explore-insight-suggestion p {
+  white-space: pre-wrap;
+  max-height: 20dvh;
+  overflow: auto;
+  margin-block: 6px;
+}

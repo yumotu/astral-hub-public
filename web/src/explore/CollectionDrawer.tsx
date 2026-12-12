@@ -2,12 +2,23 @@ import { useMemo, useRef, useState } from 'react';
 import { Copy, Download, X } from 'lucide-react';
 import { treeRows } from './ExploreTreeRail';
 import { collectionMarkdown, suggestedInsight, type Destination, type Receipt } from './collection';
+import {
+  adoptSuggestion,
+  editInsight,
+  outcomeFor,
+  recordOutcome,
+  selectCards,
+  type InsightDraft,
+} from './insight-draft';
 import { RELATION_LABELS, type Conversation, type Highlight } from './explore-types';
 
 type Props = {
   cards: Conversation[];
   highlights: Highlight[];
-  activeId: string;
+  draft: InsightDraft;
+  onChange: (draft: InsightDraft) => void;
+  onDiscard: () => void;
+  onValidate: (insight: string) => Promise<boolean>;
   online: boolean;
   busy: boolean;
   onClose: () => void;
@@ -27,46 +38,55 @@ const results = {
   ready: '讲义和练习已生成',
   error: '学习生成失败。再次生成会新建任务并使用模型额度。',
 };
-type Outcome = { receipt?: Receipt; error?: string; retryOf?: string };
 
 export function CollectionDrawer({
   cards,
   highlights,
-  activeId,
+  draft,
+  onChange,
+  onDiscard,
+  onValidate,
   online,
   busy,
   onClose,
   onSync,
 }: Props) {
   const rows = useMemo(() => treeRows(cards), [cards]);
-  const [ids, setIds] = useState(() => new Set([activeId]));
+  const { ids, edited, memory, lesson } = draft;
+  const [discarding, setDiscarding] = useState(false);
   const selected = useMemo(
     () => rows.map((row) => row.card).filter((card) => ids.has(card.id)),
     [rows, ids],
   );
-  const [edited, setEdited] = useState<string>();
   const [localMessage, setLocalMessage] = useState('');
-  const [memory, setMemory] = useState(false);
-  const [lesson, setLesson] = useState(false);
-  const [outcomes, setOutcomes] = useState<Partial<Record<Destination, Outcome>>>({});
   const [pending, setPending] = useState<Destination>();
   const lock = useRef(false);
   const suggested = useMemo(() => suggestedInsight(selected, highlights), [selected, highlights]);
   const insight = edited ?? suggested;
   const length = insight.trim().length;
+  const outcomes = {
+    memory: memory ? outcomeFor(draft, insight, 'memory') : undefined,
+    lesson: lesson ? outcomeFor(draft, insight, 'lesson') : undefined,
+  };
   const missing = selected.length !== ids.size;
   const invalid = missing || !selected.length || length > 2000 || length < (lesson ? 2 : 1);
   const targets: Destination[] = [];
   if (memory && !outcomes.memory?.receipt) targets.push('memory');
   if (lesson && (!outcomes.lesson?.receipt || outcomes.lesson.receipt.status === 'error'))
     targets.push('lesson');
-  const disabled = invalid || !targets.length || !online || busy || !!pending;
+  const readyId =
+    !targets.length && outcomes.lesson?.receipt?.status === 'ready'
+      ? outcomes.lesson.receipt.id
+      : undefined;
+  const disabled =
+    invalid || (!targets.length && !readyId) || !online || busy || !!pending || discarding;
 
   function select(next: Set<string>) {
-    setIds(next);
-    setEdited(undefined);
-    setLocalMessage('');
-    setOutcomes({});
+    onChange(selectCards(draft, next));
+    setLocalMessage(
+      edited === undefined ? '' : '已保留手写洞见，请核对所选卡片并重新选择同步目标。',
+    );
+    setDiscarding(false);
   }
 
   async function exportNotes(copy: boolean) {
@@ -92,10 +112,17 @@ export function CollectionDrawer({
   }
 
   async function sync(checkId?: string) {
-    if ((checkId ? busy || !online : disabled) || lock.current) return;
+    if ((checkId ? busy || !online || invalid || discarding : disabled) || lock.current) return;
     const work: Destination[] = checkId ? ['lesson'] : targets;
     lock.current = true;
+    let next = draft;
+    setLocalMessage('');
+    setPending(work[0]);
     try {
+      if (!(await onValidate(insight))) {
+        setLocalMessage('卡片或建议已更新，本次未同步。请核对内容并重新选择同步目标。');
+        return;
+      }
       for (const target of work) {
         setPending(target);
         const previous = outcomes[target];
@@ -103,19 +130,20 @@ export function CollectionDrawer({
           previous?.receipt?.status === 'error' ? previous.receipt.id : previous?.retryOf;
         try {
           const receipt = await onSync(target, selected, insight, retryOf, checkId);
-          setOutcomes((current) => ({ ...current, [target]: { receipt, retryOf } }));
+          next = recordOutcome(next, insight, target, { receipt, retryOf });
         } catch (error) {
           if (error instanceof DOMException && error.name === 'AbortError') return;
-          setOutcomes((current) => ({
-            ...current,
-            [target]: {
-              retryOf,
-              receipt: checkId ? previous?.receipt : undefined,
-              error: error instanceof Error ? error.message : '未确认结果，请重试。',
-            },
-          }));
+          next = recordOutcome(next, insight, target, {
+            retryOf,
+            receipt: checkId ? previous?.receipt : undefined,
+            error: error instanceof Error ? error.message : '未确认结果，请重试。',
+          });
         }
+        onChange(next);
       }
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError'))
+        setLocalMessage('未能核对卡片，本次未同步。请检查连接后重试。');
     } finally {
       lock.current = false;
       setPending(undefined);
@@ -137,6 +165,25 @@ export function CollectionDrawer({
         </button>
       </div>
       <div className="explore-dialog-form">
+        <div className="explore-collection-row">
+          <small>关闭后可从本卡继续，离开探索或刷新后清除。</small>
+          <button
+            className="explore-button"
+            type="button"
+            disabled={!!pending}
+            onClick={() => setDiscarding(!discarding)}
+          >
+            {discarding ? '取消丢弃' : '丢弃本次整理'}
+          </button>
+        </div>
+        {discarding && (
+          <div className="explore-collection-row" role="group" aria-label="确认丢弃本次整理">
+            <p>将清除本卡的洞见、勾选和回执。已提交的记忆与学习任务会保留。</p>
+            <button type="button" className="explore-button" onClick={onDiscard}>
+              确认丢弃
+            </button>
+          </div>
+        )}
         <div className="explore-collection-row">
           <strong>
             知识树 · 已选 {selected.length} / {rows.length}
@@ -206,7 +253,6 @@ export function CollectionDrawer({
             <Copy size={15} /> 复制 Markdown
           </button>
         </div>
-        {localMessage && <p role="status">{localMessage}</p>}
         <label>
           核心洞见
           <textarea
@@ -215,8 +261,9 @@ export function CollectionDrawer({
             disabled={!selected.length || !!pending}
             placeholder="写下要记住或复习的内容"
             onChange={(event) => {
-              setEdited(event.target.value);
-              setOutcomes({});
+              onChange(editInsight(draft, event.target.value));
+              setDiscarding(false);
+              setLocalMessage('');
             }}
           />
         </label>
@@ -227,8 +274,25 @@ export function CollectionDrawer({
             : lesson && length < 2
               ? '学习主题至少两个字符。'
               : '仅同步上方文字。'}
-          切换勾选卡片会按摘录、最近回答或原文重填洞见。
+          {edited === undefined ? '建议随勾选更新。' : '已保留手写内容。'}
         </small>
+        {edited !== undefined && suggested && suggested !== edited && (
+          <details className="explore-insight-suggestion">
+            <summary>查看所选卡片的建议</summary>
+            <p tabIndex={0}>{suggested}</p>
+            <button
+              type="button"
+              className="explore-button"
+              disabled={!!pending || discarding}
+              onClick={() => {
+                onChange(adoptSuggestion(draft));
+                setLocalMessage('已采用建议，请重新选择同步目标。');
+              }}
+            >
+              采用建议并替换手写内容
+            </button>
+          </details>
+        )}
         {(['memory', 'lesson'] as const).map((target) => {
           const outcome = missing ? undefined : outcomes[target];
           return (
@@ -238,9 +302,11 @@ export function CollectionDrawer({
                   type="checkbox"
                   disabled={!!pending}
                   checked={target === 'memory' ? memory : lesson}
-                  onChange={(event) =>
-                    (target === 'memory' ? setMemory : setLesson)(event.target.checked)
-                  }
+                  onChange={(event) => {
+                    onChange({ ...draft, [target]: event.target.checked });
+                    setDiscarding(false);
+                    setLocalMessage('');
+                  }}
                 />
                 {labels[target]}
               </label>
@@ -254,7 +320,7 @@ export function CollectionDrawer({
                 <button
                   type="button"
                   className="explore-button"
-                  disabled={!online || busy || !!pending}
+                  disabled={!online || busy || !!pending || discarding}
                   onClick={() => void sync(outcome.receipt?.id)}
                 >
                   刷新生成状态
@@ -268,20 +334,34 @@ export function CollectionDrawer({
             </div>
           );
         })}
+        {localMessage && <p role="status">{localMessage}</p>}
+        {targets.length > 0 && (
+          <small>
+            待同步至
+            {targets
+              .map((target) => (target === 'memory' ? '账号记忆' : '学习复习队列'))
+              .join('、')}{' '}
+            · 已选 {selected.length} 张卡片
+          </small>
+        )}
         {!online && <p role="status">当前离线，仍可复制和下载。联网后再同步。</p>}
         <button
           className="explore-button explore-primary"
           type="button"
           disabled={disabled}
-          onClick={() => void sync()}
+          onClick={() => void sync(readyId)}
         >
           {pending
-            ? labels[pending] + '中…'
-            : lesson && outcomes.lesson?.receipt?.status === 'error'
-              ? '新建重试生成'
-              : targets.some((target) => outcomes[target]?.error)
-                ? '重试未确认项'
-                : '确认同步'}
+            ? pending === 'lesson' && (readyId || outcomes.lesson?.receipt?.status === 'generating')
+              ? '查询学习状态中…'
+              : labels[pending] + '中…'
+            : readyId
+              ? '确认同步状态（仅查询学习任务）'
+              : lesson && outcomes.lesson?.receipt?.status === 'error'
+                ? '新建重试生成'
+                : targets.some((target) => outcomes[target]?.error)
+                  ? '重试未确认项'
+                  : '确认同步'}
         </button>
       </div>
     </section>
