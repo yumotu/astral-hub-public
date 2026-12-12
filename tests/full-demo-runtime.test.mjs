@@ -13,6 +13,27 @@ function session() {
   };
 }
 
+test('demo cannot recreate an archived capture or acknowledge a different agenda request', async () => {
+  const ask = session();
+  const path = '/superagent/agenda';
+  const lookup = path + '/creation-receipt';
+  const draft = { id: crypto.randomUUID(), title: ' 讨论计划 ', date: '2099-12-09',
+    time: '15:00', notes: ' 会议材料 ', kind: 'event' };
+  assert.equal((await ask(lookup, 'POST', draft)).status, 409);
+  const saved = (await ask(path, 'POST', draft)).data.item;
+  const changed = (await ask(path + '/' + draft.id, 'PATCH',
+    { revision: saved.revision, title: '变更后的标题' })).data.item;
+  assert.equal((await ask(lookup, 'POST', draft)).status, 409);
+  assert.equal((await ask(path + '/' + draft.id, 'DELETE', { revision: changed.revision })).status, 200);
+  assert.equal((await ask(path, 'POST', draft)).status, 409);
+  assert.equal((await ask(lookup, 'POST', { ...draft, title: changed.title })).status, 409);
+  assert.deepEqual(await ask(lookup, 'POST', { ...draft, notes: draft.notes.trim() }), {
+    status: 200, data: { receipt: { id: draft.id, status: 'archived' } },
+  });
+  assert.equal((await ask(path)).data.items.some((item) => item.id === draft.id), false);
+  assert.equal((await session()(lookup, 'POST', draft)).status, 409);
+});
+
 test('PA projections reflect a revision-checked approval, decline and reset', async () => {
   const ask = session();
   const home = (await ask('/personal-agent/home')).data;

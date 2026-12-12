@@ -212,7 +212,8 @@ export function createDemoPersonal(modules: Route) {
         return json({ memory }, record ? 200 : 201);
       }
     }
-    if (path === '/api/superagent/agenda') {
+    const checkingArchive = path === '/api/superagent/agenda/creation-receipt' && method === 'POST';
+    if (path === '/api/superagent/agenda' || checkingArchive) {
       if (method === 'GET') {
         const from = url.searchParams.get('from');
         const to = url.searchParams.get('to');
@@ -227,10 +228,16 @@ export function createDemoPersonal(modules: Route) {
         const kind = body.kind;
         if (!id || !title || (kind !== 'todo' && kind !== 'event') || ((kind === 'event' || time) && !date))
           return fail(400, '请填写有效的日程或待办。');
-        const normalized = { id, title, kind, date, time, notes: text(body.notes) };
+        const normalized = { id, title, kind, date, time, notes: text(body.notes).trim() };
         const previous = agendaItems.get(id);
         const receipt = JSON.stringify(normalized);
-        if (previous) return agendaRequests.get(id) === receipt ? json({ item: previous })
+        const original = agendaRequests.get(id);
+        if (checkingArchive)
+          return !previous && original === receipt
+            ? json({ receipt: { id, status: 'archived' } })
+            : fail(409, '未能核对原日程的归档结果。');
+        if (!previous && original !== undefined) return fail(409, '事项编号已归档，请使用新编号。');
+        if (previous) return original === receipt ? json({ item: previous })
           : fail(409, '此事项编号已使用。');
         const item = { ...normalized, kind, done: false, revision: 1, createdAt: now(), updatedAt: now() };
         agendaItems.set(id, item);
@@ -244,6 +251,8 @@ export function createDemoPersonal(modules: Route) {
       if (!item) return fail(404, '此事项不存在。');
       if (body.revision !== item.revision) return fail(409, '此事项版本已经变化。');
       if (method === 'DELETE') {
+        // Seeded agenda entries have no original client payload to acknowledge.
+        if (!agendaRequests.has(item.id)) agendaRequests.set(item.id, '');
         agendaItems.delete(item.id);
         return json({ item });
       }
