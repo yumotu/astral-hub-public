@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from 'react';
 import { BookMarked, FileText, KeyRound, Layers3, Palette, Plus, Trees, X } from 'lucide-react';
+import { invalidateAPI } from './resource-cache';
 import { useBackLayer } from './back-navigation';
 import { CollectionDrawer } from './explore/CollectionDrawer';
 import { CollectionConflict, syncInsight } from './explore/collection';
@@ -984,6 +985,8 @@ function ExploreSession({ scope, settings, onTheme, themeLabel, connected }: Exp
                   checkId,
                 ).then((receipt) => {
                   signal.throwIfAborted();
+                  // The collection transport bypasses the generic API mutation cache.
+                  invalidateAPI(settings, target === 'lesson' ? '/learning/lessons' : '/memory');
                   if (target === 'lesson' && receipt.status === 'generating')
                     setNotice('已提交生成请求，可前往学习页查看进度。');
                   return receipt;

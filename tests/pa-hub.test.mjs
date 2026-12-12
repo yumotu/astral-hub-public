@@ -210,7 +210,12 @@ test('demo client and real PA use the same typed read paths, source offsets and 
     shortCount: 0,
     source: 'explore',
   };
-  await req('/learning/lessons', lesson);
+  const posted = (await req('/learning/lessons', lesson)).lesson;
+  const stored = (await req('/learning/lessons/' + lesson.id)).lesson;
+  for (const field of Object.keys(lesson)) {
+    assert.equal(posted[field], lesson[field]);
+    assert.equal(stored[field], lesson[field]);
+  }
   assert.equal((await req('/learning/lessons')).lessons[0].source, 'explore');
   await assert.rejects(req('/learning/lessons', { ...lesson, source: undefined }), /409/);
 });

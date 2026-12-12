@@ -200,13 +200,13 @@ try {
 
       // Forged or foreign ids open nothing.
       state = await launch(`?notification=${foreign}`);
-      assert.equal(state.at, 'Personal Agent');
+      assert.equal(state.at, '星屿');
       assert.notEqual(state.last, foreignConversation);
       state = await launch('?piConversation=not-an-id&notification=..%2F' + conversation);
-      assert.equal(state.at, 'Personal Agent');
+      assert.equal(state.at, '星屿');
       assert.notEqual(state.last, 'not-an-id');
       state = await launch(`?notification=${mail}&%6eotification=${mail}&piConversation=${conversation}`);
-      assert.equal(state.at, 'Personal Agent');
+      assert.equal(state.at, '星屿');
       checks.push('forged-foreign-and-duplicate-ignored');
 
       for (const [id, runId, endpoint, body] of [
@@ -216,7 +216,7 @@ try {
         const report = page.waitForResponse((res) =>
           res.url() === `${server}/api/superagent/${endpoint}?run=${runId}` && res.ok());
         [state] = await Promise.all([launch(`?notification=${id}`), report]);
-        assert.equal(state.at, 'Personal Agent');
+        assert.equal(state.at, '星屿');
         await page.locator('.pa-page').waitFor();
         const dialog = page.getByRole('dialog', { name: endpoint === 'briefing' ? '简报' : '周期计划' });
         await dialog.getByText(body, { exact: true }).waitFor();

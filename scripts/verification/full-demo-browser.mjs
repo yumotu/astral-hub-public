@@ -210,6 +210,31 @@ async function walk(page, result, mobile) {
   const closeTree = rail.getByRole('button', { name: '收起探索导航' });
   if (await closeTree.isVisible()) await closeTree.click();
 
+  result.stage = 'Explore outputs';
+  const insight = '相同的光速在弯曲时空中仍可产生不同的传播路径。';
+  await button(explore, /^整理与沉淀$/).click();
+  const collection = page.getByRole('dialog', { name: '整理与沉淀' });
+  await collection.getByLabel('核心洞见').fill(insight);
+  await collection.getByLabel('同步到账号记忆').check();
+  await collection.getByLabel('加入学习复习队列').check();
+  await button(collection, /^确认同步$/).click();
+  await visible(collection.getByText('记忆已保存'));
+  await visible(collection.getByText(/学习已入队/));
+  await page.screenshot({path:resolve(output, result.device+'-explore-saved.png')});
+  await page.keyboard.press('Escape');
+  await collection.waitFor({state:'hidden'});
+  await open(page, mobile, /^星屿(?:，|$)/, true);
+  await draft.fill('回顾最近的记录');
+  await button(pa, '发送消息').click();
+  const insightMemory = pa.locator('[data-query="memory"] button').filter({hasText:insight});
+  await insightMemory.click();
+  const savedMemory = page.getByRole('dialog').getByRole('textbox',{name:'记忆内容'});
+  await visible(savedMemory);
+  assert.equal(await savedMemory.inputValue(), insight);
+  await page.keyboard.press('Escape');
+  await savedMemory.waitFor({state:'hidden'});
+  result.exploreMemory = 'verified';
+
   result.stage = 'Workbench';
   await open(page, mobile, /^工作台$/, true);
   await visible(page.getByText('下一步', { exact: true }));
@@ -243,7 +268,31 @@ async function walk(page, result, mobile) {
   result.stage = 'Learning';
   await open(page, mobile, /打开插件 学习|^学习(?:，|$)/);
   const learning = page.locator('.learning-page');
-  await learning.locator('.learning-record-row').first().click();
+  const synced = learning.locator('.learning-record-row').filter({hasText:insight});
+  await visible(synced.getByText('来自探索',{exact:true}));
+  if (await learning.locator('#learning-tab-review').isVisible()) {
+    await learning.locator('#learning-tab-review').click();
+  } else {
+    await page.locator('.page-section-trigger').click();
+    await page.locator('.page-section-panel.is-open .page-section-item').filter({
+      has: page.locator('b').getByText('今日复习', {exact:true}),
+    }).click();
+  }
+  const queue = learning.getByRole('region', {name:'探索复习队列'});
+  await queue.getByRole('button').filter({hasText:insight}).click();
+  const sourceLabel = learning.locator('.learning-lesson').getByText('来自探索',{exact:true});
+  await visible(sourceLabel);
+  assert.ok(await sourceLabel.evaluate(el => {
+    const bounds = el.getBoundingClientRect();
+    return el.getClientRects().length === 1 && bounds.left >= 0 && bounds.right <= innerWidth
+      && bounds.height <= parseFloat(getComputedStyle(el).lineHeight) + 1;
+  }), '学习来源应完整地显示在同一行');
+  await learning.locator('.learning-panel').evaluate(panel => Promise.all(
+    panel.getAnimations({subtree:true}).filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))
+  ));
+  result.exploreLearning = 'verified';
+  await page.screenshot({path:resolve(output, result.device+'-learning-source.png')});
+  await learning.locator('.learning-record-row').filter({hasText:'注意力机制的直觉'}).click();
   const question = learning.locator('.learning-q[data-state="none"]').filter({ has: page.locator('.learning-option') }).first();
   await question.locator('.learning-option').first().click();
   await question.locator('.learning-q-actions .primary').click();

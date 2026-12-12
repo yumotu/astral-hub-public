@@ -709,6 +709,7 @@ type DemoAttempt = {
 };
 type DemoLesson = {
   source?: 'explore';
+  choiceCount: number; shortCount: number; background?: boolean;
   id: string; topic: string; title: string; level: string; createdAt: string;
   readyAt: number;
   explanation: string; questions: DemoQuestion[]; attempts: DemoAttempt[];
@@ -758,7 +759,7 @@ function makeLesson(id: string, topic: string, level: string, choices: number, s
     };
   });
   return {
-    id, topic, title: topic, level, createdAt: stamp(), readyAt: 0,
+    id, topic, title: topic, level, choiceCount: choices, shortCount: shorts, createdAt: stamp(), readyAt: 0,
     explanation: '## ' + topic + '\n\n这是离线练习讲义。先写下你对主题的解释和适用条件，再选一个小例子验证你的解释。\n\n把例子的一个条件改掉，观察原结论是否仍成立。最后，选择一句需要修订的表述，再用自己的话重写。',
     questions, attempts: [],
   };
@@ -876,6 +877,7 @@ function createLearningDemo(): Route {
       }
       const lesson = makeLesson(id, topic, level, choices, shorts);
       if (body.source === 'explore') lesson.source = 'explore';
+      if (typeof body.background === 'boolean') lesson.background = body.background;
       if (body.background === true) lesson.readyAt = Date.now() + 900;
       lessons.unshift(lesson);
       generations.set(id, signature);

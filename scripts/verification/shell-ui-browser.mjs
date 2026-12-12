@@ -34,7 +34,7 @@ const THEMES = ['light', 'dark'];
 // 十一个页面。label 是全局顶栏面包屑显示的页面名，用来确认目标页面已切换完成。
 const PAGES = [
   { id: 'pi', label: '智能助手' },
-  { id: 'personal-agent', label: 'Personal Agent' },
+  { id: 'personal-agent', label: '星屿' },
   { id: 'workspace', label: '工作台', crumb: true },
   { id: 'social', label: '联系人', crumb: true },
   { id: 'mail', label: '邮件', crumb: true },
@@ -48,7 +48,7 @@ const PAGES = [
 const STARTUP_PAGE = PAGES.find((spec) => spec.id === 'personal-agent');
 // 窄屏底部导航的直达标签（其余页面经「更多」打开侧栏抽屉）。
 const DIRECT_TABS = {
-  'personal-agent': /^Personal Agent/,
+  'personal-agent': /^星屿(?:，|$)/,
   pi: /^助手$/,
   workspace: /^工作台$/,
 };
@@ -412,7 +412,7 @@ function navLocator(sidebar, spec) {
     case 'social':
       return nav.getByRole('button', { name: /^联系人/ });
     case 'personal-agent':
-      return nav.getByRole('button', { name: 'Personal Agent', exact: true });
+      return nav.getByRole('button', { name: '星屿', exact: true });
     case 'mail':
       return nav.getByRole('button', { name: '打开插件 邮件', exact: true });
     case 'plugins':

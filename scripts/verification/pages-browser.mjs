@@ -866,7 +866,7 @@ async function expectBottomNav(page, expect) {
     return current && Math.abs(pill.left - current.left) <= 1;
   });
   const geometry = await navGeometry(page);
-  expect(geometry.labels.join(',') === 'PA,助手,探索,工作台,更多' &&
+  expect(geometry.labels.join(',') === '星屿,助手,探索,工作台,更多' &&
     geometry.columns === 5 && geometry.pressed === 1 && geometry.aligned,
   `底栏轨道 ${JSON.stringify(geometry)}`);
   return geometry;

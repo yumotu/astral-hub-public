@@ -187,7 +187,7 @@ try {
 
     // ── 个人助理 ──
     await section('个人助理：整段检查没能执行', async () => {
-    await nav.getByRole('button', { name: /^Personal Agent/ }).click();
+    await nav.getByRole('button', { name: /^星屿(?:，|$)/ }).click();
     await page.getByRole('button', { name: '查看个人计划' }).click();
     await trigger.waitFor({ state: 'attached' });
     const caretakerHeader = await hidden('.superagent-caretaker.is-page .superagent-chat-header');

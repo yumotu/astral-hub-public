@@ -11,7 +11,7 @@
   grid-template-columns: minmax(0, 1fr);
   border: 0;
   background: var(--surface-group);
-  border-radius: 20px;
+  border-radius: var(--radius-card);
   gap: 6px;
 }
 .pa-hub small,
@@ -59,7 +59,7 @@
 }
 .pa-hub-draft {
   padding: 10px 14px;
-  border-radius: 18px;
+  border-radius: var(--pa-radius-bubble);
   background: var(--surface-content);
 }
 .pa-hub button {

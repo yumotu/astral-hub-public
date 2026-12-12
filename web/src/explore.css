@@ -880,8 +880,10 @@ main:has(> .explore-page) {
 }
 
 .explore-page .explore-selection-quote {
-  max-height: 4.8em;
-  overflow: auto;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   padding-inline: 6px;
@@ -1434,6 +1436,6 @@ main:has(> .explore-page) {
   display: block;
   flex: none;
   color: var(--explore-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }

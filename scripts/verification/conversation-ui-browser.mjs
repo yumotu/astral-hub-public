@@ -1221,7 +1221,7 @@ async function openSuperAgent(page) {
   let directDone = false;
   if (!onScreen) {
     const bar = await bottomNavBar(page);
-    const tab = bar ? await visibleFirst(bar.getByRole('button', { name: /^Personal Agent/ })) : null;
+    const tab = bar ? await visibleFirst(bar.getByRole('button', { name: /^星屿(?:，|$)/ })) : null;
     if (tab) {
       await tab.click();
       via = 'bottom-nav';
@@ -1245,7 +1245,7 @@ async function openSuperAgent(page) {
     }
   }
   if (!directDone) {
-    const entry = await visibleFirst(sidebar.getByRole('button', { name: /^Personal Agent/ }));
+    const entry = await visibleFirst(sidebar.getByRole('button', { name: /^星屿(?:，|$)/ }));
     if (!entry) throw navMissing('侧栏里没有可见的 Personal Agent 入口');
     await entry.click();
     await page.waitForFunction(() => !document.querySelector('aside.sidebar')?.classList.contains('open'));

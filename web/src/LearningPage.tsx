@@ -927,6 +927,8 @@ export function LearningPage({
     .sort((a, b) => b.wrongCount - a.wrongCount || a.updatedAt.localeCompare(b.updatedAt))
     .slice(0, 5);
   const exercises = tab === 'review' ? review : matches;
+  const exploreReview = lessons.filter((item) => item.source === 'explore' && item.status !== 'error');
+  const showExploreReview = tab === 'review' && exploreReview.length > 0;
   const running = lessons.filter((item) => item.status === 'generating').length;
   const sectionCounts: Partial<Record<Tab, number>> = {
     ...(settled.lessons && !lessonsNext && !(error && !lessons.length) ? { learn: lessons.length } : {}),
@@ -1109,6 +1111,33 @@ export function LearningPage({
         aria-labelledby={`learning-tab-${tab}`}
         key={tab}
       >
+        {showExploreReview && (
+          <section className="page-card learning-card learning-explore-review" aria-label="探索复习队列">
+            <div className="page-card-head">
+              <h2><BookOpen size={16} aria-hidden="true" />来自探索</h2>
+              <button type="button" className="page-link" onClick={() => {
+                setLessonLevel('');
+                setExploreOnly(true);
+                switchTab('learn', true);
+              }}>查看探索卡片</button>
+            </div>
+            <ul className="learning-record-list">
+              {exploreReview.slice(0, 5).map((item) => (
+                <li className="learning-record" key={item.id}>
+                  <button type="button" className="learning-explore-open" onClick={() => {
+                    focusLesson.current = true;
+                    setFormOpen(false);
+                    setSelected(item.id);
+                    switchTab('learn');
+                  }}>
+                    <strong>{item.title}</strong>
+                    <span>{item.status === 'generating' ? '生成中 · 查看进度' : '开始练习'}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {tab === 'learn' ? (
           <>
             <form
@@ -1529,7 +1558,7 @@ export function LearningPage({
               </ul>
             ) : (
               <div className="page-card learning-card learning-empty">
-                {questionKind ? '已加载的题目中没有匹配项' : '当前没有待复习的题目'}
+                {questionKind ? '已加载的题目中没有匹配项' : showExploreReview ? '暂无待复习的错题' : '当前没有待复习的题目'}
               </div>
             )}
             {wrongNext && (
@@ -1552,7 +1581,7 @@ export function LearningPage({
             <span className="learning-empty-icon" aria-hidden="true">
               <BookOpen />
             </span>
-            <strong>{tab === 'review' ? '当前没有待复习的题目' : '错题本是空的'}</strong>
+            <strong>{showExploreReview ? '暂无待复习的错题' : tab === 'review' ? '当前没有待复习的题目' : '错题本是空的'}</strong>
             <p>练习中答错的题会自动收进错题本；重新练习答对后标为已掌握。</p>
             <button type="button" className="secondary" onClick={() => switchTab('learn')}>
               <BookOpen size={16} aria-hidden="true" />
