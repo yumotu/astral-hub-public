@@ -132,7 +132,8 @@ const LOAD_PROBES = [
     ready: '.learning-record-row',
     loading: `({ skeleton: !!document.querySelector('.learning-skeleton'), ready: !!document.querySelector('.learning-record-row') })`,
     failed: `({ text: document.querySelector('.learning-page .page-alert')?.textContent.trim() ?? '', noData: document.querySelector('main').textContent.includes('还没有学习记录'), failedState: document.querySelector('main').textContent.includes('学习记录没有加载出来'), records: document.querySelectorAll('.learning-record-row').length })`,
-    check: (state) => state.text.length > 4 && !state.noData && state.failedState && state.records === 0,
+    check: (state) => state.text.length > 4 && state.text.includes('学习记录读取失败') &&
+      !state.noData && state.failedState && state.records === 0,
   },
 ];
 const EXPECT = (problems) => (ok, message) => !ok && problems.push(message);

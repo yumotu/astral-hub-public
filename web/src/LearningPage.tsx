@@ -1392,8 +1392,10 @@ export function LearningPage({
   const showExploreReview = tab === 'review' && exploreReview.length > 0;
   const running = lessons.filter((item) => item.status === 'generating').length;
   const noRecords = !lessons.length && !wrong.length;
-  const listError = tab === 'learn' ? listErrors.lessons : tab === 'wrong' ? listErrors.wrong
-    : [listErrors.lessons, listErrors.wrong].filter(Boolean).join(' · ');
+  const listError = [
+    tab !== 'wrong' && listErrors.lessons && `学习记录读取失败（${listErrors.lessons}）`,
+    tab !== 'learn' && listErrors.wrong && `错题本读取失败（${listErrors.wrong}）`,
+  ].filter(Boolean).join(' · ');
   const showReload = tab === 'review' ? !noRecords || !!review.active
     : tab === 'learn' ? !!lessons.length : !!wrong.length;
   const sectionCounts: Partial<Record<Tab, number>> = {
