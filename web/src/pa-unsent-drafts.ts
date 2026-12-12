@@ -1,8 +1,10 @@
 import { parseComputerAuthorization } from '../../shared/computer-authorization.mjs';
 import type { Runtime } from './pa-client';
+import type { AgendaDrafts } from './agenda-draft';
 
-// Created by one signed-in Workspace. No storage adapter, files, session or request payload.
+// Created by one signed-in Workspace. No persistent storage, files or credentials.
 export type PaDrafts = {
+  agenda?: AgendaDrafts;
   entries: Map<string, Draft>;
   resume?: { runtime: Runtime | ''; computer: string };
 };

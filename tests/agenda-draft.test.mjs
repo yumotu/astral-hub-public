@@ -1,9 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agendaFields, itemDraft, matchesDraft, mergeAgendaDraft } from '../web/src/agenda-draft.ts';
+import {
+  agendaFields, forgetAgenda, itemDraft, matchesDraft, mergeAgendaDraft, rememberAgenda, resumeAgenda,
+} from '../web/src/agenda-draft.ts';
 
 const original = { id: 'a', kind: 'event', revision: 1, title: '原名', notes: '原文', date: '2099-11-01', time: '10:00' };
 const newer = { ...original, revision: 2, title: '远端新标题', date: '2100-02-14', time: '09:00' };
+
+test('PA restores only edited or unconfirmed drafts from the same workspace and target', () => {
+  const a = new Map(), b = new Map();
+  const initial = { draft: itemDraft(original), day: original.date, view: 'calendar', pending: false };
+  rememberAgenda(a, initial);
+  assert.equal(resumeAgenda(a), undefined);
+  const edit = { ...initial, draft: { ...initial.draft, notes: '草稿' } };
+  rememberAgenda(a, edit);
+  const pending = { ...initial, draft: itemDraft({ ...original, id: 'b' }), pending: true };
+  rememberAgenda(a, pending);
+  assert.equal(resumeAgenda(b, original.id), undefined);
+  assert.equal(resumeAgenda(a, 'other'), undefined);
+  assert.deepEqual(resumeAgenda(a), pending);
+  const reopened = resumeAgenda(a, original.id);
+  assert.deepEqual(reopened, edit);
+  rememberAgenda(a, reopened);
+  forgetAgenda(a, edit.draft);
+  assert.deepEqual(resumeAgenda(a), edit);
+  forgetAgenda(a, reopened.draft);
+  assert.deepEqual(resumeAgenda(a), pending);
+  forgetAgenda(a, pending.draft);
+  assert.equal(a.size, 0);
+});
 
 test('reapplying only edited fields preserves a cross-month move and the newest revision', () => {
   const draft = { ...itemDraft(original), notes: ' 手写 ' };

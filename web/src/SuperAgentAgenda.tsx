@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { CalendarDays, Check, ChevronLeft, ChevronRight, ListTodo, Plus } from 'lucide-react';
 import { api } from './data';
-import { agendaFields, itemDraft, matchesDraft, mergeAgendaDraft, type AgendaDraft } from './agenda-draft';
+import {
+  agendaFields, forgetAgenda, itemDraft, matchesDraft, mergeAgendaDraft, rememberAgenda, resumeAgenda,
+  type AgendaDraft, type AgendaDrafts,
+} from './agenda-draft';
 import type { Settings } from './types';
 import { agendaCalendarEvents, agendaCalendarSyncedWord } from '../../shared/agenda-calendar.mjs';
 import type { AgendaCalendarPatch } from './agenda-calendar';
@@ -42,17 +45,21 @@ function monthBounds(month: string) {
   const days = end.getUTCDate();
   return { first: month + '-01', last: month + '-' + days, offset: (first.getUTCDay() + 6) % 7, days, year, number };
 }
-export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, focusId, embedded = false }: {
+export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, focusId, embedded = false, draftStore }: {
+  draftStore?: AgendaDrafts;
   settings: Settings; active: boolean; demo?: boolean; onDemoItems?: (items: AgendaItem[]) => void; focusId?: string; embedded?: boolean;
 }) {
   const today = demo ? superagentDemoData.generatedAt.slice(0,10) : localAgendaDate();
-  const [day, setDay] = useState(today);
+  const [saved] = useState(() => resumeAgenda(draftStore, focusId));
+  const [day, setDay] = useState(saved?.day ?? today);
   const month = day.slice(0, 7);
   const bounds = monthBounds(month);
-  const [view, setView] = useState<View>('calendar');
+  const [view, setView] = useState<View>(saved?.view ?? 'calendar');
   const [items, setItems] = useState<AgendaItem[]>(() => demo ? superagentDemoData.agenda as AgendaItem[] : []);
-  const [draft, setDraft] = useState<AgendaDraft | null>(null);
-  const [review, setReview] = useState<{ message: string; latest?: AgendaItem }>();
+  const [draft, setDraft] = useState<AgendaDraft | null>(saved?.draft ?? null);
+  const [review, setReview] = useState<{ message: string; latest?: AgendaItem } | undefined>(
+    saved?.pending ? { message: '上次提交尚未核对，已保留原编号。请重新读取。' } : undefined,
+  );
   const [discarding, setDiscarding] = useState(false);
   const uncertain = !!review && draft?.revision === 0;
   const reconciling = useRef<AbortController | null>(null);
@@ -61,9 +68,13 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState(saved && !saved.pending ? '已恢复本次登录期间未保存的草稿。' : '');
   const [refresh, setRefresh] = useState(0);
   const focused = useRef<{ id: string; missing: boolean } | null>(null);
+  const targetId = focusId ?? (saved?.draft.revision ? saved.draft.id : undefined);
+  useLayoutEffect(() => {
+    if (draftStore && draft) rememberAgenda(draftStore, { draft, day, view, pending: !!review || busy });
+  }, [draftStore, draft, day, view, review, busy]);
   const signedIn = demo || !!settings.sessionToken;
   // Mirroring into the phone calendar exists only in the signed-in Android app.
   const phoneCalendar = useAgendaCalendar();
@@ -82,7 +93,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     const { first, last } = monthBounds(month);
     setLoading(true);
     setError('');
-    const focusPending = !!focusId && focused.current?.id !== focusId;
+    const focusPending = !!targetId && focused.current?.id !== targetId;
     const path = '/superagent/agenda' + (focusPending ? '' : '?' + new URLSearchParams({ from: first, to: last }));
     void api<{ items: AgendaItem[] }>(settings, path,
       undefined, 'GET', false, { fresh: true, signal: controller.signal })
@@ -90,9 +101,12 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
         if (controller.signal.aborted) return;
         setItems(next);
         if (focusPending) {
-          const item = next.find(value => value.id === focusId);
-          focused.current = { id: focusId, missing: !item };
-          if (item) {
+          const item = next.find(value => value.id === targetId);
+          focused.current = { id: targetId, missing: !item };
+          if (saved?.draft.id === targetId) {
+            if (saved.pending || !item || item.revision !== saved.draft.revision)
+              reviewVersion(saved.draft, item);
+          } else if (item) {
             setDay(item.date ?? today);
             setView(item.kind === 'todo' ? 'todos' : 'calendar');
             openDraft(itemDraft(item));
@@ -105,7 +119,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
       .catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [active, demo, signedIn, month, settings, refresh, focusId, today]);
+  }, [active, demo, signedIn, month, settings, refresh, targetId, saved, today]);
 
   const displayed = items.filter(item => view === 'calendar' ? item.date === day :
     item.kind === 'todo' && (!item.date || item.date.slice(0, 7) === month)).sort(sortDate);
@@ -123,12 +137,23 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     else setDay(first);
   }
   function openDraft(value: AgendaDraft | null) {
+    forgetAgenda(draftStore, draft);
     setReview(undefined);
     setDiscarding(false);
     setArchive(false);
     setError('');
     setNotice('');
     setDraft(value);
+  }
+  function reviewVersion(local: AgendaDraft, latest?: AgendaItem) {
+    if (!matchesDraft(local, latest)) {
+      setReview({ message: local.revision ? '原事项已归档或暂时无法访问。草稿已保留。'
+        : '暂未查到原提交。可重试原请求，沿用同一编号。' });
+      return;
+    }
+    setReview({ latest, message: local.revision
+      ? '保留修改时，只有你编辑过的字段会沿用本机内容。请核对后再保存。'
+      : '已找到相同编号的事项。请核对后采用服务器版本。' });
   }
   async function recheckDraft() {
     if (!draft || busy || loading || !signedIn) return;
@@ -141,15 +166,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
       const { items } = await api<{ items: AgendaItem[] }>(settings, '/superagent/agenda',
         undefined, 'GET', false, { fresh: true, signal: controller.signal });
       if (controller.signal.aborted) return;
-      const latest = items.find(item => item.id === draft.id);
-      if (!matchesDraft(draft, latest)) {
-        setReview({ message: draft.revision ? '原事项已归档或暂时无法访问。草稿已保留。'
-          : '暂未查到原提交。可重试原请求，沿用同一编号。' });
-        return;
-      }
-      setReview({ latest, message: draft.revision
-        ? '保留修改时，只有你编辑过的字段会沿用本机内容。请核对后再保存。'
-        : '已找到相同编号的事项。请核对后采用服务器版本。' });
+      reviewVersion(draft, items.find(item => item.id === draft.id));
     } catch {
       if (!controller.signal.aborted) setReview({ message: '暂时无法核对。草稿和原编号已保留。' });
     } finally {
@@ -181,6 +198,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     try {
       const item = await make();
       if (draft && !matchesDraft(draft, item)) throw new Error('服务器回执与原事项不符。');
+      forgetAgenda(draftStore, draft);
       setItems(current => {
         const remaining = current.filter(value => value.id !== item.id);
         return remove ? remaining : [...remaining, item];

@@ -55,6 +55,12 @@ async function run(width, height) {
     await button(page.locator('.pa-conversation'), '日程').click();
     const dialog = page.getByRole('dialog', { name: '日程与待办' });
     const form = dialog.getByRole('form');
+    const reopen = async () => {
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+      await button(page.locator('.pa-conversation'), '日程').click();
+      await dialog.waitFor();
+    };
     const name = form.getByLabel('名称'), notes = form.getByLabel('备注');
     async function shot(stage) {
       assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
@@ -70,6 +76,10 @@ async function run(width, height) {
     await button(dialog, '编辑 ' + item.title).click();
     await notes.fill('我的备注不能被覆盖');
     await verifyTabs('日历', '待办');
+    if (width === 320) {
+      await reopen();
+      assert.equal(await notes.inputValue(), '我的备注不能被覆盖');
+    }
     const moved = (await api('PATCH', { revision: item.revision, date: '2100-02-03', time: '16:45',
       title: '另一端已改期' }, item.id)).item;
     const conflict = page.waitForResponse(res => res.request().method() === 'PATCH' && res.url().endsWith(path + '/' + item.id));
@@ -127,6 +137,13 @@ async function run(width, height) {
     await button(dialog, '重新读取').waitFor();
     assert.equal(writes.length, 4);
     const sent = writes.at(-1).body;
+    await reopen();
+    assert.ok(await form.isVisible(), '关窗再开须保留尚未核对的原请求');
+    assert.equal(await notes.inputValue(), sent.notes);
+    assert.ok(!(await name.isEditable()));
+    assert.ok(await page.evaluate(text => ![localStorage, sessionStorage].some(
+      storage => JSON.stringify(storage).includes(text)), sent.notes));
+    assert.equal(writes.length, 4);
     await page.route('**' + path, async route => {
       assert.equal(route.request().method(), 'GET');
       await route.fulfill({ json: { items: [] } });
@@ -144,6 +161,9 @@ async function run(width, height) {
     const rows = (await api('GET')).items.filter(row => row.title === sent.title);
     assert.equal(rows.length, 1);
     assert.equal(rows[0].id, sent.id);
+    await reopen();
+    assert.equal(await form.count(), 0);
+    await button(dialog, '待办').click();
     await button(dialog, '新增待办').click();
     await name.fill('只读找回已创建的事项');
     await page.route('**' + path, async route => {
@@ -159,7 +179,7 @@ async function run(width, height) {
     assert.equal(writes.length, 6);
     assert.deepEqual(errors, []);
     results.push({ width, height, merged: true, adopted: true, offlineNoWrite: true, sameRequest: true,
-      savedOnce: true, readOnlyRecovery: true, writes: writes.length });
+      savedOnce: true, readOnlyRecovery: true, reopened: true, writes: writes.length });
   } finally {
     await ctx.close();
     await app.close();

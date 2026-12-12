@@ -1226,7 +1226,10 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     if (follow.tab === 'agenda') {
       setDetail({
         title: '日程与待办',
-        body: h(Agenda, { settings, active: true, embedded: true, focusId: follow.agendaItemId }),
+        body: h(Agenda, {
+          key: follow.agendaItemId || 'agenda', settings, active: true, embedded: true,
+          focusId: follow.agendaItemId, draftStore: drafts.agenda ??= new Map(),
+        }),
       });
     } else if (follow.tab === 'briefings') {
       const body = follow.legacyReport

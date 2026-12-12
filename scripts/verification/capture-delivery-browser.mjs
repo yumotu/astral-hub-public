@@ -145,9 +145,24 @@ async function checkAgendaLink(width, height, errors) {
   assert.equal(await editor.getByLabel('备注').inputValue(), original);
   assert.ok(await agenda.evaluate(node => node.scrollWidth <= node.clientWidth));
   await page.screenshot({ path: join(output, 'receipt-agenda-' + width + '.png'), animations: 'disabled' });
+  await editor.getByLabel('备注').fill('从回执重开的本机草稿');
   await page.keyboard.press('Escape');
   await agenda.waitFor({ state: 'hidden' });
-  assert.equal((await api(path + '/' + id, { revision: latest.revision }, 'DELETE')).status, 200);
+  const updated = (await api(path + '/' + id, {
+    revision: latest.revision, title: '关闭抽屉后又改期', date: '2101-02-01',
+  }, 'PATCH')).result.item;
+  await trigger.click();
+  await view.click();
+  const review = editor.getByRole('group', { name: '核对日程' });
+  await review.getByText(/关闭抽屉后又改期/).waitFor();
+  assert.equal(await editor.getByLabel('备注').inputValue(), '从回执重开的本机草稿');
+  await review.getByRole('button', { name: '保留我的修改' }).click();
+  assert.equal(await editor.getByLabel('日期').inputValue(), updated.date);
+  assert.equal(await editor.getByLabel('备注').inputValue(), '从回执重开的本机草稿');
+  await editor.getByRole('button', { name: '取消' }).click();
+  await page.keyboard.press('Escape');
+  await agenda.waitFor({ state: 'hidden' });
+  assert.equal((await api(path + '/' + id, { revision: updated.revision }, 'DELETE')).status, 200);
   await trigger.click();
   await view.click();
   const missing = agenda.getByRole('alert').filter({ hasText: '此事项已归档或暂时无法访问。' });

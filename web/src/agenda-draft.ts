@@ -7,6 +7,31 @@ export type AgendaDraft = Pick<AgendaItem, 'id' | 'kind' | 'title' | 'notes' | '
   original?: AgendaItem;
 };
 
+type Snapshot = { draft: AgendaDraft; day: string; view: 'calendar' | 'todos'; pending: boolean };
+export type AgendaDrafts = Map<string, Snapshot>;
+
+export function rememberAgenda(store: AgendaDrafts, snapshot: Snapshot) {
+  const { draft, pending } = snapshot;
+  const base = draft.original;
+  const changed = base
+    ? draft.title !== base.title || draft.notes !== base.notes ||
+      draft.date !== (base.date ?? '') || draft.time !== (base.time ?? '')
+    : draft.title.trim() || draft.notes.trim() || draft.time || draft.date !== (snapshot.view === 'calendar' ? snapshot.day : '');
+  store.delete(draft.id);
+  if (changed || pending) store.set(draft.id, snapshot);
+}
+
+export function resumeAgenda(store?: AgendaDrafts, id?: string) {
+  if (!store) return;
+  const saved = id ? store.get(id) : [...store.values()].at(-1);
+  // A late response from the previous drawer must not clear this new editor.
+  if (saved) return { ...saved, draft: { ...saved.draft } };
+}
+
+export function forgetAgenda(store: AgendaDrafts | undefined, draft: AgendaDraft | null) {
+  if (draft && store?.get(draft.id)?.draft === draft) store.delete(draft.id);
+}
+
 export function itemDraft(item: AgendaItem): AgendaDraft {
   return {
     id: item.id, kind: item.kind, title: item.title, notes: item.notes, revision: item.revision,
