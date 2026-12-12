@@ -7,6 +7,7 @@ import { defaultMailCacheSettings, mailCacheSettingsSchema } from '../../shared/
 import { mailAssistantDefaults, mailAssistantInput } from '../../shared/mail-assistant.mjs';
 import {
   projectCaptureCreate,
+  projectCaptureCursor,
   projectProgressConfirm,
   projectProgressCreate,
   projectProgressUpdate,
@@ -91,6 +92,14 @@ function createWorkbenchDemo(): Route {
     if (path === base && method === 'GET') return json({
       projects: projects.map(expose).sort((a, b) => Number(b.configured) - Number(a.configured) || a.name.localeCompare(b.name, 'zh-CN')),
     });
+    const detail = /^\/api\/assistant\/project-progress\/projects\/([^/]+)\/captures\/([^/]+)$/.exec(path);
+    if (detail && method === 'GET') {
+      const id = projectCaptureCursor.safeParse(detail[2]);
+      if (!id.success) return fail(400, '捕获记录编号无效。');
+      const item = captures.find(row => row.projectId === detail[1] && row.id === id.data);
+      return item && projects.some(project => project.id === item.projectId)
+        ? json({ item }) : fail(404, '捕获记录不存在。');
+    }
     const match = /^\/api\/assistant\/project-progress\/projects\/([^/]+)(?:\/(confirm|captures))?$/.exec(path);
     if (match?.[2] === 'captures' && method === 'GET') {
       const project = projects.find((item) => item.id === match[1]);

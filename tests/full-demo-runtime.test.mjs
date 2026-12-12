@@ -34,6 +34,22 @@ test('demo cannot recreate an archived capture or acknowledge a different agenda
   assert.equal((await session()(lookup, 'POST', draft)).status, 409);
 });
 
+test('project receipt lookup is read-only and scoped to the exact project and demo session', async () => {
+  const ask = session();
+  const base = '/assistant/project-progress';
+  const [a, b] = (await ask(base)).data.projects;
+  const draft = { projectId: a.id, captureId: crypto.randomUUID(), title: '第一次', text: '相同正文' };
+  const { item } = (await ask(base + '/captures', 'POST', draft)).data;
+  await ask(base + '/captures', 'POST', { ...draft, captureId: crypto.randomUUID(), title: '第二次' });
+  const path = (project, id) => base + '/projects/' + project.id + '/captures/' + id;
+  const before = await ask(base);
+  assert.deepEqual(await ask(path(a, item.id)), { status: 200, data: { item } });
+  assert.equal((await ask(path(a, item.captureId))).status, 404);
+  assert.equal((await ask(path(b, item.id))).status, 404);
+  assert.equal((await session()(path(a, item.id))).status, 404);
+  assert.deepEqual(await ask(base), before);
+});
+
 test('PA projections reflect a revision-checked approval, decline and reset', async () => {
   const ask = session();
   const home = (await ask('/personal-agent/home')).data;
