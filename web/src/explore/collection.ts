@@ -34,6 +34,47 @@ export function collectionMarkdown(cards: Conversation[], highlights: Highlight[
   return lines.join('\n\n') + '\n';
 }
 
+// Only the selected IDs establish provenance. Titles may be copied from the private source.
+function excerptGroups(
+  cards: Pick<Conversation, 'id'>[],
+  highlights: Pick<Highlight, 'conversationId' | 'quote'>[],
+) {
+  const byCard = new Map(cards.map(({ id }) => [id, [] as string[]]));
+  for (const item of highlights) {
+    const group = byCard.get(item.conversationId);
+    if (group && typeof item.quote === 'string' && item.quote.trim()) group.push(item.quote);
+  }
+  return Array.from(byCard.values()).filter((group) => group.length);
+}
+
+function excerptMarkdown(groups: string[][]) {
+  if (!groups.length) return '';
+  const lines = ['# 探索摘录'];
+  for (const [index, quotes] of groups.entries()) {
+    lines.push('## 卡片 ' + (index + 1), ...quotes.map(literal));
+  }
+  return lines.join('\n\n') + '\n';
+}
+
+export function prepareCollectionExport(
+  cards: Conversation[],
+  highlights: Highlight[],
+  excerptsOnly: boolean,
+) {
+  const groups = excerptsOnly ? excerptGroups(cards, highlights) : undefined;
+  // Render large sources only on demand, once per selection and mode.
+  let text: string | undefined;
+  return {
+    filename: excerptsOnly ? '探索摘录.md' : '探索笔记.md',
+    cardCount: groups?.length ?? cards.length,
+    excerptCount: groups?.reduce((count, group) => count + group.length, 0),
+    markdown() {
+      if (!cards.length) return '';
+      return (text ??= groups ? excerptMarkdown(groups) : collectionMarkdown(cards, highlights));
+    },
+  };
+}
+
 export function suggestedInsight(cards: Conversation[], highlights: Highlight[]) {
   return cards
     .map((card) => {

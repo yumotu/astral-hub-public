@@ -1608,3 +1608,40 @@ main:has(> .explore-page) {
   color: var(--explore-muted);
   font-size: 12px;
 }
+
+.explore-page .explore-export {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 8px;
+}
+.explore-page .explore-export-modes {
+  display: flex;
+  gap: 14px;
+}
+.explore-page .explore-export-modes label {
+  min-height: 38px;
+  cursor: pointer;
+}
+.explore-page .explore-export pre {
+  min-width: 0;
+  max-height: clamp(120px, 26dvh, 280px);
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  line-height: 1.6;
+  font-size: 13px;
+  border: 1px solid var(--explore-border);
+  border-radius: var(--radius-sm);
+  background: var(--explore-sheet);
+  color: var(--explore-ink);
+}
+.explore-page .explore-export pre:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--explore-rel-root));
+  outline-offset: 2px;
+}
