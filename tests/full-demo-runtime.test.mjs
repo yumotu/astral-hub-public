@@ -13,6 +13,71 @@ function session() {
   };
 }
 
+test('cycle demo checks one-off dates, revisions and manual IDs, retains reports and isolates resets', async () => {
+  const ask = session();
+  const path = '/superagent/cycles';
+  const initial = (await ask(path)).data;
+  assert.ok(initial.plans.every(p => !p.enabled || Date.parse(p.nextRunAt) > Date.now()));
+  const draft = {
+    id: crypto.randomUUID(), name: '演示周期', template: 'custom', prompt: '只整理模拟日程',
+    cadence: 'daily', time: '07:30', timezone: 'Asia/Shanghai', enabled: true,
+    target: { kind: 'server', runtime: 'DPH', projectId: null },
+  };
+  const target = path + '/' + draft.id;
+  assert.equal((await ask(path, 'POST', { ...draft, cadence: 'once', date: '2001-01-01' })).status, 400);
+  assert.equal((await ask(path, 'POST', draft)).status, 201);
+  assert.equal((await ask(path, 'POST', draft)).data.plan.revision, 1);
+  assert.equal((await ask(path, 'POST', { ...draft, prompt: '另一项' })).status, 409);
+  const paused = await ask(target, 'PATCH', { revision: 1, enabled: false });
+  assert.equal(paused.data.plan.nextRunAt, null);
+  assert.equal((await ask(target, 'PATCH', { revision: 1, name: '过期' })).status, 409);
+  assert.equal((await ask(target, 'PATCH', { revision: 2, name: '调整后' })).data.plan.revision, 3);
+  const nonce = { id: crypto.randomUUID() };
+  const result = await ask(target + '/run', 'POST', nonce);
+  const report = result.data.run;
+  assert.equal(result.status, 202);
+  assert.equal(report.status, 'succeeded');
+  assert.equal(report.title, '调整后');
+  assert.match(report.summary, /本地演示/);
+  assert.deepEqual(report.usage, {});
+  assert.equal(report.slot, 'manual:' + nonce.id);
+  assert.equal((await ask(target + '/run', 'POST', nonce)).data.run.id, report.id);
+  const list = (await ask(path)).data;
+  assert.equal(list.runs.filter(r => r.planId === draft.id).length, 1);
+  assert.equal(list.plans.find(p => p.id === draft.id).enabled, false);
+  assert.equal((await ask('/superagent/tasks/' + report.taskId)).data.task.status, 'succeeded');
+  const timeline = await ask('/personal-agent/timeline?kind=cycle');
+  assert.ok(timeline.data.items.some(item => item.sourceRef.id === report.id && item.action.type === 'open-cycle'));
+  assert.equal((await ask(target, 'DELETE', { revision: 3 })).status, 200);
+  assert.equal((await ask(path, 'POST', draft)).status, 409);
+  assert.equal((await ask(path + '?run=' + report.id)).data.runs[0].id, report.id);
+  assert.equal((await session()(path + '?run=' + report.id)).status, 404);
+});
+
+test('demo cycle stops a waiting computer run on pause and keeps unrelated plans intact', async () => {
+  const ask = session();
+  const path = '/superagent/cycles';
+  const { plans, runs } = (await ask(path)).data;
+  const pending = runs.find(r => r.status === 'waiting_user');
+  const plan = plans.find(p => p.id === pending.planId);
+  const url = path + '/' + plan.id;
+  const repeated = { id: crypto.randomUUID() };
+  assert.equal((await ask(url + '/run', 'POST', repeated)).data.run.merged, true);
+  const paused = (await ask(url, 'PATCH', { revision: plan.revision, enabled: false })).data.plan;
+  assert.equal(paused.revision, plan.revision + 1);
+  assert.equal(paused.activeRunId, null);
+  assert.equal((await ask(url + '/run', 'POST', repeated)).data.run.merged, true);
+  assert.equal((await ask('/superagent/tasks/' + pending.taskId)).data.task.status, 'cancelled');
+  const run = (await ask(url + '/run', 'POST', { id: crypto.randomUUID() })).data.run;
+  assert.equal(run.status, 'waiting_user');
+  const other = plans.find(p => p.authorization?.active);
+  const revoke = await ask(path + '/' + other.id + '/revoke', 'POST', { revision: other.revision });
+  assert.equal(revoke.data.plan.authorization, null);
+  assert.equal((await ask(url, 'DELETE', { revision: paused.revision })).status, 200);
+  assert.equal((await ask('/superagent/tasks/' + run.taskId)).data.task.status, 'cancelled');
+  assert.equal((await session()(path)).data.runs.find(r => r.id === pending.id).status, 'waiting_user');
+});
+
 test('demo cannot recreate an archived capture or acknowledge a different agenda request', async () => {
   const ask = session();
   const path = '/superagent/agenda';

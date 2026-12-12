@@ -5,6 +5,7 @@ import type { FocusRadarSnapshot } from './FocusRadarPage';
 import type { DelegatedTask } from './SuperAgentCaretaker';
 import type { PaTimelineItem } from './PersonalAgentPage';
 import type { DemoBody } from './full-demo-runtime.ts';
+import { createDemoCycles } from './full-demo-cycles.mjs';
 
 type Route = (path: string, method: string, body: DemoBody, url: URL) => Response | undefined;
 type DemoTask = DelegatedTask & { input: string };
@@ -47,6 +48,7 @@ export function createDemoPersonal(modules: Route) {
     authorizationRequest: { ...approval, backgroundPlanId: null },
     updatedAt: startedAt,
   });
+  const cycles = createDemoCycles(dataset, tasks, agendaItems);
   const receipts = new Map<string, { input: string; task: DelegatedTask }>();
   let memoryEnabled = true;
   const deletedMemories = new Set<string>();
@@ -146,7 +148,9 @@ export function createDemoPersonal(modules: Route) {
         const size = Number(url.searchParams.get('limit') || 20);
         if (!Number.isInteger(size) || size < 1) return fail(400, '分页大小无效。');
         const limit = Math.min(50, size);
-        const items = [...taskItems, ...agenda, ...reports, ...radarItems, ...memories.map((memory) =>
+        const cycleReports = cycles.synchronize().map((run: typeof dataset.runs[number]) =>
+          project('cycle', run.id, run.title, run.summary || run.attention || '查看本次运行', run.scheduledAt));
+        const items = [...taskItems, ...agenda, ...reports, ...cycleReports, ...radarItems, ...memories.map((memory) =>
           project('memory', memory.id, memory.key, memory.content, memory.updatedAt))]
           .filter((item) => !kind || kind === 'all' || item.kind === kind)
           .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || a.id.localeCompare(b.id));
@@ -159,6 +163,7 @@ export function createDemoPersonal(modules: Route) {
     }
     if (path === '/api/superagent/tasks' && method === 'GET') return json({
       tasks: [...tasks.values()], runtimes: ['Pi', 'Remote'], attachmentRuntimes: [], computers: [computer],
+      runtimeAvailability: { DPH: dataset.dph },
     });
     if (method === 'POST' && (path === '/api/superagent/tasks' || path === '/api/superagent/computer/tasks'))
       return begin(path, body);
@@ -288,8 +293,6 @@ export function createDemoPersonal(modules: Route) {
       briefings.unshift(run);
       return json({ run });
     }
-    if (path === '/api/superagent/cycles' && method === 'GET')
-      return json({ templates: dataset.templates, plans: dataset.plans, runs: dataset.runs });
-    return undefined;
+    return cycles.route(path, method, body, url);
   };
 }
