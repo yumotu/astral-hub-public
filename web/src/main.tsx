@@ -224,7 +224,7 @@ function Workspace({
   const mobilePreview = new URLSearchParams(location.search).get('mobile') === '1';
   const [followRequest, setFollowRequest] = useState<SuperAgentFollowRequest>();
   const [recordTarget, setRecordTarget] = useState<
-    | { page: 'explore' | 'learning'; id: string }
+    | { page: 'explore' | 'learning' | 'personal-agent'; id: string }
     | { page: 'workspace'; capture: Extract<CaptureDestination, { kind: 'project' }> }
   >();
   useEffect(() => {
@@ -623,12 +623,13 @@ function Workspace({
   }
   // Scoped to this Workspace, never serialized with account settings or restored on reload.
   const unsentDrafts = useMemo<PaDrafts>(() => ({ entries: new Map() }), [scope, session?.user.id]);
-  function openRecord(page: 'explore' | 'learning', id: string) {
+  function openRecord(page: 'explore' | 'learning' | 'personal-agent', id: string) {
     setRecordTarget({ page, id });
     navigate(page);
   }
   const personalAgentProps = {
     unsentDrafts,
+    initialMemoryId: recordTarget?.page === 'personal-agent' ? recordTarget.id : undefined,
     scope,
     settings,
     connected: !!status,
@@ -1134,6 +1135,7 @@ function Workspace({
                     scope={scope}
                     initialConversationId={recordTarget?.page === 'explore' ? recordTarget.id : undefined}
                     onOpenLesson={(id) => openRecord('learning', id)}
+                    onOpenMemory={(id) => openRecord('personal-agent', id)}
                     connected={!!session && !!status}
                     onTheme={toggleTheme}
                     themeLabel={appearance === 'dark' ? '切换为浅色主题' : '切换为深色主题'}

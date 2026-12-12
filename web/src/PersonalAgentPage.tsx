@@ -27,6 +27,7 @@ export type PersonalAgentPageProps = {
   demo?: boolean;
   scope?: string;
   unsentDrafts?: PaDrafts;
+  initialMemoryId?: string;
   settings?: Settings;
   connected?: boolean;
   followRequest?: SuperAgentFollowRequest;

@@ -1271,6 +1271,32 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     }
   }
 
+  function openMemory(id: string, title: string) {
+    setDetail({
+      title,
+      body: h(MemoryRecord, {
+        key: id,
+        id,
+        request,
+        onUpdated: () => {
+          setMemory(current => current?.sourceRef.id === id ? null : current);
+          projection.reload();
+        },
+      }),
+    });
+  }
+
+  // This target belongs to one Explore navigation in the current workspace.
+  // Mark it consumed before opening, so reconnecting never reopens a dismissed dialog.
+  const openedMemory = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const id = props.initialMemoryId;
+    if (!available || !id || openedMemory.current === id || props.followRequest) return;
+    openedMemory.current = id;
+    sourceTrigger.current = recallTrigger.current;
+    openMemory(id, '探索回忆');
+  }, [available, props.initialMemoryId, props.followRequest]);
+
   function openSource(item: Item, trigger: HTMLButtonElement) {
     if (!validItem(item) || !available) return;
     const id = item.sourceRef.id;
@@ -1286,17 +1312,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         else props.onNavigate?.(item.sourceRef.type);
         break;
       case 'memory':
-        setDetail({
-          title: item.title,
-          body: h(MemoryRecord, {
-            id,
-            request,
-            onUpdated: () => {
-              if (memory?.sourceRef.id === id) setMemory(null);
-              projection.reload();
-            },
-          }),
-        });
+        openMemory(id, item.title);
         break;
       case 'agenda':
         openFollow({ tab: 'agenda', agendaItemId: id });

@@ -249,6 +249,25 @@ async function walk(page, result, mobile) {
   await savedMemory.waitFor({state:'hidden'});
   result.exploreMemory = 'verified';
 
+  result.stage = 'Explore direct memory';
+  const linkedInsight = '引力透镜能让同一光源出现多个像。';
+  await open(page, mobile, /^探索$/, true);
+  await button(explore, /^整理与沉淀$/).click();
+  await collection.getByLabel('核心洞见').fill(linkedInsight);
+  await collection.getByLabel('同步到账号记忆').check();
+  await button(collection, /^确认同步$/).click();
+  await visible(collection.getByText('记忆已保存'));
+  const beforeMemoryView = await lessonWrites();
+  await button(collection, /^查看账号回忆$/).click();
+  await visible(page.getByRole('dialog', {name: '探索回忆'}));
+  await visible(savedMemory);
+  assert.equal(await savedMemory.inputValue(), linkedInsight);
+  assert.equal(await lessonWrites(), beforeMemoryView);
+  await page.screenshot({path:resolve(output, result.device+'-direct-memory.png')});
+  await page.keyboard.press('Escape');
+  await savedMemory.waitFor({state:'hidden'});
+  result.exploreDirectMemory = 'verified';
+
   result.stage = 'Workbench';
   await open(page, mobile, /^工作台$/, true);
   await visible(page.getByText('下一步', { exact: true }));
