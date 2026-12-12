@@ -159,6 +159,8 @@ export function createCaptureInbox(storage, server, owner) {
             throw new Error('这条内容已有提交记录，请重试原请求。');
           return item;
         }
+        // The connection can disappear while waiting for a Web Lock.
+        if (globalThis.navigator?.onLine === false) throw new Error('尚未提交，联网后可继续编辑并确认。');
         if (item.truncated) throw new Error('原文未完整带入，请分段重新分享。');
         if (operation.kind === 'project' && item.text.length > captureProjectTextLimit)
           throw new Error('项目条目最多 4000 字符，请分段后重新分享。');

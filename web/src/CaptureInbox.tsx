@@ -117,12 +117,23 @@ export function CaptureInbox({
   const firstRetained = useRef<HTMLElement>(null);
   const [removeId, setRemoveId] = useState('');
   const [form, setForm] = useState<{ id: string; kind: CaptureOperation['kind'] } | null>(null);
+  // Keep edits only for this signed-in workspace. Closing the dialog, filtering
+  // or temporarily editing another item must not drop an unsent form.
+  const drafts = useRef(new Map<string, Record<string, string>>());
+  function dropDrafts(id: string) {
+    drafts.current.delete(id + ':project');
+    drafts.current.delete(id + ':agenda');
+  }
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [loading, setLoading] = useState(false);
 
   function reload() {
     try {
-      setItems(store.read());
+      const next = store.read();
+      const editable = new Set(next.filter((item) => !item.operation).map((item) => item.id));
+      for (const key of drafts.current.keys())
+        if (!editable.has(key.split(':')[0])) drafts.current.delete(key);
+      setItems(next);
       setStorageError('');
     } catch {
       setItems([]);
@@ -218,6 +229,11 @@ export function CaptureInbox({
   }
   async function send(item: CaptureItem, operation: CaptureOperation) {
     if (submit.current) return;
+    if (!navigator.onLine) {
+      setNotice('');
+      setError(item.operation ? '当前离线，联网后可重试原请求。' : '尚未提交，联网后可继续编辑并确认。');
+      return;
+    }
     const controller = new AbortController();
     submit.current = controller;
     setSendingId(item.id);
@@ -228,6 +244,7 @@ export function CaptureInbox({
       // restart or account switch can only replay this original operation.
       const prepared = await store.prepare(item.id, operation);
       if (controller.signal.aborted) return;
+      dropDrafts(item.id);
       setForm((current) => current?.id === item.id ? null : current);
       setRemoveId((current) => current === item.id ? '' : current);
       reload();
@@ -415,6 +432,8 @@ export function CaptureInbox({
               )}
               {rows.map(({ item, retained }) => {
                 const editing = form?.id === item.id ? form.kind : null;
+                const draftKey = item.id + ':' + editing;
+                const draft = drafts.current.get(draftKey);
                 const complete = !!item.receipt;
                 const staged = item.operation;
                 return (
@@ -493,6 +512,11 @@ export function CaptureInbox({
                           <form
                             key={editing}
                             className="capture-inbox-form"
+                            onChange={(event) => {
+                              const field = event.target;
+                              if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement)
+                                drafts.current.set(draftKey, { ...drafts.current.get(draftKey), [field.name]: field.value });
+                            }}
                             onSubmit={(event) => confirm(event, item, editing)}
                           >
                             {editing === 'project' && (
@@ -502,7 +526,7 @@ export function CaptureInbox({
                                 ) : projects?.length ? (
                                   <label>
                                     目标项目
-                                    <select name="projectId" required defaultValue="">
+                                    <select name="projectId" required defaultValue={draft?.projectId || ''}>
                                       <option value="" disabled>
                                         请选择项目
                                       </option>
@@ -531,18 +555,18 @@ export function CaptureInbox({
                                 name="title"
                                 maxLength={captureTitleLimit}
                                 required
-                                defaultValue={suggestedTitle(item.text)}
+                                defaultValue={draft?.title ?? suggestedTitle(item.text)}
                               />
                             </label>
                             {editing === 'agenda' && (
                               <>
                                 <label>
                                   日期
-                                  <input name="date" type="date" required />
+                                  <input name="date" type="date" defaultValue={draft?.date} required />
                                 </label>
                                 <label>
                                   时间
-                                  <input name="time" type="time" required />
+                                  <input name="time" type="time" defaultValue={draft?.time} required />
                                 </label>
                                 <p>创建带时间的日程，沿用此设备已设置的提醒权限。</p>
                               </>
@@ -555,7 +579,10 @@ export function CaptureInbox({
                               >
                                 {editing === 'project' ? '确认写入项目' : '确认创建提醒'}
                               </button>
-                              <button type="button" onClick={() => setForm(null)}>
+                              <button type="button" onClick={() => {
+                                drafts.current.delete(draftKey);
+                                setForm(null);
+                              }}>
                                 取消
                               </button>
                             </div>
