@@ -556,17 +556,21 @@ export function createPersonalSchedules(
       if (closed) return;
       await deliver();
       if (closed) return;
-      for (const row of db
+      // Dispatch can await another device. Carry only identities across that
+      // wait; an edit may have changed the next slot or removed a later plan.
+      for (const key of db
         .prepare(
-          "SELECT * FROM personal_schedules WHERE (enabled=1 OR pending_slot LIKE 'manual:%') AND archived=0",
+          "SELECT owner,id FROM personal_schedules WHERE (enabled=1 OR pending_slot LIKE 'manual:%') AND archived=0 ORDER BY rowid",
         )
         .all()) {
         if (closed) return;
-        if (!actorFor(row.owner)) continue;
+        const row = rowFor.get(key.owner, key.id);
+        if (!row || row.archived || !actorFor(row.owner)) continue;
         const config = JSON.parse(row.config);
-        if (row.next_run_at !== null && row.next_run_at <= now()) {
-          const due = cycleOccurrence(config, now(), -1);
-          const next = nextUnused(row.owner, row.id, config, now());
+        const anchor = now();
+        if (row.enabled && row.next_run_at !== null && row.next_run_at <= anchor) {
+          const due = cycleOccurrence(config, anchor, -1);
+          const next = nextUnused(row.owner, row.id, config, anchor);
           if (due) await trigger(row.owner, row.id, cycleSlot(config, due), due.at);
           if (closed) return;
           db.prepare(
