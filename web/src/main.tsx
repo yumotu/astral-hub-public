@@ -609,7 +609,10 @@ function Workspace({
     // 定位到分组时由设置页自己滚动到目标，不再先滚回页面顶部。
     if (p !== 'settings' || !group) window.scrollTo({ top: 0, behavior: 'smooth' });
   }
-  function openPersonal(request: SuperAgentFollowRequest, destination: 'personal-agent' | 'superagent' = 'superagent') {
+  function openPersonal(
+    request: SuperAgentFollowRequest,
+    destination: 'personal-agent' | 'superagent' = page === 'superagent' ? 'superagent' : 'personal-agent',
+  ) {
     navigate(destination);
     setFollowRequest(request);
   }

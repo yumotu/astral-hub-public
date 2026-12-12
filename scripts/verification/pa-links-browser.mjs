@@ -155,6 +155,41 @@ try {
         .waitFor();
       assert.equal(await lessonTitle.count(), 0);
       await capture('missing-lesson');
+      await go(/^星屿(?:，|$)/);
+      const composer = pa.getByRole('textbox', { name: '给 Personal Agent 写消息' });
+      const unfinished = '稍等，先核对一下日程';
+      await composer.fill(unfinished);
+      // The main workbench actions should be usable even with no previous report.
+      // Opening the panel is read-only. Creating or running a plan is separate.
+      const planWrites = [];
+      page.on('request', (r) => {
+        if (r.method() !== 'GET' && /\/api\/superagent\/(agenda|cycles)(?:$|\/)/.test(r.url()))
+          planWrites.push(r.method() + ' ' + new URL(r.url()).pathname);
+      });
+      async function panel(title, label) {
+        const dialog = page.getByRole('dialog', { name: title, exact: true });
+        await dialog.waitFor();
+        await dialog.getByRole('region', { name: label, exact: true }).waitFor();
+        assert.equal(await pa.count(), 1);
+        await capture('panel-' + title);
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+        await pa.waitFor();
+        assert.equal(await composer.inputValue(), unfinished);
+      }
+      await go(/^工作台/);
+      const workbench = page.locator('.mail-schedule-panel-actions');
+      await workbench.getByRole('button', { name: '日程与待办' }).click();
+      await panel('日程与待办', '个人日程和待办');
+      await go(/^工作台/);
+      await workbench.getByRole('button', { name: '周期简报' }).click();
+      await panel('周期计划', '周期计划管理');
+      await page.keyboard.press('Control+k');
+      const command = page.getByRole('combobox', { name: '搜索命令' });
+      await command.fill('打开个人周期面板');
+      await command.press('Enter');
+      await panel('周期计划', '周期计划管理');
+      assert.deepEqual(planWrites, []);
       assert.deepEqual(errors, []);
       assert.deepEqual(external, []);
       results.push({
@@ -163,6 +198,8 @@ try {
         explore: ['exact', 'missing', 'return'],
         learning: ['exact', 'same-row-retry', 'detail-retry', 'poll-retry', 'missing'],
         recoveryReads: reads,
+        schedule: ['workbench-agenda', 'workbench-cycles', 'command-cycles'],
+        planWrites,
         errors,
         external,
       });
