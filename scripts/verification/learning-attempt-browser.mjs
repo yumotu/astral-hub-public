@@ -108,6 +108,7 @@ async function walk(width, height, kind) {
       requests.push(body);
       const existing = results.find((row) => row.id === body.id);
       if (existing) return respond({ attempt: existing });
+      if (requests.length === 5) return respond({ error: '合成判题待核对' }, 503);
       const result = attempt(body, body.answer.choiceIndex === 1 || body.answer.text === '太阳');
       results.push(result);
       if (requests.length === 1) return respond({ error: '合成判题回执丢失' }, 503);
@@ -196,6 +197,23 @@ async function walk(width, height, kind) {
     assert.equal(results.length, 3);
     assert.equal(requests.length, 4);
     await page.screenshot({ path: join(output, width + '-' + kind + '.png') });
+    await button(card, '重新作答').click();
+    await answer(card, false);
+    await card.getByText(/合成判题待核对/).waitFor();
+    await tab('review', '今日复习');
+    await tab('learn', '知识卡片');
+    await card.getByText(/上次判题结果待核对/).waitFor();
+    assert.equal(await card.locator('.learning-feedback').count(), 0);
+    if (kind === 'choice')
+      assert.ok(await card.locator('.learning-option input').first().isChecked());
+    else assert.equal(await card.getByLabel('你的回答').inputValue(), '月亮');
+    await page.screenshot({ path: join(output, width + '-' + kind + '-pending.png') });
+    await button(card, '提交答案').click();
+    await card.getByText('请再想想').first().waitFor();
+    assert.deepEqual(requests[5], requests[4], 'retry after tab switch must reuse the original submission');
+    assert.notEqual(requests[4].id, requests[3].id);
+    assert.equal(results.length, 4);
+    assert.equal(requests.length, 6);
     await button(section, '生成新的讲解').click();
     await section.getByLabel('想学习的知识点').fill('合成生成验收');
     const submit = button(section, '生成讲解与练习');

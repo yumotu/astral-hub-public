@@ -211,19 +211,32 @@ function Exercise({
       return {};
     }
   });
-  // 没有草稿时沿用最近一次作答的答案，已有判题结果的题目能看到当时选的是哪一项。
+  // 上一次判题未收到回执时，旧成绩不能锁住新答卷或迫使重试换号。
+  const pending = !!draft.attempt?.id && draft.attempt.signature === JSON.stringify(
+    question.kind === 'choice' ? { choiceIndex: draft.choice } : { text: draft.text },
+  );
   const [choice, setChoice] = useState<number | null>(
       draft.choice !== undefined ? draft.choice : lastChoice(latest),
     ),
     [text, setText] = useState<string>(
       draft.text !== undefined ? draft.text : lastText(latest),
     ),
-    [result, setResult] = useState(latest),
+    [result, setResult] = useState(pending ? undefined : latest),
     [submitting, setBusy] = useState(false),
-    [error, setError] = useState('');
+    [error, setError] = useState(pending ? '上次判题结果待核对。保持原答案提交会沿用原编号。' : '');
   const attempt = useRef<{ signature: string; id: string } | null>(draft.attempt || null),
     group = useId(),
     explainId = useId();
+  // Refresh a confirmed grade in place. A response for another attempt
+  // must never replace an open draft.
+  useEffect(() => {
+    if (!latest || submitting) return;
+    if (attempt.current?.id === latest.id) {
+      attempt.current = null;
+      setError('');
+      setResult(latest);
+    } else if (!attempt.current && result) setResult(latest);
+  }, [latest?.id]);
   function save() {
     try {
       if (review && choice === null && !text) {
@@ -1090,6 +1103,7 @@ export function LearningPage({
       false,
       { timeout: 210000 },
     );
+    if (r.attempt?.id !== id) throw new Error('答题回执不匹配，请核对后重试。');
     void api<{ lesson: Lesson }>(settings, '/learning/lessons/' + lessonId)
       .then((current) => {
         if (alive.current && selection.current === lessonId) setLesson(current.lesson);
@@ -1576,7 +1590,7 @@ export function LearningPage({
                         <ol className="learning-questions">
                           {questions.map((q, index) => (
                             <Exercise
-                              key={reviewKey(lesson.id, q.id, q.revision) + (grades[index]?.id || '')}
+                              key={reviewKey(lesson.id, q.id, q.revision)}
                               index={index}
                               draftKey={viewKey + lesson.id + q.id + ':' + (q.revision || 1)}
                               question={q}
