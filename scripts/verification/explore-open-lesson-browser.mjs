@@ -194,7 +194,18 @@ async function verify(browser, server, width) {
     await follow(confirm, 'first', firstId);
     await collect.click();
     await memory.uncheck();
-    await close.click();
+    // Focus can move to the composer after the dialog closes but before the next paint.
+    const heldFocus = await close.evaluate(async button => {
+      button.focus();
+      button.click();
+      await Promise.resolve();
+      const field = document.querySelector('[aria-label="探索问题"]');
+      field.focus();
+      const acquired = document.activeElement === field;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return { acquired, retained: document.activeElement === field };
+    });
+    assert.deepEqual(heldFocus, { acquired: true, retained: true });
     const composer = page.getByRole('textbox', { name: '探索问题' });
     await composer.fill('未发送提问');
     await collect.click();

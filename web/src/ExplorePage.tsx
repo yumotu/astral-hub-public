@@ -408,8 +408,14 @@ function ExploreSession({
       preferred ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
   }
   function restoreFocus(preferred = returnFocus.current) {
+    const session = sessionRef.current;
+    const atClose = document.activeElement;
     requestAnimationFrame(() => {
-      if (sessionRef.current?.signal.aborted) return;
+      if (session !== sessionRef.current || session?.signal.aborted) return;
+      // Do not steal focus from a field the user entered after dismissing the drawer.
+      const current = document.activeElement;
+      if (current && current !== document.body && current !== document.documentElement && current !== atClose)
+        return;
       if (preferred?.isConnected && preferred.getClientRects().length)
         preferred.focus({ preventScroll: true });
       else headerFocus.current?.focus({ preventScroll: true });
