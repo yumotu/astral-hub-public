@@ -4,7 +4,15 @@ import { lockBodyScroll } from './scroll-lock';
 import type { NotificationModel } from './notifications';
 export function NotificationButton({ model }: { model: NotificationModel }) {
   const ref = useRef<HTMLDetailsElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const node = heading.current;
+    if (!ref.current?.open || !node) return;
+    if (list.current) list.current.scrollTop = 0;
+    node.focus({ preventScroll: true });
+  }, [model.unreadBefore]);
   useEffect(() => {
     const closeOutside = (e: PointerEvent) => {
       // Touch starts before the drawer can arbitrate the gesture. Keep the menu
@@ -50,15 +58,15 @@ export function NotificationButton({ model }: { model: NotificationModel }) {
         )}
       </summary>
       <div className="notification-scrim" aria-hidden="true" onClick={close} />
-      <div className="notification-list">
+      <div className="notification-list" ref={list}>
         <div className="notification-list-heading">
-          <strong>通知</strong>
+          <strong ref={heading} tabIndex={-1}>{model.unreadBefore ? '较早未读' : '通知'}</strong>
           <span>{model.unread} 条未读</span>
-          <button
+          {!model.unreadBefore && <button
             type="button"
             className="notification-read-all"
             aria-label="全部通知标为已读"
-            disabled={!model.unread || model.readingAll}
+            disabled={!model.unread || model.readingAll || model.paging}
             onClick={() => void model.readAll()}
           >
             {model.readingAll ? (
@@ -67,11 +75,22 @@ export function NotificationButton({ model }: { model: NotificationModel }) {
               <CheckCheck size={14} />
             )}
             全部已读
-          </button>
+          </button>}
           <button type="button" className="notification-close" aria-label="关闭通知" onClick={close}>
             <X size={16} />
           </button>
         </div>
+        {(model.unreadBefore || model.nextUnreadBefore) && (
+          <div className="notification-pages" aria-busy={model.paging}>
+            {model.unreadBefore && <button type="button" className="page-link"
+              disabled={model.paging} onClick={() => void model.refresh(0)}>返回最近通知</button>}
+            {model.nextUnreadBefore && <button type="button" className="page-link"
+              disabled={model.paging || model.readingAll}
+              onClick={() => void model.refresh(model.nextUnreadBefore!)}>更早未读</button>}
+            {model.paging && <span role="status">正在读取…</span>}
+          </div>
+        )}
+        {model.pageError && <p className="notification-empty" role="status">{model.pageError}</p>}
         {model.error && (
           <p className="notification-empty" role="status">
             {model.error}
@@ -97,7 +116,8 @@ export function NotificationButton({ model }: { model: NotificationModel }) {
           </div>
         )}
         {!model.inboxError && !model.items.length && (
-          <p className="notification-empty">新邮件、联系人消息、需要回复和插件通知会保存在这里。</p>
+          <p className="notification-empty">{model.unreadBefore
+            ? '没有更早的未读通知。' : '新邮件、联系人消息、需要回复和插件通知会保存在这里。'}</p>
         )}
         {model.items.map((n) => (
           <button

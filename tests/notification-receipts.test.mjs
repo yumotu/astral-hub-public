@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { acknowledgeOne, acknowledgeThrough } from '../web/src/notification-receipts.ts';
+import {
+  acknowledgeOne,
+  acknowledgeThrough,
+  earlierUnread,
+  matchesUnreadPage,
+} from '../web/src/notification-receipts.ts';
 
 function inbox(cursor) {
   return {
@@ -14,6 +19,30 @@ function inbox(cursor) {
   };
 }
 const now = '2030-10-20T08:00:00Z';
+
+test('只有未读数超出最近窗口才显示翻页；拒绝旧服务重发首页和乱序、已读、错误游标', () => {
+  assert.equal(earlierUnread(inbox(50)), null);
+  assert.equal(earlierUnread(inbox(51)), 2);
+  assert.equal(
+    earlierUnread({
+      ...inbox(51),
+      unread: 1,
+      notifications: inbox(51).notifications.map((n) => ({ ...n, readAt: now })),
+    }),
+    2,
+  );
+  const page = { ...inbox(65), unreadBefore: 66, nextUnreadBefore: 16 };
+  assert.ok(matchesUnreadPage(page, 66));
+  assert.equal(earlierUnread(page), 16);
+  assert.ok(!matchesUnreadPage(inbox(65), 66));
+  assert.ok(!matchesUnreadPage({ ...page, nextUnreadBefore: 66 }, 66));
+  assert.ok(!matchesUnreadPage({ ...page, notifications: page.notifications.toReversed() }, 66));
+  assert.ok(!matchesUnreadPage(acknowledgeOne(page, 'id-62', now), 66));
+  const last = { ...inbox(15), unreadBefore: 16, nextUnreadBefore: null };
+  assert.ok(matchesUnreadPage(last, 16));
+  assert.equal(earlierUnread(last), null);
+  assert.ok(matchesUnreadPage({ ...last, notifications: [] }, 16));
+});
 
 test('单条回执只扣一次未读总数，不影响其他通知和新到消息', () => {
   const before = inbox(80);

@@ -275,12 +275,15 @@ export async function createNotifications(db, { root, start = true, sendPush } =
         'INSERT INTO notification_policy VALUES(?,?,?) ON CONFLICT(owner,conversation_id) DO UPDATE SET enabled=excluded.enabled',
       ).run(owner, id, Number(value));
     },
-    inbox(owner) {
+    inbox(owner, before) {
+      const older = before !== undefined;
+      const rows = older
+        ? db.prepare(`SELECT * FROM app_notifications WHERE owner=? AND seq<? AND read_at IS NULL
+            ORDER BY seq DESC LIMIT 51`).all(owner, before)
+        : db.prepare('SELECT * FROM app_notifications WHERE owner=? ORDER BY seq DESC LIMIT 50').all(owner);
       return {
-        notifications: db
-          .prepare('SELECT * FROM app_notifications WHERE owner=? ORDER BY seq DESC LIMIT 50')
-          .all(owner)
-          .map(decode),
+        notifications: rows.slice(0, 50).map(decode),
+        ...(older && { unreadBefore: before, nextUnreadBefore: rows.length > 50 ? rows[49].seq : null }),
         cursor: db
           .prepare('SELECT COALESCE(MAX(seq),0) n FROM app_notifications WHERE owner=?')
           .get(owner).n,
@@ -394,7 +397,11 @@ export async function createNotifications(db, { root, start = true, sendPush } =
       if (req.method === 'POST') limit('write:' + owner, 30);
       if (path === '/api/notifications/test') limit('test:' + owner, 6);
       if (path === '/api/notifications' && req.method === 'GET') {
-        json(200, service.inbox(owner));
+        const values = url.searchParams.getAll('unreadBefore');
+        if (values.length && (values.length !== 1 || !/^[1-9]\d*$/.test(values[0]) ||
+            !Number.isSafeInteger(Number(values[0]))))
+          throw fail(400, '通知分页位置无效。');
+        json(200, service.inbox(owner, values.length ? Number(values[0]) : undefined));
         return true;
       }
       if (path === '/api/notifications/status' && req.method === 'GET') {

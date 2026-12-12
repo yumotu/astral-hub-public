@@ -66,6 +66,46 @@ test('both briefing notification kinds keep their exact owner and run target on 
   }
 });
 
+test('older unread notices are owner-scoped, strictly paged and never move the live cursor', async (t) => {
+  const { notices } = await fixture(t);
+  const message = { kind: 'plugin', title: '旧通知', body: '' };
+  const items = [];
+  for (let i = 0; i < 102; i++) {
+    const n = notices.publish(owner, message, 'older-' + i);
+    items.push(n);
+    if (i >= 52) notices.read(owner, n.id);
+    if (i === 2) notices.publish(other, message, 'other');
+  }
+  const first = notices.inbox(owner);
+  assert.equal(first.unread, 52);
+  assert.equal(first.notifications.length, 50);
+  assert.ok(first.notifications.every(n => n.readAt));
+  const before = first.notifications.at(-1).seq;
+  const get = async (suffix) => {
+    let output;
+    await notices.handle({ method: 'GET' }, new URL('http://localhost/api/notifications?' + suffix),
+      (status, data) => { assert.equal(status, 200); output = data; }, { id: owner });
+    return output;
+  };
+  const page = await get('unreadBefore=' + before);
+  assert.equal(page.unreadBefore, before);
+  assert.equal(page.cursor, first.cursor);
+  assert.equal(page.nextUnreadBefore, items[2].seq);
+  assert.deepEqual(page.notifications.map(n => n.id), items.slice(2, 52).reverse().map(n => n.id));
+  assert.deepEqual(notices.inbox(owner), first);
+  notices.read(owner, items[2].id);
+  const newest = notices.publish(owner, message, 'new');
+  const last = await get('unreadBefore=' + page.nextUnreadBefore);
+  assert.equal(last.cursor, newest.seq);
+  assert.deepEqual(last.notifications.map(n => n.id), [items[1].id, items[0].id]);
+  assert.equal(last.nextUnreadBefore, null);
+  assert.equal(last.unread, 52);
+  assert.equal((await get('unreadBefore=1')).notifications.length, 0);
+  assert.equal(notices.inbox(other).unread, 1);
+  for (const invalid of ['0', '-1', '', '1e2', '1.5', '1&unreadBefore=2', '9007199254740992'])
+    await assert.rejects(get('unreadBefore=' + invalid), { status: 400 });
+});
+
 test('bulk read acknowledges only the observed owner cursor and preserves newer notifications', async (t) => {
   const { notices } = await fixture(t);
   for (let i = 0; i < 55; i++)

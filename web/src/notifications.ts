@@ -4,7 +4,7 @@ import { nativeAppearance } from './native-appearance';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { confirmNativeDelivery } from '../../shared/native-notification-delivery.mjs';
 import { api } from './data';
-import { acknowledgeOne, acknowledgeThrough, type Inbox } from './notification-receipts';
+import { acknowledgeOne, acknowledgeThrough, earlierUnread, matchesUnreadPage, type Inbox } from './notification-receipts';
 import { notificationPayload } from '../../shared/notifications.mjs';
 import {
   notificationDelivery,
@@ -139,6 +139,10 @@ export function useNotifications(
   const readsPending = useRef(new Set<string>());
   const [inboxError, setInboxError] = useState('');
   const inboxRead = useRef(0);
+  const unreadBefore = useRef(0);
+  const changingPage = useRef<number | null>(null);
+  const [paging, setPaging] = useState(false);
+  const [pageError, setPageError] = useState('');
   const firstInbox = useRef<((cursor: number) => void) | null>(null);
   const live = useRef({ settings, owner, onOpen, prefs });
   live.current = { settings, owner, onOpen, prefs };
@@ -178,6 +182,10 @@ export function useNotifications(
     live.current.prefs = next;
     setPrefs(next);
     setInbox({ notifications: [], unread: 0, cursor: 0 });
+    unreadBefore.current = 0;
+    changingPage.current = null;
+    setPaging(false);
+    setPageError('');
     setServer(null);
     setError('');
     setDelivery('');
@@ -200,15 +208,27 @@ export function useNotifications(
     }
     window.dispatchEvent(new CustomEvent('astral:notification-preview', { detail: { storageKey, preview: next.preview } }));
   }
-  async function refresh() {
+  async function refresh(page?: number) {
     const current = live.current;
     if (!current.owner) return;
+    if (page !== undefined) {
+      changingPage.current = page;
+      setPaging(true);
+      setPageError('');
+    }
+    // Poll callbacks may outlive the render in which the reader changed pages.
+    const before = changingPage.current ?? unreadBefore.current;
     const version = ++inboxRead.current;
     const active = () => version === inboxRead.current && activeInbox(current);
     try {
-      const result = await api<Inbox>(current.settings, '/notifications');
+      const path = before ? '/notifications?unreadBefore=' + before : '/notifications';
+      const result = await api<Inbox>(current.settings, path);
       if (!active()) return;
+      if (before && !matchesUnreadPage(result, before))
+        throw new Error('服务器未返回对应的未读通知，请稍后重试。');
+      unreadBefore.current = before;
       setInbox(result);
+      setPageError('');
       if (!result.unread) setBulkError('');
       setReadErrors((errors) => {
         if (!Object.keys(errors).length) return errors;
@@ -218,7 +238,15 @@ export function useNotifications(
       setInboxError('');
       firstInbox.current?.(result.cursor);
     } catch (cause) {
-      if (active()) setInboxError(cause instanceof Error ? cause.message : '通知列表暂时无法读取。');
+      if (!active()) return;
+      const message = cause instanceof Error ? cause.message : '通知列表暂时无法读取。';
+      if (changingPage.current !== null) setPageError(message);
+      else setInboxError(message);
+    } finally {
+      if (active() && changingPage.current !== null) {
+        changingPage.current = null;
+        setPaging(false);
+      }
     }
   }
   async function register(next: Prefs, subscribe = false) {
@@ -617,7 +645,7 @@ export function useNotifications(
     }
   }
   async function readAll() {
-    if (readingAll) return;
+    if (readingAll || unreadBefore.current || changingPage.current !== null) return;
     const context = live.current;
     const through = inbox.cursor;
     if (!context.owner) return;
@@ -642,6 +670,10 @@ export function useNotifications(
   const failed = inbox.notifications.find((n) => !n.readAt && readErrors[n.id]);
   return {
     items: inbox.notifications,
+    unreadBefore: inbox.unreadBefore,
+    nextUnreadBefore: earlierUnread(inbox),
+    paging,
+    pageError,
     unread: inbox.unread,
     bulkError: inbox.unread ? bulkError : '',
     readFailure: failed ? {

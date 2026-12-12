@@ -1,6 +1,37 @@
 import type { AppNotification } from './notifications';
 
-export type Inbox = { notifications: AppNotification[]; unread: number; cursor: number };
+export type Inbox = {
+  notifications: AppNotification[];
+  unread: number;
+  cursor: number;
+  unreadBefore?: number;
+  nextUnreadBefore?: number | null;
+};
+
+export function earlierUnread(inbox: Inbox) {
+  if (inbox.unreadBefore) return inbox.nextUnreadBefore ?? null;
+  const visible = inbox.notifications.filter((n) => !n.readAt).length;
+  return inbox.unread > visible ? (inbox.notifications.at(-1)?.seq ?? null) : null;
+}
+
+// Earlier servers ignore unknown query parameters and send the most recent page again.
+export function matchesUnreadPage(inbox: Inbox, before: number) {
+  if (
+    inbox.unreadBefore !== before ||
+    !Array.isArray(inbox.notifications) ||
+    inbox.notifications.length > 50
+  )
+    return false;
+  let last = before;
+  for (const n of inbox.notifications) {
+    if (!Number.isSafeInteger(n.seq) || n.seq < 1 || n.seq >= last || n.readAt) return false;
+    last = n.seq;
+  }
+  return (
+    inbox.nextUnreadBefore === null ||
+    (inbox.notifications.length === 50 && inbox.nextUnreadBefore === last)
+  );
+}
 
 export function acknowledgeOne(current: Inbox, id: string, at: string): Inbox {
   if (!current.notifications.some((n) => n.id === id && !n.readAt)) return current;
