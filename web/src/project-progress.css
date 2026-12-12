@@ -428,3 +428,18 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.project-progress-receipt {
+  grid-template-columns: minmax(0, 1fr);
+  line-height: 1.65;
+}
+.project-progress-receipt p {
+  width: 100%;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  user-select: text;
+}
+.project-progress-receipt:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}

@@ -122,12 +122,19 @@ test('project progress shares authenticated project visibility and isolates acco
   assert.equal(linked.body.project.source, 'existing');
   assert.equal((await f.own(projectPath(member[0].id), progress(1), 'PATCH')).status, 404);
   const supplied = capture(member[0].id);
-  assert.equal((await f.other(path + '/captures', supplied)).status, 201);
+  const stored = await f.other(path + '/captures', supplied);
+  assert.equal(stored.status, 201);
+  const detail = projectPath(member[0].id) + '/captures/' + stored.body.item.id;
+  assert.deepEqual(await f.other(detail), { status: 200, body: stored.body });
+  assert.equal((await f.req(detail)).status, 401);
+  assert.equal((await f.req(detail, { token: secret })).status, 403);
+  assert.equal((await f.own(detail)).status, 404);
   assert.equal((await f.own(path + '/captures', supplied)).status, 404);
   assert.equal((await f.own(projectPath(member[0].id) + '/captures')).status, 404);
   assert.ok(!(await f.own(path)).body.projects.some(({ captureCount }) => captureCount));
 
   f.setCatalog([]);
+  assert.equal((await f.other(detail)).status, 404);
   assert.deepEqual((await f.other(path)).body.projects, []);
   assert.equal((await f.other(projectPath(member[0].id) + '/captures')).status, 404);
   assert.equal((await f.other(path + '/captures', capture(member[0].id))).status, 404);
@@ -231,6 +238,14 @@ test('capture pages use a project-scoped cursor and never repeat prior rows', as
   const endpoint = projectPath(project.id) + '/captures';
   const latest = (await f.own(endpoint)).body;
   assert.deepEqual(latest.items, captured.slice(1).reverse());
+  const oldest = endpoint + '/' + captured[0].id;
+  assert.deepEqual(await f.own(oldest), { status: 200, body: { item: captured[0] } });
+  assert.deepEqual((await f.own(endpoint + '/' + captured[1].id)).body, { item: captured[1] });
+  assert.equal((await f.own(endpoint + '/' + captured[0].captureId)).status, 404);
+  assert.equal((await f.own(projectPath(other.id) + '/captures/' + captured[0].id)).status, 404);
+  assert.equal((await f.own(endpoint + '/invalid')).status, 400);
+  assert.equal((await f.own(endpoint + '/' + randomUUID())).status, 404);
+  assert.deepEqual((await f.own(endpoint)).body, latest);
   const before = '?before=' + latest.nextCursor;
   assert.deepEqual((await f.own(endpoint + before)).body, { items: [captured[0]], nextCursor: null });
   assert.equal((await f.own(projectPath(other.id) + '/captures' + before)).status, 404);
