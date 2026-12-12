@@ -1250,7 +1250,9 @@ async function openSuperAgent(page) {
     await entry.click();
     await page.waitForFunction(() => !document.querySelector('aside.sidebar')?.classList.contains('open'));
   }
-  await page.getByRole('button', { name: '原管家与计划', exact: true }).click();
+  const conversation = page.locator('.pa-conversation');
+  await conversation.getByRole('button', { name: '偏好设置', exact: true }).click();
+  await conversation.getByRole('button', { name: '原管家与计划', exact: true }).click();
   await page.waitForFunction(pageLanded, SUPERAGENT_PAGE, { timeout: 15000 });
   return { path: onScreen ? 'sidebar' : directDone ? 'bottom-nav' : 'drawer', via };
 }
