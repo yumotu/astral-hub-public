@@ -11,6 +11,7 @@ type Snapshot = { draft: AgendaDraft; day: string; view: 'calendar' | 'todos'; p
 
 export class AgendaDrafts {
   readonly entries = new Map<string, Snapshot>();
+  private readonly writing = new Set<string>();
   private readonly listeners = new Set<() => void>();
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -19,6 +20,16 @@ export class AgendaDrafts {
   status = () => !this.entries.size ? '' :
     [...this.entries.values()].some(item => item.pending) ? '待核对' : '草稿';
   parked = () => [...this.entries.values()].find(item => item.parked);
+  isWriting = (id: string) => this.writing.has(id);
+  beginWrite(id: string) {
+    if (this.writing.has(id)) return;
+    this.writing.add(id);
+    this.notify();
+    return () => {
+      this.writing.delete(id);
+      this.notify();
+    };
+  }
   notify() { this.listeners.forEach(fn => fn()); }
 }
 
@@ -39,6 +50,16 @@ export function resumeAgenda(store?: AgendaDrafts, id?: string) {
   const saved = id ? store.entries.get(id) : [...store.entries.values()].reverse().find(item => !item.parked);
   // A late response from the previous drawer must not clear this new editor.
   if (saved) return { ...saved, draft: { ...saved.draft } };
+}
+
+// List rows can predate a write that was started in another drawer. A pending
+// receipt needs a new read even when both rows happen to have the same revision.
+export function agendaRowEdit(store: AgendaDrafts, item: AgendaItem) {
+  const saved = resumeAgenda(store, item.id);
+  const draft = saved?.draft ?? itemDraft(item);
+  const state = !saved ? 'clean' : saved.pending || store.isWriting(item.id) ? 'pending'
+    : draft.revision !== item.revision ? 'changed' : 'restored';
+  return { draft, state };
 }
 
 export function forgetAgenda(store: AgendaDrafts | undefined, draft: AgendaDraft | null) {

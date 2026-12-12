@@ -61,6 +61,7 @@ const suites = {
   inbox: ['notification-actions', 'notification-recovery', 'app-entry', 'mail-compose-draft'],
   plans: [
     'agenda-draft',
+    'agenda-resume',
     'agenda-find',
     'agenda-limit',
     'agenda-calendar-export',

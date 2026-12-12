@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  AgendaDrafts, agendaFields, forgetAgenda, itemDraft, matchesDraft, mergeAgendaDraft, rememberAgenda, resumeAgenda,
+  AgendaDrafts, agendaFields, agendaRowEdit, forgetAgenda, itemDraft, matchesDraft, mergeAgendaDraft, rememberAgenda, resumeAgenda,
 } from '../web/src/agenda-draft.ts';
 
 const original = { id: 'a', kind: 'event', revision: 1, title: '原名', notes: '原文', date: '2099-11-01', time: '10:00' };
@@ -49,6 +49,40 @@ test('a parked creation survives editing a second item and keeps the right statu
   unsubscribe();
   rememberAgenda(store, creation);
   assert.deepEqual(labels, ['草稿', '待核对', '草稿', '']);
+});
+
+test('the list and cross-month search recover the chosen draft, never the last unrelated editor', () => {
+  const store = new AgendaDrafts();
+  const draft = { ...itemDraft(original), notes: '保留甲' };
+  rememberAgenda(store, { draft, day: original.date, view: 'calendar', pending: false });
+  const other = { ...original, id: 'b', title: '乙' };
+  assert.equal(agendaRowEdit(store, other).state, 'clean');
+  assert.equal(agendaRowEdit(new AgendaDrafts(), original).state, 'clean');
+  assert.deepEqual(agendaRowEdit(store, original), { draft, state: 'restored' });
+  assert.notEqual(agendaRowEdit(store, original).draft, draft);
+  assert.deepEqual(agendaRowEdit(store, newer), { draft, state: 'changed' });
+  assert.equal(store.entries.size, 1);
+});
+
+test('a detached write is scoped to one item and needs a fresh receipt after settling', () => {
+  const store = new AgendaDrafts();
+  const draft = { ...itemDraft(original), notes: '正在保存' };
+  const snapshot = { draft, day: original.date, view: 'calendar', pending: false };
+  rememberAgenda(store, snapshot);
+  const finish = store.beginWrite(original.id);
+  assert.equal(store.beginWrite(original.id), undefined);
+  assert.equal(agendaRowEdit(store, original).state, 'pending');
+  assert.equal(store.isWriting('b'), false);
+  rememberAgenda(store, { ...snapshot, pending: true });
+  const reopened = agendaRowEdit(store, original);
+  rememberAgenda(store, { ...snapshot, draft: reopened.draft, pending: true });
+  finish();
+  forgetAgenda(store, draft);
+  assert.equal(store.isWriting(original.id), false);
+  assert.equal(agendaRowEdit(store, newer).state, 'pending');
+  assert.equal(store.status(), '待核对');
+  forgetAgenda(store, reopened.draft);
+  assert.equal(agendaRowEdit(store, newer).state, 'clean');
 });
 
 test('reapplying only edited fields preserves a cross-month move and the newest revision', () => {

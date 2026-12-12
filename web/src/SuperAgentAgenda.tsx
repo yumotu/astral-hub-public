@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Download, ListTodo, Plus, Search } from 'lucide-react';
 import { agendaCalendarText, savedCalendarEvent } from './agenda-calendar-export';
 import { AgendaFind } from './AgendaFind';
 import { api } from './data';
 import {
-  agendaFields, forgetAgenda, itemDraft, matchesDraft, mergeAgendaDraft, rememberAgenda, resumeAgenda,
+  agendaFields, agendaRowEdit, forgetAgenda, itemDraft, matchesDraft, mergeAgendaDraft, rememberAgenda, resumeAgenda,
   AgendaDrafts, type AgendaDraft,
 } from './agenda-draft';
 import { agendaCapacity, isAgendaCapacityError } from '../../shared/agenda-capacity.mjs';
@@ -129,6 +129,12 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
   const [archive, setArchive] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const writing = useSyncExternalStore(store.subscribe, () => !!draft && store.isWriting(draft.id));
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(saved && !saved.pending ? '已恢复本次登录期间未保存的草稿。' : '');
   const [refresh, setRefresh] = useState(0);
@@ -156,6 +162,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     setLoading(true);
     setError('');
     const focusPending = !!targetId && focused.current?.id !== targetId;
+    const readDuringSave = focusPending && store.isWriting(targetId);
     const path = '/superagent/agenda' + (focusPending ? '' : '?' + new URLSearchParams({ from: first, to: last }));
     void api<{ items: AgendaItem[] }>(settings, path,
       undefined, 'GET', false, { fresh: true, signal: controller.signal })
@@ -166,7 +173,8 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
           const item = next.find(value => value.id === targetId);
           focused.current = { id: targetId, missing: !item };
           if (saved?.draft.id === targetId) {
-            if (saved.pending || !item || item.revision !== saved.draft.revision)
+            if (readDuringSave) setReview({ message: '上次提交尚未核对，请在保存结束后重新读取。' });
+            else if (saved.pending || !item || item.revision !== saved.draft.revision)
               reviewVersion(saved.draft, item);
           } else if (item) {
             setDay(item.date ?? today);
@@ -181,7 +189,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
       .catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [active, demo, signedIn, month, settings, refresh, targetId, saved, today]);
+  }, [active, demo, signedIn, month, settings, refresh, targetId, saved, today, store]);
 
   const displayed = items.filter(item => view === 'calendar' ? item.date === day :
     item.kind === 'todo' && (!item.date || item.date.slice(0, 7) === month)).sort(sortDate);
@@ -232,7 +240,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
       : '已找到相同编号的事项。请核对后采用服务器版本。' });
   }
   async function recheckDraft() {
-    if (!draft || busy || loading || !signedIn) return;
+    if (!draft || busy || loading || !signedIn || store.isWriting(draft.id)) return;
     const controller = new AbortController();
     reconciling.current = controller;
     setBusy(true);
@@ -268,6 +276,8 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
       setError('当前离线，尚未发送本次请求。请联网后重试。');
       return;
     }
+    const finish = draft && store.beginWrite(draft.id);
+    if (draft && !finish) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -281,7 +291,9 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
       }
       // Close before clearing busy. Otherwise the last editable render can
       // put the just-confirmed draft back into the workspace.
-      if (draft) openDraft(null);
+      // A new drawer may already hold an older list. Leave a detached edit
+      // pending there until a fresh read confirms this particular item.
+      if (draft && (mounted.current || !draft.revision)) openDraft(null);
       setItems(current => {
         const remaining = current.filter(value => value.id !== item.id);
         return remove ? remaining : [...remaining, item];
@@ -306,6 +318,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
           : '新增结果尚未确认。可重新读取或使用原编号重试。' });
       } else setError(message);
     } finally {
+      finish?.();
       setBusy(false);
     }
   }
@@ -354,7 +367,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
       return (await api<{ item: AgendaItem }>(settings, '/superagent/agenda/' + draft.id, { revision: draft.revision }, 'DELETE')).item;
     }, '已归档。', true);
   }
-  const disabled = busy || loading || !signedIn;
+  const disabled = busy || writing || loading || !signedIn;
   // Cancelling a review dismisses its warning but does not verify the old list row.
   // A fresh read or an adopted receipt replaces that row with a new object.
   const [unconfirmedRows] = useState(() => new WeakSet<AgendaItem>());
@@ -370,14 +383,16 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     if (!canFind) return;
     setFinding(false);
     setItems(snapshot);
-    const previous = resumeAgenda(store, item.id);
     setDay(item.date ?? today);
     setView(item.kind === 'todo' ? 'todos' : 'calendar');
-    openDraft(previous?.draft ?? itemDraft(item));
-    if (previous) {
-      if (previous.pending || previous.draft.revision !== item.revision) reviewVersion(previous.draft, item);
-      else setNotice('已恢复本次登录期间未保存的草稿。');
-    }
+    editRow(item);
+  }
+  function editRow(item: AgendaItem) {
+    const { draft: local, state } = agendaRowEdit(store, item);
+    openDraft(local);
+    if (state === 'pending') setReview({ message: '上次提交尚未核对，请重新读取原事项。' });
+    else if (state === 'changed') reviewVersion(local, item);
+    else if (state === 'restored') setNotice('已恢复本次登录期间未保存的草稿。');
   }
   async function reminderTask(action: () => Promise<unknown>) {
     setReminderBusy(true);
@@ -517,7 +532,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
           <button type="button" className="sa-personal-action" disabled={disabled} onClick={parkNewItem}>暂存并整理</button>
         </div>}
         {review && <div className="sa-agenda-review" aria-label="核对日程" role="group">
-          <p role="status">{review.message}</p>
+          <p role="status">{writing ? '上次提交还在处理中，请稍后重新读取。' : review.message}</p>
           {review.latest && <>
             <strong>服务器版本 · {review.latest.title}</strong>
             <span>{review.latest.date || '未排期'} {review.latest.time}</span>
@@ -537,7 +552,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
         <div className="sa-planning-actions">
           {(!review || (uncertain && !review.latest)) &&
             <button type="submit" className="sa-personal-action primary" disabled={disabled}>{uncertain ? '重试原请求' : '保存'}</button>}
-          <button type="button" className="sa-personal-action" disabled={busy} onClick={() => {
+          <button type="button" className="sa-personal-action" disabled={busy || writing} onClick={() => {
             if (uncertain && !discarding) setDiscarding(true);
             else openDraft(null);
           }}>{uncertain ? discarding ? '确认放弃核对' : '放弃核对' : '取消'}</button>
@@ -561,7 +576,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
               <button type="button" className="sa-personal-action sa-calendar-add" disabled={disabled || !!draft || calendarBusy || calendar.manual.includes(item.id)}
                 onClick={() => addViaCalendar(item)}>{calendar.manual.includes(item.id) ? '已在手机日历' : '加到日历'}</button>}
           </div>
-          <button type="button" className="sa-personal-action" disabled={disabled || !!draft} aria-label={'编辑 ' + item.title} onClick={() => openDraft(itemDraft(item))}>编辑</button>
+          <button type="button" className="sa-personal-action" disabled={disabled || !!draft} aria-label={'编辑 ' + item.title} onClick={() => editRow(item)}>编辑</button>
         </li>)}
       </ul>}
       {error && <div className="sa-planning-error" role="alert">
