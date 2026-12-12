@@ -24,7 +24,8 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { api, dateLabel } from './data';
-import { MailComposer, type ReplySource } from './MailComposer';
+import { MailComposer } from './MailComposer';
+import { composeIdentity, MailDraftSlot, type ReplySource } from './mail-compose-draft';
 import { PiMarkdown } from './PiMarkdown';
 import { MailBody } from './MailBody';
 import { UnreadBadge } from './unread';
@@ -221,7 +222,13 @@ export function MailPage({
   const listReturn = useRef<{ uid: number; top: number } | null>(null);
   const focusReader = useRef(false);
   const composeTrigger = useRef<HTMLButtonElement | null>(null);
-  const [composer, setComposer] = useState<{ reply: ReplySource | null } | null>(null);
+  const [composer, setComposer] = useState<{
+    reply: ReplySource | null;
+    slot: MailDraftSlot;
+  } | null>(null);
+  const [accountReady, setAccountReady] = useState(false);
+  const [replySource, setReplySource] = useState<ReplySource | null>(null);
+  const listed = useRef<{ box: string; validity: string | null } | null>(null);
   const [account, setAccount] = useState<MailAccount>(
     () => cache.get<MailAccount>('account', mailTTL.account)?.value || null,
   );
@@ -290,9 +297,45 @@ export function MailPage({
     void openMessage(uid);
   }
 
+  const owner = session?.user.id || '';
+  const server = serverIdentity(settings);
+  const newSlot = useMemo(
+    () =>
+      accountReady && account
+        ? new MailDraftSlot(composeIdentity(server, owner, account, null))
+        : null,
+    [server, owner, account, accountReady],
+  );
+  const replySlot = useMemo(
+    () =>
+      accountReady &&
+      account &&
+      replySource &&
+      replySource.uid === selected &&
+      replySource.mailbox === mailbox &&
+      replySource.to
+        ? new MailDraftSlot(composeIdentity(server, owner, account, replySource))
+        : null,
+    [server, owner, account, accountReady, replySource, mailbox, selected],
+  );
+  const [preview, setPreview] = useState<{ slot: MailDraftSlot; text: string }>();
+  const draft = preview && preview.slot === replySlot ? preview.text : '';
+  useEffect(() => {
+    if (composer || !replySlot) return;
+    let live = true;
+    void replySlot.read().then((saved) => {
+      if (live) setPreview({ slot: replySlot, text: saved?.text || '' });
+    });
+    return () => {
+      live = false;
+    };
+  }, [replySlot, composer]);
+
   function openComposer(trigger: HTMLButtonElement, reply: ReplySource | null) {
+    const slot = reply ? replySlot : newSlot;
+    if (!slot) return;
     composeTrigger.current = trigger;
-    setComposer({ reply });
+    setComposer({ reply, slot });
   }
   const [message, setMessage] = useState<MailMessage | null>(() =>
     initial?.selected
@@ -308,7 +351,6 @@ export function MailPage({
   const [cachedAt, setCachedAt] = useState(
     () => cache.get(listKey(firstBox, firstQuery), mailTTL.list)?.at || 0,
   );
-  const [draft, setDraft] = useState('');
   const [digest, setDigest] = useState('');
   const [digestMessages, setDigestMessages] = useState<DigestMessage[]>([]);
   const [selectedUids, setSelectedUids] = useState<Set<number>>(new Set());
@@ -370,18 +412,6 @@ export function MailPage({
     /^(Trash|Deleted Messages|已删除|回收站)$/i.test(currentBox?.name || '') ||
     mailbox === '[Gmail]/Trash';
 
-  function draftKey(uid: number) {
-    return `astral.mail.draft:${account?.address || ''}:${mailbox}:${uid}`;
-  }
-
-  function readDraft(uid: number) {
-    try {
-      return localStorage.getItem(draftKey(uid)) || '';
-    } catch {
-      return '';
-    }
-  }
-
   function toggleSelect(uid: number) {
     if (!selectedUids.has(uid) && selectedUids.size >= 1000) {
       setError('本批已选择1000封，请先整理本批后继续选择。');
@@ -438,13 +468,22 @@ export function MailPage({
       setHistory(null);
       setCachedAt(0);
     }
-    if (hit && !hit.stale && !refresh && !older) return;
+    if (
+      hit &&
+      !hit.stale &&
+      !refresh &&
+      !older &&
+      listed.current?.box === box &&
+      listed.current.validity === hit.value.uidValidity
+    )
+      return;
     if (older && !hit?.value.nextCursor) return;
     const params = new URLSearchParams({
       mailbox: box,
       limit: String(preferences.current.pageSize),
     });
-    if (refresh) params.set('refresh', '1');
+    // Revalidate cached mailbox versions on entry, before trusting locally saved replies.
+    if (refresh || (hit && listed.current?.box !== box)) params.set('refresh', '1');
     if (search.trim()) params.set('q', search.trim());
     if (unreadOnly) params.set('unread', '1');
     if (range.since) params.set('since', range.since);
@@ -455,11 +494,16 @@ export function MailPage({
       return;
     const validityKey = JSON.stringify(['validity', box]);
     const oldValidity = cache.get<string>(validityKey, mailTTL.body)?.value;
-    if (oldValidity && result.uidValidity && oldValidity !== result.uidValidity) {
+    const previous =
+      listed.current?.box === box
+        ? listed.current.validity
+        : (oldValidity ?? hit?.value.uidValidity);
+    if (previous !== undefined && previous !== result.uidValidity) {
       cache.invalidateMailbox(box);
       resetSelection();
     }
-    if (result.uidValidity) cache.set(validityKey, result.uidValidity);
+    listed.current = { box, validity: result.uidValidity };
+    cache.set(validityKey, result.uidValidity ?? null);
     const merged = mergeMailHistory(hit?.value, result, { older }) as MailHistory;
     cache.set(key, merged);
     setMessages(merged.messages);
@@ -471,6 +515,7 @@ export function MailPage({
     if (!session) return;
     setError('');
     setBusy('account');
+    const selection = messageRequest.current;
     try {
       await cache.ready();
       const result = await api<{ account: MailAccount }>(settings, '/mail/account');
@@ -478,10 +523,9 @@ export function MailPage({
       const old = cache.get<MailAccount>('account', mailTTL.account)?.value;
       if (old && JSON.stringify(old) !== JSON.stringify(result.account)) {
         cache.clear();
+        listed.current = null;
+        resetSelection();
         setMessages([]);
-        setMessage(null);
-        setSelected(null);
-        setSummary('');
         setCachedAt(0);
       }
       if (result.account) {
@@ -491,11 +535,19 @@ export function MailPage({
         cache.configure(info.settings);
         cache.set('account', result.account);
         setAccount(result.account);
+        setAccountReady(true);
         setCacheInfo(info);
         setProvider(result.account.provider);
         setSetup(false);
         await loadMailboxes();
-        if (selected && !openTarget) await openMessage(selected);
+        if (
+          selected &&
+          !openTarget &&
+          alive.current &&
+          selection === messageRequest.current &&
+          loadedContext.current.box === mailbox
+        )
+          await openMessage(selected);
       } else {
         cache.clear();
         setAccount(null);
@@ -557,7 +609,8 @@ export function MailPage({
     setMessage(null);
     setSummary('');
     setSummaryOpen(false);
-    setDraft('');
+    setReplySource(null);
+    setComposer((current) => (current?.reply ? null : current));
     setSelectedUids(new Set());
     setDigest('');
     setDigestMessages([]);
@@ -782,8 +835,15 @@ export function MailPage({
     setError('');
     setBusy('list');
     try {
+      const selection = messageRequest.current;
       await loadMailboxes(mailbox, true);
-      if (selected) await openMessage(selected, true);
+      if (
+        selected &&
+        alive.current &&
+        selection === messageRequest.current &&
+        loadedContext.current.box === mailbox
+      )
+        await openMessage(selected, true);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -801,6 +861,8 @@ export function MailPage({
         appPassword,
       });
       setAccount(result.account);
+      setAccountReady(true);
+      listed.current = null;
       cache.clear();
       cache.set('account', result.account);
       resetSelection();
@@ -821,6 +883,8 @@ export function MailPage({
       await api(settings, '/mail/account', undefined, 'DELETE');
       cache.clear();
       resetSelection();
+      setAccountReady(false);
+      listed.current = null;
       setAccount(null);
       setSetup(true);
       setMailboxes([]);
@@ -846,30 +910,44 @@ export function MailPage({
     const request = ++messageRequest.current;
     const key = bodyKey(mailbox, uid);
     const hit = expected ? null : cache.get<MailMessage>(key, mailTTL.body);
+    const validity =
+      expected?.uidValidity ?? (listed.current?.box === mailbox ? listed.current.validity : null);
     setSelected(uid);
     setMessage(hit?.value || null);
     const savedSummary = cache.get<string>(summaryKey(mailbox, uid), mailTTL.summary);
     setSummary(savedSummary && !savedSummary.stale ? savedSummary.value : '');
     setSummaryOpen(false);
-    setDraft(readDraft(uid));
+    setReplySource(null);
+    setComposer((current) => (current?.reply ? null : current));
     reader.current?.scrollTo({ top: 0 });
     setError('');
-    if (hit && !hit.stale && !refresh) {
-      setBusy('');
-      markOpenedRead(uid);
-      return;
-    }
+    // A cached body is useful for reading, but cannot authorize a reply to a reused UID.
     setBusy('message');
     try {
       const result = await api<MailMessage>(
         settings,
-        `/mail/messages/${uid}?mailbox=${encodeURIComponent(mailbox)}${refresh ? '&refresh=1' : ''}${expected ? '&noticeRevision=' + encodeURIComponent(expected.revision) + '&noticeValidity=' + encodeURIComponent(expected.uidValidity) : ''}`,
+        `/mail/messages/${uid}?mailbox=${encodeURIComponent(mailbox)}${refresh || !validity ? '&refresh=1' : ''}${expected ? '&noticeRevision=' + encodeURIComponent(expected.revision) + '&noticeValidity=' + encodeURIComponent(expected.uidValidity) : ''}`,
       );
+      if (
+        !alive.current ||
+        request !== messageRequest.current ||
+        generation !== cache.generation ||
+        loadedContext.current.box !== mailbox
+      )
+        return;
+      if (result.uid !== uid) throw new Error('邮件详情与所选邮件不一致，请刷新后重试。');
       cache.set(key, result, generation);
-      if (alive.current && request === messageRequest.current && generation === cache.generation) {
-        setMessage(result);
-        markOpenedRead(uid);
-      }
+      setMessage(result);
+      setReplySource({
+        uid,
+        mailbox,
+        uidValidity: validity,
+        messageId: result.messageId,
+        to: result.replyTo || result.fromAddress || '',
+        subject: result.subject,
+        text: result.text,
+      });
+      markOpenedRead(uid);
     } catch (e) {
       if (alive.current && request === messageRequest.current) setError((e as Error).message);
     } finally {
@@ -1110,9 +1188,9 @@ export function MailPage({
           onDone={(result) => void afterAction(result)}
         />
       )}
-      {composer && (
+      {composer && composer.slot === (composer.reply ? replySlot : newSlot) && (
         <MailComposer
-          key={composer.reply ? `${composer.reply.mailbox}:${composer.reply.uid}` : 'new'}
+          slot={composer.slot}
           settings={settings}
           address={account.address}
           reply={composer.reply}
@@ -1134,6 +1212,7 @@ export function MailPage({
           <button
             className="primary"
             aria-label="写邮件"
+            disabled={!newSlot}
             onClick={(event) => openComposer(event.currentTarget, null)}
           >
             <PenLine size={16} />
@@ -1601,17 +1680,8 @@ export function MailPage({
                 </button>
                 <button
                   className="secondary"
-                  disabled={!message.replyTo && !message.fromAddress}
-                  onClick={(event) =>
-                    openComposer(event.currentTarget, {
-                      uid: message.uid,
-                      mailbox,
-                      to: message.replyTo || message.fromAddress || '',
-                      subject: message.subject,
-                      text: message.text,
-                      initialDraft: draft,
-                    })
-                  }
+                  disabled={!replySlot}
+                  onClick={(event) => openComposer(event.currentTarget, replySource)}
                 >
                   <PenLine size={14} />
                   回复
@@ -1690,16 +1760,7 @@ export function MailPage({
                     <h3>已有回复草稿</h3>
                     <button
                       className="text-link"
-                      onClick={(event) =>
-                        openComposer(event.currentTarget, {
-                          uid: message.uid,
-                          mailbox,
-                          to: message.replyTo || message.fromAddress || '',
-                          subject: message.subject,
-                          text: message.text,
-                          initialDraft: draft,
-                        })
-                      }
+                      onClick={(event) => openComposer(event.currentTarget, replySource)}
                     >
                       继续编辑
                     </button>
