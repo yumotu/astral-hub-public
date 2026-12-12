@@ -95,6 +95,25 @@ export function latestGrade(lesson: Lesson, question: Question) {
   }
 }
 
+// A confirmed POST may precede its detail response. Keep the server's order for
+// ties and ignore replays, other lessons and attempts for replaced questions.
+export function withGrades(lesson: Lesson, receipts: Iterable<Attempt>): Lesson {
+  if (!lesson.questions?.length) return lesson;
+  const attempts = lesson.attempts ?? [];
+  const ids = new Set(attempts.map(a => a.id));
+  const additional: Attempt[] = [];
+  for (const attempt of receipts) {
+    if (attempt.lessonId !== lesson.id || ids.has(attempt.id)) continue;
+    if (!lesson.questions.some(q => q.id === attempt.questionId &&
+      (q.revision ?? 1) === (attempt.questionRevision ?? 1))) continue;
+    additional.push(attempt);
+    ids.add(attempt.id);
+  }
+  if (!additional.length) return lesson;
+  return { ...lesson, attempts: [...attempts, ...additional].sort((a, b) =>
+    (submitted(a) ?? 0) - (submitted(b) ?? 0)) };
+}
+
 export function clearConfirmedAnswer(storage: Storage, key: string, id: string) {
   const saved = JSON.parse(storage.getItem(key) || '{}');
   if (saved?.attempt?.id === id) storage.removeItem(key);

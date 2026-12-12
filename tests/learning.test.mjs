@@ -321,7 +321,11 @@ test('choice grading persists wrong answers and review progress exactly once, wi
   assert.equal(result.body.attempt.score, 0);
   assert.equal(result.body.attempt.correctIndex, 0);
   assert.equal(f.calls(), 2);
-  assert.equal((await f.request('/learning/attempts', submission, f.owner.token)).status, 200);
+  const replay = await f.request('/learning/attempts', submission, f.owner.token);
+  assert.equal(replay.status, 200);
+  const inserted = f.db.prepare('SELECT created_at FROM learning_attempts WHERE id=?').get(submission.id);
+  assert.equal(result.body.attempt.submittedAt, inserted.created_at);
+  assert.deepEqual(replay.body.attempt, result.body.attempt);
   assert.equal(
     (
       await f.request(

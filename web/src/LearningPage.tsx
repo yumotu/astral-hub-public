@@ -43,6 +43,7 @@ import { useLearningReview } from './learning-review-session';
 import {
   clearConfirmedAnswer,
   keepPracticeResult,
+  withGrades,
   reviewKey,
   type Question,
   type Answer,
@@ -247,7 +248,7 @@ function Exercise({
       setError('');
       setResult(latest);
     } else if (!attempt.current && result) setResult(latest);
-  }, [latest?.id]);
+  }, [latest?.id, submitting]);
   function save() {
     try {
       if (review && choice === null && !text) {
@@ -1008,9 +1009,9 @@ export function LearningPage({
   const alive = useRef(true),
     refreshVersion = useRef({ lessons: 0, wrong: 0 }),
     currentFilter = useRef(resolved),
-    selection = useRef(selected),
+    currentDetail = useRef<{ id: string; reload: () => void } | null>(null),
+    confirmedGrades = useRef(new Map<string, Attempt>()),
     generation = useRef<{ signature: string; id: string; accepted?: boolean } | null>(saved.generation ?? null);
-  selection.current = selected;
   currentFilter.current = resolved;
   useEffect(() => {
     alive.current = true;
@@ -1195,12 +1196,13 @@ export function LearningPage({
     const direct = selected === initialLessonId;
     const path = '/learning/lessons/' + encodeURIComponent(selected);
     const cached = direct ? undefined : peekAPI<{ lesson: Lesson }>(settings, path);
-    setLesson(cached?.lesson || null);
+    setLesson(cached?.lesson ? withGrades(cached.lesson, confirmedGrades.current.values()) : null);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let reading = false;
+    let sequence = 0;
     async function load(fresh = false) {
-      if (!live || reading) return;
-      reading = true;
+      if (!live) return;
+      const read = ++sequence;
+      clearTimeout(timer);
       setDetailFailure(null);
       try {
         const r = await api<{ lesson: Lesson }>(
@@ -1211,9 +1213,10 @@ export function LearningPage({
           false,
           { fresh },
         );
-        if (!live) return;
+        if (!live || read !== sequence) return;
         if (r.lesson?.id !== selected) throw new Error('学习记录不匹配，请重新打开。');
-        setLesson(r.lesson);
+        for (const attempt of r.lesson.attempts ?? []) confirmedGrades.current.delete(attempt.id);
+        setLesson(withGrades(r.lesson, confirmedGrades.current.values()));
         setLessons((old) =>
           old.map((l) =>
             l.id === selected
@@ -1229,7 +1232,7 @@ export function LearningPage({
         );
         if (r.lesson.status === 'generating') timer = setTimeout(() => void load(true), 3000);
       } catch (e) {
-        if (!live) return;
+        if (!live || read !== sequence) return;
         if (direct && (e as { status?: number }).status === 404) {
           setSelected('');
           setLesson(null);
@@ -1245,13 +1248,13 @@ export function LearningPage({
             },
           });
         }
-      } finally {
-        reading = false;
       }
     }
+    currentDetail.current = { id: selected, reload: () => void load(true) };
     void load(direct || cached?.lesson.status === 'generating');
     return () => {
       live = false;
+      currentDetail.current = null;
       clearTimeout(timer);
     };
   }, [settings, session, selected, initialLessonId]);
@@ -1377,13 +1380,11 @@ export function LearningPage({
     if (r.attempt?.id !== id || r.attempt.lessonId !== lessonId || r.attempt.questionId !== questionId ||
         (r.attempt.questionRevision ?? 1) !== (questionRevision ?? 1))
       throw new Error('答题回执不匹配，请核对后重试。');
-    void api<{ lesson: Lesson }>(settings, '/learning/lessons/' + lessonId)
-      .then((current) => {
-        if (alive.current && selection.current === lessonId) setLesson(current.lesson);
-      })
-      .catch((e) => {
-        if (alive.current) setError(e.message);
-      });
+    if (alive.current) {
+      confirmedGrades.current.set(r.attempt.id, r.attempt);
+      setLesson(current => current?.id === lessonId ? withGrades(current, [r.attempt]) : current);
+      if (currentDetail.current?.id === lessonId) currentDetail.current.reload();
+    }
     // Answers change the detail and the wrong-answer queue, not the course
     // directory. Keep its loaded pages, selection, search and cursor intact.
     if (alive.current) await refresh('wrong', true);

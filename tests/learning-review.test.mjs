@@ -1,6 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clearConfirmedAnswer, keepPracticeResult, latestGrade, reviewQuestion, reviewQueue, reviewKey, ROUND_SIZE } from '../web/src/learning-review.ts';
+import { clearConfirmedAnswer, keepPracticeResult, latestGrade, reviewQuestion, reviewQueue, reviewKey, ROUND_SIZE, withGrades } from '../web/src/learning-review.ts';
+
+test('lesson receipts use submission order and retain server tie breaks across refresh and replay', () => {
+  const question = { id: 'q1', revision: 2 };
+  const earlier = { id: 'a', lessonId: 'l', questionId: 'q1', questionRevision: 2, score: 0,
+    submittedAt: '2030-02-01T10:00:00Z', createdAt: '2030-02-01T10:00:09Z' };
+  const later = { ...earlier, id: 'b', score: 100,
+    submittedAt: '2030-02-01T10:00:01Z', createdAt: '2030-02-01T10:00:02Z' };
+  const lesson = { id: 'l', questions: [question], attempts: [later] };
+  const merged = withGrades(lesson, [earlier, earlier, later]);
+  assert.deepEqual(merged.attempts, [earlier, later]);
+  assert.equal(latestGrade(merged, question), later);
+  assert.deepEqual(lesson.attempts, [later]);
+  assert.equal(withGrades(lesson, [
+    later, { ...earlier, lessonId: 'another' }, { ...earlier, questionRevision: 1 },
+    { ...earlier, questionId: 'q2' },
+  ]), lesson);
+  const tied = { ...earlier, submittedAt: later.submittedAt };
+  const authoritative = { ...lesson, attempts: [later, tied] };
+  assert.equal(latestGrade(withGrades(authoritative, [tied, later]), question), tied);
+});
 
 test('a removed practice keeps its own graded question and deduplicates late acknowledgements', () => {
   const item = { lessonId: 'old', title: '天文', questionId: 'q1', question: { revision: 2, prompt: '恒星' } };

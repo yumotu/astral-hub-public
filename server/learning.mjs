@@ -582,7 +582,7 @@ export function createLearning(db, { complete }) {
           if (old.input !== input) throw fail(409, '这个答题编号已用于另一份答案。');
           if (old.status !== 'done')
             throw fail(409, '本次判题未完成或仍在处理中，不会自动重复提交。');
-          json(200, { attempt: JSON.parse(old.result) });
+          json(200, { attempt: { ...JSON.parse(old.result), submittedAt: old.created_at } });
           return true;
         }
         const { data } = storedLesson(owner, p.lessonId),
@@ -596,9 +596,10 @@ export function createLearning(db, { complete }) {
             : !('text' in p.answer)
         )
           throw fail(400, '答案类型与题目不匹配。');
+        const submittedAt = new Date().toISOString();
         db.prepare(
           "INSERT INTO learning_attempts(owner,id,lesson_id,question_id,input,status,created_at) VALUES(?,?,?,?,?,'grading',?)",
-        ).run(owner, p.id, p.lessonId, p.questionId, input, new Date().toISOString());
+        ).run(owner, p.id, p.lessonId, p.questionId, input, submittedAt);
         try {
           const graded =
             q.kind === 'choice'
@@ -658,7 +659,7 @@ export function createLearning(db, { complete }) {
             db.exec('ROLLBACK');
             throw e;
           }
-          json(201, { attempt: result });
+          json(201, { attempt: { ...result, submittedAt } });
         } catch (e) {
           db.prepare("UPDATE learning_attempts SET status='error' WHERE owner=? AND id=?").run(
             owner,
