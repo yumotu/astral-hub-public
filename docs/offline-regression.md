@@ -12,6 +12,8 @@ npm run build && npm run verify:offline
 
 ```sh
 npm run verify:offline -- --list
+npm run verify:offline -- --build core
+npm run verify:offline -- --build all
 npm run verify:offline -- conversations
 npm run verify:offline -- pa inbox plans
 npm run verify:offline -- explore learning workbench
@@ -31,8 +33,12 @@ npm run verify:offline -- explore learning workbench
 
 整组验收固定使用当前检出和完整矩阵。子进程会忽略 `ASTRAL_CONV_APP_ROOT`、`ASTRAL_CONV_MATRIX`、`ASTRAL_WORKBENCH_SCENARIO` 和 `ASTRAL_PROGRESS_SCENARIO/THEME/WIDTH`。报告中的 `ignoredOverrides` 仅列出被忽略的变量名。浏览器和驱动路径仍有效。若只想调试一个场景，可直接运行相应的浏览器脚本。
 
-每次运行会创建独立临时目录并打印路径。可在命令末尾加 `--out /绝对路径/全新目录`，父目录须存在。输出不得放进 `dist`，也不能复用旧的结果目录。
+每次运行会创建独立临时目录并打印路径。可在命令末尾加 `--out /绝对路径/全新目录`，父目录须存在。输出应放在构建和受检源码目录之外，也不能复用旧的结果目录。
 
-`report.json` 记录启动时的 Git HEAD、工作树是否有未提交改动、Node 版本、构建目录摘要和每项运行状态。摘要用于发现运行期间产物变化，无法单独证明构建来自哪份源码。非 Git 源码包的检出信息为空。每项的输出在同名目录和同名日志中。
+加 `--build` 时会先执行普通 `npm run build`，覆盖原有 `dist` 和相应的本地生成资源。它会将强制演示开关设为关闭，构建记录保存在同目录的 `build.log`。构建失败或未重写入口时不会启动浏览器。省略此参数可继续复用已有构建。`all` 按列出的顺序执行全部验收组，包含 Electron。
+
+`report.json` 记录启动时的 Git HEAD、工作树是否有未提交改动、Node 版本、源码与构建目录摘要和每项运行状态。非 Git 源码包的检出信息为空。每项的输出在同名目录和同名日志中。
+
+源码摘要覆盖前端入口与源码、共享模块、服务端、验收脚本、管家演示数据及根部的 package、锁文件、TypeScript 和 Vite 配置。每个子进程结束后再次核对，内容变化会终止验收。该检查不追踪依赖目录、环境变量、所有生成资源，也不能识别在两个检查时点之间改动又恢复的内容。复用已有构建时，摘要无法单独证明构建来自哪份源码。
 
 单项超时上限为 10 分钟。一旦脚本失败、构建摘要或检出提交发生变化，本次验收以失败退出。后续项目保留为 `pending`。进程意外中断留下的 `running` 也不能计入通过。仅当总状态为 `passed` 且进程退出码为 0 时，所选脚本均已通过。真机、签名、生产部署与全量单测需另行验收。

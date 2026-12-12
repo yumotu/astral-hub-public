@@ -1,4 +1,4 @@
-// Run only reviewed, isolated verification scripts. No builds, production endpoints or device jobs.
+// Run reviewed, isolated verification scripts and optionally build the local app first.
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
@@ -91,6 +91,7 @@ const outputOnly = new Set([
 export function plan(groups) {
   const wanted = groups.length ? groups : ['core'];
   const names = wanted.flatMap((group) => {
+    if (group === 'all') return Object.values(suites).flat();
     if (!Object.hasOwn(suites, group))
       throw new Error('未知验收组 ' + group + '，请先运行 --list。');
     return suites[group];
@@ -110,24 +111,48 @@ export function plan(groups) {
   });
 }
 
-function digest(dist) {
-  if (!lstatSync(join(dist, 'index.html'), { throwIfNoEntry: false })?.isFile())
-    throw new Error('未找到 dist/index.html，请先 npm run build。');
+function hashPaths(root, paths) {
   const hash = createHash('sha256');
-  const visit = (dir) => {
-    for (const file of readdirSync(join(dist, dir)).sort()) {
-      const path = join(dir, file);
-      const absolute = join(dist, path);
-      const stat = lstatSync(absolute);
-      if (stat.isDirectory()) visit(path);
-      else if (stat.isFile()) {
-        hash.update(JSON.stringify([path.split(sep).join('/'), stat.size]));
-        hash.update(readFileSync(absolute));
-      } else throw new Error('dist 中只允许普通文件和目录。');
-    }
+  const visit = (path) => {
+    const absolute = join(root, path);
+    const stat = lstatSync(absolute, { throwIfNoEntry: false });
+    if (!stat) return;
+    if (stat.isDirectory()) {
+      for (const file of readdirSync(absolute).sort()) visit(join(path, file));
+    } else if (stat.isFile()) {
+      hash.update(JSON.stringify([path.split(sep).join('/'), stat.size]));
+      hash.update(readFileSync(absolute));
+    } else throw new Error('验收输入中只允许普通文件和目录。');
   };
-  visit('');
+  for (const path of paths) visit(path);
   return hash.digest('hex');
+}
+
+function digest(dist) {
+  if (
+    !lstatSync(dist, { throwIfNoEntry: false })?.isDirectory() ||
+    !lstatSync(join(dist, 'index.html'), { throwIfNoEntry: false })?.isFile()
+  )
+    throw new Error('未找到 dist/index.html，请先 npm run build。');
+  return hashPaths(dist, ['']);
+}
+
+const sourceFiles = [
+  'package.json',
+  'package-lock.json',
+  'tsconfig.json',
+  'vite.config.ts',
+  'web/index.html',
+  'web/src',
+  'shared',
+  'server',
+  'scripts/verification',
+  'demo/superagent/dataset.json',
+];
+
+function entryStamp(dist) {
+  const stat = lstatSync(join(dist, 'index.html'), { bigint: true, throwIfNoEntry: false });
+  return stat && [stat.dev, stat.ino, stat.ctimeNs, stat.mtimeNs].join(':');
 }
 
 function git(cwd, ...args) {
@@ -142,12 +167,15 @@ function git(cwd, ...args) {
   }
 }
 
-export function run(root, groups, output) {
+export function run(root, groups, output, { build = false } = {}) {
   const jobs = plan(groups);
-  const dist = join(realpathSync(root), 'dist');
-  if (!lstatSync(dist, { throwIfNoEntry: false })?.isDirectory())
-    throw new Error('需要本地 dist 构建目录，请先 npm run build。');
-  const baseline = digest(dist);
+  const checkout = realpathSync(root);
+  const dist = join(checkout, 'dist');
+  const existing = lstatSync(dist, { throwIfNoEntry: false });
+  if (existing && !existing.isDirectory()) throw new Error('dist 须为本地目录。');
+  if (build) jobs.unshift({ name: 'build', script: 'npm run build' });
+  const previous = build ? entryStamp(dist) : null;
+  const sourceSha256 = hashPaths(root, sourceFiles);
   const head = git(root, 'rev-parse', '--verify', 'HEAD');
   const status = git(root, 'status', '--porcelain');
   // These switches are for individual demos and debugging, never for a full suite.
@@ -167,7 +195,8 @@ export function run(root, groups, output) {
     ignoredOverrides,
     dirty: status === null ? null : Boolean(status),
     node: process.version,
-    distSha256: baseline,
+    sourceSha256,
+    distSha256: build ? null : digest(dist),
     status: 'running',
     startedAt: new Date().toISOString(),
     jobs: jobs.map(({ name, script }) => ({ name, script, status: 'pending' })),
@@ -178,6 +207,12 @@ export function run(root, groups, output) {
     folder = join(realpathSync(dirname(target)), basename(target));
     if (folder === dist || folder.startsWith(dist + sep))
       throw new Error('请勿将验收结果写入 dist。');
+    if (
+      sourceFiles.some(
+        (path) => folder === join(checkout, path) || folder.startsWith(join(checkout, path) + sep),
+      )
+    )
+      throw new Error('请勿将验收结果写入源码目录。');
     mkdirSync(folder, { mode: 0o700 });
   } else folder = mkdtempSync(join(tmpdir(), 'astral-offline-'));
   console.log('验收目录', folder);
@@ -195,15 +230,19 @@ export function run(root, groups, output) {
     console.log('[' + (i + 1) + '/' + jobs.length + ']', job.name);
     const fd = openSync(join(folder, row.log), 'wx');
     try {
-      const args = [
-        join(root, 'scripts/verification', job.script),
-        ...(job.outputOnly ? [] : [dist]),
-        join(folder, job.name),
-        ...job.flags,
-      ];
-      const result = spawnSync(process.execPath, args, {
+      const building = job.name === 'build';
+      const npm = env.npm_execpath;
+      const args = building
+        ? [...(npm ? [npm] : []), 'run', 'build']
+        : [
+            join(root, 'scripts/verification', job.script),
+            ...(job.outputOnly ? [] : [dist]),
+            join(folder, job.name),
+            ...job.flags,
+          ];
+      const result = spawnSync(building && !npm ? 'npm' : process.execPath, args, {
         cwd: root,
-        env,
+        env: building ? { ...env, VITE_FORCE_FULL_DEMO: '0' } : env,
         stdio: ['ignore', fd, fd],
         timeout: 600_000,
       });
@@ -211,7 +250,13 @@ export function run(root, groups, output) {
       row.signal = result.signal;
       if (result.error) throw result.error;
       if (result.status !== 0) throw new Error('子进程失败，请查看 ' + row.log);
-      if (digest(dist) !== baseline || git(root, 'rev-parse', '--verify', 'HEAD') !== head)
+      if (hashPaths(root, sourceFiles) !== sourceSha256)
+        throw new Error('验收期间源码发生变化，请重新构建并验收。');
+      if (building && previous === entryStamp(dist))
+        throw new Error('构建未生成新的 dist/index.html，停止验收。');
+      const current = digest(dist);
+      if (building) report.distSha256 = current;
+      if (current !== report.distSha256 || git(root, 'rev-parse', '--verify', 'HEAD') !== head)
         throw new Error('验收期间 dist 或检出提交发生变化，请重新构建并验收。');
       row.status = 'passed';
     } catch (error) {
@@ -233,15 +278,20 @@ export function run(root, groups, output) {
 if (import.meta.main) {
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === '--list') {
+    console.log('可选 --build 先构建。all 运行下列所有组，含 Electron。');
     for (const [key, names] of Object.entries(suites)) console.log(key, names.join(', '));
   } else {
     const position = args.indexOf('--out');
     if (position !== -1 && !args[position + 1]) throw new Error('--out 需要提供全新的输出目录。');
     const output = position === -1 ? undefined : args.splice(position, 2)[1];
-    const report = run(fileURLToPath(new URL('../../', import.meta.url)), args, output);
+    const buildAt = args.indexOf('--build');
+    if (buildAt !== -1) args.splice(buildAt, 1);
+    const report = run(fileURLToPath(new URL('../../', import.meta.url)), args, output, {
+      build: buildAt !== -1,
+    });
     if (report.status !== 'passed') {
       console.error(report.jobs.find((job) => job.status === 'failed')?.error);
       process.exitCode = 1;
-    } else console.log('通过', report.jobs.length, '项离线验收。');
+    } else console.log('通过', report.jobs.length, '项离线检查。');
   }
 }

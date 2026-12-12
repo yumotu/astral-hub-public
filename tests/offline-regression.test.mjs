@@ -25,12 +25,12 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
   const jobs = plan([
     'core',
     'core',
-    'inbox',
     'conversations',
     'pa',
     'explore',
     'learning',
     'workbench',
+    'inbox',
     'plans',
     'electron',
   ]);
@@ -47,6 +47,91 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
   for (const item of ['project-finder', 'project-brief', 'capture-inbox-filter'])
     assert.equal(workbench.find((job) => job.name === item)?.outputOnly, true);
   assert.deepEqual(workbench.find((job) => job.name === 'project-finder').flags, ['--live']);
+  assert.deepEqual(plan(['all', 'core']), jobs);
+});
+
+test('an explicit build replaces stale output and records a normal build before browser checks', (t) => {
+  const { root, out, install } = fixture(t);
+  const base = process.env.VITE_FORCE_FULL_DEMO;
+  t.after(() => {
+    if (base === undefined) delete process.env.VITE_FORCE_FULL_DEMO;
+    else process.env.VITE_FORCE_FULL_DEMO = base;
+  });
+  process.env.VITE_FORCE_FULL_DEMO = '1';
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({ scripts: { build: 'node build.mjs' } }),
+  );
+  writeFileSync(
+    join(root, 'build.mjs'),
+    `
+    import { writeFileSync } from 'node:fs';
+    if (process.env.VITE_FORCE_FULL_DEMO === '1') process.exit(7);
+    writeFileSync('dist/index.html', 'new bundle');
+  `,
+  );
+  install(
+    'pa-conversation-browser.mjs',
+    `
+    import { readFileSync } from 'node:fs';
+    if (readFileSync('dist/index.html', 'utf8') !== 'new bundle') process.exit(8);
+  `,
+  );
+  const result = run(root, [], out, { build: true });
+  assert.equal(result.status, 'passed');
+  assert.equal(result.jobs[0].name, 'build');
+  assert.equal(result.jobs[0].exitCode, 0);
+  assert.equal(result.jobs[0].log, 'build.log');
+  assert.match(result.distSha256, /^[0-9a-f]{64}$/);
+  assert.match(result.sourceSha256, /^[0-9a-f]{64}$/);
+  assert.equal(process.env.VITE_FORCE_FULL_DEMO, '1');
+});
+
+test('a failed build never runs a browser on the old dist', (t) => {
+  const { root, out } = fixture(t);
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({ scripts: { build: 'node failed.mjs' } }),
+  );
+  writeFileSync(join(root, 'failed.mjs'), 'process.exitCode = 7');
+  const report = run(root, [], out, { build: true });
+  assert.equal(report.status, 'failed');
+  assert.equal(report.distSha256, null);
+  assert.deepEqual(
+    report.jobs.map((job) => job.status),
+    ['failed', 'pending', 'pending', 'pending', 'pending'],
+  );
+});
+
+test('an exit-zero build must still regenerate the entry before using a previously built directory', (t) => {
+  const { root, out } = fixture(t);
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({ scripts: { build: 'node --version' } }),
+  );
+  const report = run(root, [], out, { build: true });
+  assert.equal(report.status, 'failed');
+  assert.equal(report.jobs[0].exitCode, 0);
+  assert.match(report.jobs[0].error, /index.html/);
+  assert.equal(report.distSha256, null);
+  assert.equal(report.jobs[1].status, 'pending');
+});
+
+test('a source edit during verification invalidates the current run even with the same dist and HEAD', (t) => {
+  const { root, out, install } = fixture(t);
+  mkdirSync(join(root, 'web/src'), { recursive: true });
+  writeFileSync(join(root, 'web/src/Page.tsx'), 'initial');
+  install(
+    'explore-browser.mjs',
+    `
+    import { writeFileSync } from 'node:fs';
+    writeFileSync('web/src/Page.tsx', 'changed');
+  `,
+  );
+  const report = run(root, [], out);
+  assert.equal(report.status, 'failed');
+  assert.match(report.jobs[1].error, /源码/);
+  assert.equal(report.jobs[2].status, 'pending');
 });
 
 test('offline jobs ignore local matrix filters and alternate checkouts without mutating the parent', (t) => {
@@ -91,6 +176,7 @@ test('offline jobs ignore local matrix filters and alternate checkouts without m
 test('the runner preserves argument order, protects dist and refuses to mix earlier results', (t) => {
   const { root, out } = fixture(t);
   assert.throws(() => run(root, [], 'dist/reports'), /dist/);
+  assert.throws(() => run(root, [], 'scripts/verification/reports'), /源码/);
   const report = run(root, [], 'results');
   assert.equal(report.status, 'passed');
   const argv = (name) => JSON.parse(readFileSync(join(out, name + '.log'), 'utf8'));
