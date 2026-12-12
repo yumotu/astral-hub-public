@@ -49,6 +49,9 @@ async function run(browser, width, height) {
   }));
   const firstExecutors = Promise.withResolvers();
   const alternate = app.server.replace('127.0.0.1', 'localhost');
+  // Deliberately reuse the same ID and baseline in both accounts and both server identities.
+  const memory = { id: randomUUID(), key: '合成印象', content: '原始记录', revision: 1, kind: 'inference' };
+  let unavailable = false;
   let listGate, sendGate, delegate, reject = false, archived = false;
   const other = { ...app.owner.user, role: 'user', id: randomUUID(), username: 'second' };
   page.on('pageerror', (error) => errors.push(error.message));
@@ -67,6 +70,18 @@ async function run(browser, width, height) {
     const json = (json, status = 200) => route.fulfill({ json, status, headers });
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (pathname === '/api/auth/logout') return json({ ok: true });
+    if (pathname === '/api/personal-agent/timeline') {
+      const now = new Date().toISOString();
+      const item = {
+        id: memory.id, title: memory.key, kind: 'memory', reason: '工作区切换', occurredAt: now,
+        sourceRef: { type: 'memory', id: memory.id }, action: { type: 'open-memory' },
+      };
+      return json({ asOf: now, items: [item], next: null, sources: { memory: 'ok' } });
+    }
+    if (pathname === '/api/memory/' + memory.id) {
+      if (req.method() !== 'GET') errors.push('unexpected memory write');
+      return unavailable ? json({error:'记忆暂不可用'}, 503) : json({memory});
+    }
     if (pathname === '/api/auth/login') {
       const username = req.postDataJSON().username;
       return json({ ...app.owner, user: username === 'second' ? other : app.owner.user });
@@ -156,6 +171,30 @@ async function run(browser, width, height) {
       [localStorage, sessionStorage].some((s) => JSON.stringify(s).includes(marker)), value), false);
   };
   const shot = (stage) => page.screenshot({ path: join(output, stage + '-' + width + '.png') });
+  async function inspectMemory(expected, edit) {
+    await button(root, '回忆').click();
+    const timeline = page.getByRole('dialog', { name: '回忆', exact: true });
+    await button(timeline, '打开原记录：合成印象').click();
+    const detail = page.getByRole('dialog', { name: '合成印象' });
+    const field = detail.getByRole('textbox', { name: '记忆内容' });
+    if (unavailable) {
+      await detail.getByText(/记忆暂不可用/).waitFor();
+      assert.equal(await field.count(), 0);
+      assert.ok(!(await detail.innerText()).includes(expected));
+      unavailable = false;
+      await button(detail, '重新读取').click();
+    }
+    await field.waitFor();
+    assert.equal(await field.inputValue(), expected);
+    if (edit) {
+      await field.fill(edit);
+      await noStorage(edit);
+    }
+    await page.keyboard.press('Escape');
+    await detail.waitFor({ state: 'hidden' });
+    await page.keyboard.press('Escape');
+    await timeline.waitFor({ state: 'hidden' });
+  }
   const conversation = (index) => preferences('持续对话', index === null ? '' : conversations[index].id);
   const mode = (value) => preferences('发送方式', value);
   const runtime = (value) => preferences('执行器', value);
@@ -340,20 +379,30 @@ async function run(browser, width, height) {
     await mode('conversation');
     checks.push('unknown delegation never replayed, exact snapshot, reload clears drafts');
 
+    await inspectMemory(memory.content, '未提交的记忆甲');
+    await roundTrip('');
+    unavailable = true;
+    await inspectMemory('未提交的记忆甲');
     await input.fill('退出前的合成草稿');
     await noStorage('退出前的合成草稿');
     await relogin('second');
+    await inspectMemory(memory.content, '另一个工作区的记忆乙');
     await input.fill('另一个账号的合成草稿');
     await relogin(app.owner.user.username);
+    await inspectMemory(memory.content);
+    checks.push('memory drafts restore after a successful read only and clear on account change');
     await expectText('');
     await conversation(0);
     await expectText('');
     assert.equal(posts.length, 6);
     checks.push('sign out, switch account, original account signs in again');
     await input.fill('服务器甲的草稿');
+    await inspectMemory(memory.content, '仅在服务器甲');
     await relogin(app.owner.user.username, alternate);
+    await inspectMemory(memory.content, '仅在服务器乙');
     await input.fill('服务器乙的草稿');
     await relogin(app.owner.user.username);
+    await inspectMemory(memory.content);
     await conversation(0);
     await expectText('');
     assert.equal(posts.length, 6);

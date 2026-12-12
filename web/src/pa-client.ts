@@ -1277,6 +1277,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       body: h(MemoryRecord, {
         key: id,
         id,
+        drafts: (drafts.memories ??= new Map()),
         request,
         onUpdated: () => {
           setMemory(current => current?.sourceRef.id === id ? null : current);

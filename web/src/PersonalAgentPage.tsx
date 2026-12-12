@@ -1,4 +1,4 @@
-import { Fragment, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { lazyPage } from './shell/lazy-page';
 import {
   ArrowRight,
@@ -559,10 +559,12 @@ function PersonalAgentDemo({
 
 export function MemoryRecord({
   id,
+  drafts,
   request,
   onUpdated,
 }: {
   id: string;
+  drafts: NonNullable<PaDrafts['memories']>;
   request: PaRequest;
   onUpdated: () => void;
 }) {
@@ -576,6 +578,16 @@ export function MemoryRecord({
   const [busy, setBusy] = useState(false);
   const mounted = useRef<AbortController | null>(null);
   const path = '/memory/' + encodeURIComponent(id);
+
+  // Keep edits only in the signed-in workspace. A failed initial read must
+  // neither reveal nor overwrite an existing draft.
+  useLayoutEffect(() => {
+    if (deleted) drafts.delete(id);
+    else if (record?.id === id) {
+      if (content === record.content) drafts.delete(id);
+      else drafts.set(id, { content, revision: record.revision, compare });
+    }
+  }, [drafts, id, record, content, deleted, compare]);
 
   async function run(action: 'GET' | 'PATCH' | 'DELETE') {
     const controller = mounted.current;
@@ -602,10 +614,14 @@ export function MemoryRecord({
         if (result.memory?.id !== id) throw new Error('此记忆已不可见。');
         setRecord(result.memory);
         const reloading = action === 'GET' && record?.id === id;
-        setCompare(reloading && record.content !== result.memory.content);
+        const restored = action === 'GET' && !record ? drafts.get(id) : undefined;
+        setCompare(restored
+          ? restored.compare || restored.revision !== result.memory.revision
+          : reloading && (compare || record.content !== result.memory.content));
         // A delayed PATCH only acknowledges the submitted text. During a
         // conflict refresh, use the old saved text as the clean baseline.
         setContent((current) => {
+          if (restored) return restored.content;
           const baseline = reloading ? record.content : content;
           return current === baseline ? result.memory.content : current;
         });
@@ -646,12 +662,16 @@ export function MemoryRecord({
       {!record && busy && <p role="status">正在打开…</p>}
       {record && (
         <>
-          {compare && content !== record.content && (
+          {content !== record.content && (
             <div className="pa-notice" role="status">
-              已保留你的草稿。请对照最新内容，再决定是否保存。
-              <p>{record.content}</p>
-              <button type="button" disabled={busy} onClick={() => setContent(record.content)}>
-                使用最新内容
+              {compare ? '已保留你的草稿。请对照最新内容，再决定是否保存。' : '草稿仅在本次登录期间保留。'}
+              {compare && <p>{record.content}</p>}
+              <button type="button" disabled={busy} onClick={() => {
+                setContent(record.content);
+                setCompare(false);
+                setRemoving(false);
+              }}>
+                {compare ? '使用最新内容' : '放弃草稿'}
               </button>
             </div>
           )}

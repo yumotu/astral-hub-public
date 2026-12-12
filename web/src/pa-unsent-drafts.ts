@@ -5,6 +5,7 @@ import type { AgendaDrafts } from './agenda-draft';
 // Created by one signed-in Workspace. No persistent storage, files or credentials.
 export type PaDrafts = {
   agenda?: AgendaDrafts;
+  memories?: Map<string, { content: string; revision: number; compare: boolean }>;
   entries: Map<string, Draft>;
   resume?: { runtime: Runtime | ''; computer: string };
 };
