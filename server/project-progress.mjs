@@ -113,6 +113,9 @@ export function createProjectProgress(db, { targets, now = Date.now }) {
   const nextCaptures = db.prepare(
     'SELECT * FROM assistant_progress_captures WHERE owner=? AND project_id=? AND seq<? ORDER BY seq DESC LIMIT ?',
   );
+  const captureById = db.prepare(
+    'SELECT * FROM assistant_progress_captures WHERE owner=? AND project_id=? AND id=?',
+  );
   const captureCursor = db.prepare(
     'SELECT seq FROM assistant_progress_captures WHERE owner=? AND project_id=? AND id=?',
   );
@@ -274,6 +277,16 @@ export function createProjectProgress(db, { targets, now = Date.now }) {
     if (url.pathname === base + '/captures' && req.method === 'POST') {
       const { item, replayed } = await capture(actor, await body(req, { maxBytes: 32 * 1024 }));
       json(replayed ? 200 : 201, { item });
+      return true;
+    }
+    const detail = /^\/api\/assistant\/project-progress\/projects\/([^/]+)\/captures\/([^/]+)$/.exec(url.pathname);
+    if (detail && req.method === 'GET') {
+      const projectId = projectProgressId.parse(detail[1]);
+      const id = projectCaptureCursor.parse(detail[2]);
+      await getIdentity(actor, projectId);
+      const row = captureById.get(actor.id, projectId, id);
+      if (!row) throw fail(404, '捕获记录不存在或当前账号无法查看。');
+      json(200, { item: captureView(row) });
       return true;
     }
     const match = /^\/api\/assistant\/project-progress\/projects\/([^/]+)(?:\/(confirm|captures))?$/.exec(url.pathname);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -31,7 +31,7 @@ import { api } from './data';
 import { useBackLayer } from './back-navigation';
 import { localAgendaDate, type AgendaItem } from './SuperAgentAgenda';
 import { PageSectionPanel } from './PageSectionPanel';
-import { ProjectProgressPanel } from './ProjectProgressPanel';
+import { ProjectProgressPanel, type CaptureDestination } from './ProjectProgressPanel';
 import { useMediaQuery } from './use-media-query';
 import type { Settings } from './types';
 
@@ -502,7 +502,12 @@ function realWorkbenchData(payload: {
   };
 }
 
-export function MailSchedulePage({ settings, openMail, openConversation, openPersonal }: {
+// A retained navigation prop must not reopen a closed receipt, even after a tab remount.
+// Another click creates a fresh object, including for the same record.
+const consumedCaptures = new WeakSet<CaptureDestination>();
+
+export function MailSchedulePage({ settings, openMail, openConversation, openPersonal, initialCapture }: {
+  initialCapture?: CaptureDestination;
   settings: Settings;
   openMail: () => void;
   openConversation?: (id: string, title: string, origin?: ConversationRun['origin']) => void;
@@ -529,6 +534,20 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
   const drawer = useRef<HTMLElement>(null);
   const drawerOpener = useRef<HTMLButtonElement>(null);
   const drawerOpen = selectedTask !== null;
+  const captureScope = useMemo(() => ({}), [settings.url, settings.sessionToken]);
+  const [capture, setCapture] = useState(() =>
+    initialCapture && !consumedCaptures.has(initialCapture)
+      ? { scope: captureScope, target: initialCapture } : undefined,
+  );
+  useLayoutEffect(() => {
+    if (!initialCapture || consumedCaptures.has(initialCapture)) return;
+    consumedCaptures.add(initialCapture);
+    setView('overview');
+    setDrawerLeaving(false);
+    setSelectedTask(null);
+    setCapture({ scope: captureScope, target: initialCapture });
+  }, [initialCapture, captureScope]);
+
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
   useEffect(() => {
@@ -826,7 +845,9 @@ export function MailSchedulePage({ settings, openMail, openConversation, openPer
               {overviewMetrics}
             </details>
           ) : overviewMetrics}
-          <ProjectProgressPanel settings={settings} compactFirstScreen={compactFirstScreen} />
+          <ProjectProgressPanel settings={settings} compactFirstScreen={compactFirstScreen}
+            destination={capture?.scope === captureScope ? capture.target : undefined}
+            onCloseDestination={() => setCapture(undefined)} />
 
           <div className="workbench-screen-grid">
             <section className="mail-schedule-panel mail-schedule-timeline-panel">

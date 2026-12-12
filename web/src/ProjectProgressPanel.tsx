@@ -37,6 +37,14 @@ type Project = {
 };
 type Draft = Pick<Project, 'revision' | 'version' | 'commit' | 'nextStep'> & { stages: StageInput[] };
 type Capture = { id: string; captureId: string; projectId: string; title: string; text: string; createdAt: string };
+export type CaptureDestination = Pick<Capture, 'projectId' | 'captureId' | 'id'>;
+type Receipt = { request: CaptureDestination } & ({ item: Capture } | { error: string });
+type ProgressProps = {
+  settings: Settings;
+  compactFirstScreen: boolean;
+  destination?: CaptureDestination;
+  onCloseDestination: () => void;
+};
 type CapturePage = { items: Capture[]; nextCursor: string | null };
 type Screen = 'details' | 'create' | 'edit' | 'confirm' | 'captures';
 
@@ -229,21 +237,21 @@ function DraftFields({ draft, onChange }: { draft: Draft; onChange: (draft: Draf
   </>;
 }
 
-export function ProjectProgressPanel({ settings, compactFirstScreen }: { settings: Settings; compactFirstScreen: boolean }) {
-  const { url, sessionToken } = settings;
+export function ProjectProgressPanel(props: ProgressProps) {
+  const { url, sessionToken } = props.settings;
   if (!sessionToken) return <section className="project-progress-panel" aria-label="项目进度">
     <h2>项目进度</h2>
     <p className="project-progress-muted">登录账号后即可查看和维护项目进度。</p>
   </section>;
-  return <AccountProgress key={JSON.stringify([url, sessionToken])} settings={settings} compactFirstScreen={compactFirstScreen} />;
+  return <AccountProgress key={JSON.stringify([url, sessionToken])} {...props} />;
 }
 
-function AccountProgress({ settings, compactFirstScreen }: { settings: Settings; compactFirstScreen: boolean }) {
+function AccountProgress({ settings, compactFirstScreen, destination, onCloseDestination }: ProgressProps) {
   const [account] = useState(() => ({ ...settings, token: '' }));
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [selectedId, selectProject] = useState('');
   const [loadError, setLoadError] = useState('');
-  const [screen, setScreen] = useState<Screen | null>(null);
+  const [panelScreen, setScreen] = useState<Screen | null>(null);
   const [returnTo, setReturnTo] = useState<'details' | null>(null);
   const [editors, setEditors] = useState<Record<string, { draft: Draft; conflict: boolean }>>({});
   const [stageId, setStageId] = useState('');
@@ -264,7 +272,15 @@ function AccountProgress({ settings, compactFirstScreen }: { settings: Settings;
   const detailsAction = useRef<string | undefined>(undefined);
   const editField = useRef<string | undefined>(undefined);
 
-  const project = projects?.find(item => item.id === selectedId) ?? projects?.[0];
+  const [receipt, setReceipt] = useState<Receipt>();
+  const [attempt, setAttempt] = useState(0);
+  // Finish an explicit project write before replacing its screen with a read-only receipt.
+  const request = busy ? undefined : destination;
+  const screen = request ? 'receipt' : panelScreen;
+  const result = receipt?.request === request ? receipt : undefined;
+  const project = request
+    ? projects?.find(item => item.id === request.projectId)
+    : projects?.find(item => item.id === selectedId) ?? projects?.[0];
   const editor = project ? editors[project.id] : undefined;
   const draft = editor?.draft;
   const conflict = !!editor?.conflict;
@@ -273,12 +289,54 @@ function AccountProgress({ settings, compactFirstScreen }: { settings: Settings;
   const dialogOpen = screen !== null;
 
   useEffect(() => {
+    if (!request && projects) return;
     const controller = new AbortController();
-    void api<{ projects: Project[] }>(account, endpoint, undefined, 'GET', false, { signal: controller.signal })
-      .then(data => { if (!controller.signal.aborted) setProjects(data.projects); })
-      .catch(error => { if (!controller.signal.aborted) setLoadError(errorMessage(error)); });
+    const options = { signal: controller.signal, fresh: true };
+    if (request) {
+      captureRequest.current?.abort();
+      captureRequest.current = null;
+      opener.current = null;
+      setScreen(null);
+      setReturnTo(null);
+      setActionError('');
+      setNotice('');
+      setReceipt(undefined);
+    }
+    async function load() {
+      const { projects: latest } = await api<{ projects: Project[] }>(account, endpoint, undefined, 'GET', false, options);
+      if (options.signal.aborted) return;
+      setProjects(latest);
+      setLoadError('');
+      if (!request) return;
+      const { projectId, captureId, id } = request;
+      if (![projectId, captureId, id].every(value => typeof value === 'string' && /^[a-zA-Z0-9_-]+$/.test(value))) {
+        setReceipt({ request, error: '项目回执不完整，无法定位捕获记录。' });
+        return;
+      }
+      if (!latest.some(item => item.id === projectId)) {
+        setReceipt({ request, error: '项目不存在或当前账号已无权查看。' });
+        return;
+      }
+      const { item } = await api<{ item: Capture }>(
+        account, projectPath(projectId) + '/captures/' + encodeURIComponent(id), undefined, 'GET', false, options,
+      );
+      if (options.signal.aborted) return;
+      if (!item || item.projectId !== projectId || item.id !== id || item.captureId !== captureId ||
+        ![item.title, item.text, item.createdAt].every(value => typeof value === 'string' && value.trim())) {
+        setReceipt({ request, error: '捕获记录与回执不一致，未展示内容。' });
+        return;
+      }
+      selectProject(projectId);
+      setReceipt({ request, item });
+    }
+    void load().catch(error => {
+      if (options.signal.aborted) return;
+      if (!request) setLoadError(errorMessage(error));
+      else setReceipt({ request, error: [401, 403, 404].includes(error?.status)
+        ? '捕获记录不存在或当前账号已无权查看。' : '暂时无法读取捕获记录，请稍后重试。' });
+    });
     return () => controller.abort();
-  }, [account]);
+  }, [account, request, attempt]);
 
   useEffect(() => {
     let request: AbortController | undefined;
@@ -332,7 +390,7 @@ function AccountProgress({ settings, compactFirstScreen }: { settings: Settings;
       : undefined;
     (target ?? dialogHeading.current)?.focus({ preventScroll: true });
     if (screen === 'details') detailsAction.current = undefined;
-  }, [screen]);
+  }, [screen, request, attempt]);
 
   useEffect(() => () => captureRequest.current?.abort(), []);
 
@@ -341,6 +399,11 @@ function AccountProgress({ settings, compactFirstScreen }: { settings: Settings;
     captureRequest.current?.abort();
     captureRequest.current = null;
     setActionError('');
+    if (request) {
+      setReceipt(undefined);
+      onCloseDestination();
+      return;
+    }
     if (returnTo) {
       setScreen(returnTo);
       setReturnTo(null);
@@ -354,7 +417,7 @@ function AccountProgress({ settings, compactFirstScreen }: { settings: Settings;
   function wrapDialogFocus(event: KeyboardEvent<HTMLDialogElement>) {
     if (event.key !== 'Tab') return;
     const controls = [...event.currentTarget.querySelectorAll<HTMLElement>(
-      'button:enabled, input:enabled, textarea:enabled, select:enabled, summary',
+      'button:enabled, input:enabled, textarea:enabled, select:enabled, summary, [tabindex="0"]',
     )].filter(node => node.getClientRects().length && node.tabIndex >= 0);
     const first = controls[0];
     const last = controls.at(-1);
@@ -546,7 +609,7 @@ function AccountProgress({ settings, compactFirstScreen }: { settings: Settings;
   }
 
   const detailActions = { onEdit: startEdit, onConfirm: beginConfirm, onCaptures: openCaptures };
-  const screenTitle = screen === 'create' ? '新建项目' : screen === 'edit' ? '编辑项目进度'
+  const screenTitle = screen === 'receipt' ? '捕获记录' : screen === 'create' ? '新建项目' : screen === 'edit' ? '编辑项目进度'
     : screen === 'confirm' ? '人工确认阶段' : screen === 'captures' ? '捕获内容' : '项目详情';
 
   return <section className="project-progress-panel" aria-labelledby="project-progress-title">
@@ -559,7 +622,8 @@ function AccountProgress({ settings, compactFirstScreen }: { settings: Settings;
         </button>
       </div>}
     </header>
-    {loadError ? <div className="project-progress-message" role="alert">
+    {request && (!result || 'error' in result) ? null
+      : loadError ? <div className="project-progress-message" role="alert">
       <p>{loadError}</p><button type="button" className="secondary" disabled={busy} onClick={retry}>重试读取项目</button>
     </div> : !projects ? <p className="project-progress-muted" role="status">正在读取项目…</p>
       : !project ? <p className="project-progress-muted">暂无项目。新建项目后即可记录下一步、阶段和证据。</p>
@@ -595,8 +659,18 @@ function AccountProgress({ settings, compactFirstScreen }: { settings: Settings;
         <h3 id="project-progress-dialog-title" tabIndex={-1} ref={dialogHeading}>{screenTitle}</h3>
       </header>
       <div className="project-progress-dialog-body" key={screen}>
-        {actionError && <p className="project-progress-message" role="alert">{actionError}</p>}
-        {notice && screen && <p className="project-progress-message" role="status">{notice}</p>}
+        {request && (!result ? <p className="project-progress-muted" role="status">正在读取捕获记录…</p>
+          : 'error' in result ? <div className="project-progress-captures">
+            <p className="project-progress-message" role="alert">{result.error}</p>
+            <button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>重试读取捕获</button>
+          </div> : <article className="project-progress-captures project-progress-receipt" tabIndex={0} aria-label="捕获正文">
+            <span className="project-progress-muted">{project?.name} · 只读</span>
+            <h4>{result.item.title}</h4>
+            <time dateTime={result.item.createdAt}>{displayDate(result.item.createdAt)}</time>
+            <p>{result.item.text}</p>
+          </article>)}
+        {!request && actionError && <p className="project-progress-message" role="alert">{actionError}</p>}
+        {!request && notice && screen && <p className="project-progress-message" role="status">{notice}</p>}
         {screen === 'details' && project && <ProjectDetails project={project} {...detailActions} />}
         {screen === 'create' && <form className="project-progress-form" onSubmit={createProject}>
           <fieldset disabled={busy}>
