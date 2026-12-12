@@ -137,6 +137,50 @@
 }
 .sa-agenda-review .sa-personal-action:hover:not(:disabled) { background: var(--surface-state); }
 .sa-planning-tabs button:disabled { opacity: .55; cursor: default; }
+.sa-planning-tabs .sa-agenda-search { margin-inline-start: auto; }
+.sa-agenda-find {
+  width: min(430px, calc(100vw - 24px));
+  max-height: calc(100dvh - 36px);
+  padding: 18px;
+  border: 0;
+  border-radius: var(--radius-card);
+  color: var(--text);
+  background: var(--surface-content);
+  font-size: 14px;
+  overscroll-behavior: contain;
+}
+.sa-agenda-find[open] { display: flex; flex-direction: column; gap: 12px; }
+.sa-agenda-find::backdrop { background: rgb(8 16 33 / 42%); }
+.sa-agenda-find header, .sa-agenda-find-meta, .sa-agenda-find-meta label {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+}
+.sa-agenda-find header { font-size: 16px; }
+.sa-agenda-find > input {
+  flex: none;
+  min-width: 0;
+  width: 100%;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--surface-group);
+  font-size: 16px;
+}
+.sa-agenda-find-list { display: grid; gap: 6px; overflow: auto; overscroll-behavior: contain; }
+.sa-agenda-find-list button {
+  display: grid;
+  min-width: 0;
+  padding: 12px;
+  gap: 4px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  background: var(--surface-group);
+  border-radius: var(--radius-control);
+}
+.sa-agenda-find-list button:is(:hover, :focus-visible) { background: var(--surface-state); outline-offset: -3px; }
+.sa-agenda-find-list :is(small,span), .sa-agenda-find-meta, .sa-agenda-find p { color: var(--text-secondary); font-size: 13px; }
+.sa-agenda-find-list span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .sa-planning-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

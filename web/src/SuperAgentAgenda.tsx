@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { CalendarDays, Check, ChevronLeft, ChevronRight, ListTodo, Plus } from 'lucide-react';
+import { CalendarDays, Check, ChevronLeft, ChevronRight, ListTodo, Plus, Search } from 'lucide-react';
+import { AgendaFind } from './AgendaFind';
 import { api } from './data';
 import {
   agendaFields, forgetAgenda, itemDraft, matchesDraft, mergeAgendaDraft, rememberAgenda, resumeAgenda,
@@ -59,6 +60,8 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
   const month = day.slice(0, 7);
   const bounds = monthBounds(month);
   const [view, setView] = useState<View>(saved?.view ?? 'calendar');
+  const [finding, setFinding] = useState(false);
+  useEffect(() => { setFinding(false); }, [active, focusId, settings.sessionToken, settings.url]);
   const [items, setItems] = useState<AgendaItem[]>(() => demo ? superagentDemoData.agenda as AgendaItem[] : []);
   const [draft, setDraft] = useState<AgendaDraft | null>(saved?.draft ?? null);
   const [review, setReview] = useState<{ message: string; latest?: AgendaItem } | undefined>(
@@ -297,6 +300,20 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     }, '已归档。', true);
   }
   const disabled = busy || loading || !signedIn;
+  const canFind = active && !disabled && !draft && (!targetId || focused.current?.id === targetId);
+  function selectResult(item: AgendaItem, snapshot: AgendaItem[]) {
+    if (!canFind) return;
+    setFinding(false);
+    setItems(snapshot);
+    const previous = resumeAgenda(store, item.id);
+    setDay(item.date ?? today);
+    setView(item.kind === 'todo' ? 'todos' : 'calendar');
+    openDraft(previous?.draft ?? itemDraft(item));
+    if (previous) {
+      if (previous.pending || previous.draft.revision !== item.revision) reviewVersion(previous.draft, item);
+      else setNotice('已恢复本次登录期间未保存的草稿。');
+    }
+  }
   async function reminderTask(action: () => Promise<unknown>) {
     setReminderBusy(true);
     setReminderError('');
@@ -390,7 +407,11 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
       <div className="sa-planning-tabs" role="group" aria-label="日程视图">
         <button type="button" aria-pressed={view === 'calendar'} disabled={!!draft && view !== 'calendar'} onClick={() => setView('calendar')}><CalendarDays size={15} />日历</button>
         <button type="button" aria-pressed={view === 'todos'} disabled={!!draft && view !== 'todos'} onClick={() => setView('todos')}><ListTodo size={15} />待办</button>
+        <button type="button" className="sa-agenda-search" aria-label="跨月查找" aria-haspopup="dialog" disabled={!canFind}
+          onClick={() => setFinding(true)}><Search size={15} />查找</button>
       </div>
+      {finding && canFind && <AgendaFind settings={settings} today={today} demoItems={demo ? items : undefined}
+        onSelect={selectResult} onClose={() => setFinding(false)} />}
       <div className="sa-planning-toolbar">
         <button type="button" className="sa-personal-action" aria-label="上个月" disabled={busy || !!draft} onClick={() => moveMonth(-1)}><ChevronLeft size={16} /></button>
         <strong>{bounds.year} 年 {bounds.number} 月</strong>
