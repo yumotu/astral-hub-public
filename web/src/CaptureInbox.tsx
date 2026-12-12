@@ -25,7 +25,7 @@ import {
   type CaptureOperation,
 } from '../../shared/capture-inbox.mjs';
 import { useBackLayer } from './back-navigation';
-import { isAgendaCapacityError } from '../../shared/agenda-capacity.mjs';
+import { isAgendaCapacityError, maxActiveItems } from '../../shared/agenda-capacity.mjs';
 import {
   captureFilters,
   filterCaptures,
@@ -47,7 +47,7 @@ type Props = {
   clearIncoming: (id: string) => void;
   request: CaptureRequest;
   agendaChanged?: () => void;
-  onOpenAgenda?: (id: string) => void;
+  onOpenAgenda?: (id?: string) => void;
   onOpenProject?: (target: Extract<CaptureDestination, { kind: 'project' }>) => void;
   children?: ReactNode;
 };
@@ -119,6 +119,7 @@ export function CaptureInbox({
   const [filter, setFilter] = useState<CaptureFilter>('all');
   const [sendingId, setSendingId] = useState('');
   const [outcomeId, setOutcomeId] = useState('');
+  const [capacityIds, setCapacityIds] = useState<Set<string>>(() => new Set());
   const busy = !!sendingId;
   const search = useRef<HTMLInputElement>(null);
   const firstIncoming = useRef<HTMLElement>(null);
@@ -254,6 +255,12 @@ export function CaptureInbox({
     const controller = new AbortController();
     submit.current = controller;
     setSendingId(item.id);
+    setCapacityIds(current => {
+      if (!current.has(item.id)) return current;
+      const next = new Set(current);
+      next.delete(item.id);
+      return next;
+    });
     setNotice('');
     setError('');
     try {
@@ -275,7 +282,13 @@ export function CaptureInbox({
         receipt = captureReceipt(prepared, result);
       } catch (cause) {
         if (controller.signal.aborted || operation.kind !== 'agenda' ||
-            !isObject(cause) || cause.status !== 409 || isAgendaCapacityError(cause)) throw cause;
+            !isObject(cause) || cause.status !== 409) throw cause;
+        if (isAgendaCapacityError(cause)) {
+          // Other tabs can have the same submission in flight. Preserve the
+          // original operation and let the user free a slot before retrying.
+          setCapacityIds(current => new Set(current).add(item.id));
+          return;
+        }
         // The legacy endpoint still rejects archived IDs. Resolve only if
         // the original create is confirmed, without creating a new event.
         const check = await request(path + '/creation-receipt', controller.signal, body)
@@ -491,7 +504,8 @@ export function CaptureInbox({
                   >
                     <h3>
                       {sourceLabel[item.source]} ·{' '}
-                      {complete ? '已完成' : staged ? '待确认提交结果' : '本机已保存'}
+                      {complete ? '已完成' : staged && capacityIds.has(item.id) ? '日程已满'
+                        : staged ? '待确认提交结果' : '本机已保存'}
                     </h3>
                     {retained && (
                       <p className="capture-inbox-kept">
@@ -510,7 +524,18 @@ export function CaptureInbox({
                       <div className="capture-inbox-actions">
                         <span>
                           {staged.title} · {operationLabel[staged.kind]}
+                          {staged.kind === 'agenda' && ' · ' + staged.date + ' ' + staged.time}
                         </span>
+                        {staged.kind === 'agenda' && capacityIds.has(item.id) && (
+                          <>
+                            <span role="alert">上次提交时已达 {maxActiveItems} 条上限。请先归档一条事项，再回到待整理重试。</span>
+                            {onOpenAgenda && <button type="button" disabled={!online || busy} onClick={() => {
+                              dialog.current?.close();
+                              closeInbox();
+                              onOpenAgenda();
+                            }}>整理日程</button>}
+                          </>
+                        )}
                         <button
                           type="button"
                           disabled={busy}

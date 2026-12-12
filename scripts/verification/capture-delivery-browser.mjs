@@ -95,6 +95,78 @@ async function action(label, run) {
   journal.push(label);
 }
 
+async function checkAgendaCapacity(errors) {
+  const path = '/api/superagent/agenda';
+  const read = async () => (await api(path)).result.items;
+  const removed = '仅归档此合成待办';
+  const create = async item => assert.equal((await api(path, { id: randomUUID(), ...item })).status, 201);
+  await create({ kind: 'todo', title: removed });
+  for (let n = (await read()).length; n < 500; n++)
+    await create({ kind: 'event', title: '容量 ' + n, date: '2099-11-01' });
+  assert.equal((await read()).length, 500);
+  const ctx = await context({ width: 320, height: 680 }, 'dark');
+  try {
+    await ctx.addInitScript(installShareBridge);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(7000);
+    page.on('pageerror', error => errors.push(error.message));
+    const posts = [];
+    page.on('request', req => {
+      if (req.method() === 'POST' && new URL(req.url()).pathname.startsWith(path))
+        posts.push([new URL(req.url()).pathname, req.postDataJSON()]);
+    });
+    await page.goto(app.server);
+    await page.waitForFunction(() => window.captureDeliveryBridge?.ready());
+    const id = randomUUID();
+    await page.evaluate(id => window.captureDeliveryBridge.share(id, '满额时收到的阅读笔记'), id);
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.assistant-composer textarea'))
+      .some(el => el.offsetWidth > 0 && el.value === '满额时收到的阅读笔记'));
+    const button = (root, name) => root.getByRole('button', { name, exact: true });
+    const open = page.locator('button.capture-inbox-trigger:visible').first();
+    await open.click();
+    const inbox = page.getByRole('dialog', { name: '待整理' });
+    await button(inbox, '保存到待整理').click();
+    await button(inbox, '转成提醒').click();
+    await inbox.getByLabel('日期').fill('2099-11-18');
+    await inbox.getByLabel('时间').fill('13:35');
+    await button(inbox, '确认创建提醒').click();
+    const manage = button(inbox, '整理日程');
+    await manage.waitFor();
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0][0], path);
+    assert.equal(posts[0][1].id, id);
+    assert.match(await inbox.innerText(), /2099-11-18 13:35/);
+    assert.ok(await inbox.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.screenshot({ path: join(output, 'agenda-full-320.png'), animations: 'disabled' });
+    await ctx.setOffline(true);
+    await inbox.getByText(/当前离线/).waitFor();
+    assert.ok(await manage.isDisabled());
+    await ctx.setOffline(false);
+    await manage.click();
+    await inbox.waitFor({ state: 'hidden' });
+    const agenda = page.getByRole('dialog', { name: '日程与待办' });
+    await button(agenda, '待办').click();
+    await button(agenda, '编辑 ' + removed).click();
+    await button(agenda, '归档').click();
+    await button(agenda, '确认归档').click();
+    await agenda.getByRole('form').waitFor({ state: 'hidden' });
+    assert.equal((await read()).length, 499);
+    await page.keyboard.press('Escape');
+    await agenda.waitFor({ state: 'hidden' });
+    await open.click();
+    assert.equal(posts.length, 1);
+    await button(inbox, '重试原请求').click();
+    await button(inbox, '查看日程').waitFor();
+    assert.equal(await manage.count(), 0);
+    assert.deepEqual(posts, [posts[0], posts[0]]);
+    const final = await read();
+    assert.equal(final.length, 500);
+    assert.equal(final.filter(row => row.id === id).length, 1);
+  } finally {
+    await ctx.close();
+  }
+}
+
 async function checkAgendaLink(width, height, errors) {
   const ctx = await context({ width, height }, width < 500 ? 'dark' : 'light');
   await ctx.addInitScript(installShareBridge);
@@ -213,7 +285,16 @@ try {
     // Offline delivery hands the draft to the preparation shell. Its header
     // replaces the ordinary conversation's initially visible actions.
     const draft = page.getByRole('region', { name: '准备中的对话消息' });
-    await draft.waitFor();
+    try {
+      await draft.waitFor();
+    } catch (error) {
+      await page.screenshot({ path: join(output, 'offline-failed.png'), animations: 'disabled' });
+      console.error('Offline entry', {
+        online: await page.evaluate(() => navigator.onLine),
+        offlineScriptCount: offlineScripts.length, errors,
+      });
+      throw error;
+    }
     assert.equal(await draft.locator('.capture-inbox-text').textContent(), text);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.screenshot({ path: join(output, 'offline-share.png'), animations: 'disabled' });
@@ -325,6 +406,8 @@ try {
     await action(width + 'px 离线禁用查看，联网精确打开已改期日程，归档后不重建',
       () => checkAgendaLink(width, height, errors));
   }
+  await action('320px 满额后手动归档腾位，返回待整理原号重试，最终仅创建一条提醒',
+    () => checkAgendaCapacity(errors));
   assert.equal(externalOrigins.has('https://example.invalid'), false, '原文链接不可自动请求');
   assert.deepEqual(errors, []);
   await writeFile(join(output, 'result.json'), JSON.stringify({ passed: journal, externalOrigins: [...externalOrigins] }, null, 2) + '\n');
