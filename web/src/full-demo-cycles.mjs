@@ -66,6 +66,14 @@ export function createDemoCycles(dataset, tasks, agendaItems) {
     if (!match) return;
     const [, id, action] = match;
     synchronize();
+    if (path === '/api/superagent/cycles/reports' && method === 'GET') {
+      const cursors = url.searchParams.getAll('before');
+      if (cursors.length !== 1 || !cursors[0]) return fail(400, '请选择上一页的运行记录。');
+      const anchor = state.runs.findIndex(run => run.id === cursors[0]);
+      if (anchor === -1) return fail(404, '历史记录已变化，请返回最近运行。');
+      const runs = state.runs.slice(anchor + 1, anchor + 51);
+      return reply({ runs, nextReport: state.runs.length > anchor + 51 ? runs[49].id : null });
+    }
     if (!id && method === 'GET') {
       const target = url.searchParams.get('run');
       const runs = state.runs.slice(0, 50);
@@ -74,7 +82,8 @@ export function createDemoCycles(dataset, tasks, agendaItems) {
         if (!requested) return fail(404, '周期报告不存在。');
         runs.push(requested);
       }
-      return reply({ plans: state.plans, runs, templates: state.templates });
+      const nextReport = state.runs.length > 50 ? runs[49].id : null;
+      return reply({ plans: state.plans, runs, nextReport, templates: state.templates });
     }
     const lookup = key => state.plans.find(p => p.id === key);
     const existing = id && lookup(id);

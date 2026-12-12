@@ -110,6 +110,28 @@ test('演示简报保存和生成都返回完整快照，保留指定记录并�
   assert.equal((await session()(path)).data.runs.length, 1);
 });
 
+test('cycle report browsing in the full demo does not generate a fresh report', async () => {
+  const ask = session();
+  const path = '/superagent/cycles';
+  const id = crypto.randomUUID();
+  const plan = { id, name: '历史计划', template: 'custom', prompt: '合成演示记录',
+    cadence: 'daily', time: '07:30', timezone: 'Asia/Shanghai', enabled: true,
+    target: { kind: 'server', runtime: 'DPH', projectId: null } };
+  assert.equal((await ask(path, 'POST', plan)).status, 201);
+  const ids = [];
+  for (let i = 0; i < 52; i++)
+    ids.unshift((await ask(path + '/' + id + '/run', 'POST', { id: crypto.randomUUID() })).data.run.id);
+  const head = (await ask(path + '?run=' + ids[51])).data;
+  assert.equal(head.nextReport, ids[49]);
+  const link = path + '/reports?before=' + head.nextReport;
+  const page = await ask(link);
+  assert.equal(page.status, 200);
+  assert.deepEqual(page.data.runs.slice(0, 2).map(r => r.id), ids.slice(50));
+  assert.equal(page.data.nextReport, null);
+  assert.deepEqual(await ask(link), page);
+  assert.equal((await session()(link)).status, 404);
+});
+
 test('cycle demo checks one-off dates, revisions and manual IDs, retains reports and isolates resets', async () => {
   const ask = session();
   const path = '/superagent/cycles';

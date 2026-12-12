@@ -66,6 +66,7 @@ const suites = {
     'agenda-limit',
     'agenda-calendar-export',
     'cycle-editor',
+    'cycle-history',
     'cycle-receipts',
   ],
   electron: ['workbench-first-screen-electron'],

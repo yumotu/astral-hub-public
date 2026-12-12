@@ -8,6 +8,42 @@ import { createApp } from '../server/index.mjs';
 import { cycleOccurrence } from '../shared/cycle-timing.mjs';
 import { cycleSummary } from '../server/personal-schedules.mjs';
 const day = 86400000;
+test('cycle history reads stable fifty-row pages by owner without dispatch or reconciliation', async (t) => {
+  const f = await fixture(t);
+  const db = f.app.store.db;
+  const path = '/superagent/cycles';
+  const plan = await f.plan({ enabled: false });
+  const insert = db.prepare(`INSERT INTO personal_schedule_runs
+    (owner,id,plan_id,slot,task_id,status,scheduled_at,config,notified)
+    VALUES(?,?,?,?,?,?,?,?,1)`);
+  const add = (at, status = 'succeeded') => {
+    const id = randomUUID();
+    insert.run(f.owner.user.id, id, plan.id, id, randomUUID(), status, at, JSON.stringify(plan));
+    return id;
+  };
+  const ids = Array.from({ length: 103 }, (_, i) => add(1700000000000 + Math.floor(i / 7))).reverse();
+  const latest = await f.req(path + '?run=' + ids[101]);
+  assert.deepEqual(latest.runs.map(r => r.id), [...ids.slice(0, 50), ids[101]]);
+  assert.equal(latest.nextReport, ids[49], 'a pinned notification cannot move the page boundary');
+  const older = (id, token) => f.req(path + '/reports?before=' + id, null, 'GET', token);
+  // One more report enters the head. Reconciliation would mutate this interrupted row.
+  add(1800000000000, 'dispatching');
+  const snapshot = () => db.prepare('SELECT * FROM personal_schedule_runs ORDER BY rowid').all();
+  const before = snapshot();
+  const page = await older(latest.nextReport);
+  assert.equal(page.code, 200);
+  assert.deepEqual(page.runs.map(r => r.id), ids.slice(50, 100));
+  assert.equal(page.nextReport, ids[99]);
+  const last = await older(page.nextReport);
+  assert.deepEqual(last.runs.map(r => r.id), ids.slice(100));
+  assert.equal(last.nextReport, null);
+  assert.deepEqual((await older(ids[102])).runs, []);
+  assert.equal((await older(ids[49], f.other.token)).code, 404);
+  assert.equal((await older(randomUUID())).code, 404);
+  assert.equal((await older('bad')).code, 400);
+  assert.equal((await older(ids[49], '')).code, 401);
+  assert.deepEqual(snapshot(), before);
+});
 const heldControllers = new Set();
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 async function fixture(t, { bridge } = {}) {

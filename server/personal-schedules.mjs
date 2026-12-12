@@ -160,6 +160,23 @@ export function createPersonalSchedules(
         !!computer?.describe(row.owner, row.task_id).authorizationRequest,
     };
   }
+  function reportPage(owner, before) {
+    let rows;
+    if (before) {
+      const cursor = db.prepare(
+        'SELECT scheduled_at,rowid FROM personal_schedule_runs WHERE owner=? AND id=?',
+      ).get(owner, uuid.parse(before));
+      if (!cursor) throw fail(404, '历史记录已变化，请返回最近运行。');
+      rows = db.prepare(
+        'SELECT * FROM personal_schedule_runs WHERE owner=? AND (scheduled_at,rowid)<(?,?) ORDER BY scheduled_at DESC,rowid DESC LIMIT 51',
+      ).all(owner, cursor.scheduled_at, cursor.rowid);
+    } else {
+      rows = db.prepare(
+        'SELECT * FROM personal_schedule_runs WHERE owner=? ORDER BY scheduled_at DESC,rowid DESC LIMIT 51',
+      ).all(owner);
+    }
+    return { runs: rows.slice(0, 50).map(runView), nextReport: rows.length > 50 ? rows[49].id : null };
+  }
   function snapshot(owner, reportId) {
     const plans = db
       .prepare(
@@ -167,17 +184,14 @@ export function createPersonalSchedules(
       )
       .all(owner)
       .map(view);
-    const runs = db
-      .prepare(
-        'SELECT * FROM personal_schedule_runs WHERE owner=? ORDER BY scheduled_at DESC,rowid DESC LIMIT 50',
-      )
-      .all(owner);
+    // Notification targets outside the window do not count toward its cursor.
+    const { runs, nextReport } = reportPage(owner);
     if (reportId && !runs.some((r) => r.id === reportId)) {
       const run = runFor.get(owner, uuid.parse(reportId));
       if (!run) throw fail(404, '周期报告不存在。');
-      runs.push(run);
+      runs.push(runView(run));
     }
-    return { plans, runs: runs.map(runView), templates: cycleTemplates };
+    return { plans, runs, nextReport, templates: cycleTemplates };
   }
   function checkLinks(owner, config) {
     if (config.goalId && !goals?.list(owner).some((g) => g.id === config.goalId))
@@ -627,6 +641,13 @@ export function createPersonalSchedules(
         throw fail(429, '周期计划请求较多，请稍后再试。');
       if (routeRates.size > 4000)
         for (const [k, v] of routeRates) if (v.until <= now()) routeRates.delete(k);
+      if (req.method === 'GET' && url.pathname === '/api/superagent/cycles/reports') {
+        // Browsing history must not poll executors, dispatch work or send notifications.
+        const cursors = url.searchParams.getAll('before');
+        if (cursors.length !== 1 || !cursors[0]) throw fail(400, '请选择上一页的运行记录。');
+        json(200, reportPage(actor.id, cursors[0]));
+        return true;
+      }
       const route = url.pathname.match(
         /^\/api\/superagent\/cycles(?:\/([a-f0-9-]+)(?:\/(run|revoke))?)?$/,
       );

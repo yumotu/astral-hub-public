@@ -53,6 +53,7 @@ export async function startOfflineApp({
   displayName = '界面验收',
   tag = 'ui',
   pages = false,
+  seed,
 }) {
   const { createApp } = await import(pathToFileURL(resolve(repoRoot, 'server', 'index.mjs')).href);
   const fixture = await import(
@@ -157,6 +158,7 @@ export async function startOfflineApp({
       );
       await pagesFixture.seedPages({ app, server, account: owner, dense: pages === 'dense' });
     }
+    if (seed) await seed({ db: app.store.db, ownerId: owner.user.id });
     return { server, owner, close };
   } catch (error) {
     await close();

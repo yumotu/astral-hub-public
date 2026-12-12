@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   ArrowUpRight,
@@ -80,7 +80,8 @@ type Template = {
   cadence: 'daily' | 'weekly';
   time: string;
 };
-type Snapshot = { plans: CyclePlan[]; runs: Run[]; templates: Template[] };
+type ReportPage = { runs: Run[]; nextReport?: string | null };
+type Snapshot = ReportPage & { plans: CyclePlan[]; templates: Template[] };
 type Computer = {
   deviceId: string;
   projectId: string;
@@ -220,6 +221,59 @@ export function SuperAgentCycles({
   const [notice, setNotice] = useState('');
   const [showAllRuns, setShowAllRuns] = useState(false);
   const [requestedReport, setRequestedReport] = useState<string>();
+  // Polling owns the latest snapshot. History keeps only one page and the IDs
+  // needed to go back, so a newer run cannot shift an open older page.
+  const [history, setHistory] = useState<(ReportPage & { trail: string[] }) | null>(null);
+  const [pageError, setPageError] = useState<{ trail: string[]; missing: boolean } | null>(null);
+  const [paging, setPaging] = useState(false);
+  const pageRead = useRef<AbortController | null>(null);
+  const reportHeading = useRef<HTMLHeadingElement>(null);
+  const focusPage = useRef(false);
+  function latestReports(focus = false) {
+    pageRead.current?.abort();
+    pageRead.current = null;
+    focusPage.current = focus;
+    setPaging(false);
+    setPageError(null);
+    setHistory(null);
+  }
+  useLayoutEffect(() => {
+    latestReports();
+    return () => { pageRead.current?.abort(); };
+  }, [active, settings.url, settings.sessionToken, demo, reportId]);
+  useLayoutEffect(() => {
+    if (!focusPage.current) return;
+    focusPage.current = false;
+    reportHeading.current?.focus({ preventScroll: true });
+    reportHeading.current?.scrollIntoView({ block: 'nearest' });
+  }, [history, pageError]);
+  async function readPage(trail: string[]) {
+    if (!active || demo || pageRead.current || !settings.sessionToken) return;
+    const before = trail.at(-1);
+    if (!before) return latestReports(true);
+    const controller = new AbortController();
+    pageRead.current = controller;
+    setPaging(true);
+    try {
+      const page = await api<ReportPage>(settings,
+        '/superagent/cycles/reports?' + new URLSearchParams({ before }),
+        undefined, 'GET', false, { fresh: true, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(page.runs) || (page.nextReport && trail.includes(page.nextReport)))
+        throw new Error('分页结果不可用');
+      focusPage.current = true;
+      setPageError(null);
+      setHistory({ ...page, trail });
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      setPageError({ trail, missing: (cause as { status?: number })?.status === 404 });
+    } finally {
+      if (pageRead.current === controller) {
+        pageRead.current = null;
+        setPaging(false);
+      }
+    }
+  }
   function updateDraft(next: Draft) {
     if (operation.current) return;
     setDraft(next);
@@ -328,6 +382,10 @@ export function SuperAgentCycles({
   }, [active, reportId]);
   useEffect(() => {
     if (!active || !requestedReport) return;
+    if ((history || pageRead.current || pageError) && !reports.current.has(requestedReport)) {
+      latestReports();
+      return;
+    }
     if (!showAllRuns) {
       setShowAllRuns(true);
       return;
@@ -340,7 +398,7 @@ export function SuperAgentCycles({
       // Subsequent polling must not reopen a collapsed report or steal focus.
       setRequestedReport(undefined);
     }
-  }, [active, requestedReport, snapshot.runs, showAllRuns]);
+  }, [active, requestedReport, snapshot.runs, showAllRuns, history, pageError, paging]);
   async function perform(action?: () => Promise<void>, saving = false) {
     if (operation.current) return;
     operation.current = true;
@@ -522,8 +580,9 @@ export function SuperAgentCycles({
             return c.deviceName + ' / ' + c.projectName;
           })()
         : '电脑 ' + target.deviceId + ' / ' + target.projectId;
+  const page = history ?? snapshot;
   const displayedRuns = showAllRuns
-    ? snapshot.runs
+    ? page.runs
     : [...snapshot.runs]
         .sort((a, b) => Number(b.status === 'waiting_user') - Number(a.status === 'waiting_user'))
         .slice(0, 2);
@@ -855,17 +914,34 @@ export function SuperAgentCycles({
       )}
       <div className="sa-cycle-reports">
         <div className="sa-cycle-reports-heading">
-          <h3>最近运行</h3>
-          {snapshot.runs.length > 2 && (
+          <h3 ref={reportHeading} tabIndex={-1}>{history ? '历史运行' : '最近运行'}</h3>
+          {(history || snapshot.runs.length > 2) && (
             <button
               type="button"
               className="sa-personal-action"
-              onClick={() => setShowAllRuns(!showAllRuns)}
+              onClick={() => { latestReports(); setShowAllRuns(!showAllRuns); }}
             >
               {showAllRuns ? '收起记录' : '查看全部运行'}
             </button>
           )}
         </div>
+        {showAllRuns && (history || page.nextReport || pageError) && (
+          <div className="sa-cycle-pager" role="group" aria-label="运行记录翻页" aria-busy={paging}>
+            {history && <small>第 {history.trail.length + 1} 页 · 按打开时的状态显示</small>}
+            {(history || pageError) && <button type="button" className="sa-personal-action"
+              onClick={() => latestReports(true)}>回到最新</button>}
+            {history && history.trail.length > 1 && !pageError && <button type="button"
+              className="sa-personal-action" disabled={paging}
+              onClick={() => void readPage(history.trail.slice(0, -1))}>较新一页</button>}
+            {pageError ? <>
+              {!pageError.missing && <button type="button" className="sa-personal-action" disabled={paging}
+                onClick={() => void readPage(pageError.trail)}>重试翻页</button>}
+              <small role="status">{pageError.missing ? '历史记录已变化，请回到最新。' : '翻页失败，当前记录已保留。'}</small>
+            </> : page.nextReport && <button type="button" className="sa-personal-action" disabled={paging}
+              onClick={() => void readPage([...(history?.trail ?? []), page.nextReport!])}>更早运行</button>}
+            {paging && <small role="status">正在读取运行记录…</small>}
+          </div>
+        )}
         {displayedRuns.map((run) => (
           <details
             key={run.id}
@@ -906,15 +982,20 @@ export function SuperAgentCycles({
             )}
           </details>
         ))}
-        {!snapshot.runs.length && <p className="sa-personal-empty">暂无运行报告。</p>}
+        {!displayedRuns.length && <p className="sa-personal-empty">{history ? '没有更早的运行。' : '暂无运行报告。'}</p>}
+        {showAllRuns && displayedRuns.length > 8 && (history || page.nextReport) && (
+          <button type="button" className="sa-personal-action" onClick={() => {
+            reportHeading.current?.focus({ preventScroll: true });
+            reportHeading.current?.scrollIntoView({ block: 'start' });
+          }}>返回翻页栏</button>
+        )}
       </div>
       <div className="sa-cycle-list">
         <h3 className="sa-cycle-section-title">我的计划</h3>
         {snapshot.plans.map((plan) => {
           const pending = !demo && requests.read(plan.id);
-          const report = pending && snapshot.runs.find(
-            run => run.planId === plan.id && run.slot === 'manual:' + pending,
-          );
+          const matchesPending = (run: Run) => run.planId === plan.id && run.slot === 'manual:' + pending;
+          const report = pending && (snapshot.runs.find(matchesPending) ?? history?.runs.find(matchesPending));
           return <article className="sa-cycle" key={plan.id}>
             <div className="sa-cycle-heading">
               <CalendarClock size={16} />

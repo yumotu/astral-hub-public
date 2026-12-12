@@ -227,6 +227,9 @@
 .sa-cycle-reports-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;}
 .sa-cycle-reports-heading h3,.sa-cycle-section-title {margin:0;font-size:13px;font-weight:650;}
 .sa-cycle-reports-heading button {font-size:12px;}
+.sa-cycle-pager {display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;}
+.sa-cycle-pager small {flex-basis:100%;font-size:12px;color:var(--muted);overflow-wrap:anywhere;}
+.sa-cycle-pager button {font-size:12px;min-height:36px;}
 .sa-cycle-report {padding:8px 0;}
 .sa-cycle-report summary span {font-weight:500;font-size:13px;}
 .sa-cycle-report summary small {font-size:12px;}
