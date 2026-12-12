@@ -1,10 +1,11 @@
 import { useMemo, useRef, useState } from 'react';
-import { Copy, Download, X } from 'lucide-react';
+import { BookOpen, Copy, Download, X } from 'lucide-react';
 import { treeRows } from './ExploreTreeRail';
 import { collectionMarkdown, suggestedInsight, type Destination, type Receipt } from './collection';
 import {
   adoptSuggestion,
   editInsight,
+  openableLessonId,
   outcomeFor,
   recordOutcome,
   selectCards,
@@ -22,6 +23,8 @@ type Props = {
   online: boolean;
   busy: boolean;
   onClose: () => void;
+  hasOtherDraft: boolean;
+  onOpenLesson?: (id: string) => void;
   onSync: (
     target: Destination,
     cards: Conversation[],
@@ -49,11 +52,15 @@ export function CollectionDrawer({
   online,
   busy,
   onClose,
+  hasOtherDraft,
+  onOpenLesson,
   onSync,
 }: Props) {
   const rows = useMemo(() => treeRows(cards), [cards]);
   const { ids, edited, memory, lesson } = draft;
   const [discarding, setDiscarding] = useState(false);
+  const [leaving, setLeaving] = useState<InsightDraft>();
+  const lessonButton = useRef<HTMLButtonElement>(null);
   const selected = useMemo(
     () => rows.map((row) => row.card).filter((card) => ids.has(card.id)),
     [rows, ids],
@@ -74,6 +81,18 @@ export function CollectionDrawer({
   if (memory && !outcomes.memory?.receipt) targets.push('memory');
   if (lesson && (!outcomes.lesson?.receipt || outcomes.lesson.receipt.status === 'error'))
     targets.push('lesson');
+  const lessonId = invalid ? undefined : openableLessonId(draft, insight);
+  const pendingMemory = targets.includes('memory');
+  const protectDraft = pendingMemory || hasOtherDraft;
+  const blockOpen = !online || busy || !!pending || discarding;
+  function openLesson(confirmed: boolean) {
+    if (!lessonId || !onOpenLesson || blockOpen || lock.current) return;
+    if (protectDraft && (!confirmed || leaving !== draft)) {
+      setLeaving(draft);
+      return;
+    }
+    onOpenLesson(lessonId);
+  }
   const readyId =
     !targets.length && outcomes.lesson?.receipt?.status === 'ready'
       ? outcomes.lesson.receipt.id
@@ -171,7 +190,10 @@ export function CollectionDrawer({
             className="explore-button"
             type="button"
             disabled={!!pending}
-            onClick={() => setDiscarding(!discarding)}
+            onClick={() => {
+              setLeaving(undefined);
+              setDiscarding(!discarding);
+            }}
           >
             {discarding ? '取消丢弃' : '丢弃本次整理'}
           </button>
@@ -316,16 +338,63 @@ export function CollectionDrawer({
                   : '调用系统模型，以洞见为主题生成中级讲义、1 道选择题和 1 道简答题，会消耗模型额度。'}
               </small>
               {outcome?.receipt && <p role="status">{results[outcome.receipt.status]}</p>}
-              {outcome?.receipt?.status === 'generating' && (
-                <button
-                  type="button"
-                  className="explore-button"
-                  disabled={!online || busy || !!pending || discarding}
-                  onClick={() => void sync(outcome.receipt?.id)}
-                >
-                  刷新生成状态
-                </button>
-              )}
+              {target === 'lesson' &&
+                (outcome?.receipt?.status === 'generating' || (lessonId && onOpenLesson)) && (
+                  <div className="explore-collection-row">
+                    {outcome?.receipt?.status === 'generating' && (
+                      <button
+                        type="button"
+                        className="explore-button"
+                        disabled={blockOpen}
+                        onClick={() => void sync(outcome.receipt?.id)}
+                      >
+                        刷新生成状态
+                      </button>
+                    )}
+                    {lessonId && onOpenLesson && (
+                      <button
+                        type="button"
+                        className="explore-button"
+                        ref={lessonButton}
+                        disabled={blockOpen}
+                        onClick={() => openLesson(false)}
+                      >
+                        <BookOpen size={15} aria-hidden="true" /> 查看学习卡
+                      </button>
+                    )}
+                  </div>
+                )}
+              {target === 'lesson' &&
+                onOpenLesson &&
+                lessonId &&
+                protectDraft &&
+                leaving === draft && (
+                  <div className="explore-collection-row" role="group" aria-label="离开探索前确认">
+                    <p role="alert">
+                      {pendingMemory ? '账号记忆尚未确认保存。' : '还有其他探索输入或整理进度。'}
+                      离开探索将清除未发送的内容和暂存的整理进度，已提交的内容会保留。
+                    </p>
+                    <button
+                      type="button"
+                      className="explore-button"
+                      autoFocus
+                      onClick={() => {
+                        setLeaving(undefined);
+                        lessonButton.current?.focus();
+                      }}
+                    >
+                      继续整理
+                    </button>
+                    <button
+                      type="button"
+                      className="explore-button"
+                      disabled={blockOpen}
+                      onClick={() => openLesson(true)}
+                    >
+                      放弃草稿并查看
+                    </button>
+                  </div>
+                )}
               {outcome?.error && (
                 <p className="explore-error" role="alert">
                   {labels[target]}未确认 · {outcome.error}

@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   adoptSuggestion,
   editInsight,
+  hasOtherInsightWork,
+  openableLessonId,
   outcomeFor,
   pruneDrafts,
   recordOutcome,
@@ -93,4 +95,95 @@ test('deletion removes dependent drafts and obsolete receipts without touching u
   assert.equal(drafts.get('c').attempts.length, 1);
   assert.equal(pruneDrafts(drafts, new Set()).size, 0);
   assert.equal(startDraft('d').edited, undefined);
+});
+
+test('only verified lesson receipts for the selected cards, content and destination can open', async () => {
+  const draft = { ...startDraft('a'), lesson: true };
+  const cards = [{ id: 'a' }];
+  for (const status of ['ready', 'generating']) {
+    const receipt = await syncInsight(
+      async (_, input) => ({ lesson: { ...input, status } }),
+      'lesson',
+      cards,
+      text,
+    );
+    const submitted = recordOutcome(draft, text, 'lesson', { receipt });
+    assert.equal(openableLessonId(submitted, ' ' + text), receipt.id);
+    assert.equal(openableLessonId(submitted, text + '新'), undefined);
+    assert.equal(openableLessonId({ ...submitted, lesson: false }, text), undefined);
+    assert.equal(openableLessonId({ ...submitted, ids: new Set(['b']) }, text), undefined);
+    assert.equal(
+      openableLessonId(recordOutcome(draft, text, 'memory', { receipt }), text),
+      undefined,
+    );
+    assert.equal(
+      openableLessonId(recordOutcome(submitted, text, 'lesson', { receipt, error: '503' }), text),
+      undefined,
+    );
+    const retried = await syncInsight(
+      async (_, input) => ({ lesson: { ...input, status } }),
+      'lesson',
+      cards,
+      text,
+      receipt.id,
+    );
+    assert.notEqual(receipt.id, retried.id);
+    assert.equal(
+      openableLessonId(
+        recordOutcome(submitted, text, 'lesson', { receipt: retried, retryOf: receipt.id }),
+        text,
+      ),
+      retried.id,
+    );
+    await assert.rejects(
+      syncInsight(
+        async (_, input) => ({ lesson: { ...input, status, id: retried.id } }),
+        'lesson',
+        cards,
+        text,
+      ),
+      /不一致/,
+    );
+  }
+});
+
+test('empty, failed and malformed receipt IDs do not create lesson links', () => {
+  const draft = { ...startDraft('a'), lesson: true };
+  const id = '12345678-1234-8abc-9abc-123456789abc';
+  for (const outcome of [
+    {},
+    { error: '503' },
+    { receipt: { id, status: 'error' } },
+    { receipt: { id, status: 'saved' } },
+    ...[
+      undefined,
+      null,
+      123,
+      [id],
+      '',
+      '../' + id,
+      id + '\n',
+      id + '?x',
+      id.replace('-9abc-', '-1abc-'),
+      '00000000-0000-0000-0000-000000000000',
+    ].map((value) => ({ receipt: { status: 'ready', id: value } })),
+  ]) {
+    assert.equal(openableLessonId(recordOutcome(draft, text, 'lesson', outcome), text), undefined);
+  }
+});
+
+test('other cards and outstanding attempts survive until explicit departure or discard', () => {
+  const drafts = new Map([
+    ['a', editInsight(startDraft('a'), text)],
+    ['b', startDraft('b')],
+  ]);
+  assert.equal(hasOtherInsightWork(drafts, 'a'), false);
+  assert.equal(hasOtherInsightWork(drafts, 'b'), true);
+  drafts.set('b', { ...startDraft('b'), memory: true });
+  assert.equal(hasOtherInsightWork(drafts, 'a'), true);
+  drafts.delete('b');
+  drafts.set('a', recordOutcome(startDraft('a'), text, 'memory', unknown));
+  assert.equal(hasOtherInsightWork(drafts, 'a'), true);
+  drafts.set('a', recordOutcome(drafts.get('a'), text, 'memory', saved));
+  assert.equal(hasOtherInsightWork(drafts, 'a'), false);
 });
