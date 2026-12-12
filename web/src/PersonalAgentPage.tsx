@@ -17,6 +17,7 @@ import { useTheme } from './Theme';
 import { useBackLayer } from './back-navigation';
 import type { FocusRadarItem } from './FocusRadarPage';
 import type { SuperAgentFollowRequest } from './SuperAgentPersonalPanel';
+import type { PaDrafts } from './pa-unsent-drafts';
 import type { Settings } from './types';
 import type { ShellPage } from './app-entry';
 import './personal-agent.css';
@@ -24,6 +25,7 @@ import './personal-agent.css';
 export type PersonalAgentPageProps = {
   demo?: boolean;
   scope?: string;
+  unsentDrafts?: PaDrafts;
   settings?: Settings;
   connected?: boolean;
   followRequest?: SuperAgentFollowRequest;
