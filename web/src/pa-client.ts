@@ -262,9 +262,11 @@ function useProjection(
   view: 'home' | 'chronicle',
   kind: Kind | '',
   available: boolean,
+  searching: boolean,
 ) {
   const [home, setHome] = useState<Home | null>(null);
-  const [feed, setFeed] = useState<{ kind: Kind | ''; value: Timeline } | null>(null);
+  const [feed, setFeed] = useState<{ kind: Kind | ''; value: Timeline; paged: boolean } | null>(null);
+  const [outdated, setOutdated] = useState(false);
   const [pageFailure, setPageFailure] = useState<{ message: string; before?: string } | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -305,7 +307,11 @@ function useProjection(
           setPageFailure({ message: '时间线已变化，请刷新。' });
           return;
         }
-        setFeed({ kind, value: mergeTimeline(page, before ? (timeline ?? undefined) : undefined) });
+        setFeed({
+          kind,
+          value: mergeTimeline(page, before ? (timeline ?? undefined) : undefined),
+          paged: !!before,
+        });
       }
     } catch (error) {
       if (controller.signal.aborted || (error as Error).name === 'AbortError') return;
@@ -326,28 +332,40 @@ function useProjection(
 
   useEffect(() => {
     setError('');
+    setOutdated(false);
     setPageFailure(null);
     setLoading(false);
+    if (view === 'home') setFeed(null);
     void load();
+    return () => {
+      query.current?.abort();
+      query.current = null;
+    };
+  }, [view, kind, refresh, available]);
+  // Passive updates must not replace the snapshot behind a search, page or retry.
+  // Changing that protection must not cancel a request already in progress.
+  const browsing = view === 'chronicle' && !!timeline;
+  const preserve = searching || feed?.paged || !!pageFailure;
+  useEffect(() => {
     const changed = () => {
-      if (!document.hidden) setRefresh((value) => value + 1);
+      if (document.hidden) return;
+      if (browsing && (preserve || query.current)) setOutdated(true);
+      else setRefresh((value) => value + 1);
     };
     document.addEventListener('visibilitychange', changed);
     window.addEventListener('astral:agenda-changed', changed);
     window.addEventListener('astral:task-report', changed);
     return () => {
-      query.current?.abort();
-      query.current = null;
       document.removeEventListener('visibilitychange', changed);
       window.removeEventListener('astral:agenda-changed', changed);
       window.removeEventListener('astral:task-report', changed);
     };
-  }, [view, kind, refresh, available]);
+  }, [browsing, preserve]);
   const reload = () => setRefresh((value) => value + 1);
   const next = timeline?.next;
   const cursor = pageFailure ? pageFailure.before : next;
   const loadMore = cursor ? () => void load(cursor) : null;
-  return { home, timeline, loading, error, pageFailure, reload, loadMore };
+  return { home, timeline, loading, error, pageFailure, outdated, reload, loadMore };
 }
 
 function useDelegation(scope: string, request: Request, live: () => boolean, enabled: boolean) {
@@ -609,6 +627,12 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const addedConversations = useRef<UnifiedConversation[]>([]);
   const priorCards = useRef(new Set<string>());
   const sourceTrigger = useRef<HTMLButtonElement | null>(null);
+  const sourceRead = useRef<AbortController | null>(null);
+  const [sourceState, setSourceState] = useState<{ item: Item; error?: string } | null>(null);
+  useEffect(() => {
+    if (!available) setSourceState(null);
+    return () => sourceRead.current?.abort();
+  }, [available]);
   const recallTrigger = useRef<HTMLButtonElement>(null);
   const prefsTrigger = useRef<HTMLButtonElement>(null);
   const prefsPanel = useRef<HTMLDivElement>(null);
@@ -617,7 +641,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const pinned = useRef(true);
   const picker = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const projection = useProjection(request, view, kind, available);
+  const projection = useProjection(request, view, kind, available, recallQuery !== null);
   const delegation = useDelegation(scope, request, live, available);
   const { tasks: piTasks } = usePiTasks(settings, available);
   const { manager: outbox, rows } = useMessageOutbox(settings, owner || 'guest');
@@ -1244,12 +1268,14 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   }, [available, currentNative, latestTurn?.id, !!latestTurn?.output, isRunning, mode]);
 
   function closeDetail() {
+    cancelSource();
     setDetail(null);
     sourceTrigger.current?.focus();
     sourceTrigger.current = null;
   }
 
   function openFollow(follow: NonNullable<PaProps['followRequest']>) {
+    cancelSource();
     if (follow.tab === 'agenda') {
       setDetail({
         title: '日程与待办',
@@ -1296,6 +1322,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   }
 
   function openMemory(id: string, title: string) {
+    cancelSource();
     setDetail({
       title,
       body: h(MemoryRecord, {
@@ -1322,11 +1349,59 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     openMemory(id, '探索回忆');
   }, [available, props.initialMemoryId, props.followRequest]);
 
+  function cancelSource() {
+    sourceRead.current?.abort();
+    sourceRead.current = null;
+    setSourceState(null);
+  }
+
+  async function readSource(item: Item) {
+    const { type, id } = item.sourceRef;
+    const controller = new AbortController();
+    sourceRead.current?.abort();
+    sourceRead.current = controller;
+    setSourceState({ item });
+    const { signal } = controller;
+    try {
+      if (type === 'task') {
+        const result = await request<{ task: DelegatedTask | null }>(
+          '/superagent/tasks/' + encodeURIComponent(id), undefined, 'GET', signal,
+        );
+        if (signal.aborted || !live()) return;
+        if (result.task?.id !== id) throw new Error('此任务已不可见。');
+        delegation.receive(result.task);
+        setView('home');
+        window.setTimeout(() => {
+          if (!signal.aborted && live()) document.getElementById('pa-current-task')?.focus();
+        }, 0);
+      } else {
+        const result = await request<FocusRadarSnapshot>('/focus-radar', undefined, 'GET', signal);
+        if (signal.aborted || !live()) return;
+        const record = result.items.find((candidate) => candidate.id === id);
+        if (!record) throw new Error('此雷达动态已不可见。');
+        setDetail({
+          title: record.title,
+          body: h(
+            Fragment,
+            null,
+            h('p', null, record.summary),
+            record.target &&
+              props.onOpenSource &&
+              actions(button('查看来源', () => props.onOpenSource!(record))),
+          ),
+        });
+      }
+      setSourceState(null);
+    } catch (cause) {
+      if (!signal.aborted && live()) setSourceState({ item, error: messageOf(cause) });
+    }
+  }
+
   function openSource(item: Item, trigger: HTMLButtonElement) {
     if (!validItem(item) || !available) return;
     const id = item.sourceRef.id;
-    const lookupId = encodeURIComponent(id);
-    if (item.sourceRef.type !== 'task') sourceTrigger.current = trigger;
+    cancelSource();
+    sourceTrigger.current = trigger;
     switch (item.sourceRef.type) {
       case 'mail':
         props.onNavigate?.('mail');
@@ -1349,40 +1424,20 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         openFollow({ tab: 'briefings', reportId: id });
         break;
       case 'task':
-        void work('读取任务', async () => {
-          const result = await request<{ task: DelegatedTask | null }>(
-            '/superagent/tasks/' + lookupId,
-          );
-          if (!result.task || result.task.id !== id) throw new Error('此任务已不可见。');
-          delegation.receive(result.task);
-          setView('home');
-          window.setTimeout(() => {
-            if (live()) document.getElementById('pa-current-task')?.focus();
-          }, 0);
-        });
-        break;
       case 'radar':
-        void work('读取关注雷达', async () => {
-          const result = await request<FocusRadarSnapshot>('/focus-radar');
-          const record = result.items.find((candidate) => candidate.id === id);
-          if (!record) throw new Error('此雷达动态已不可见。');
-          setDetail({
-            title: record.title,
-            body: h(
-              Fragment,
-              null,
-              h('p', null, record.summary),
-              record.target &&
-                props.onOpenSource &&
-                actions(button('查看来源', () => props.onOpenSource!(record))),
-            ),
-          });
-        });
+        void readSource(item);
         break;
     }
   }
 
+  function filterTimeline(next: Kind | '') {
+    if (next === kind) return;
+    cancelSource();
+    setKind(next);
+  }
+
   function changeView(next: typeof view) {
+    cancelSource();
     setError('');
     setView(next);
     if (next === 'home') recallTrigger.current?.focus();
@@ -1652,6 +1707,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       h(Icon, { size: 17, 'aria-hidden': true }),
     );
 
+  const sourceFeedback = sourceState && (sourceState.error
+    ? notice(sourceState.error, button('重新打开原记录', () => void readSource(sourceState.item)))
+    : notice(sourceState.item.sourceRef.type === 'task' ? '正在读取任务…' : '正在读取关注雷达…'));
   const visibleItems = useMemo(
     () => findRecall(projection.timeline?.items ?? [], recallQuery ?? ''),
     [projection.timeline, recallQuery],
@@ -1668,9 +1726,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         h(
           'div',
           { className: 'pa-filters', role: 'group', 'aria-label': '筛选时间线' },
-          button('全部', () => setKind(''), { 'aria-pressed': !kind }),
+          button('全部', () => filterTimeline(''), { 'aria-pressed': !kind }),
           ...Object.entries(timelineKinds).map(([id, name]) =>
-            button(name, () => setKind(id as Kind), { key: id, 'aria-pressed': kind === id }),
+            button(name, () => filterTimeline(id as Kind), { key: id, 'aria-pressed': kind === id }),
           ),
         ),
         actions(
@@ -1690,11 +1748,13 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           button('刷新', projection.reload, { disabled: !available || projection.loading }),
           button(
             '管理记忆',
-            () =>
+            () => {
+              cancelSource();
               setDetail({
                 title: '管理记忆',
                 body: h(MemorySettings, { settings }),
-              }),
+              });
+            },
             { disabled: !available },
           ),
         ),
@@ -1732,6 +1792,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                   (projection.timeline.next ? '，还有更早的记录' : ''),
               ),
           ),
+        projection.outdated && h('small', { role: 'status' }, '时间线可能有更新，刷新后从最新记录开始。'),
         h(SourcesNotice, { sources: projection.timeline?.sources }),
         projection.error && notice(projection.error, button('重试', projection.reload)),
         projection.loading && fallback(),
@@ -1754,6 +1815,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               disabled: projection.loading || !available,
             }),
           ),
+        sourceFeedback && h('div', { className: 'pa-recall-feedback' }, sourceFeedback),
       ),
     });
 
@@ -1903,6 +1965,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       h(
         'footer',
         { className: 'pa-dock' },
+        view === 'home' && sourceFeedback,
         error && notice(error),
         isAuthorization && !!files.length && notice('授权指令不能附带文件。'),
         voice.error && notice(voice.error),

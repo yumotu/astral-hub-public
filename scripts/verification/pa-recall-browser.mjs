@@ -99,6 +99,17 @@ async function verify(width) {
   const rows = dialog.locator('.pa-timeline li');
   const more = button(dialog, '加载更多');
   const input = dialog.getByRole('searchbox', { name: '查找已加载的回忆' });
+  async function backgroundUpdate() {
+    const priorReads = reads;
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('astral:task-report'));
+      window.dispatchEvent(new Event('astral:agenda-changed'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForTimeout(180);
+    assert.equal(reads, priorReads, 'background activity must not discard a timeline page');
+    assert.equal(await dialog.getByText(/时间线可能有更新/).count(), 1);
+  }
   async function shot(name) {
     const overflow = await dialog.evaluate(
       (d) => d.scrollWidth > d.clientWidth + 1 || document.documentElement.scrollWidth > innerWidth,
@@ -118,12 +129,15 @@ async function verify(width) {
       .first()
       .waitFor();
     assert.equal(await rows.count(), 20);
+    await backgroundUpdate();
     await button(dialog, '重试').click();
     await rows.nth(24).waitFor();
     assert.equal(await rows.count(), 25);
     assert.equal(cursors.length, 2);
     assert.equal(cursors[1], cursors[0]);
     assert.equal(await more.count(), 0);
+    await backgroundUpdate();
+    assert.equal(await rows.count(), 25);
     const trigger = button(dialog, '查找回忆');
     await trigger.press('Enter');
     await input.waitFor();
@@ -137,6 +151,7 @@ async function verify(width) {
     assert.equal(await rows.count(), 0);
     await input.fill('PI　星轨 [a.*]');
     await rows.getByText(title, { exact: true }).waitFor();
+    await backgroundUpdate();
     assert.equal(await rows.count(), 1);
     assert.equal(reads, baseline);
     await shot('match');
@@ -164,6 +179,8 @@ async function verify(width) {
       .getByText(/没有匹配/)
       .first()
       .waitFor();
+    await backgroundUpdate();
+    assert.equal(await input.inputValue(), '星轨');
     await shot('partial');
     fault = 400;
     await more.click();

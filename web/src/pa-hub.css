@@ -22,6 +22,14 @@
   line-height: 1.5;
   color: var(--muted);
 }
+.pa-recall-feedback {
+  position: sticky;
+  bottom: 0;
+  margin-top: 8px;
+  border-radius: var(--radius-control);
+  background: var(--surface-content);
+  overflow-wrap: anywhere;
+}
 .pa-hub,
 .pa-hub-summary {
   display: grid;
