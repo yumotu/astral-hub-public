@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { composeIdentity, MailDraftSlot } from '../web/src/mail-compose-draft.ts';
+import { entryVersion } from '../web/src/mail-archive.ts';
 
 const account = {
   address: 'same@example.invalid',
@@ -32,6 +33,13 @@ function fixture() {
   const rows = new Map();
   const open = (scope) => ({
     load: async () => structuredClone(rows.get(scope) || {}),
+    replace: async (key, expected, next) => {
+      const previous = structuredClone(rows.get(scope)?.[key]);
+      if (entryVersion(previous) !== expected) return { applied: false, previous };
+      if (next) rows.set(scope, { [key]: structuredClone(next) });
+      else rows.delete(scope);
+      return { applied: true, previous };
+    },
     write: async (change) => rows.set(scope, structuredClone(change)),
     clear: async () => {
       rows.delete(scope);
@@ -144,6 +152,54 @@ test('a late send receipt cannot clear a replacement composed in a remounted edi
   assert.deepEqual(await new MailDraftSlot(base, open).read(), updated);
   await next.save({ ...updated, sendUnknown: true });
   await next.clearSent(updated.id);
+  assert.equal(await new MailDraftSlot(base, open).read(), undefined);
+});
+
+test('stale tabs preserve both versions, recheck decisions and never clear a newer draft', async () => {
+  const { open } = fixture();
+  const a = new MailDraftSlot(base, open),
+    b = new MailDraftSlot(base, open);
+  const latest = () => new MailDraftSlot(base, open).read();
+  await a.read();
+  await a.save(draft);
+  await b.read();
+  const theirs = { ...draft, text: '新正文' },
+    mine = { ...draft, subject: '新标题' };
+  await a.save(theirs);
+  await b.save(mine);
+  assert.deepEqual(await latest(), theirs);
+  assert.deepEqual(await b.read(), mine);
+  const shown = b.conflict;
+  assert.deepEqual(shown.saved, theirs);
+  const third = { ...theirs, text: '更新的正文' };
+  await a.save(third);
+  await b.resolveConflict(shown, 'mine');
+  assert.deepEqual(await latest(), third);
+  assert.deepEqual(b.conflict.saved, third);
+  await b.resolveConflict(shown, 'other');
+  assert.deepEqual(await b.read(), mine);
+  await b.resolveConflict(b.conflict, 'mine');
+  assert.deepEqual(await latest(), mine);
+  await a.save(undefined);
+  assert.deepEqual(await latest(), mine);
+  await a.resolveConflict(a.conflict, 'other');
+  assert.deepEqual(await a.read(), mine);
+});
+
+test('an unresolved send in another tab cannot be replaced by a stale save', async () => {
+  const { open } = fixture();
+  const a = new MailDraftSlot(base, open),
+    b = new MailDraftSlot(base, open);
+  await Promise.all([a.read(), b.read()]);
+  await a.save({ ...draft, sendUnknown: true });
+  await b.save(draft);
+  assert.equal(b.conflict.saved.sendUnknown, true);
+  await b.resolveConflict(b.conflict, 'mine');
+  assert.equal((await new MailDraftSlot(base, open).read()).sendUnknown, true);
+  await a.clearSent(draft.id);
+  await b.resolveConflict(b.conflict, 'other');
+  assert.equal(b.conflict.saved, undefined);
+  await b.resolveConflict(b.conflict, 'mine');
   assert.equal(await new MailDraftSlot(base, open).read(), undefined);
 });
 

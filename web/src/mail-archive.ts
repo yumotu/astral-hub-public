@@ -1,6 +1,20 @@
-export type MailEntry = { value: unknown; at: number; accessed?: number; bytes?: number };
+export type MailEntry = {
+  value: unknown;
+  at: number;
+  accessed?: number;
+  bytes?: number;
+  version?: string;
+};
+export function entryVersion(entry?: MailEntry) {
+  return entry ? (entry.version ?? 'legacy:' + entry.at) : null;
+}
 export type MailArchive = {
   load: () => Promise<Record<string, MailEntry>>;
+  replace: (
+    key: string,
+    expected: string | null,
+    next?: MailEntry,
+  ) => Promise<{ applied: boolean; previous?: MailEntry }>;
   write: (changed: Record<string, MailEntry>, removed: string[]) => Promise<void>;
   clear: () => Promise<void>;
 };
@@ -42,6 +56,27 @@ export function createMailArchive(scope: string): MailArchive | undefined {
           resolve(Object.fromEntries(request.result.map((r) => [r.key, r.entry])));
         request.onerror = () => reject(request.error);
       });
+    },
+    async replace(key, expected, next) {
+      // Keep read and conditional mutation in one transaction across all tabs.
+      // Encryption and decryption happen outside the IndexedDB transaction.
+      const db = await open();
+      const transaction = db.transaction('entries', 'readwrite');
+      const result = completed(transaction);
+      const store = transaction.objectStore('entries');
+      const id = JSON.stringify([scope, key]);
+      const read = store.get(id);
+      let previous: MailEntry | undefined;
+      let applied = false;
+      read.onsuccess = () => {
+        previous = read.result?.entry;
+        if (entryVersion(previous) !== expected) return;
+        if (next) store.put({ id, scope, key, entry: next });
+        else store.delete(id);
+        applied = true;
+      };
+      await result;
+      return { applied, previous };
     },
     async write(changed, removed) {
       const db = await open(),

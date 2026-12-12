@@ -1,4 +1,9 @@
-import { createMailArchive, type MailArchive } from './mail-archive.ts';
+import {
+  createMailArchive,
+  entryVersion,
+  type MailArchive,
+  type MailEntry,
+} from './mail-archive.ts';
 
 export type ComposeDraft = {
   id: string;
@@ -88,8 +93,11 @@ async function unseal(sealed: Sealed, scope: string): Promise<ComposeDraft> {
     (draft.instruction !== undefined && typeof draft.instruction !== 'string') ||
     (draft.taskId !== undefined && !present(draft.taskId)) ||
     (draft.pendingAssist !== undefined &&
-      (!draft.taskId || !present(draft.pendingAssist?.instruction) ||
-        !['to', 'subject', 'text'].every((field) => typeof draft.pendingAssist[field] === 'string'))) ||
+      (!draft.taskId ||
+        !present(draft.pendingAssist?.instruction) ||
+        !['to', 'subject', 'text'].every(
+          (field) => typeof draft.pendingAssist[field] === 'string',
+        ))) ||
     (draft.sendUnknown !== undefined && typeof draft.sendUnknown !== 'boolean')
   )
     throw new Error('无法核对本地邮件草稿。');
@@ -113,6 +121,7 @@ if (typeof window !== 'undefined')
     epoch++;
   });
 
+export type DraftConflict = { version: string | null; saved?: ComposeDraft };
 export class MailDraftSlot {
   private readonly born = epoch;
   private archive?: MailArchive;
@@ -120,6 +129,8 @@ export class MailDraftSlot {
   private loading?: Promise<void>;
   private current?: ComposeDraft;
   private key?: CryptoKey;
+  private version: string | null = null;
+  conflict?: DraftConflict;
 
   private readonly identity: string | null;
   private readonly open: typeof createMailArchive;
@@ -140,6 +151,7 @@ export class MailDraftSlot {
         this.scope = await archiveName(this.identity);
         this.archive = this.open(this.scope);
         const record = (await this.archive?.load())?.draft;
+        this.version = entryVersion(record);
         if (record) {
           const sealed = record.value as Sealed;
           this.current = await unseal(sealed, this.scope);
@@ -154,6 +166,31 @@ export class MailDraftSlot {
     return this.born === epoch ? this.current : undefined;
   }
 
+  private async compare(previous?: MailEntry) {
+    const saved = previous ? await unseal(previous.value as Sealed, this.scope) : undefined;
+    this.conflict = { version: entryVersion(previous), saved };
+  }
+
+  // Never accept a third version that the user has not compared yet.
+  async resolveConflict(shown: DraftConflict, choice: 'mine' | 'other') {
+    if (this.conflict !== shown || this.born !== epoch || !this.archive) return;
+    if (choice === 'mine') {
+      if (!shown.saved || shown.saved.sendUnknown || shown.saved.pendingAssist || !this.current)
+        return;
+      this.version = shown.version;
+      this.conflict = undefined;
+      await this.save(this.current);
+      return;
+    }
+    const record = (await this.archive.load()).draft;
+    if (this.born !== epoch || this.conflict !== shown) return;
+    if (entryVersion(record) !== shown.version) return this.compare(record);
+    this.version = shown.version;
+    this.current = shown.saved;
+    this.key = undefined;
+    this.conflict = undefined;
+  }
+
   // A receipt can arrive after another editor has started an entirely new draft.
   clearSent(id: string) {
     if (this.current?.id !== id || !this.current.sendUnknown) return;
@@ -161,10 +198,9 @@ export class MailDraftSlot {
     return ordered(this.identity, async () => {
       if (!this.archive || this.born !== epoch) return;
       try {
-        const record = (await this.archive.load()).draft;
-        if (!record) return;
-        const saved = await unseal(record.value as Sealed, this.scope);
-        if (this.born === epoch && saved.id === id && saved.sendUnknown) await this.archive.clear();
+        const result = await this.archive.replace('draft', this.version);
+        if (result.applied) this.version = null;
+        else this.loading = undefined; // Reopen the newer version instead of clearing it.
       } catch {
         this.archive = undefined;
       }
@@ -176,9 +212,14 @@ export class MailDraftSlot {
   save(draft: ComposeDraft | undefined) {
     this.current = draft;
     return ordered(this.identity, async () => {
-      if (!this.archive || this.born !== epoch || this.current !== draft) return;
+      if (!this.archive || this.born !== epoch || this.current !== draft || this.conflict) return;
       try {
-        if (!draft) return await this.archive.clear();
+        if (!draft) {
+          const result = await this.archive.replace('draft', this.version);
+          if (result.applied) this.version = null;
+          else await this.compare(result.previous);
+          return;
+        }
         const key = (this.key ??= await crypto.subtle.generateKey(
           { name: 'AES-GCM', length: 256 },
           false,
@@ -190,8 +231,15 @@ export class MailDraftSlot {
           key,
           encoder.encode(JSON.stringify(draft)),
         );
-        if (this.born === epoch && this.current === draft)
-          await this.archive.write({ draft: { at: Date.now(), value: { key, iv, data } } }, []);
+        if (this.born !== epoch || this.current !== draft) return;
+        const version = crypto.randomUUID();
+        const result = await this.archive.replace('draft', this.version, {
+          version,
+          at: Date.now(),
+          value: { key, iv, data },
+        });
+        if (result.applied) this.version = version;
+        else await this.compare(result.previous);
       } catch {
         this.archive = undefined;
       }

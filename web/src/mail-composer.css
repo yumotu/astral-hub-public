@@ -56,6 +56,30 @@ html[data-mobile-viewport] .mail-compose-overlay {
   padding: 16px 22px 12px;
   overflow: auto;
 }
+.mail-compose-conflict {
+  flex: none;
+  margin-block-end: 12px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-group);
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+.mail-compose-conflict p {
+  margin: 4px 0 8px;
+  white-space: pre-wrap;
+}
+.mail-compose-alternative {
+  margin-block: 8px;
+  max-height: min(12rem, 25dvh);
+  overflow: auto;
+  background: var(--surface-content);
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+}
+.mail-compose-conflict .action-row {
+  flex-wrap: wrap;
+}
 .mail-compose-edit > label {
   display: flex;
   align-items: center;

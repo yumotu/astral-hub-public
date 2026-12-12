@@ -135,7 +135,7 @@ async function verify(width, height) {
     simulate = '';
   const assistance = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.route('**/*', async (route) => {
+  await context.route('**/*', async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     const path = url.pathname;
@@ -173,13 +173,17 @@ async function verify(width, height) {
       });
     }
     if (
-      req.method() === 'POST' && path === '/api/mail/compose/send' &&
+      req.method() === 'POST' &&
+      path === '/api/mail/compose/send' &&
       ['expired-client', 'expired-server', 'conflict'].includes(simulate)
     ) {
       writes.push('confirm');
-      return json(simulate === 'conflict'
-        ? {error: '已提交，请核对'}
-        : {error: '发送确认已过期', code: 'MAIL_CONFIRMATION_EXPIRED'}, 409);
+      return json(
+        simulate === 'conflict'
+          ? { error: '已提交，请核对' }
+          : { error: '发送确认已过期', code: 'MAIL_CONFIRMATION_EXPIRED' },
+        409,
+      );
     }
     if (
       req.method() === 'POST' &&
@@ -323,12 +327,16 @@ async function verify(width, height) {
     await page.keyboard.press('Shift+Tab');
     assert(await alert.evaluate((node) => node.contains(document.activeElement)));
     await alert.getByRole('checkbox').check();
-    if (simulate === 'expired-client') await page.evaluate(() => {
-      window.originalNow = Date.now;
-      Date.now = () => window.originalNow() + 360000;
-    });
+    if (simulate === 'expired-client')
+      await page.evaluate(() => {
+        window.originalNow = Date.now;
+        Date.now = () => window.originalNow() + 360000;
+      });
     await button(alert, '确认发送').click();
-    if (simulate === 'expired-client') await page.evaluate(() => { Date.now = window.originalNow; });
+    if (simulate === 'expired-client')
+      await page.evaluate(() => {
+        Date.now = window.originalNow;
+      });
   }
   async function legacyIntact() {
     assert(
@@ -381,6 +389,69 @@ async function verify(width, height) {
     await edit('intended@example.invalid', '账号甲的写信草稿');
     assert.equal(await composer.getByLabel('给邮件助手的要求').inputValue(), '写信专用要求');
     await shot('restored');
+    const otherTab = await context.newPage();
+    otherTab.setDefaultTimeout(5000);
+    otherTab.on('pageerror', (error) => errors.push(error.message));
+    const otherBody = otherTab.getByLabel('邮件正文');
+    async function editElsewhere(content) {
+      await otherTab.reload();
+      await button(otherTab, '写邮件').click();
+      await otherBody.fill(content);
+      await otherTab.keyboard.press('Escape');
+      await otherBody.waitFor({ state: 'hidden' });
+    }
+    await otherTab.goto(origin);
+    await editElsewhere('另一页的新正文');
+    await subject.fill('本页的新标题');
+    const conflict = composer.getByRole('region', { name: '草稿版本冲突' });
+    await conflict.waitFor();
+    assert.equal(await subject.inputValue(), '本页的新标题');
+    await conflict.getByText('另一页的新正文', { exact: true }).waitFor();
+    assert.ok(await button(composer, '检查并发送').isDisabled());
+    await page.keyboard.press('Escape');
+    assert.ok(await conflict.isVisible());
+    assert.ok(await conflict.evaluate((el) => el.contains(document.activeElement)));
+    await shot('conflict');
+    // A newer write after the conflict appeared invalidates the displayed choice.
+    await editElsewhere('另一页再次修改');
+    await button(conflict, '保留本页版本').click();
+    await conflict.getByText('另一页再次修改', { exact: true }).waitFor();
+    assert.equal(await subject.inputValue(), '本页的新标题');
+    await button(conflict, '采用另一版').click();
+    await conflict.waitFor({ state: 'hidden' });
+    assert.equal(await body.inputValue(), '另一页再次修改');
+    assert.equal(await subject.inputValue(), '独立主题');
+    await editElsewhere('第三次修改');
+    await body.fill('账号甲的写信草稿');
+    await button(conflict, '保留本页版本').click();
+    await conflict.waitFor({ state: 'hidden' });
+    simulate = 'success';
+    await button(composer, '检查并发送').click();
+    const openPreview = page.getByRole('alertdialog');
+    await openPreview.getByRole('checkbox').check();
+    await editElsewhere('确认时刚刚保存的正文');
+    await button(openPreview, '确认发送').click();
+    await conflict.getByText('确认时刚刚保存的正文', { exact: true }).waitFor();
+    await openPreview.waitFor({ state: 'hidden' });
+    assert.deepEqual(writes.splice(0), ['prepare']);
+    assert.equal(await body.inputValue(), '账号甲的写信草稿');
+    assert.ok(await body.isEditable());
+    await button(conflict, '保留本页版本').click();
+    await conflict.waitFor({ state: 'hidden' });
+    simulate = '';
+    checks.push(
+      'another tab editing after preview prevents dispatch even after explicit confirmation',
+    );
+    await close();
+    await otherTab.close();
+    await page.reload();
+    await write.click();
+    await edit('intended@example.invalid', '账号甲的写信草稿');
+    assert.equal(await subject.inputValue(), '独立主题');
+    assert.deepEqual(writes, []);
+    checks.push(
+      'two tabs keep conflicting text, refuse stale decisions and accept either explicit choice',
+    );
     await button(composer, '让 Agent 协助').click();
     await composer.getByText(/无法连接服务器/).waitFor();
     await close();
@@ -408,7 +479,9 @@ async function verify(width, height) {
     await page.waitForFunction(() => !!document.querySelector('.mail-compose-suggestion'));
     assert.equal(assistance.length, 6);
     assert.notEqual(assistance.at(-1).id, assistance[0].id);
-    checks.push('lost and mismatched assist replies keep the original request across close and reload');
+    checks.push(
+      'lost and mismatched assist replies keep the original request across close and reload',
+    );
     await close();
     checks.push('different server, reload, compose fields, assistant instruction and return focus');
 
@@ -600,7 +673,10 @@ async function verify(width, height) {
       await edit('intended@example.invalid', '账号甲的写信草稿');
       assert.equal(await body.isEditable(), true);
       assert.equal(await subject.inputValue(), '独立主题');
-      assert.deepEqual(writes.splice(0), simulate === 'expired-client' ? ['prepare'] : ['prepare', 'confirm']);
+      assert.deepEqual(
+        writes.splice(0),
+        simulate === 'expired-client' ? ['prepare'] : ['prepare', 'confirm'],
+      );
     }
     checks.push('expiry before dispatch or on the server retains a fully editable draft');
     simulate = 'mismatch';

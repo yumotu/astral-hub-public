@@ -20,9 +20,13 @@ type Confirmation = {
 };
 
 function matchingTask(task: PiTask | null | undefined, draft: Draft): task is PiTask {
-  return !!task && !!draft.taskId && task.id === draft.taskId &&
+  return (
+    !!task &&
+    !!draft.taskId &&
+    task.id === draft.taskId &&
     task.conversationId === draft.conversationId &&
-    (taskPending(task) || ['done', 'cancelled', 'error', 'interrupted'].includes(task.status));
+    (taskPending(task) || ['done', 'cancelled', 'error', 'interrupted'].includes(task.status))
+  );
 }
 type ComposerProps = {
   settings: Settings;
@@ -88,12 +92,28 @@ function Editor({
     return { ...saved, to: reply?.to ?? saved.to };
   });
   const [temporary, setTemporary] = useState(slot.temporary);
+  const [conflict, setConflict] = useState(slot.conflict);
+  const comparePanel = useRef<HTMLElement>(null);
   const mounted = useRef(false);
   const dirty = useRef(false);
   const pending = useRef<Promise<void> | undefined>(undefined);
+  function trackWrite(write: Promise<void>) {
+    pending.current = write.then(() => {
+      if (!mounted.current) return;
+      setTemporary(slot.temporary);
+      setConflict(slot.conflict);
+      if (slot.conflict) setConfirmation(null);
+    });
+    return pending.current;
+  }
   async function close() {
     const saving = pending.current;
     await saving;
+    if (slot.conflict) {
+      if (comparePanel.current) comparePanel.current.focus();
+      else requestAnimationFrame(() => comparePanel.current?.focus());
+      return;
+    }
     if (mounted.current && saving === pending.current) onClose();
   }
   const [instruction, setInstruction] = useState(draft.instruction || ''),
@@ -108,7 +128,8 @@ function Editor({
     [sendUnknown, setSendUnknown] = useState(!!draft.sendUnknown),
     [agentOpen, setAgentOpen] = useState(true);
   const { tasks, connection, failure, reconnect } = usePiTasks(settings, true);
-  const task = tasks.find((t) => matchingTask(t, draft)) ||
+  const task =
+    tasks.find((t) => matchingTask(t, draft)) ||
     (matchingTask(localTask, draft) ? localTask : null);
   const unresolved = !!draft.pendingAssist && !task;
   const active = !!task && taskPending(task),
@@ -123,7 +144,9 @@ function Editor({
   useEffect(() => {
     if (!task || taskPending(task) || !draft.pendingAssist || sent || sendUnknown) return;
     dirty.current = true;
-    setDraft(current => current.taskId === task.id ? { ...current, pendingAssist: undefined } : current);
+    setDraft((current) =>
+      current.taskId === task.id ? { ...current, pendingAssist: undefined } : current,
+    );
   }, [task, draft.pendingAssist, sent, sendUnknown]);
   useBackLayer(
     true,
@@ -164,10 +187,41 @@ function Editor({
   }, [busy, confirmation, onClose]);
   useEffect(() => {
     if (!dirty.current || sent || sendUnknown) return;
-    pending.current = slot.save({ ...draft, instruction }).then(() => {
-      if (mounted.current && slot.temporary) setTemporary(true);
-    });
+    trackWrite(slot.save({ ...draft, instruction }));
   }, [slot, draft, instruction, sent, sendUnknown]);
+  async function chooseVersion(choice: 'mine' | 'other') {
+    if (!conflict || busy) return;
+    setBusy('resolve');
+    setError('');
+    try {
+      await pending.current;
+      await slot.resolveConflict(conflict, choice);
+      if (!mounted.current) return;
+      setConflict(slot.conflict);
+      setTemporary(slot.temporary);
+      if (slot.conflict) {
+        setError('另一页又有更改，请重新对照。');
+        comparePanel.current?.focus();
+        return;
+      }
+      if (choice === 'other') {
+        const latest = (await slot.read()) ?? blankDraft(reply);
+        if (!mounted.current) return;
+        dirty.current = false;
+        setDraft(latest);
+        setInstruction(latest.instruction ?? '');
+        setSendUnknown(!!latest.sendUnknown);
+        setPreviousText(null);
+        setLocalTask(null);
+      }
+      setNotice(choice === 'mine' ? '已保留本页版本。' : '已采用另一页的草稿状态。');
+      body.current?.focus();
+    } catch {
+      setError('无法读取另一版草稿，请稍后重试。');
+    } finally {
+      setBusy('');
+    }
+  }
   function changeInstruction(value: string) {
     dirty.current = true;
     setInstruction(value);
@@ -194,6 +248,8 @@ function Editor({
     setBusy('save');
     setError('');
     try {
+      await pending.current;
+      if (!mounted.current || slot.conflict) return;
       const result = await api<{ draftMailbox: string; warning?: string }>(
         settings,
         '/mail/compose/draft',
@@ -212,6 +268,8 @@ function Editor({
     setConfirmed(false);
     try {
       const payload = fields();
+      await pending.current;
+      if (!mounted.current || slot.conflict) return;
       const result = await api<Confirmation>(settings, '/mail/compose/prepare', payload);
       if (
         !result.confirmation ||
@@ -245,12 +303,16 @@ function Editor({
     setBusy('send');
     setError('');
     const restoreExpired = () => {
-      pending.current = slot.save({ ...draft, instruction, sendUnknown: false });
+      trackWrite(slot.save({ ...draft, instruction, sendUnknown: false }));
       expirePreview();
     };
     try {
       // Only this explicit confirmation can send. A lost receipt must reopen as unknown.
-      await slot.save({ ...draft, instruction, sendUnknown: true });
+      await trackWrite(slot.save({ ...draft, instruction, sendUnknown: true }));
+      if (slot.conflict) {
+        await trackWrite(slot.save({ ...draft, instruction, sendUnknown: false }));
+        return;
+      }
       if (confirmation.expiresAt <= Date.now()) return restoreExpired();
       if (!mounted.current) return;
       const receipt = await api<{ ok: boolean }>(settings, '/mail/compose/send', {
@@ -279,9 +341,14 @@ function Editor({
     setBusy('agent');
     setError('');
     const id = unresolved ? draft.taskId! : crypto.randomUUID();
-    const original = unresolved ? draft.pendingAssist! : {
-      instruction, to: draft.to, subject: draft.subject, text: draft.text,
-    };
+    const original = unresolved
+      ? draft.pendingAssist!
+      : {
+          instruction,
+          to: draft.to,
+          subject: draft.subject,
+          text: draft.text,
+        };
     const next = { ...draft, instruction, taskId: id, pendingAssist: original };
     dirty.current = false;
     setLocalTask(null);
@@ -289,10 +356,8 @@ function Editor({
     try {
       // A lost acknowledgement must survive closing the editor. Never substitute
       // newer text when explicitly retrying the previous operation.
-      pending.current = slot.save(next);
-      await pending.current;
-      if (!mounted.current) return;
-      setTemporary(slot.temporary);
+      await trackWrite(slot.save(next));
+      if (!mounted.current || slot.conflict) return;
       const r = await api<{ task: PiTask }>(settings, '/mail/compose/assist', {
         id,
         conversationId: draft.conversationId,
@@ -342,7 +407,14 @@ function Editor({
           <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
             <h2>{reply ? '撰写回复' : '编写邮件'}</h2>
             <small>
-              {address} · {sent ? '已发送' : temporary ? '草稿仅本页保留' : '本机草稿'}
+              {address} ·{' '}
+              {sent
+                ? '已发送'
+                : conflict
+                  ? '草稿有冲突'
+                  : temporary
+                    ? '草稿仅本页保留'
+                    : '本机草稿'}
             </small>
           </div>
           <button
@@ -356,6 +428,51 @@ function Editor({
         </header>
         <div className="mail-compose-content">
           <div className="mail-compose-edit">
+            {conflict && (
+              <section
+                className="mail-compose-conflict"
+                ref={comparePanel}
+                aria-label="草稿版本冲突"
+                tabIndex={-1}
+              >
+                <strong role="alert">另一页已修改草稿</strong>
+                <p>下方编辑区保留本页内容。关闭前请对照选择，刷新会丢失本页修改。</p>
+                {conflict.saved ? (
+                  <div className="mail-compose-alternative">
+                    <b>{conflict.saved.subject || '无主题'}</b>
+                    <p>收件人 · {conflict.saved.to || '未填'}</p>
+                    <p>{conflict.saved.text || '正文为空'}</p>
+                    {conflict.saved.instruction && <p>起草要求 · {conflict.saved.instruction}</p>}
+                    {conflict.saved.sendUnknown && <strong>另一页的发送结果待核对。</strong>}
+                    {conflict.saved.pendingAssist && <strong>另一页的起草任务待核对。</strong>}
+                  </div>
+                ) : (
+                  <p>另一页已清除草稿，请先核对是否已经发送。</p>
+                )}
+                <div className="action-row">
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={!!busy}
+                    onClick={() => void chooseVersion('other')}
+                  >
+                    采用另一版
+                  </button>
+                  {conflict.saved &&
+                    !conflict.saved.sendUnknown &&
+                    !conflict.saved.pendingAssist && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={!!busy}
+                        onClick={() => void chooseVersion('mine')}
+                      >
+                        保留本页版本
+                      </button>
+                    )}
+                </div>
+              </section>
+            )}
             <label>
               收件人
               <input
@@ -452,7 +569,13 @@ function Editor({
                 ) : (
                   <button
                     className="secondary"
-                    disabled={!!busy || (!unresolved && !instruction.trim()) || sent || sendUnknown}
+                    disabled={
+                      !!conflict ||
+                      !!busy ||
+                      (!unresolved && !instruction.trim()) ||
+                      sent ||
+                      sendUnknown
+                    }
                     onClick={() => void assist()}
                   >
                     {busy === 'agent' ? (
@@ -467,12 +590,18 @@ function Editor({
               {unresolved && (
                 <div className="field-help" role="status">
                   起草结果待核对。重试沿用原编号和原文，保留你后来的编辑。
-                  <button className="text-link" type="button" disabled={!!busy || sent || sendUnknown}
+                  <button
+                    className="text-link"
+                    type="button"
+                    disabled={!!busy || sent || sendUnknown}
                     onClick={() => {
                       dirty.current = true;
-                      setDraft(d => ({ ...d, taskId: undefined, pendingAssist: undefined }));
+                      setDraft((d) => ({ ...d, taskId: undefined, pendingAssist: undefined }));
                       setError('');
-                    }}>已核对，结束等待</button>
+                    }}
+                  >
+                    已核对，结束等待
+                  </button>
                 </div>
               )}
               {connection !== 'connected' && draft.taskId && (
@@ -558,20 +687,24 @@ function Editor({
                 setError('');
                 setSendUnknown(false);
                 setConfirmed(false);
-                pending.current = slot.save(undefined);
+                trackWrite(slot.save(undefined));
               }}
             >
               已核对，清空并另写
             </button>
           ) : (
             <>
-              <button className="secondary" disabled={!valid || !!busy} onClick={() => void save()}>
+              <button
+                className="secondary"
+                disabled={!valid || !!busy || !!conflict}
+                onClick={() => void save()}
+              >
                 {busy === 'save' ? <LoaderCircle className="spin" size={14} /> : <Save size={14} />}
                 保存到邮箱草稿
               </button>
               <button
                 className="primary"
-                disabled={!valid || !!busy || sendUnknown}
+                disabled={!valid || !!busy || sendUnknown || !!conflict}
                 onClick={() => void prepare()}
               >
                 <Send size={14} />
@@ -627,9 +760,7 @@ function Editor({
                 </button>
                 <button
                   className="primary"
-                  disabled={
-                    !confirmed || !!busy || sendUnknown
-                  }
+                  disabled={!confirmed || !!busy || sendUnknown}
                   onClick={() => void send()}
                 >
                   {busy === 'send' && <LoaderCircle size={14} className="spin" />}确认发送
