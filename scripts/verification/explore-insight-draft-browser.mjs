@@ -323,6 +323,7 @@ try {
       modelCalls: calls,
     });
     await field.fill('临时草稿不落盘');
+    assert.equal(await button('查看学习卡').count(), 0);
     await close();
     assert.ok(
       await page.evaluate(
@@ -330,6 +331,21 @@ try {
           ![localStorage, sessionStorage].some((s) => JSON.stringify(s).includes('临时草稿不落盘')),
       ),
     );
+    await show();
+    await field.fill(handwritten);
+    await button('查看学习卡').click();
+    await button('继续整理').click();
+    assert.equal(await field.inputValue(), handwritten);
+    assert.deepEqual([posts.length, checks.length, calls], [3, 2, 2]);
+    await button('查看学习卡').click();
+    await button('放弃草稿并查看').click();
+    const title = page.locator('#learning-lesson-title');
+    await title.waitFor();
+    assert.equal(await title.innerText(), fixture.title);
+    assert.deepEqual(checks.slice(2), ['/api/' + path]);
+    assert.deepEqual([posts.length, calls], [3, 2]);
+    await shot('direct-lesson');
+    evidence.push({ stage: 'direct-lesson', exactReads: 1, extraTransfers: 0, extraModelCalls: 0 });
     await page
       .getByRole('navigation')
       .getByRole('button', { name: /^工作台/ })
@@ -414,7 +430,7 @@ try {
     await show();
     assert.equal(await field.inputValue(), '退潮');
     assert.ok(!(await lesson.isChecked()));
-    assert.deepEqual([posts.length, checks.length, calls], [4, 2, 2]);
+    assert.deepEqual([posts.length, checks.length, calls], [4, 3, 2]);
     const switchAccount = async (query, title) => {
       await page.goto(server + query);
       if (!(await page.locator('.explore-page').isVisible()))
@@ -438,7 +454,7 @@ try {
     await close();
     await switchAccount('/', root.title);
     assert.equal(await field.inputValue(), '退潮');
-    assert.deepEqual([posts.length, checks.length, calls], [4, 2, 2]);
+    assert.deepEqual([posts.length, checks.length, calls], [4, 3, 2]);
     evidence.push({ stage: 'same-card-id', accounts: 2, extraTransfers: 0 });
     evidence.push({
       stage: 'revoked-and-removed',

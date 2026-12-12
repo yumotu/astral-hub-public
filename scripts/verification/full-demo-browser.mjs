@@ -223,6 +223,20 @@ async function walk(page, result, mobile) {
   await page.screenshot({path:resolve(output, result.device+'-explore-saved.png')});
   await page.keyboard.press('Escape');
   await collection.waitFor({state:'hidden'});
+  await button(explore, /^整理与沉淀$/).click();
+  const lessonWrites = () => page.evaluate(() => window.fullDemoRequests.filter(
+    ({ method, path }) => method === 'POST' && ['/api/learning/lessons', '/api/memory'].includes(path),
+  ).length);
+  const beforeView = await lessonWrites();
+  await button(collection, '查看学习卡').click();
+  await collection.waitFor({ state: 'hidden' });
+  const directLesson = page.locator('#learning-lesson-title');
+  await visible(directLesson);
+  assert.equal(await directLesson.innerText(), insight);
+  await visible(page.locator('.learning-lesson').getByText('来自探索', { exact: true }));
+  assert.equal(await lessonWrites(), beforeView);
+  result.exploreDirectLesson = 'verified';
+  await page.screenshot({path:resolve(output, result.device+'-direct-lesson.png')});
   await open(page, mobile, /^星屿(?:，|$)/, true);
   await draft.fill('回顾最近的记录');
   await button(pa, '发送消息').click();

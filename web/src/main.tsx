@@ -622,6 +622,10 @@ function Workspace({
   }
   // Scoped to this Workspace, never serialized with account settings or restored on reload.
   const unsentDrafts = useMemo<PaDrafts>(() => ({ entries: new Map() }), [scope, session?.user.id]);
+  function openRecord(page: 'explore' | 'learning', id: string) {
+    setRecordTarget({ page, id });
+    navigate(page);
+  }
   const personalAgentProps = {
     unsentDrafts,
     scope,
@@ -634,10 +638,7 @@ function Workspace({
       setFollowRequest(followRequest);
     },
     onNavigate: navigate,
-    onOpenRecord: (page: 'explore' | 'learning', id: string) => {
-      setRecordTarget({ page, id });
-      navigate(page);
-    },
+    onOpenRecord: openRecord,
     onNotice: setNotice,
     onOpenSource: openFocusRadarSource,
     onOpenTask: openSubagentConversation,
@@ -1131,6 +1132,7 @@ function Workspace({
                     settings={settings}
                     scope={scope}
                     initialConversationId={recordTarget?.page === 'explore' ? recordTarget.id : undefined}
+                    onOpenLesson={(id) => openRecord('learning', id)}
                     connected={!!session && !!status}
                     onTheme={toggleTheme}
                     themeLabel={appearance === 'dark' ? '切换为浅色主题' : '切换为深色主题'}
