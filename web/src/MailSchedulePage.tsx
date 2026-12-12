@@ -31,7 +31,8 @@ import { api } from './data';
 import { useBackLayer } from './back-navigation';
 import { localAgendaDate, type AgendaItem } from './SuperAgentAgenda';
 import { PageSectionPanel } from './PageSectionPanel';
-import { ProjectProgressPanel, createProjectEditors, type CaptureDestination } from './ProjectProgressPanel';
+import { ProjectProgressPanel, type CaptureDestination, type OpenProjectCapture } from './ProjectProgressPanel';
+import { createProjectEditors } from './project-editors';
 import { useMediaQuery } from './use-media-query';
 import type { Settings } from './types';
 
@@ -550,6 +551,8 @@ function useSource<T>(account: Settings, label: string, route: string | null, li
 
 type WorkbenchProps = {
   initialCapture?: CaptureDestination;
+  openExplore?: OpenProjectCapture;
+  editorStore?: ReturnType<typeof createProjectEditors>;
   settings: Settings;
   openMail: () => void;
   openConversation?: (id: string, title: string, origin?: ConversationRun['origin']) => void;
@@ -561,7 +564,7 @@ export function MailSchedulePage(props: WorkbenchProps) {
   return <AccountWorkbench key={JSON.stringify([url, sessionToken || token, !!sessionToken])} {...props} />;
 }
 
-function AccountWorkbench({ settings, openMail, openConversation, openPersonal, initialCapture }: WorkbenchProps) {
+function AccountWorkbench({ settings, openMail, openConversation, openPersonal, initialCapture, editorStore, openExplore }: WorkbenchProps) {
   const [view, setView] = useState<View>('overview');
   const shortViewport = useMediaQuery('(max-height: 640px)');
   const compactFirstScreen = shortViewport && !!window.astralDesktop;
@@ -617,7 +620,7 @@ function AccountWorkbench({ settings, openMail, openConversation, openPersonal, 
   const drawerOpener = useRef<HTMLButtonElement>(null);
   const drawerOpen = selectedTask !== null;
   const captureScope = useMemo(() => ({}), [settings.url, settings.sessionToken]);
-  const projectEditors = useMemo(createProjectEditors, [settings.url, settings.sessionToken]);
+  const projectEditors = useMemo(() => editorStore ?? createProjectEditors(), [editorStore, settings.url, settings.sessionToken]);
   const [capture, setCapture] = useState(() =>
     initialCapture && !consumedCaptures.has(initialCapture)
       ? { scope: captureScope, target: initialCapture } : undefined,
@@ -883,7 +886,7 @@ function AccountWorkbench({ settings, openMail, openConversation, openPersonal, 
           ) : overviewMetrics}
           <ProjectProgressPanel settings={settings} editorStore={projectEditors} refreshId={refreshId} compactFirstScreen={compactFirstScreen}
             destination={capture?.scope === captureScope ? capture.target : undefined}
-            onCloseDestination={() => setCapture(undefined)} />
+            onCloseDestination={() => setCapture(undefined)} onOpenExplore={openExplore} />
 
           <div className="workbench-screen-grid">
             <section className="mail-schedule-panel mail-schedule-timeline-panel">

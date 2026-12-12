@@ -1406,7 +1406,7 @@ function ExploreSession({
               <>
                 <p role="status">已有未导入的草稿。替换后，原草稿的修改和关联将丢失。</p>
                 <p>当前草稿 · {importDraft.title || '未命名文献'}</p>
-                <p>待整理 · {incoming.title}</p>
+                <p>{incoming.projectCaptureId ? '项目捕获' : '待整理'} · {incoming.title}</p>
                 <div className="explore-dialog-actions">
                   <button
                     type="button"
@@ -1420,13 +1420,18 @@ function ExploreSession({
                     className="explore-button"
                     onClick={() => imports.resolve(true)}
                   >
-                    改用待整理原文
+                    {incoming.projectCaptureId ? '改用项目捕获原文' : '改用待整理原文'}
                   </button>
                 </div>
               </>
             )}
             {panel.name === 'import' && !incoming && (
               <>
+                {importDraft.projectCaptureId && (
+                  <small role="status">
+                    来自项目捕获。确认后仅导入标题和正文，原记录不变，不抓取链接。
+                  </small>
+                )}
                 {importDraft.fromInbox && (
                   <small role="status">
                     来自待整理。确认后上传标题和正文，保留本机原件，不抓取链接。
@@ -1444,7 +1449,7 @@ function ExploreSession({
                     placeholder="如：论文方法与实验记录"
                   />
                 </label>
-                {!importDraft.fromInbox && (
+                {!importDraft.fromInbox && !importDraft.projectCaptureId && (
                   <>
                     <label>
                       从 PDF 提取文本
@@ -1477,6 +1482,7 @@ function ExploreSession({
                         ...value,
                         text: event.target.value,
                         fromInbox: value.fromInbox && !!event.target.value,
+                        projectCaptureId: event.target.value ? value.projectCaptureId : undefined,
                       }))
                     }
                     placeholder="粘贴长文、文献或 PDF 提取文本。用 [[术语]] 标记可继续深挖的概念。"

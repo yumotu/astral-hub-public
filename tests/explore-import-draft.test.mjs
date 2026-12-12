@@ -59,3 +59,41 @@ test('workspace separation includes in-memory request keys and editor subscripti
   assert.equal(b.receipts.size, 0);
   assert.equal(b.read().requested, false);
 });
+
+test('project capture offers carry only the source identity, safe title, and full unmodified text', () => {
+  const box = createImportWorkspace();
+  const title = '题'.repeat(119) + '𠮷更多字符';
+  const text = '  原文\r\n\r\n[[星系]] <a> https://example.invalid/  ';
+  const capture = { id: 'record', projectId: 'not-for-export', title, text };
+  assert.equal(box.offerProject({ ...capture, text: '\t\n ' }), false);
+  assert.equal(box.offerProject({ ...capture, id: '' }), false);
+  assert.ok(box.offerProject(capture));
+  assert.deepEqual(box.read().draft, {
+    title: '题'.repeat(119) + '𠮷',
+    text,
+    projectCaptureId: 'record',
+  });
+  box.opened();
+  box.edit((d) => ({ ...d, title: '本人标题', sourceId: 'origin' }));
+  const edited = box.read().draft;
+  box.offerProject(capture);
+  assert.equal(box.read().draft, edited);
+  assert.ok(!box.read().incoming);
+  // Equal text from other records must not replace the active relation or edited title.
+  box.offerProject({ ...capture, id: 'another', title: '另一个项目' });
+  assert.equal(box.read().incoming.projectCaptureId, 'another');
+  box.resolve(false);
+  assert.equal(box.read().draft, edited);
+  box.offer({ text, truncated: false });
+  assert.equal(box.read().incoming.fromInbox, true);
+  box.resolve(true);
+  assert.equal(box.read().draft.projectCaptureId, undefined);
+  assert.equal(box.read().draft.sourceId, undefined);
+  box.offerProject(capture);
+  box.resolve(true);
+  assert.equal(box.read().draft.text, text);
+  box.imported(edited);
+  assert.equal(box.read().draft.projectCaptureId, 'record');
+  box.imported(box.read().draft);
+  assert.equal(box.read().draft.text, '');
+});

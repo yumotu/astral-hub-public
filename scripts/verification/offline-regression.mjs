@@ -56,6 +56,7 @@ const suites = {
     'project-progress-destination',
     'project-finder',
     'project-brief',
+    'project-explore',
     'capture-inbox-filter',
     'capture-delivery',
     'capture-explore',

@@ -5,6 +5,7 @@ import { api } from './data';
 import { loadSession, serverIdentity } from './session';
 import { projectProgressCreate } from '../../shared/project-progress.mjs';
 import type { Settings } from './types';
+import { createProjectEditors, type Draft, type StageInput, type EvidenceInput } from './project-editors';
 import { ProjectBrief } from './ProjectBrief';
 import { captureFinder, findProjects, projectLabels } from './project-finder';
 import { projectActions, statuses } from './project-brief';
@@ -13,15 +14,6 @@ import './project-progress.css';
 const endpoint = '/assistant/project-progress';
 const limits = { title: 160, notes: 600, identity: 128, stages: 24, evidence: 6 };
 
-type EvidenceInput = { label: string; reference: string; version: string; commit: string };
-type StageInput = {
-  id: string;
-  title: string;
-  status: keyof typeof statuses;
-  blocker: string;
-  nextStep: string;
-  evidence: EvidenceInput[];
-};
 type Stage = Omit<StageInput, 'evidence'> & {
   evidence: (EvidenceInput & { matchesCurrent: boolean })[];
   verification: 'matched' | 'unverified';
@@ -40,34 +32,12 @@ type Project = {
   captureCount: number;
   briefStale?: boolean;
 };
-type Draft = Pick<Project, 'revision' | 'version' | 'commit' | 'nextStep'> & { stages: StageInput[] };
-type Editor = { draft: Draft; conflict: boolean };
-
-// Owned by one signed-in workbench, not by the transient overview panel.
-// Only the editor subscribes, so typing need not render the entire workbench.
-export function createProjectEditors() {
-  let entries = new Map<string, Editor>();
-  const listeners = new Set<() => void>();
-  return {
-    entries: () => entries,
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    setEditor(id: string, value: Editor | null, expected?: Draft) {
-      // A save from a previous mount must not clear a newer edit.
-      if (expected && entries.get(id)?.draft !== expected) return;
-      entries = new Map(entries);
-      if (value) entries.set(id, value);
-      else entries.delete(id);
-      for (const notify of listeners) notify();
-    },
-  };
-}
 type Capture = { id: string; captureId: string; projectId: string; title: string; text: string; createdAt: string };
 export type CaptureDestination = Pick<Capture, 'projectId' | 'captureId' | 'id'>;
 type Receipt = { request: CaptureDestination } & ({ item: Capture } | { error: string });
+export type OpenProjectCapture = (capture: Pick<Capture, 'id' | 'title' | 'text'>) => void;
 type ProgressProps = {
+  onOpenExplore?: OpenProjectCapture;
   editorStore?: ReturnType<typeof createProjectEditors>;
   refreshId?: number;
   settings: Settings;
@@ -354,7 +324,14 @@ function ProjectFinder({ projects, activeId, loading, onSelect }: {
   </div>;
 }
 
-function CaptureList({ items, nextCursor }: CapturePage) {
+function ExploreAction({ item, open }: { item: Capture; open?: OpenProjectCapture }) {
+  if (!open || !item.text.trim()) return null;
+  return <button type="button" className="secondary" onClick={() => open({
+    id: item.id, title: item.title, text: item.text,
+  })}>带到探索</button>;
+}
+
+function CaptureList({ items, nextCursor, onOpenExplore }: CapturePage & { onOpenExplore?: OpenProjectCapture }) {
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const find = useMemo(() => captureFinder(items), [items]);
@@ -387,7 +364,7 @@ function CaptureList({ items, nextCursor }: CapturePage) {
     {!!matches.length && <ol>{matches.map(item => <li key={item.id}>
       <h4>{item.title}</h4>
       <time dateTime={item.createdAt}>{displayDate(item.createdAt)}</time>
-      <details><summary>查看正文</summary><p>{item.text}</p></details>
+      <details><summary>查看正文</summary><p>{item.text}</p><ExploreAction item={item} open={onOpenExplore} /></details>
     </li>)}</ol>}
   </>;
 }
@@ -401,7 +378,7 @@ export function ProjectProgressPanel(props: ProgressProps) {
   return <AccountProgress key={JSON.stringify([url, sessionToken])} {...props} />;
 }
 
-function AccountProgress({ settings, editorStore, refreshId = 0, compactFirstScreen, destination, onCloseDestination }: ProgressProps) {
+function AccountProgress({ settings, editorStore, refreshId = 0, compactFirstScreen, destination, onCloseDestination, onOpenExplore }: ProgressProps) {
   const [account] = useState(() => ({ ...settings, token: '' }));
   const [projects, setProjects] = useState<Project[] | null>(null);
   const labels = useMemo(() => projectLabels(projects ?? []), [projects]);
@@ -944,6 +921,7 @@ function AccountProgress({ settings, editorStore, refreshId = 0, compactFirstScr
             <h4>{result.item.title}</h4>
             <time dateTime={result.item.createdAt}>{displayDate(result.item.createdAt)}</time>
             <p>{result.item.text}</p>
+            <ExploreAction item={result.item} open={onOpenExplore} />
           </article>)}
         {!request && actionError && <p className="project-progress-message" role="alert">{actionError}</p>}
         {!request && notice && screen && <p className="project-progress-message" role="status">{notice}</p>}
@@ -1014,7 +992,7 @@ function AccountProgress({ settings, editorStore, refreshId = 0, compactFirstScr
           {captureError && <p className="project-progress-message" role="alert">{captureError}</p>}
           {captureBusy && <p className="project-progress-muted" role="status">正在读取捕获内容…</p>}
           {captures?.items.length === 0 && <p className="project-progress-muted">暂无捕获内容。</p>}
-          {captures && captures.items.length > 0 && <CaptureList key={project.id} {...captures} />}
+          {captures && captures.items.length > 0 && <CaptureList key={project.id} {...captures} onOpenExplore={onOpenExplore} />}
           {(captures?.nextCursor || (!captures && captureError)) && <button type="button" className="secondary"
             disabled={captureBusy} onClick={() => void loadCaptures(project.id, captures?.nextCursor ?? undefined)}>
             {captureError ? '重试读取捕获' : '加载更早的捕获'}

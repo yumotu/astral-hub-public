@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'rea
 import { lazyPage as lazy } from './shell/lazy-page';
 import { createRoot } from 'react-dom/client';
 import type { QuestionDrafts } from './explore/question-drafts';
+import { createProjectEditors } from './project-editors';
 import { createImportWorkspace } from './explore/import-draft';
 import type { PaDrafts } from './pa-unsent-drafts';
 import { DesktopWindowBar } from './DesktopWindowBar';
@@ -637,6 +638,7 @@ function Workspace({
     () => new Map(),
     [scope, session?.user.id, settings.url, settings.sessionToken],
   );
+  const projectEditors = useMemo(createProjectEditors, [scope, session?.user.id, settings.url, settings.sessionToken]);
   const exploreImports = useMemo(createImportWorkspace, [scope, session?.user.id, settings.url, settings.sessionToken]);
   function openRecord(page: 'explore' | 'learning' | 'personal-agent', id: string) {
     setRecordTarget({ page, id });
@@ -1180,6 +1182,10 @@ function Workspace({
                 />
               ) : page === 'workspace' ? (
                 <MailSchedulePage
+                  editorStore={projectEditors}
+                  openExplore={(source) => {
+                    if (exploreImports.offerProject(source)) navigate(EXPLORE_PAGE);
+                  }}
                   settings={settings}
                   initialCapture={recordTarget?.page === 'workspace' ? recordTarget.capture : undefined}
                   openMail={() => navigate('mail')}

@@ -359,6 +359,24 @@ try {
       assert.equal(mutations.length, 1);
     }
   });
+  await action('从已写入回执带到探索，确认前不写探索且不改变项目', async () => {
+    const writes = [];
+    page.on('request', req => {
+      if (req.method() !== 'GET' && new URL(req.url()).pathname.startsWith('/api/explore'))
+        writes.push(req.method());
+    });
+    await page.locator('button.capture-inbox-trigger:visible').first().click();
+    await page.getByRole('dialog', { name: '待整理' }).getByRole('button', { name: '查看项目记录' }).click();
+    await page.getByRole('article', { name: '捕获正文' }).getByRole('button', { name: '带到探索' }).click();
+    const importer = page.getByRole('dialog', { name: '导入文献' });
+    await importer.getByText(/来自项目捕获/).waitFor();
+    assert.equal(await importer.getByLabel('文献标题').inputValue(), title);
+    assert.equal(await importer.getByLabel('文献原文').inputValue(), text.replace(/\r\n?/g, '\n'));
+    await page.keyboard.press('Escape');
+    await importer.waitFor({ state: 'hidden' });
+    assert.deepEqual(writes, []);
+    assert.equal(mutations.length, 1);
+  });
   for (const [width, height] of [[320, 680], [1360, 900]]) {
     await action(width + 'px 离线禁用查看，联网精确打开已改期日程，归档后不重建',
       () => checkAgendaLink(width, height, errors));
