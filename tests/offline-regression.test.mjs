@@ -26,6 +26,7 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
     'core',
     'core',
     'inbox',
+    'conversations',
     'pa',
     'explore',
     'learning',

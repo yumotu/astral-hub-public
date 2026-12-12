@@ -12,11 +12,13 @@ npm run build && npm run verify:offline
 
 ```sh
 npm run verify:offline -- --list
+npm run verify:offline -- conversations
 npm run verify:offline -- pa inbox plans
 npm run verify:offline -- explore learning workbench
 ```
 
 - 同时选择多组时按首次出现的顺序运行。同名检查只执行一次。`project-progress` 覆盖模拟矩阵，`project-progress-live` 里的 live 表示隔离的本地服务和合成账号。
+- `conversations` 先检查在 Pi 中本地查找已经加载的问答，然后检查助手和原管家在各个尺寸与主题下的会话布局。合成的流式回复和权限提示不会调用外部模型。
 - `learning` 包含错题自测单。脚本会在隔离的浏览器上下文中检查预览、复制失败恢复及实际下载的 Markdown，下载件只含合成题目。
 - `plans` 包含单条已保存日程的本地日历导出。三个时区分别检查全天与定时日程、备注选择、冲突保护及实际下载的 .ics 文件。验收不调用系统日历。
 - `plans` 还会在临时 SQLite 中装入 103 条同一时刻的周期报告，检查翻页、打开未核对的历史报告、后台刷新和读取失败恢复。翻页不触发新任务。
