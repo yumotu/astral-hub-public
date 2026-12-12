@@ -294,6 +294,9 @@ test('import retries recover the exact card across concurrency, restart and rena
   assert.deepEqual([first.status, replay.status], [201, 200]);
   const id = first.body.conversation.id;
   assert.deepEqual(replay.body, first.body);
+  assert.equal((await f.snapshot({ key })).body.createdCardId, id);
+  assert.equal((await f.snapshot({ key, token: f.other.token })).body.createdCardId, undefined);
+  assert.equal((await f.snapshot()).body.createdCardId, undefined);
   assert.equal((await f.create({ ...data, importText: data.importText.trim() }, { key })).status, 409);
   assert.equal((await f.create({ ...data, title: '另一标题' }, { key })).status, 409);
   assert.equal((await f.create(data, { key: 'wrong key' })).status, 400);
@@ -316,6 +319,7 @@ test('import retries recover the exact card across concurrency, restart and rena
   assert.equal((await f.create({ ...link, sourceConversationId: id }, { key: 'reading-3' })).status, 409);
   await f.delete('conversations', id);
   assert.equal((await f.create(data, { key })).status, 404);
+  assert.equal((await f.snapshot({ key })).body.createdCardId, id);
   assert.equal((await f.snapshot()).body.conversations.length, 2);
   assert.equal((await f.create(data, { key, token: f.other.token })).status, 200);
 });

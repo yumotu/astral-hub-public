@@ -68,6 +68,7 @@ const EMPTY: Pick<ExploreSnapshot, 'conversations' | 'highlights'> = {
   highlights: [],
 };
 const EMPTY_IMPORT: ImportDraft = { title: '', text: '' };
+const BLANK_CARD: CreateConversation = { relation: 'root', title: '新探索' };
 const EMPTY_BYOK: ExploreByok = { baseUrl: '', apiKey: '', model: '' };
 const DIALOG_LABELS: Record<DialogName, string> = {
   import: '导入文献',
@@ -82,6 +83,7 @@ function errorText(error: unknown) {
 
 class ExploreAccessError extends Error {}
 class ExploreModelFailure extends Error {}
+class ExploreMissingEntry extends Error {}
 
 async function request<T>(
   settings: Settings,
@@ -153,6 +155,7 @@ async function request<T>(
     const safe = byok?.apiKey ? message.replaceAll(byok.apiKey, '[已隐藏]') : message;
     if (options.model && response.headers.get('Astral-Explore-Result') === 'failed')
       throw new ExploreModelFailure(safe);
+    if (response.status === 404) throw new ExploreMissingEntry(safe);
     throw new Error(safe);
   }
   return data;
@@ -379,13 +382,21 @@ function ExploreSession({
       setLoading(true);
       setLoadError('');
       try {
-        const [{ conversations, highlights }, id] = await Promise.all([
-          request<ExploreSnapshot>(serverSettings, '', signal),
+        const key = creations.current.get('blank');
+        const [{ conversations, highlights, createdCardId }, id] = await Promise.all([
+          request<ExploreSnapshot & { createdCardId?: string }>(serverSettings, '', signal, { key }),
           readingScope(scope),
         ]);
         signal.throwIfAborted();
         setCollectionBlocked(false);
         const available = new Set(conversations.map((card) => card.id));
+        if (key && createdCardId && creations.current.get('blank') === key) {
+          creations.current.delete('blank');
+          setOperationError('');
+          setNotice(available.has(createdCardId)
+            ? '上次新建的卡片已在知识树里。'
+            : '上次新建的卡片已被删除。如有需要，可重新建卡。');
+        }
         pruneEditors(available);
         setCollections((current) => pruneDrafts(current, available));
         setReadingId(id);
@@ -623,13 +634,22 @@ function ExploreSession({
       const bytes = new TextEncoder().encode(JSON.stringify([path, body]));
       const hash = await crypto.subtle.digest('SHA-256', bytes);
       signal.throwIfAborted();
-      const fingerprint = new Uint8Array(hash).join('.');
+      const fingerprint = body === BLANK_CARD ? 'blank' : new Uint8Array(hash).join('.');
       const pending = creations.current;
       const key = pending.get(fingerprint) ?? crypto.randomUUID();
       pending.set(fingerprint, key);
-      const result = await request<T>(settings, path, signal, { method: 'POST', body, key });
-      pending.delete(fingerprint);
-      return result;
+      try {
+        const result = await request<T>(settings, path, signal, { method: 'POST', body, key });
+        pending.delete(fingerprint);
+        return result;
+      } catch (error) {
+        if (error instanceof ExploreMissingEntry) {
+          pending.delete(fingerprint);
+          if (body === BLANK_CARD)
+            throw new Error('上次新建的卡片已不存在。如有需要，请重新建卡。');
+        }
+        throw error;
+      }
     });
   }
 
@@ -662,7 +682,7 @@ function ExploreSession({
   }
 
   function newRoot() {
-    void create({ relation: 'root', title: '新探索' }, 'composer').catch(setPageError);
+    void create(BLANK_CARD, 'composer').catch(setPageError);
   }
 
   async function applyQuote(

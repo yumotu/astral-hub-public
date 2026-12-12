@@ -956,7 +956,17 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
       return input.data;
     };
     if (path === '/api/explore' && method === 'GET') {
-      json(200, snapshot(owner));
+      // A reconnect may already have the result of a lost create response.
+      // The client can reconcile that one intent without replaying a write.
+      const key = readKey();
+      const result = snapshot(owner);
+      if (key) {
+        const row = sql(
+          "SELECT target_id FROM explore_operations WHERE owner=? AND kind='create' AND request_key=? AND finished IS NOT NULL",
+        ).get(owner, key);
+        if (row) result.createdCardId = row.target_id;
+      }
+      json(200, result);
       return;
     }
     if (path === '/api/explore/conversations' && method === 'POST') {

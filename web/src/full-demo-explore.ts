@@ -459,7 +459,8 @@ export function createDemoExplore(): (
   return (path, method, body, _url, key) => {
     if (path !== prefix && !path.startsWith(prefix + '/')) return undefined;
     try {
-      if (path === prefix && method === 'GET') return Response.json(state);
+      if (path === prefix && method === 'GET')
+        return Response.json({ ...state, createdCardId: key ? creates.get(key)?.id : undefined });
       if (method === 'POST') {
         if (key !== null && !/^[\w.-]{1,128}$/.test(key)) fail(400, '幂等键格式不正确。');
         if (path === prefix + '/conversations') return createConversation(body, key);

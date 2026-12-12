@@ -763,6 +763,49 @@ try {
     assert.equal(saved.messages.length, rows[0].messages.length + 2);
     assert.equal(saved.messages.at(-2).text, prompt);
     await reader.screenshot({ path: join(output, label + '-recovered.png') });
+    // Reconnecting can reveal a committed blank card without replaying the POST.
+    const blank = reader.getByRole('button', { name: '新建探索卡片', exact: true });
+    const lost = Promise.withResolvers();
+    await reader.route('**/api/explore/conversations', async route => {
+      const response = await route.fetch();
+      lost.resolve((await response.json()).conversation.id);
+      await route.fulfill({ status: 503, json: { error: '新建回执中断' } });
+    }, { times: 1 });
+    await blank.click();
+    await reader.getByText('新建回执中断', { exact: false }).waitFor();
+    const createdId = await lost.promise;
+    if (mobile) {
+      const deleted = await fetch(server + '/api/explore/conversations/' + createdId, {
+        method: 'DELETE', headers: { Authorization: 'Bearer ' + owner.token },
+      });
+      assert.equal(deleted.status, 200);
+    }
+    await context.setOffline(true);
+    await reader.getByText(/探索当前离线/).waitFor();
+    const reloaded = reader.waitForResponse('**/api/explore');
+    await context.setOffline(false);
+    const snapshot = await (await reloaded).json();
+    assert.equal(snapshot.createdCardId, createdId);
+    assert.equal(snapshot.conversations.some(c => c.id === createdId), !mobile);
+    await reader.getByText(mobile ? /上次新建的卡片已被删除/ : /上次新建的卡片已在知识树里/).waitFor();
+    assert.equal(keys.conversations.length, 3, 'reconnect only reads the receipt');
+    if (!mobile) {
+      await reader.locator('.explore-tree button[title="新探索"]').last().click();
+      await title(reader, '新探索').waitFor();
+      await input.fill('第一张空卡的问题');
+      await send();
+      await reader.waitForFunction(() => document.querySelector('.explore-composer textarea')?.value === '');
+    }
+    const nextCard = reader.waitForResponse('**/api/explore/conversations');
+    await blank.click();
+    const fresh = await nextCard;
+    assert.equal(fresh.status(), 201, 'explicit creation after a refresh');
+    assert.notEqual((await fresh.json()).conversation.id, createdId);
+    assert.notEqual(keys.conversations.at(-2), keys.conversations.at(-1));
+    await title(reader, '新探索').waitFor();
+    assert.equal(keys.conversations.length, 4);
+    assert.equal(await card(reader).getByText('第一张空卡的问题').count(), 0);
+    console.log(label, 'confirmed a lost creation via GET, explicit new card received a new ID');
     await context.close();
     console.log(label, 'import 201→200, model 429→new request→lost reply→same request, one stored turn');
   }
