@@ -47,7 +47,13 @@ async function verify(width) {
       if (req.method() === 'GET') {
         const response = await route.fetch();
         const snapshot = await response.json();
-        return route.fulfill({ json: { ...snapshot, runs: visible ? [...runs.values()].reverse() : [] } });
+        const history = visible ? [...runs.values()].reverse() : [];
+        // Newer reports with the same title and timestamp hide the matching
+        // manual report below the compact list. Only the exact slot may open.
+        const newer = history.length ? ['a', 'b'].map(key => ({
+          ...history[0], id: 'auto-' + key, slot: 'daily:' + key, summary: '同名自动报告 ' + key,
+        })) : [];
+        return route.fulfill({ json: { ...snapshot, runs: [...newer, ...history] } });
       }
       // The only PATCH allowed through is resuming a spent, paused one-off.
       if (req.method() === 'PATCH' && url.pathname === endpoint + '/' + planId && req.postDataJSON().enabled === true)
@@ -62,7 +68,7 @@ async function verify(width) {
       if (!runs.has(id)) runs.set(id, {
         id: randomUUID(), planId, title: plan.name, taskId: randomUUID(), slot: 'manual:' + id,
         scheduledAt: new Date().toISOString(), usage: {}, origin: 'server',
-        status: ['lost', 'mismatch'].includes(mode) ? 'succeeded' : mode, summary: '合成报告',
+        status: ['lost', 'mismatch'].includes(mode) ? 'succeeded' : mode, summary: '合成报告 ' + (runs.size + 1),
       });
       if (mode === 'lost') return route.fulfill({ status: 503, json: { error: '模拟回执中断' } });
       const run = runs.get(id);
@@ -115,6 +121,19 @@ async function verify(width) {
     await card.getByText(/上次手动运行已完成/).waitFor();
     assert.equal(await run.count(), 0);
     await shot('received');
+    assert.equal(await panel.locator('.sa-cycle-report').count(), 2);
+    await button(card, '查看本次报告').click();
+    const opened = panel.locator('.sa-cycle-report[open]');
+    await opened.getByText('合成报告 2', { exact: true }).waitFor();
+    assert.equal(await opened.count(), 1);
+    assert.ok(await opened.locator('summary').evaluate(el => document.activeElement === el));
+    await page.screenshot({ path: join(out, width + '-exact-report.png'), animations: 'disabled' });
+    await page.keyboard.press('Enter');
+    await opened.waitFor({ state: 'detached' });
+    await page.waitForResponse(r => r.url() === app.server + endpoint && r.request().method() === 'GET');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await opened.count(), 0);
+    checks.push('open-exact-report-no-poll-reopen');
     await ack.click();
     await notice('未发起新的运行');
     assert.equal(requests.length, 3);

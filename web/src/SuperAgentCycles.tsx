@@ -217,6 +217,7 @@ export function SuperAgentCycles({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [showAllRuns, setShowAllRuns] = useState(false);
+  const [requestedReport, setRequestedReport] = useState<string>();
   function updateDraft(next: Draft) {
     if (operation.current) return;
     setDraft(next);
@@ -309,17 +310,23 @@ export function SuperAgentCycles({
     return () => controller.abort();
   }, [active, demo, settings, catalogVersion]);
   useEffect(() => {
-    if (!active || !reportId) return;
+    setRequestedReport(active ? reportId : undefined);
+  }, [active, reportId]);
+  useEffect(() => {
+    if (!active || !requestedReport) return;
     if (!showAllRuns) {
       setShowAllRuns(true);
       return;
     }
-    const report = reports.current.get(reportId);
+    const report = reports.current.get(requestedReport);
     if (report) {
       report.open = true;
+      report.querySelector('summary')?.focus({ preventScroll: true });
       report.scrollIntoView({ block: 'nearest' });
+      // Subsequent polling must not reopen a collapsed report or steal focus.
+      setRequestedReport(undefined);
     }
-  }, [active, reportId, snapshot.runs, showAllRuns]);
+  }, [active, requestedReport, snapshot.runs, showAllRuns]);
   async function perform(action?: () => Promise<void>, saving = false) {
     if (operation.current) return;
     operation.current = true;
@@ -975,13 +982,18 @@ export function SuperAgentCycles({
                   </button>
                 )}
                 {pending && report ? (
-                  <button type="button" disabled={busy} onClick={() => void perform(async () => {
-                    requests.finish(plan.id, pending);
-                    setNotice('已核对原报告，未发起新的运行。');
-                  })}>
-                    <FileText size={13} />
-                    已核对本次结果
-                  </button>
+                  <>
+                    <button type="button" onClick={() => setRequestedReport(report.id)}>
+                      <FileText size={13} />
+                      查看本次报告
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => void perform(async () => {
+                      requests.finish(plan.id, pending);
+                      setNotice('已核对原报告，未发起新的运行。');
+                    })}>
+                      已核对本次结果
+                    </button>
+                  </>
                 ) : (
                   <button type="button" disabled={busy} onClick={() => void change(plan, 'run')}>
                     <Play size={13} />
