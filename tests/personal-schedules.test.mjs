@@ -604,6 +604,30 @@ test('once schedules run once across restart and a once-only background grant ca
   assert.equal((await f.task(run.taskId)).status, 'cancelled');
 });
 
+test('manual retry after lost receipt, completion and restart reads the original run without redispatch', async t => {
+  let calls = 0;
+  const f = await fixture(t, { bridge() {
+    calls++;
+    return new Response(JSON.stringify({ type: 'done', output: '合成结果', tools: [] }) + '\n', {
+      headers: { 'Content-Type': 'application/x-ndjson' },
+    });
+  } });
+  const plan = await f.plan({ enabled: false });
+  const path = '/superagent/cycles/' + plan.id + '/run';
+  const id = randomUUID();
+  const submitted = await f.req(path, { id });
+  assert.equal(submitted.code, 202);
+  await settled(f);
+  await f.restart();
+  const retry = await f.req(path, { id });
+  assert.equal(retry.run.id, submitted.run.id);
+  assert.equal(retry.run.slot, 'manual:' + id);
+  assert.equal(retry.run.planId, plan.id);
+  assert.equal(retry.run.status, 'succeeded');
+  assert.equal((await f.snapshot()).runs.length, 1);
+  assert.equal(calls, 1);
+});
+
 test('manual requests on a paused plan coalesce and complete without enabling automatic execution', async (t) => {
   const calls = [];
   const first = stream();

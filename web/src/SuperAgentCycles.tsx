@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   ArrowUpRight,
@@ -14,6 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import { api } from './data';
+import { manualFeedback, manualRequests } from './cycle-receipts';
+import { loadSession, serverIdentity } from './session';
 import { cycleFields, cycleState, cycleTargetValue, hasCycleTarget, rebaseCycle } from './cycle-editor';
 import type { Settings } from './types';
 import { executionUsageLabel } from '../../shared/superagent-presentation.mjs';
@@ -59,6 +61,7 @@ export type CyclePlan = Draft & {
 type Run = {
   id: string;
   planId: string;
+  slot?: string;
   title: string;
   taskId: string;
   conversationId: string | null;
@@ -227,7 +230,11 @@ export function SuperAgentCycles({
   }, [notice]);
   const operation = useRef(false);
   const version = useRef(0);
-  const nonces = useRef(new Map<string, string>());
+  const requests = useMemo(() => {
+    const session = demo ? null : loadSession(settings);
+    const owner = session && session.token === settings.sessionToken ? session.user.id : '';
+    return manualRequests(serverIdentity(settings), owner);
+  }, [settings.url, settings.sessionToken, demo]);
   const reports = useRef(new Map<string, HTMLDetailsElement>());
   const signedIn = demo || !!settings.sessionToken;
   async function read() {
@@ -431,14 +438,24 @@ export function SuperAgentCycles({
   }
   async function change(plan: CyclePlan, action: 'pause' | 'delete' | 'run' | 'revoke') {
     await perform(async () => {
+      if (action === 'run' && !demo) {
+        const id = requests.begin(plan.id);
+        const { run } = await api<{ run: Run | { merged: true } }>(
+          settings, '/superagent/cycles/' + plan.id + '/run', { id },
+        );
+        const feedback = manualFeedback(run, plan.id, id);
+        if (feedback.resolved) requests.finish(plan.id, id);
+        setNotice(feedback.message);
+        return;
+      }
       if (demo) {
         const nextRunAt = action === 'pause' && !plan.enabled ? demoNext(plan) : null;
-        demoAction({ type: action, planId: plan.id, nextRunAt });
-      } else if (action === 'run') {
-        const id = nonces.current.get(plan.id) ?? crypto.randomUUID();
-        nonces.current.set(plan.id, id);
-        await api(settings, '/superagent/cycles/' + plan.id + '/run', { id });
-        nonces.current.delete(plan.id);
+        const state = demoAction({ type: action, planId: plan.id, nextRunAt });
+        if (action === 'run') {
+          const recent = state.runs.find((item: Run) => item.planId === plan.id);
+          setNotice('演示运行' + (labels[recent?.status] ?? '结果待核对') + '。');
+          return;
+        }
       } else if (action === 'pause')
         await api(
           settings,
@@ -453,16 +470,16 @@ export function SuperAgentCycles({
           { revision: plan.revision },
           action === 'delete' ? 'DELETE' : 'POST',
         );
+      const pending = requests.read(plan.id);
+      if (action === 'delete' && pending) requests.finish(plan.id, pending);
       setNotice(
-        action === 'run'
-          ? '已安排本次运行，完成后会通知你。'
-          : action === 'delete'
-            ? '计划已删除，历史报告保留。'
-            : action === 'revoke'
-              ? '后台授权已撤销。'
-              : plan.enabled
-                ? '计划已暂停，已请求停止本期任务。'
-                : '计划已恢复。',
+        action === 'delete'
+          ? '计划已删除，历史报告保留。'
+          : action === 'revoke'
+            ? '后台授权已撤销。'
+            : plan.enabled
+              ? '计划已暂停，已请求停止本期任务。'
+              : '计划已恢复。',
       );
     });
   }
@@ -863,8 +880,12 @@ export function SuperAgentCycles({
       </div>
       <div className="sa-cycle-list">
         <h3 className="sa-cycle-section-title">我的计划</h3>
-        {snapshot.plans.map((plan) => (
-          <article className="sa-cycle" key={plan.id}>
+        {snapshot.plans.map((plan) => {
+          const pending = !demo && requests.read(plan.id);
+          const report = pending && snapshot.runs.find(
+            run => run.planId === plan.id && run.slot === 'manual:' + pending,
+          );
+          return <article className="sa-cycle" key={plan.id}>
             <div className="sa-cycle-heading">
               <CalendarClock size={16} />
               <strong>{plan.name}</strong>
@@ -881,6 +902,13 @@ export function SuperAgentCycles({
               {plan.time} · {plan.timezone === 'Asia/Shanghai' ? '北京时间' : plan.timezone}
             </p>
             <p>{targetLabel(plan.target)}</p>
+            {pending && (
+              <p role="status" className="sa-cycle-next">
+                {report
+                  ? '上次手动运行' + (labels[report.status] ?? '结果待核对') + '，请先核对报告。'
+                  : '上次运行回执待核对。重试会沿用原编号。'}
+              </p>
+            )}
             <p className="sa-cycle-next">
               <Clock3 size={13} />
               {plan.enabled
@@ -946,10 +974,20 @@ export function SuperAgentCycles({
                     <ArrowUpRight size={13} />
                   </button>
                 )}
-                <button type="button" disabled={busy} onClick={() => void change(plan, 'run')}>
-                  <Play size={13} />
-                  立即运行
-                </button>
+                {pending && report ? (
+                  <button type="button" disabled={busy} onClick={() => void perform(async () => {
+                    requests.finish(plan.id, pending);
+                    setNotice('已核对原报告，未发起新的运行。');
+                  })}>
+                    <FileText size={13} />
+                    已核对本次结果
+                  </button>
+                ) : (
+                  <button type="button" disabled={busy} onClick={() => void change(plan, 'run')}>
+                    <Play size={13} />
+                    {pending ? '按原编号重试' : '立即运行'}
+                  </button>
+                )}
                 <button type="button" disabled={busy} onClick={() => void change(plan, 'pause')}>
                   {plan.enabled ? <Pause size={13} /> : <Play size={13} />}
                   {plan.enabled ? '暂停' : '恢复'}
@@ -983,8 +1021,8 @@ export function SuperAgentCycles({
                 )}
               </div>
             )}
-          </article>
-        ))}
+          </article>;
+        })}
       </div>
       {!snapshot.plans.length && signedIn && !draft && (
         <p className="sa-personal-empty">还没有周期计划。从模板开始，或告诉管家你的跟进安排。</p>
