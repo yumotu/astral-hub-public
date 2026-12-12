@@ -9,6 +9,7 @@ import {
 } from 'react';
 import {
   BookOpen,
+  ArrowRight,
   CheckCircle2,
   ChevronDown,
   CircleAlert,
@@ -31,58 +32,19 @@ import { useOptionalMobilePanels } from './MobilePanels';
 import { ToolbarPopover } from './shell/ToolbarPopover';
 import { PageSectionPanel } from './PageSectionPanel';
 import type { AuthSession, Settings } from './types';
+import { useLearningReview } from './learning-review-session';
+import {
+  reviewKey,
+  type Question,
+  type Answer,
+  type Attempt,
+  type Lesson,
+  type Wrong,
+  type Reviewed,
+  ROUND_SIZE,
+} from './learning-review';
 import './learning.css';
 
-type Question = {
-  id: string;
-  kind: 'choice' | 'short';
-  prompt: string;
-  options?: string[];
-  revision?: number;
-};
-type Answer = { choiceIndex: number } | { text: string };
-type Attempt = {
-  id: string;
-  lessonId: string;
-  questionId: string;
-  questionRevision?: number;
-  question?: { prompt: string; options?: string[] };
-  answer: Answer;
-  score: number;
-  feedback: string;
-  passed: boolean;
-  method: 'exact' | 'ai';
-  correctIndex?: number;
-  referenceAnswer?: string;
-  rubric?: string[];
-  explanation: string;
-  createdAt: string;
-};
-type Lesson = {
-  source?: 'explore';
-  id: string;
-  topic: string;
-  title: string;
-  level: string;
-  status: string;
-  createdAt: string;
-  error?: string;
-  progress?: { stage: string; completed: number; total: number };
-  explanation?: string;
-  questions?: Question[];
-  attempts?: Attempt[];
-};
-type Wrong = {
-  lessonId: string;
-  questionId: string;
-  title: string;
-  question: Question;
-  lastAttempt: Attempt;
-  wrongCount: number;
-  reviewCount: number;
-  resolved: boolean;
-  updatedAt: string;
-};
 type Tone = 'accent' | 'success' | 'warning' | 'danger' | undefined;
 const TABS = ['review', 'learn', 'wrong'] as const;
 type Tab = (typeof TABS)[number];
@@ -228,12 +190,14 @@ function Exercise({
   latest,
   onGrade,
   draftKey,
+  review,
   index,
 }: {
   question: Question;
   latest?: Attempt;
   onGrade: (answer: Answer, id: string) => Promise<Attempt>;
   draftKey: string;
+  review?: { offline: boolean; grading: boolean; reload: () => void };
   /** 有序号时显示题号、题型和作答状态（课程里）；没有时只显示题目（错题本里）。 */
   index?: number;
 }) {
@@ -252,13 +216,17 @@ function Exercise({
       draft.text !== undefined ? draft.text : lastText(latest),
     ),
     [result, setResult] = useState(latest),
-    [busy, setBusy] = useState(false),
+    [submitting, setBusy] = useState(false),
     [error, setError] = useState('');
   const attempt = useRef<{ signature: string; id: string } | null>(draft.attempt || null),
     group = useId(),
     explainId = useId();
   function save() {
     try {
+      if (review && choice === null && !text) {
+        sessionStorage.removeItem(draftKey);
+        return;
+      }
       sessionStorage.setItem(draftKey, JSON.stringify({ choice, text, attempt: attempt.current }));
     } catch {}
   }
@@ -266,6 +234,7 @@ function Exercise({
   const answer: Answer = question.kind === 'choice' ? { choiceIndex: choice ?? -1 } : { text };
   const valid = question.kind === 'choice' ? choice !== null : !!text.trim();
   // 已有判题结果时先锁定选项，重新作答后才能改选。
+  const busy = submitting || !!review?.grading;
   const locked = busy || !!result;
   const state = !result ? 'none' : result.passed ? 'correct' : 'wrong';
   async function submit() {
@@ -276,7 +245,11 @@ function Exercise({
     setBusy(true);
     setError('');
     try {
-      setResult(await onGrade(answer, attempt.current!.id));
+      const confirmed = await onGrade(answer, attempt.current!.id);
+      setResult(confirmed);
+      if (review) {
+        try { sessionStorage.removeItem(draftKey); } catch {}
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -370,7 +343,7 @@ function Exercise({
           <button
             type="button"
             className="primary"
-            disabled={busy || !valid}
+            disabled={busy || !valid || review?.offline}
             onClick={() => void submit()}
           >
             {busy ? <LoaderCircle size={16} className="spin" aria-hidden="true" /> : null}
@@ -381,6 +354,11 @@ function Exercise({
               重新作答
             </button>
           )}
+          {error && review && (
+            <button type="button" className="page-link" disabled={busy || review.offline} onClick={review.reload}>
+              重新读取题目
+            </button>
+          )}
         </div>
       )}
       {busy && (
@@ -389,7 +367,7 @@ function Exercise({
             <LoaderCircle size={14} className="spin" aria-hidden="true" />
             正在判题
           </b>
-          <p>问答题由 AI 按评分要点批改，通常需要一些时间。</p>
+          {question.kind === 'short' && <p>问答题由 AI 按评分要点批改，通常需要一些时间。</p>}
         </div>
       )}
       {error && (
@@ -398,28 +376,218 @@ function Exercise({
         </p>
       )}
       {result && (
-        <section className="learning-feedback" data-tone={result.passed ? 'success' : 'danger'} aria-label="判题结果">
-          <b>
-            {result.passed ? <CircleCheck aria-hidden="true" /> : <CircleAlert aria-hidden="true" />}
-            {result.score} / 100 · {result.passed ? '已掌握' : '加入错题本'}
-          </b>
-          <p>{result.feedback}</p>
-          {(result.questionRevision || 1) !== (question.revision || 1) && (
-            <p className="field-help">
-              此结果属于第{result.questionRevision || 1}版题目，当前为第{question.revision || 1}
-              版；历史分数保留，重新作答使用新版。
-            </p>
-          )}
-          <div className="learning-feedback-actions">
-            <button type="button" className="page-link" disabled={busy} onClick={reset}>
-              重新作答
-            </button>
-            {result.method === 'ai' && <small>AI 按评分要点批改，80 分起视为掌握；请结合解析核对。</small>}
-          </div>
-        </section>
+        <AttemptFeedback result={result} question={question} reset={reset} />
       )}
       <Explain result={result} question={question} id={explainId} />
     </article>
+  );
+}
+
+function AttemptFeedback({
+  result,
+  question,
+  reset,
+}: {
+  result: Attempt;
+  question: Question;
+  reset?: () => void;
+}) {
+  return (
+    <section className="learning-feedback" data-tone={result.passed ? 'success' : 'danger'} aria-label="判题结果">
+      <b>
+        {result.passed ? <CircleCheck aria-hidden="true" /> : <CircleAlert aria-hidden="true" />}
+        {result.score} / 100 · {result.passed ? '已掌握' : '加入错题本'}
+      </b>
+      <p>{result.feedback}</p>
+      {(result.questionRevision || 1) !== (question.revision || 1) && (
+        <p className="field-help">
+          此结果属于第{result.questionRevision || 1}版题目，当前为第{question.revision || 1}
+          版；历史分数保留，重新作答使用新版。
+        </p>
+      )}
+      {(reset || result.method === 'ai') && (
+        <div className="learning-feedback-actions">
+          {reset && (
+            <button type="button" className="page-link" onClick={reset}>
+              重新作答
+            </button>
+          )}
+          {result.method === 'ai' && <small>AI 按评分要点批改，80 分起视为掌握；请结合解析核对。</small>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ReviewFeedback({ entry }: { entry: Reviewed }) {
+  const { question, result } = entry;
+  const explanation = useId();
+  const choice = lastChoice(result);
+  const answer = choice === null
+    ? lastText(result)
+    : `${LETTERS[choice]}. ${result.question?.options?.[choice] ?? question.options?.[choice] ?? ''}`;
+  return (
+    <div className="learning-review-feedback">
+      <h3 className="learning-q-prompt">{rich(question.prompt)}</h3>
+      <p className="learning-review-answer">你的回答 · {answer}</p>
+      <AttemptFeedback result={result} question={question} />
+      <Explain result={result} question={question} id={explanation} />
+    </div>
+  );
+}
+
+function ReviewPanel({
+  review,
+  viewKey,
+  grade,
+  filtered,
+  paginated,
+  generating,
+  failed,
+  retry,
+  openCards,
+}: {
+  review: ReturnType<typeof useLearningReview>;
+  viewKey: string;
+  grade: (lessonId: string, questionId: string, answer: Answer, id: string, revision: number) => Promise<Attempt>;
+  filtered: boolean;
+  paginated: boolean;
+  generating: boolean;
+  failed: boolean;
+  retry: () => void;
+  openCards: () => void;
+}) {
+  const { active, next, result, round, total, full, history, offline, problem, loading, grading, note } = review;
+  const current = active || next;
+  const done = round.length;
+  const finished = done > 0 && (full || (!next && (!active || !!result)));
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusOnChange = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusOnChange.current) return;
+    focusOnChange.current = false;
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView({ block: 'start' });
+  }, [active, result, problem, note]);
+
+  const start = () => {
+    focusOnChange.current = true;
+    void review.proceed();
+  };
+  const prompt = !active ? '继续复习' : full ? '开始下一轮' : '下一题';
+  return (
+    <section className="learning-review" aria-label="继续复习">
+      {offline && (
+        <p className="learning-note" role="status">
+          网络已断开。可以查看已加载的题目和反馈，恢复连接后再提交。
+        </p>
+      )}
+      {current || done ? (
+        <div
+          className={`page-card learning-card learning-review-card${current?.source === 'wrong' && !result ? ' learning-wrong-item' : ''}`}
+          data-resolved={current?.source === 'wrong' && !result ? 'false' : undefined}
+        >
+          <div className="learning-review-head">
+            <h2 ref={heading} tabIndex={-1}>
+              <CalendarCheck size={17} aria-hidden="true" />
+              {finished ? '本轮完成' : result ? '本题反馈' : '继续复习'}
+            </h2>
+            <span role="status" className="learning-review-count">
+              本轮已答 {done} / {total} 项
+            </span>
+          </div>
+          <Progress done={done} total={total} label="本轮进度" />
+          {result ? (
+            <ReviewFeedback entry={result} />
+          ) : current && (
+            <>
+              <div className="learning-review-context">
+                <strong>{current.title}</strong>
+                <p className="learning-note">{current.reason}</p>
+              </div>
+              {active ? (
+                <>
+                  {active.question.kind === 'short' && (
+                    <p className="learning-note">提交问答题后会使用 AI 判题。</p>
+                  )}
+                  <Exercise
+                    key={reviewKey(active.lessonId, active.question.id, active.question.revision)}
+                    draftKey={viewKey + ':review:' + reviewKey(active.lessonId, active.question.id, active.question.revision)}
+                    question={active.question}
+                    review={{ offline, grading, reload: retry }}
+                    onGrade={(answer, id) => {
+                      focusOnChange.current = true;
+                      return review.submit(() =>
+                        grade(active.lessonId, active.question.id, answer, id, active.question.revision || 1),
+                      );
+                    }}
+                  />
+                </>
+              ) : current.question && (
+                <h3 className="learning-q-prompt">{rich(current.question.prompt)}</h3>
+              )}
+            </>
+          )}
+          {note && <p className="learning-note" role="status">{note}</p>}
+          {problem && (
+            <div className="page-alert" role="alert">
+              <span>{problem}</span>
+              <button type="button" className="page-link" onClick={retry}>重新加载</button>
+            </div>
+          )}
+          {finished && (
+            <p className="learning-note">
+              本轮掌握 {round.filter((item) => item.result.passed).length} 题，未掌握的题可以在错题本中再练。
+            </p>
+          )}
+          {result && next && (
+            <p className="learning-note">{full ? '下一轮' : '接下来'} · {next.title}</p>
+          )}
+          {(!active || result) && next && (
+            <button
+              className="primary learning-review-next"
+              type="button"
+              onClick={start}
+              disabled={loading || (offline && !next.question)}
+            >
+              {loading ? <LoaderCircle className="spin" size={16} /> : <ArrowRight size={16} />}
+              {loading ? '正在读取题目' : problem ? '重试读取' : prompt}
+            </button>
+          )}
+          {!active && (
+            <p className="learning-note">
+              每轮最多 {ROUND_SIZE} 项，先练较久没练的错题，再从探索卡片中选题。
+              {paginated && '仅根据已加载的记录推荐。'}
+            </p>
+          )}
+        </div>
+      ) : failed ? (
+        <LoadFailed what="复习记录" onRetry={retry} />
+      ) : (
+        <div className="page-card learning-card learning-empty">
+          <strong ref={heading} tabIndex={-1}>
+            {generating ? '探索练习正在生成' : filtered ? '没有符合筛选条件的题目' : '当前没有待复习的题目'}
+          </strong>
+          <p role="status">
+            {note || (generating ? '可在下方查看生成进度。' : '可以先打开知识卡片，练习后再来复习。')}
+          </p>
+          <button type="button" className="secondary" onClick={openCards}>去知识卡片</button>
+        </div>
+      )}
+      {history.length > 0 && (
+        <section className="page-card learning-card learning-review-history" aria-label="回看作答">
+          <h2><History size={16} aria-hidden="true" />回看作答 · {history.length}</h2>
+          {history.slice().reverse().map((entry, index) => (
+            <details key={entry.result.id}>
+              <summary>
+                第 {history.length - index} 题 · {entry.title} · {entry.result.passed ? '已掌握' : '待巩固'}
+              </summary>
+              <ReviewFeedback entry={entry} />
+            </details>
+          ))}
+        </section>
+      )}
+    </section>
   );
 }
 
@@ -566,6 +734,7 @@ export function LearningPage({
     [resolved, setResolved] = useState(false),
     [busy, setBusy] = useState(''),
     [error, setError] = useState('');
+  const review = useLearningReview(settings, wrong, lessons, questionKind);
   const [lessonsNext, setLessonsNext] = useState<string | null>(null),
     [wrongNext, setWrongNext] = useState<string | null>(null),
     [moreBusy, setMoreBusy] = useState(false);
@@ -657,14 +826,17 @@ export function LearningPage({
     },
     30,
   );
-  async function refresh() {
+  async function refresh(fresh = false) {
     const version = ++refreshVersion.current;
     try {
       const [l, w] = await Promise.all([
-        api<{ lessons: Lesson[]; next?: string | null }>(settings, '/learning/lessons'),
+        api<{ lessons: Lesson[]; next?: string | null }>(
+          settings, '/learning/lessons', undefined, undefined, false, { fresh },
+        ),
         api<{ items: Wrong[]; next?: string | null }>(
           settings,
           '/learning/wrong' + (resolved ? '?resolved=include' : ''),
+          undefined, undefined, false, { fresh },
         ),
       ]);
       if (alive.current && version === refreshVersion.current) {
@@ -727,8 +899,9 @@ export function LearningPage({
   async function retryLoad() {
     setError('');
     setReloading(true);
+    if (tab === 'review') review.resetRead();
     try {
-      await refresh();
+      await refresh(true);
     } catch (e) {
       if (alive.current) setError((e as Error).message);
     } finally {
@@ -920,16 +1093,12 @@ export function LearningPage({
   const cards = lessons.filter((item) =>
     (!lessonLevel || item.level === lessonLevel) && (!exploreOnly || item.source === 'explore'),
   );
-  const matches = wrong.filter((item) => !questionKind || item.question.kind === questionKind);
-  // 当前接口没有复习日程，按答错次数和最近练习时间排序。
-  const review = matches
-    .filter((item) => !item.resolved)
-    .sort((a, b) => b.wrongCount - a.wrongCount || a.updatedAt.localeCompare(b.updatedAt))
-    .slice(0, 5);
-  const exercises = tab === 'review' ? review : matches;
-  const exploreReview = lessons.filter((item) => item.source === 'explore' && item.status !== 'error');
+  const exercises = wrong.filter((item) => !questionKind || item.question.kind === questionKind);
+  const exploreReview = lessons.filter((item) => item.source === 'explore');
   const showExploreReview = tab === 'review' && exploreReview.length > 0;
   const running = lessons.filter((item) => item.status === 'generating').length;
+  const noRecords = !lessons.length && !wrong.length;
+  const showReload = tab === 'review' ? !noRecords || !!review.active : noRecords;
   const sectionCounts: Partial<Record<Tab, number>> = {
     ...(settled.lessons && !lessonsNext && !(error && !lessons.length) ? { learn: lessons.length } : {}),
     ...(settled.wrong && !wrongNext && !(error && !wrong.length) ? { wrong: pending } : {}),
@@ -1009,6 +1178,12 @@ export function LearningPage({
           <small className="learning-running" role="status">
             <LoaderCircle size={14} className="spin" aria-hidden="true" />
             {generating ? '提交中' : `${running} 份生成中`}
+          </small>
+        )}
+        {tab !== 'review' && (review.grading || review.loading) && (
+          <small className="learning-running" role="status">
+            <LoaderCircle size={14} className="spin" aria-hidden="true" />
+            {review.grading ? '复习判题中' : '复习读取中'}
           </small>
         )}
         <ToolbarPopover
@@ -1097,7 +1272,7 @@ export function LearningPage({
       {error && (
         <div className="page-alert" role="alert">
           <span>{error}</span>
-          {!lessons.length && !wrong.length && (
+          {showReload && (
             <button type="button" className="secondary" onClick={() => void retryLoad()}>
               重新加载
             </button>
@@ -1111,6 +1286,21 @@ export function LearningPage({
         aria-labelledby={`learning-tab-${tab}`}
         key={tab}
       >
+        {tab === 'review' && (
+          (!settled.wrong || reloading) && noRecords && !error && !review.active
+            ? <Skeleton />
+            : <ReviewPanel
+                review={review}
+                grade={grade}
+                viewKey={viewKey}
+                filtered={!!questionKind}
+                paginated={!!wrongNext || !!lessonsNext}
+                generating={exploreReview.some((item) => item.status === 'generating')}
+                failed={!!error && noRecords}
+                retry={() => void retryLoad()}
+                openCards={() => switchTab('learn')}
+              />
+        )}
         {showExploreReview && (
           <section className="page-card learning-card learning-explore-review" aria-label="探索复习队列">
             <div className="page-card-head">
@@ -1131,7 +1321,8 @@ export function LearningPage({
                     switchTab('learn');
                   }}>
                     <strong>{item.title}</strong>
-                    <span>{item.status === 'generating' ? '生成中 · 查看进度' : '开始练习'}</span>
+                    <span>{item.status === 'generating' ? '生成中 · 查看进度'
+                      : item.status === 'error' ? '生成失败 · 查看说明' : '开始练习'}</span>
                   </button>
                 </li>
               ))}
@@ -1271,7 +1462,8 @@ export function LearningPage({
                         <span className="learning-kicker">讲解与题目</span>
                         <h2 id="learning-lesson-title" tabIndex={-1}>{lesson.title}</h2>
                         <p className="learning-lesson-meta">
-                          {lesson.status === 'ready' ? '讲解与练习已保存' : '讲解已保存 · 练习准备中'} ·{' '}
+                          {lesson.status === 'ready' ? '讲解与练习已保存'
+                            : lesson.status === 'error' ? '练习生成失败' : '讲解已保存 · 练习准备中'} ·{' '}
                           {dateLabel(lesson.createdAt)}生成
                           {lesson.source === 'explore' && <Pill tone="accent">来自探索</Pill>}
                           <button
@@ -1526,6 +1718,15 @@ export function LearningPage({
               </>
             )}
           </>
+        ) : tab === 'review' ? (
+          (wrongNext || lessonsNext) && (
+            <div className="learning-review-more">
+              {wrongNext && <button type="button" className="secondary" disabled={moreBusy}
+                onClick={() => void older('wrong')}>加载更早错题</button>}
+              {lessonsNext && <button type="button" className="secondary" disabled={moreBusy}
+                onClick={() => void older('lessons')}>加载更早学习记录</button>}
+            </div>
+          )
         ) : (!settled.wrong || reloading) && !wrong.length && !error ? (
           <>
             <span className="sr-only" role="status">
@@ -1536,20 +1737,12 @@ export function LearningPage({
         ) : wrong.length ? (
           <section className="learning-wrong">
             <div className="learning-wrong-toolbar">
-              {tab === 'review' ? (
-                <span className="learning-wrong-summary">今日复习 · {review.length} 题</span>
-              ) : (
-                <span className="learning-wrong-summary">
-                  {wrongNext && '已加载 · '}待复习 <b className="learning-num">{pending}</b>
-                  {resolved && <> · 已掌握 <b className="learning-num">{wrong.length - pending}</b></>}
-                </span>
-              )}
+              <span className="learning-wrong-summary">
+                {wrongNext && '已加载 · '}待复习 <b className="learning-num">{pending}</b>
+                {resolved && <> · 已掌握 <b className="learning-num">{wrong.length - pending}</b></>}
+              </span>
             </div>
-            <p className="learning-note">
-              {tab === 'review'
-                ? '从已加载的待复习题目中，优先选出答错次数最多的 5 题。'
-                : '未达到 80 分自动收录，再练达到 80 分后标为已掌握。'}
-            </p>
+            <p className="learning-note">未达到 80 分自动收录，再练达到 80 分后标为已掌握。</p>
             {exercises.length ? (
               <ul className="learning-wrong-list">
                 {exercises.map((w) => (
@@ -1558,7 +1751,7 @@ export function LearningPage({
               </ul>
             ) : (
               <div className="page-card learning-card learning-empty">
-                {questionKind ? '已加载的题目中没有匹配项' : showExploreReview ? '暂无待复习的错题' : '当前没有待复习的题目'}
+                {questionKind ? '已加载的题目中没有匹配项' : '当前没有待复习的题目'}
               </div>
             )}
             {wrongNext && (
@@ -1581,7 +1774,7 @@ export function LearningPage({
             <span className="learning-empty-icon" aria-hidden="true">
               <BookOpen />
             </span>
-            <strong>{showExploreReview ? '暂无待复习的错题' : tab === 'review' ? '当前没有待复习的题目' : '错题本是空的'}</strong>
+            <strong>错题本是空的</strong>
             <p>练习中答错的题会自动收进错题本；重新练习答对后标为已掌握。</p>
             <button type="button" className="secondary" onClick={() => switchTab('learn')}>
               <BookOpen size={16} aria-hidden="true" />
