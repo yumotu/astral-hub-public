@@ -1,6 +1,12 @@
 import { useId, useMemo, type KeyboardEvent, type RefObject } from 'react';
 import { Bookmark, Check, Trees, X } from 'lucide-react';
-import { RELATION_LABELS, type Conversation, type Highlight, type Relation } from './explore-types';
+import {
+  citationLocation,
+  RELATION_LABELS,
+  type Conversation,
+  type Highlight,
+  type Relation,
+} from './explore-types';
 
 export type RailTab = 'tree' | 'digest';
 
@@ -10,7 +16,7 @@ type Props = {
   activeId?: string;
   tab: RailTab;
   onTab: (tab: RailTab) => void;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, highlight?: Highlight) => void;
   onClose?: () => void;
   drawerFocus?: RefObject<HTMLButtonElement | null>;
 };
@@ -20,14 +26,15 @@ type TreeRow = {
   depth: number;
   offset: number;
   center: number;
+  location: string;
 };
 
 const ROW_HEIGHT = 44;
 const INDENT = 24;
 const OFFSET = 16;
 
-function treeRows(cards: Conversation[]) {
-  const known = new Set(cards.map(({ id }) => id));
+export function treeRows(cards: Conversation[]) {
+  const known = new Map(cards.map((card) => [card.id, card]));
   const children = new Map<string | null, Conversation[]>();
   for (const card of cards) {
     const parentId = known.has(card.parentId ?? '') ? card.parentId : null;
@@ -45,6 +52,7 @@ function treeRows(cards: Conversation[]) {
     rows.push({
       card,
       depth,
+      location: citationLocation(known.get(card.sourceConversationId ?? ''), card),
       offset: OFFSET + Math.min(4, depth) * INDENT,
       center: (rows.length + 0.5) * ROW_HEIGHT,
     });
@@ -97,7 +105,7 @@ function Tree({
           })}
         </svg>
         <ul aria-label="知识树卡片">
-          {rows.map(({ card, offset }) => (
+          {rows.map(({ card, offset, location }) => (
             <li key={card.id}>
               <button
                 type="button"
@@ -108,7 +116,10 @@ function Tree({
                 onClick={() => onSelect(card.id)}
               >
                 <span className="explore-tree-dot" aria-hidden="true" />
-                <span className="explore-tree-title">{card.title}</span>
+                <span className="explore-tree-title">
+                  {card.title}
+                  {location && <small className="explore-location">{location}</small>}
+                </span>
                 <span className="explore-sr-only"> · {RELATION_LABELS[card.relation]}</span>
               </button>
             </li>
@@ -229,7 +240,7 @@ export function ExploreTreeRail({
                   <div className="explore-digest-meta">
                     <button
                       type="button"
-                      onClick={() => onSelect(highlight.conversationId)}
+                      onClick={() => onSelect(highlight.conversationId, highlight)}
                       title={cardTitles.get(highlight.conversationId)}
                     >
                       {cardTitles.get(highlight.conversationId) ?? '探索卡片'}

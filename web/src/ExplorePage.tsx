@@ -8,12 +8,15 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { FileText, KeyRound, Layers3, Palette, Plus, Trees, X } from 'lucide-react';
+import { BookMarked, FileText, KeyRound, Layers3, Palette, Plus, Trees, X } from 'lucide-react';
 import { useBackLayer } from './back-navigation';
+import { CollectionDrawer } from './explore/CollectionDrawer';
+import { CollectionConflict, syncInsight } from './explore/collection';
 import { ExploreCardStage } from './explore/ExploreCardStage';
 import { ExploreTreeRail, type RailTab } from './explore/ExploreTreeRail';
 import {
   displayTitle,
+  locateQuote,
   MAX_QUESTION_LENGTH,
   MAX_SOURCE_LENGTH,
   type Conversation,
@@ -36,13 +39,14 @@ export type ExplorePageProps = {
 
 type DialogName = 'import' | 'model' | 'rename' | 'delete';
 type Panel = { name: DialogName; card?: Conversation };
-type ActiveSelection = { id: string; focus?: 'composer' | 'reading' };
+type ActiveSelection = { id: string; jump?: ExploreQuote; focus?: 'composer' | 'reading' };
 type ImportDraft = { title: string; text: string; divergent: boolean };
 type RequestOptions = {
   method?: 'POST' | 'PATCH' | 'DELETE';
   body?: object;
   key?: string;
   model?: boolean;
+  collection?: boolean;
 };
 
 const EMPTY: Pick<ExploreSnapshot, 'conversations' | 'highlights'> = {
@@ -90,7 +94,7 @@ async function request<T>(
   let response: Response;
   let data: T & { error?: unknown };
   try {
-    response = await fetch(new URL(`/api/explore${path}`, server), {
+    response = await fetch(new URL(`/api${options.collection ? '' : '/explore'}${path}`, server), {
       method: options.method ?? 'GET',
       headers: {
         Authorization: `Bearer ${settings.sessionToken}`,
@@ -106,13 +110,22 @@ async function request<T>(
     data = await response.json();
   } catch (error) {
     signal.throwIfAborted();
-    if (timeout.aborted) throw new Error('服务器响应超时。请刷新探索确认结果，输入已保留。');
+    if (timeout.aborted)
+      throw new Error(
+        options.collection
+          ? '同步超时。请重试以确认结果。'
+          : '服务器响应超时。请刷新探索确认结果，输入已保留。',
+      );
     if (error instanceof SyntaxError) throw new Error('服务器未返回可读取的探索数据。');
     throw new Error('无法连接星屿服务器，请检查连接后重试。');
   }
   signal.throwIfAborted();
   if (response.status === 401) throw new Error('登录已失效，请重新登录星屿账号。');
   if (!response.ok) {
+    if (options.collection) {
+      if (response.status === 409) throw new CollectionConflict('记录冲突，请核对后重试。');
+      throw new Error(`服务器未确认本次同步（${response.status}）。`);
+    }
     const message = typeof data?.error === 'string' ? data.error : '服务器未能完成本次操作。';
     throw new Error(byok?.apiKey ? message.replaceAll(byok.apiKey, '[已隐藏]') : message);
   }
@@ -220,9 +233,17 @@ function ExploreOverlay({
 
 type ModelAttempt = { value: string; byok: ExploreByok | null; id: string };
 
-function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePageProps) {
+function ExploreSession({ scope, settings, onTheme, themeLabel, connected }: ExplorePageProps) {
   const [snapshot, setSnapshot] = useState(EMPTY);
-  const [selection, setSelection] = useState<ActiveSelection>();
+  const activeKey = 'astral.explore.active:' + scope;
+  const [selection, setSelection] = useState<ActiveSelection | undefined>(() => {
+    try {
+      const id = sessionStorage.getItem(activeKey);
+      return id ? { id } : undefined;
+    } catch {
+      return undefined;
+    }
+  });
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [composeErrors, setComposeErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(!!settings.sessionToken);
@@ -231,10 +252,13 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
   const [notice, setNotice] = useState('');
   const [inflight, setInflight] = useState<string>();
   const [railTab, setRailTab] = useState<RailTab>('tree');
+  const [collecting, setCollecting] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [panelError, setPanelError] = useState('');
   const [importDraft, setImportDraft] = useState(EMPTY_IMPORT);
+  const [extracting, setExtracting] = useState(false);
+  const extraction = useRef<AbortController | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [byok, setByok] = useState<ExploreByok | null>(null);
   const [modelDraft, setModelDraft] = useState(EMPTY_BYOK);
@@ -242,7 +266,7 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
   const sessionRef = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
   const readRef = useRef<AbortController | null>(null);
-  const selectedRef = useRef<string | undefined>(undefined);
+  const selectedRef = useRef(selection?.id);
   const attempts = useRef(new Map<string, ModelAttempt>());
   const returnFocus = useRef<HTMLElement | null>(null);
   const drawerToggle = useRef<HTMLButtonElement>(null);
@@ -259,6 +283,14 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
   const active =
     snapshot.conversations.find((conversation) => conversation.id === selection?.id) ??
     snapshot.conversations[0];
+  useEffect(() => {
+    if (!active) return;
+    try {
+      sessionStorage.setItem(activeKey, active.id);
+    } catch {
+      // Browsers can disable session storage. Source positions still live on the server.
+    }
+  }, [activeKey, active?.id]);
   const draft = active ? (drafts[active.id] ?? '') : '';
   const busy = loading || !!inflight || !online || !auth;
   const backgroundChat =
@@ -269,6 +301,14 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
   function activate(id: string, focus: ActiveSelection['focus'] = 'reading') {
     selectedRef.current = id;
     setSelection({ id, focus });
+  }
+
+  function jumpToSource(id: string, quote: ExploreQuote) {
+    const card = snapshot.conversations.find((item) => item.id === id);
+    const jump = card && locateQuote(card, quote);
+    selectedRef.current = id;
+    setSelection({ id, focus: 'reading', jump });
+    setNotice(jump ? '' : '已打开来源卡片，旧引用缺少唯一位置，请在卡内核对。');
   }
 
   const refresh = useCallback(async (serverSettings: Settings) => {
@@ -336,13 +376,27 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
     if (restore) restoreFocus(drawerToggle.current);
   }
   function closePanel() {
+    extraction.current?.abort();
+    setExtracting(false);
     setPanel(null);
     setPanelError('');
     setModelDraft(EMPTY_BYOK);
     restoreFocus();
   }
+  function closeCollection() {
+    if (busyRef.current) return;
+    setCollecting(false);
+    restoreFocus();
+  }
+  useBackLayer(collecting, closeCollection, 90);
   useBackLayer(small && drawer, () => closeDrawer(), 82);
-  useBackLayer(!!panel, closePanel, 95);
+  useBackLayer(
+    !!panel,
+    () => {
+      if (!busyRef.current) closePanel();
+    },
+    95,
+  );
 
   async function run<T>(name: string, action: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const signal = sessionRef.current?.signal;
@@ -426,8 +480,8 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
     autoQuestion?: string,
   ) {
     if (
-      (input.anchor?.length ?? 0) > MAX_SOURCE_LENGTH ||
-      (input.importText?.length ?? 0) > MAX_SOURCE_LENGTH
+      Array.from(input.anchor ?? '').length > MAX_SOURCE_LENGTH ||
+      Array.from(input.importText ?? '').length > MAX_SOURCE_LENGTH
     ) {
       throw new Error(
         `正文或锚点最多 ${MAX_SOURCE_LENGTH.toLocaleString()} 个字符，请缩小范围后重试。`,
@@ -463,8 +517,16 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
     question?: string,
   ) {
     if (!active || !quote.text.trim() || busy) return false;
-    const text = question?.trim();
-    if (quote.text.length > MAX_SOURCE_LENGTH || (text?.length ?? 0) > MAX_QUESTION_LENGTH)
+    const text = question?.trim() ? question : undefined;
+    const samePosition = (offset?: number) =>
+      offset === quote.sourceOffset ||
+      (offset === undefined &&
+        locateQuote(active, { ...quote, sourceOffset: undefined })?.sourceOffset ===
+          quote.sourceOffset);
+    if (
+      Array.from(quote.text).length > MAX_SOURCE_LENGTH ||
+      (text?.length ?? 0) > MAX_QUESTION_LENGTH
+    )
       return false;
 
     try {
@@ -473,7 +535,8 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
           (item) =>
             item.conversationId === active.id &&
             item.messageId === (quote.messageId ?? null) &&
-            item.quote === quote.text,
+            item.quote === quote.text &&
+            samePosition(item.sourceOffset),
         );
         const highlight =
           existing ??
@@ -481,7 +544,12 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
             await run('highlight', (signal) =>
               request<{ highlight: Highlight }>(settings, '/highlights', signal, {
                 method: 'POST',
-                body: { conversationId: active.id, messageId: quote.messageId, quote: quote.text },
+                body: {
+                  conversationId: active.id,
+                  messageId: quote.messageId,
+                  quote: quote.text,
+                  sourceOffset: quote.sourceOffset,
+                },
               }),
             )
           ).highlight;
@@ -495,7 +563,8 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
             conversation.relation === action &&
             conversation.sourceConversationId === active.id &&
             conversation.sourceMessageId === (quote.messageId ?? null) &&
-            conversation.anchor === quote.text,
+            conversation.anchor === quote.text &&
+            samePosition(conversation.sourceOffset),
         );
         if (existing) {
           if (!text || (drafts[existing.id] ?? '').trim()) {
@@ -518,6 +587,7 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
               sourceConversationId: active.id,
               sourceMessageId: quote.messageId,
               anchor: quote.text,
+              sourceOffset: quote.sourceOffset,
             },
             text ? 'reading' : 'composer',
             text,
@@ -545,7 +615,39 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
     setPanel({ name, card });
   }
 
+  async function loadPdf(file: File) {
+    if (extracting || busy || !sessionRef.current) return;
+    const task = new AbortController();
+    extraction.current = task;
+    const signal = AbortSignal.any([task.signal, sessionRef.current.signal]);
+    setExtracting(true);
+    setPanelError('');
+    try {
+      const { pdfText } = await import('./explore/pdf-text');
+      signal.throwIfAborted();
+      const text = await pdfText(file, signal);
+      signal.throwIfAborted();
+      if (!text.trim()) {
+        setPanelError('未提取到文字。扫描件请先做文字识别，再粘贴正文。');
+        return;
+      }
+      setImportDraft((value) => ({
+        ...value,
+        text,
+        title: value.title || file.name.replace(/\.pdf$/i, ''),
+      }));
+    } catch (error) {
+      if (!signal.aborted)
+        setPanelError(
+          error instanceof RangeError ? error.message : '无法读取 PDF，请检查文件是否损坏或加密。',
+        );
+    } finally {
+      if (!signal.aborted) setExtracting(false);
+    }
+  }
+
   async function submitPanel() {
+    if (extracting) return;
     if (!panel || (panel.name === 'model' ? !auth || !!inflight : busy)) return;
     setPanelError('');
     try {
@@ -645,8 +747,14 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
       activeId={active?.id}
       tab={railTab}
       onTab={setRailTab}
-      onSelect={(id) => {
+      onSelect={(id, highlight) => {
         closeDrawer(false);
+        if (highlight)
+          return jumpToSource(id, {
+            text: highlight.quote,
+            messageId: highlight.messageId ?? undefined,
+            sourceOffset: highlight.sourceOffset,
+          });
         if (id === active?.id) restoreFocus(drawerToggle.current);
         else activate(id);
       }}
@@ -697,6 +805,21 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
           >
             <FileText size={17} aria-hidden="true" />
             <span>导入</span>
+          </button>
+          <button
+            type="button"
+            className="explore-button"
+            aria-label="整理与沉淀"
+            title="整理与沉淀"
+            aria-haspopup="dialog"
+            disabled={!active || !!inflight || loading}
+            onClick={() => {
+              rememberFocus();
+              setCollecting(true);
+            }}
+          >
+            <BookMarked size={17} aria-hidden="true" />
+            <span>整理</span>
           </button>
           <button
             type="button"
@@ -772,6 +895,8 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
             ({ conversationId }) => conversationId === active?.id,
           )}
           draft={draft}
+          jump={selection?.id === active?.id ? selection?.jump : undefined}
+          onJump={jumpToSource}
           focusTarget={selection?.focus}
           busy={busy}
           sending={!!active && inflight === `chat:${active.id}`}
@@ -830,6 +955,45 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
         {!small && rail}
       </div>
 
+      {collecting && (
+        <ExploreOverlay id="explore-collection" title="整理与沉淀" drawer onClose={closeCollection}>
+          <CollectionDrawer
+            cards={snapshot.conversations}
+            highlights={snapshot.highlights}
+            activeId={active?.id ?? ''}
+            online={online}
+            busy={busy}
+            onClose={closeCollection}
+            onSync={(target, cards, text, retryOf, checkId) =>
+              run('collect:' + target, (signal) =>
+                syncInsight(
+                  (path, body) => {
+                    signal.throwIfAborted();
+                    if (!onlineRef.current || !browserOnline())
+                      throw new Error('当前离线，请连接后重试。');
+                    return request(settings, path, signal, {
+                      collection: true,
+                      method: body ? 'POST' : undefined,
+                      body,
+                    });
+                  },
+                  target,
+                  cards,
+                  text,
+                  retryOf,
+                  checkId,
+                ).then((receipt) => {
+                  signal.throwIfAborted();
+                  if (target === 'lesson' && receipt.status === 'generating')
+                    setNotice('已提交生成请求，可前往学习页查看进度。');
+                  return receipt;
+                }),
+              )
+            }
+          />
+        </ExploreOverlay>
+      )}
+
       {small && drawer && (
         <ExploreOverlay
           id="explore-mobile-drawer"
@@ -869,24 +1033,46 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
                     onChange={(event) =>
                       setImportDraft((value) => ({ ...value, title: event.target.value }))
                     }
-                    placeholder="如：论文方法节选"
+                    placeholder="如：论文方法与实验记录"
                   />
                 </label>
                 <label>
+                  从 PDF 提取文本
+                  <input
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    disabled={extracting || busy || !!importDraft.text}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (file) void loadPdf(file);
+                    }}
+                  />
+                </label>
+                <small role="status">
+                  {extracting
+                    ? '正在本机提取文本…'
+                    : '仅提取文字层，请核对顺序和缺页。清空正文后可换文件，确认导入时只上传文本。'}
+                </small>
+                <label>
                   文献原文
                   <textarea
+                    disabled={extracting}
                     rows={7}
                     value={importDraft.text}
                     onChange={(event) =>
                       setImportDraft((value) => ({ ...value, text: event.target.value }))
                     }
-                    placeholder="粘贴正文。用 [[术语]] 标记可继续深挖的概念。"
+                    placeholder="粘贴长文、文献或 PDF 提取文本。用 [[术语]] 标记可继续深挖的概念。"
                   />
                 </label>
                 <small
-                  className={importDraft.text.length > MAX_SOURCE_LENGTH ? 'explore-error' : ''}
+                  className={
+                    Array.from(importDraft.text).length > MAX_SOURCE_LENGTH ? 'explore-error' : ''
+                  }
                 >
-                  {importDraft.text.length.toLocaleString()} / {MAX_SOURCE_LENGTH.toLocaleString()}
+                  {Array.from(importDraft.text).length.toLocaleString()} /{' '}
+                  {MAX_SOURCE_LENGTH.toLocaleString()}
                 </small>
                 {active && (
                   <label className="explore-check">
@@ -987,7 +1173,7 @@ function ExploreSession({ settings, onTheme, themeLabel, connected }: ExplorePag
               <button
                 type="submit"
                 className={`explore-button ${panel.name === 'delete' ? 'explore-danger' : 'explore-primary'}`}
-                disabled={panel.name === 'model' ? !!inflight : busy}
+                disabled={extracting || (panel.name === 'model' ? !!inflight : busy)}
               >
                 {inflight
                   ? '正在处理…'

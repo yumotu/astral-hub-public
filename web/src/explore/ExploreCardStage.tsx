@@ -15,6 +15,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   Bookmark,
+  CornerUpLeft,
   ChevronRight,
   FileText,
   Layers3,
@@ -25,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  citationLocation,
   MAX_QUESTION_LENGTH,
   MAX_SOURCE_LENGTH,
   RELATION_LABELS,
@@ -43,6 +45,8 @@ export type StageProps = {
   active?: Conversation;
   highlights: Highlight[];
   draft: string;
+  jump?: ExploreQuote;
+  onJump: (id: string, quote: ExploreQuote) => void;
   focusTarget?: 'composer' | 'reading';
   busy: boolean;
   sending: boolean;
@@ -88,9 +92,16 @@ function readSelection(body: HTMLElement): QuoteTarget | null {
   const text = range.toString();
   if (!source || source !== sourceFor(range.endContainer) || !body.contains(source) || !text.trim())
     return null;
+  const prefix = document.createRange();
+  prefix.selectNodeContents(source);
+  prefix.setEnd(range.startContainer, range.startOffset);
   return {
     origin: range.cloneRange(),
-    quote: { text, messageId: source.dataset.messageId || undefined },
+    quote: {
+      text,
+      sourceOffset: prefix.toString().length,
+      messageId: source.dataset.messageId || undefined,
+    },
   };
 }
 
@@ -227,22 +238,27 @@ function textParts(text: string, allowTerms: boolean): TextPart[] {
 
 function SourceText({
   parts,
+  jump,
   highlights,
   messageId,
   onTerm,
   busy,
 }: {
   parts: TextPart[];
+  jump?: ExploreQuote;
   highlights: Highlight[];
   messageId?: string;
   onTerm: (quote: ExploreQuote, origin: HTMLButtonElement) => void;
   busy: boolean;
 }) {
   const fullText = parts.map((part) => part.text).join('');
-  const marked = highlights.flatMap(({ quote, status }) => {
-    const start = quote.length ? fullText.indexOf(quote) : -1;
+  const marked = highlights.flatMap(({ quote, status, sourceOffset }) => {
+    const start = sourceOffset ?? (quote.length ? fullText.indexOf(quote) : -1);
     return start < 0 ? [] : [{ start, end: start + quote.length, digested: status === 'digested' }];
   });
+  const flashStart = jump?.messageId === messageId ? jump?.sourceOffset : undefined;
+  const flashEnd = (flashStart ?? 0) + (jump?.text.length ?? 0);
+  const edgesToFlash = flashStart === undefined ? [] : [flashStart, flashEnd];
   let cursor = 0;
   return (
     <div className="explore-source-text" data-explore-source="" data-message-id={messageId}>
@@ -253,6 +269,7 @@ function SourceText({
         const edges = [
           ...new Set([
             start,
+            ...edgesToFlash.filter((offset) => offset > start && offset < end),
             ...overlapping.flatMap((range) => [
               Math.max(start, range.start),
               Math.min(end, range.end),
@@ -263,8 +280,13 @@ function SourceText({
         const content = edges.slice(0, -1).map((from, edge) => {
           const value = fullText.slice(from, edges[edge + 1]);
           const matching = overlapping.filter((range) => range.start <= from && range.end > from);
-          return matching.length ? (
-            <mark key={from} data-digested={matching.some((range) => range.digested)}>
+          const flash = flashStart !== undefined && from >= flashStart && from < flashEnd;
+          return matching.length || flash ? (
+            <mark
+              key={from}
+              data-jump={flash || undefined}
+              data-digested={matching.some((range) => range.digested)}
+            >
               {value}
             </mark>
           ) : (
@@ -280,7 +302,7 @@ function SourceText({
             disabled={busy}
             onClick={(event) => {
               if (!window.getSelection()?.toString().trim())
-                onTerm({ text, messageId }, event.currentTarget);
+                onTerm({ text, messageId, sourceOffset: start }, event.currentTarget);
             }}
           >
             {content}
@@ -359,11 +381,12 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
     relation: QuoteRelation;
   }>();
   const sameQuote =
+    selection?.quote.sourceOffset === quoteDraft?.quote.sourceOffset &&
     selection?.quote.text === quoteDraft?.quote.text &&
     selection?.quote.messageId === quoteDraft?.quote.messageId;
   const question = sameQuote ? (quoteDraft?.question ?? '') : '';
   const relation = sameQuote ? (quoteDraft?.relation ?? 'child') : 'child';
-  const oversized = (selection?.quote.text.length ?? 0) > MAX_SOURCE_LENGTH;
+  const oversized = Array.from(selection?.quote.text ?? '').length > MAX_SOURCE_LENGTH;
   const count = card.messages.length;
   const lastCount = useRef(count);
   const formError =
@@ -385,6 +408,26 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
     card.relation === 'child' || card.relation === 'divergent'
       ? QUICK_QUESTIONS[card.relation]
       : [];
+  const [flash, setFlash] = useState(props.jump);
+  useLayoutEffect(() => {
+    if (!props.jump) return;
+    setFlash(props.jump);
+    const timer = window.setTimeout(() => setFlash(undefined), 2200);
+    return () => window.clearTimeout(timer);
+  }, [props.jump]);
+  useLayoutEffect(() => {
+    if (!flash || !body.current) return;
+    const mark = body.current.querySelector('mark[data-jump]');
+    if (mark) {
+      const container = body.current;
+      container.scrollTop +=
+        mark.getBoundingClientRect().top -
+        container.getBoundingClientRect().top -
+        container.clientHeight / 3;
+    }
+  }, [flash]);
+  const source = props.cards.find((item) => item.id === card.sourceConversationId);
+  const location = citationLocation(source, card);
   const sources = new Map<string | null, Highlight[]>();
   for (const highlight of highlights) {
     const ownSource = sources.get(highlight.messageId) ?? [];
@@ -410,7 +453,13 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
   }
 
   async function takeSelection(action: SelectionAction) {
-    if (!selection || busy || oversized) return;
+    if (
+      !selection ||
+      busy ||
+      oversized ||
+      (action !== 'highlight' && question.length > MAX_QUESTION_LENGTH)
+    )
+      return;
     pinSelection(selection);
     if (await onSelection(action, selection.quote, action === 'highlight' ? undefined : question))
       closeQuote();
@@ -477,15 +526,34 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
               <span>锚点</span>
               <span className="explore-anchor-preview">{card.anchor}</span>
             </summary>
+            {source &&
+              (card.sourceMessageId || card.sourceOffset !== undefined || source.importText) && (
+                <button
+                  type="button"
+                  className="explore-citation"
+                  onClick={() =>
+                    props.onJump(source.id, {
+                      text: card.anchor!,
+                      messageId: card.sourceMessageId ?? undefined,
+                      sourceOffset: card.sourceOffset,
+                    })
+                  }
+                >
+                  <CornerUpLeft size={14} aria-hidden="true" /> 回到原文 · {source.title}
+                  {location && ' · ' + location}
+                </button>
+              )}
             <blockquote>{card.anchor}</blockquote>
           </details>
         )}
         {imported && (
-          <section className="explore-entry">
+          <section className="explore-entry explore-reading">
             <h3>
-              <FileText size={15} aria-hidden="true" /> 文献原文
+              <FileText size={15} aria-hidden="true" /> 文献原文 ·{' '}
+              {Array.from(card.importText ?? '').length.toLocaleString()} 字 · 选中文字自由提问
             </h3>
             <SourceText
+              jump={flash}
               parts={imported}
               highlights={sources.get(null) ?? []}
               onTerm={onTerm}
@@ -495,7 +563,9 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => onSelection('highlight', { text: firstSentence(imported) })}
+                onClick={() =>
+                  onSelection('highlight', { text: firstSentence(imported), sourceOffset: 0 })
+                }
               >
                 <Bookmark size={14} aria-hidden="true" /> 摘录首句
               </button>
@@ -517,6 +587,7 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
                 )}
               </h3>
               <SourceText
+                jump={flash}
                 parts={parts}
                 highlights={sources.get(message.id) ?? []}
                 messageId={message.id}
@@ -534,6 +605,7 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
                     onClick={() =>
                       onSelection('highlight', {
                         text: firstSentence(parts),
+                        sourceOffset: 0,
                         messageId: message.id,
                       })
                     }
@@ -545,21 +617,26 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
             </section>
           );
         })}
-        {!count && !sending && (
+        {!count && !sending && (!imported || questions.length > 0) && (
           <div className="explore-card-guide">
             <p>
-              {card.anchor !== null
-                ? '围绕锚点提出自己的问题，或先选一个快捷提问。'
-                : card.relation === 'branch'
-                  ? '已从选中的回复分支，可以在这里继续提问。'
-                  : '输入问题，开始探索。'}
+              {questions.length
+                ? '自由输入问题，或点击快捷提问加入草稿。'
+                : card.anchor !== null
+                  ? '围绕引用提出自己的问题。'
+                  : card.relation === 'branch'
+                    ? '已从选中的回复分支，可以在这里继续提问。'
+                    : '输入问题，开始探索。'}
             </p>
             {questions.length > 0 && (
-              <div className="explore-starters" aria-label="快捷提问">
+              <div className="explore-starters" role="group" aria-label="快捷提问">
                 {questions.map((question) => (
                   <button
                     type="button"
                     key={question}
+                    disabled={
+                      draft.length + (draft ? 1 : 0) + question.length > MAX_QUESTION_LENGTH
+                    }
                     onClick={() => {
                       onDraft(draft ? `${draft}\n${question}` : question);
                       composer.current?.focus({ preventScroll: true });
@@ -676,6 +753,9 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
             </button>
           </div>
           <div className="explore-selection-quote">{selection.quote.text}</div>
+          {question.length > MAX_QUESTION_LENGTH && (
+            <p role="alert">问题超过 {MAX_QUESTION_LENGTH} 个字符，请缩短后发送。</p>
+          )}
           {oversized ? (
             <p role="status">选区超过 {MAX_SOURCE_LENGTH.toLocaleString()} 个字符，请缩小范围。</p>
           ) : (
@@ -683,11 +763,14 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
               <input
                 aria-label="选区问题"
                 placeholder="围绕这段内容提问"
-                maxLength={MAX_QUESTION_LENGTH}
                 value={question}
                 onChange={(event) => changeQuoteDraft(event.target.value, relation)}
               />
-              <button type="submit" className="explore-primary" disabled={busy}>
+              <button
+                type="submit"
+                className="explore-primary"
+                disabled={busy || question.length > MAX_QUESTION_LENGTH}
+              >
                 开卡提问
               </button>
             </div>

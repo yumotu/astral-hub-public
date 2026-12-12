@@ -65,6 +65,7 @@ const generation = z
     choiceCount: z.number().int().min(0).max(200),
     shortCount: z.number().int().min(0).max(200),
     background: z.boolean().optional(),
+    source: z.literal('explore').optional(),
   })
   .strict()
   .refine((p) => p.choiceCount + p.shortCount >= 1);
