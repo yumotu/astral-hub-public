@@ -103,7 +103,7 @@ test('the five additional pages register phone sections without fabricated count
     ['web/src/LearningPage.tsx', '学习栏目'],
     ['web/src/SocialPage.tsx', '联系人栏目'],
     ['web/src/SettingsPage.tsx', '设置分组'],
-    ['web/src/main.tsx', '塔罗栏目'],
+    ['web/src/TarotViews.tsx', '塔罗栏目'],
   ]) {
     const source = await read(file);
     assert.ok(source.includes(`title="${title}"`), `${file} 缺少栏目面板`);
