@@ -960,6 +960,29 @@
   color: var(--text-secondary);
   white-space: nowrap;
 }
+.learning-wrong-toolbar .icon-btn {
+  width: 38px;
+  height: 38px;
+}
+.learning-wrong-find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.learning-wrong-find .standard-input {
+  flex: 1;
+  min-width: 0;
+}
+.learning-wrong-find input::-webkit-search-cancel-button {
+  display: none;
+}
+.learning-wrong-find .page-link {
+  flex: none;
+  min-height: 38px;
+}
+.learning-wrong-list[hidden] {
+  display: none;
+}
 .learning-wrong-list {
   display: grid;
   gap: 12px;
