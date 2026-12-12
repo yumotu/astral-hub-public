@@ -24,6 +24,10 @@ function Demo() {
     requestLog.push({ owner, path, body });
     if (path === captureProjectPath) {
       if (mode === 'fail') throw new Error('模拟连接失败，请重试。');
+      const alternative = { id: 'other-project', name: '另一演示项目' };
+      if (mode === 'withdrawn') return { projects: [alternative] };
+      if (mode === 'reordered')
+        return { projects: [alternative, { id: 'demo-project', name: '演示项目' }] };
       return { projects: mode === 'empty' ? [] : [{ id: 'demo-project', name: '演示项目' }] };
     }
     if (!body || ![captureAgendaPath, captureProjectPath + '/captures'].includes(path))
@@ -68,6 +72,8 @@ function Demo() {
           <select value={mode} onChange={(event) => setMode(event.target.value)}>
             <option value="normal">正常</option>
             <option value="empty">无可用项目</option>
+            <option value="reordered">项目顺序变化</option>
+            <option value="withdrawn">原项目不可用</option>
             <option value="fail">连接失败与回执丢失</option>
           </select>
         </label>

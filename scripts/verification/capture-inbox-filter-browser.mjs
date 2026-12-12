@@ -157,15 +157,41 @@ async function run(browser, url, width, height) {
     await project.getByLabel('标题').fill('手改的项目标题');
     await page.keyboard.press('Escape');
     await box.waitFor({ state: 'hidden' });
+    await page.getByLabel('模拟接口').selectOption('reordered');
     await open();
+    await button(removing, '转成提醒').click();
+    await button(project, '写入项目').click();
     assert.equal(await project.getByLabel('目标项目').inputValue(), 'demo-project');
+    assert.equal(await project.getByLabel('目标项目').locator('option').nth(1).getAttribute('value'), 'other-project');
     assert.equal(await project.getByLabel('标题').inputValue(), '手改的项目标题');
+    await close();
+    await page.getByLabel('模拟接口').selectOption('withdrawn');
+    await open();
+    assert.equal(await project.getByLabel('目标项目').inputValue(), '', 'reopening must revalidate an old selection');
+    await project.getByText(/原项目已不可用/).waitFor();
+    await button(removing, '转成提醒').click();
+    await button(project, '写入项目').click();
+    const destination = project.getByLabel('目标项目');
+    assert.equal(await destination.inputValue(), '', 'a missing destination must never silently switch to the first project');
+    assert.equal(await destination.evaluate((select) => select.checkValidity()), false);
+    await project.getByText(/原项目已不可用/).waitFor();
+    assert.ok(await button(project, '确认写入项目').isDisabled());
+    await save('withdrawn');
+    // The submit handler must independently check that the current choice was explicit.
+    await destination.evaluate((select) => {
+      select.value = 'other-project';
+      select.form.requestSubmit();
+    });
+    await box.getByText(/请重新选择目标项目/).waitFor();
+    assert.equal((await writes()).length, 0);
+    await destination.selectOption('other-project');
+    assert.equal(await project.getByText(/原项目已不可用/).count(), 0);
     await button(removing, '从本机移除').click();
     await search.fill('无结果的关键词');
     await click('待核对');
     assert.equal(await rows.count(), 2);
     assert.equal(await project.getByLabel('标题').inputValue(), '手改的项目标题');
-    assert.equal(await project.getByLabel('目标项目').inputValue(), 'demo-project');
+    assert.equal(await project.getByLabel('目标项目').inputValue(), 'other-project');
     await button(removing, '确认移除').waitFor();
     await click('查看保留项 (2)');
     assert(await project.evaluate((node) => document.activeElement === node));
@@ -177,6 +203,7 @@ async function run(browser, url, width, height) {
     await project.getByText('已写入项目', { exact: true }).waitFor();
     assert.equal((await writes()).length, 1);
     assert.equal((await writes())[0].body.title, '手改的项目标题');
+    assert.equal((await writes())[0].body.projectId, 'other-project');
     assert.equal((await writes())[0].body.text, projectText);
     await save('result');
     await click('返回全部');
@@ -289,11 +316,18 @@ async function run(browser, url, width, height) {
     await click('返回全部');
     assert.equal(await rows.count(), 24);
     assert.equal((await writes()).length, 3);
-    assert.equal((await requests()).length, 4, 'one project lookup and three explicit submissions');
+    assert.deepEqual((await requests()).map(({ path, body }) => (body ? 'POST ' : 'GET ') + path), [
+      // Initially, twice on reopen, twice on editing the project again.
+      ...Array(5).fill('GET /assistant/project-progress'),
+      'POST /assistant/project-progress/captures',
+      'POST /superagent/agenda',
+      'POST /superagent/agenda',
+    ]);
     assert.equal(await page.evaluate(() =>
       [localStorage, sessionStorage].some((s) => JSON.stringify(s).includes('不应保存的检索词'))), false);
     assert.deepEqual(errors, []);
-    results.push({ width, height, saved: await rows.count(), explicitPosts: 3, errors });
+    results.push({ width, height, saved: await rows.count(), directoryReads: 5,
+      automaticProjectWrites: 0, explicitPosts: 3, errors });
     console.log('PASS', width, height);
   } catch (error) {
     await page.screenshot({ path: resolve(output, 'failure-' + width + '.png') }).catch(() => {});

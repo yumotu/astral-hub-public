@@ -117,7 +117,9 @@ export function CaptureInbox({
   const firstIncoming = useRef<HTMLElement>(null);
   const firstRetained = useRef<HTMLElement>(null);
   const [removeId, setRemoveId] = useState('');
-  const [form, setForm] = useState<{ id: string; kind: CaptureOperation['kind'] } | null>(null);
+  const [form, setForm] = useState<{
+    id: string; kind: CaptureOperation['kind']; projectId?: string;
+  } | null>(null);
   // Keep edits only for this signed-in workspace. Closing the dialog, filtering
   // or temporarily editing another item must not drop an unsent form.
   const drafts = useRef(new Map<string, Record<string, string>>());
@@ -127,6 +129,9 @@ export function CaptureInbox({
   }
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [loading, setLoading] = useState(false);
+  const selectedProject = form?.kind === 'project' && !loading
+    ? projects?.find((project) => project.id === form.projectId)
+    : undefined;
 
   function reload() {
     try {
@@ -174,6 +179,10 @@ export function CaptureInbox({
   function closeInbox() {
     setOpen(false);
     changeFilter('', 'all');
+  }
+  function openInbox() {
+    if (form?.kind === 'project' && !submit.current) void loadProjects();
+    setOpen(true);
   }
   useBackLayer(open, closeInbox, 110);
 
@@ -223,7 +232,7 @@ export function CaptureInbox({
     }
   }
   function choose(item: CaptureItem, kind: CaptureOperation['kind']) {
-    setForm({ id: item.id, kind });
+    setForm({ id: item.id, kind, projectId: drafts.current.get(item.id + ':' + kind)?.projectId });
     setError('');
     setNotice('');
     if (kind === 'project') void loadProjects();
@@ -297,13 +306,19 @@ export function CaptureInbox({
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const title = String(fields.get('title') ?? '');
+    const projectId = String(fields.get('projectId') ?? '');
+    if (kind === 'project' && (item.id !== form?.id || selectedProject?.id !== projectId ||
+        drafts.current.get(item.id + ':project')?.projectId !== projectId)) {
+      setError('请重新选择目标项目。');
+      return;
+    }
     void send(
       item,
       kind === 'project'
         ? {
             kind,
             title,
-            projectId: String(fields.get('projectId') ?? ''),
+            projectId,
           }
         : {
             kind,
@@ -329,7 +344,7 @@ export function CaptureInbox({
 
   const hasNew = incoming.length > 0 || items.some((item) => !item.receipt);
   return (
-    <InboxControls.Provider value={{ open, hasNew, show: () => setOpen(true) }}>
+    <InboxControls.Provider value={{ open, hasNew, show: openInbox }}>
       {children ?? <CaptureInboxButton />}
       {createPortal(
         <dialog
@@ -544,7 +559,15 @@ export function CaptureInbox({
                                 ) : projects?.length ? (
                                   <label>
                                     目标项目
-                                    <select name="projectId" required defaultValue={draft?.projectId || ''}>
+                                    <select
+                                      name="projectId"
+                                      required
+                                      value={selectedProject?.id ?? ''}
+                                      onChange={(event) => {
+                                        setForm({ id: item.id, kind: 'project', projectId: event.target.value });
+                                        setError('');
+                                      }}
+                                    >
                                       <option value="" disabled>
                                         请选择项目
                                       </option>
@@ -564,6 +587,9 @@ export function CaptureInbox({
                                       重试加载项目
                                     </button>
                                   </div>
+                                )}
+                                {projects && form?.projectId && !selectedProject && (
+                                  <p role="status">原项目已不可用，请选择其他项目后再确认。</p>
                                 )}
                               </>
                             )}
@@ -593,7 +619,7 @@ export function CaptureInbox({
                               <button
                                 type="submit"
                                 className="capture-inbox-primary"
-                                disabled={busy || (editing === 'project' && !projects?.length)}
+                                disabled={busy || (editing === 'project' && !selectedProject)}
                               >
                                 {editing === 'project' ? '确认写入项目' : '确认创建提醒'}
                               </button>
