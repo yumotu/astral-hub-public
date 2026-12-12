@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
-import { ArrowLeft, ChevronRight, FolderPlus, Plus } from 'lucide-react';
+import { ArrowLeft, ChevronRight, FileText, FolderPlus, Plus } from 'lucide-react';
 import { useBackLayer } from './back-navigation';
 import { api } from './data';
 import type { Settings } from './types';
+import { ProjectBrief } from './ProjectBrief';
+import { projectActions, statuses } from './project-brief';
 import './project-progress.css';
 
 const endpoint = '/assistant/project-progress';
 const limits = { title: 160, notes: 600, identity: 128, stages: 24, evidence: 6 };
-const statuses = { pending: '计划中', running: '进行中', blocked: '受阻', pending_review: '待验收', done: '已完成' };
 
 type EvidenceInput = { label: string; reference: string; version: string; commit: string };
 type StageInput = {
@@ -34,6 +35,7 @@ type Project = {
   nextStep: string;
   stages: Stage[];
   captureCount: number;
+  briefStale?: boolean;
 };
 type Draft = Pick<Project, 'revision' | 'version' | 'commit' | 'nextStep'> & { stages: StageInput[] };
 type Capture = { id: string; captureId: string; projectId: string; title: string; text: string; createdAt: string };
@@ -46,7 +48,7 @@ type ProgressProps = {
   onCloseDestination: () => void;
 };
 type CapturePage = { items: Capture[]; nextCursor: string | null };
-type Screen = 'details' | 'create' | 'edit' | 'confirm' | 'captures';
+type Screen = 'details' | 'brief' | 'create' | 'edit' | 'confirm' | 'captures';
 
 const projectPath = (id: string) => `${endpoint}/projects/${encodeURIComponent(id)}`;
 const emptyEvidence: EvidenceInput = { label: '', reference: '', version: '', commit: '' };
@@ -89,11 +91,12 @@ function StageEvidence({ stage }: { stage: Stage }) {
   </div>;
 }
 
-function ProjectDetails({ project, onEdit, onConfirm, onCaptures, readOnly = false, split = false, promoted = false }: {
+function ProjectDetails({ project, onEdit, onConfirm, onCaptures, onBrief, readOnly = false, split = false, promoted = false }: {
   project: Project;
   onEdit?: (event: MouseEvent<HTMLButtonElement>) => void;
   onConfirm?: (event: MouseEvent<HTMLButtonElement>, stageId: string) => void;
   onCaptures?: (event: MouseEvent<HTMLButtonElement>) => void;
+  onBrief?: (event: MouseEvent<HTMLButtonElement>) => void;
   readOnly?: boolean;
   split?: boolean;
   promoted?: boolean;
@@ -110,6 +113,9 @@ function ProjectDetails({ project, onEdit, onConfirm, onCaptures, readOnly = fal
         <Identity {...project} />
       </div>
       {!readOnly && <div className="project-progress-actions">
+        {onBrief && <button type="button" className="secondary" data-progress-action="brief" onClick={onBrief}>
+          <FileText size={16} aria-hidden="true" />进展摘要
+        </button>}
         <button type="button" className="secondary" data-progress-action="captures" onClick={onCaptures}>捕获内容（{project.captureCount}）</button>
         <button type="button" className="secondary" data-progress-action="edit" onClick={onEdit}>{project.configured ? '编辑进度' : '维护进度'}</button>
       </div>}
@@ -161,8 +167,9 @@ function ProjectFirstScreen({ project, onEdit }: {
   project: Project;
   onEdit: (event: MouseEvent<HTMLButtonElement>, field: string) => void;
 }) {
-  const blocked = project.stages.find(stage => stage.status === 'blocked' && stage.blocker);
-  const planned = project.stages.find(stage => stage.status !== 'done' && stage.nextStep);
+  const actions = projectActions(project.stages);
+  const blocked = actions.blocked.find(stage => stage.blocker);
+  const planned = actions.planned[0];
   const action = project.nextStep
     ? { text: project.nextStep, field: nextStepField, blocked: false }
     : blocked
@@ -250,6 +257,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
   const [account] = useState(() => ({ ...settings, token: '' }));
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [selectedId, selectProject] = useState('');
+  const [briefId, setBriefId] = useState('');
   const [loadError, setLoadError] = useState('');
   const [panelScreen, setScreen] = useState<Screen | null>(null);
   const [returnTo, setReturnTo] = useState<'details' | null>(null);
@@ -281,6 +289,8 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
   const project = request
     ? projects?.find(item => item.id === request.projectId)
     : projects?.find(item => item.id === selectedId) ?? projects?.[0];
+  const canPreview = project && !busy && !loadError && !project.briefStale;
+  const briefVisible = canPreview && project.id === briefId;
   const editor = project ? editors[project.id] : undefined;
   const draft = editor?.draft;
   const conflict = !!editor?.conflict;
@@ -331,6 +341,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
     }
     void load().catch(error => {
       if (options.signal.aborted) return;
+      invalidateBrief(error, request?.projectId);
       if (!request) setLoadError(errorMessage(error));
       else setReceipt({ request, error: [401, 403, 404].includes(error?.status)
         ? '捕获记录不存在或当前账号已无权查看。' : '暂时无法读取捕获记录，请稍后重试。' });
@@ -347,13 +358,20 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
       void api<{ projects: Project[] }>(account, endpoint, undefined, 'GET', false, { fresh: true, signal: controller.signal })
         .then(({ projects: latest }) => {
           if (controller.signal.aborted) return;
-          const counts = new Map(latest.map(({ id, captureCount }) => [id, captureCount]));
-          // Capture counts update independently of project revisions and in-flight edits.
-          setProjects(current => current?.map(project => ({
-            ...project, captureCount: Math.max(project.captureCount, counts.get(project.id) ?? 0),
-          })) ?? latest);
+          const visible = new Map(latest.map(item => [item.id, item]));
+          // Do not replace an open editor or allow copying a superseded snapshot.
+          setProjects(current => current?.map(project => {
+            const next = visible.get(project.id);
+            return {
+              ...project,
+              captureCount: Math.max(project.captureCount, next?.captureCount ?? 0),
+              briefStale: project.briefStale || !next || next.revision !== project.revision || next.name !== project.name,
+            };
+          }) ?? latest);
         })
-        .catch(() => { /* The capture is saved; the existing project refresh stays available. */ });
+        .catch(error => {
+          if (!controller.signal.aborted) invalidateBrief(error);
+        });
     }
     window.addEventListener('astral:project-capture-changed', syncCaptureCounts);
     return () => {
@@ -392,6 +410,10 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
     if (screen === 'details') detailsAction.current = undefined;
   }, [screen, request, attempt]);
 
+  useEffect(() => {
+    if (screen === 'brief' && !briefVisible) dialogHeading.current?.focus();
+  }, [screen, briefVisible]);
+
   useEffect(() => () => captureRequest.current?.abort(), []);
 
   function leaveScreen() {
@@ -404,12 +426,8 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
       onCloseDestination();
       return;
     }
-    if (returnTo) {
-      setScreen(returnTo);
-      setReturnTo(null);
-    } else {
-      setScreen(null);
-    }
+    setScreen(screen === 'brief' && !briefVisible ? null : returnTo);
+    setReturnTo(null);
   }
 
   useBackLayer(dialogOpen, leaveScreen, 65);
@@ -441,6 +459,14 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
     setScreen(next);
   }
 
+  function invalidateBrief(error: unknown, id?: string) {
+    const status = (error as { status?: number })?.status;
+    if (status !== 401 && status !== 403 && status !== 404 && status !== 409) return;
+    setProjects(items => items?.map(item =>
+      !id || item.id === id ? { ...item, briefStale: true } : item
+    ) ?? null);
+  }
+
   async function perform(action: () => Promise<void>, onError?: (error: unknown) => void) {
     if (pending.current) return;
     pending.current = true;
@@ -450,6 +476,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
     try {
       await action();
     } catch (error) {
+      if (screen === 'edit' || screen === 'confirm') invalidateBrief(error, project?.id);
       if (onError) onError(error);
       else setActionError(errorMessage(error));
     } finally {
@@ -592,7 +619,10 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
         }));
       }
     } catch (error) {
-      if (!controller.signal.aborted) setCaptureError(errorMessage(error));
+      if (!controller.signal.aborted) {
+        invalidateBrief(error, id);
+        setCaptureError(errorMessage(error));
+      }
     } finally {
       if (captureRequest.current === controller) {
         captureRequest.current = null;
@@ -608,9 +638,18 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
     void loadCaptures(project.id);
   }
 
-  const detailActions = { onEdit: startEdit, onConfirm: beginConfirm, onCaptures: openCaptures };
+  function openBrief(event: MouseEvent<HTMLButtonElement>) {
+    if (!project || !canPreview) return;
+    setBriefId(project.id);
+    openScreen(event, 'brief');
+  }
+
+  const detailActions = {
+    onEdit: startEdit, onConfirm: beginConfirm, onCaptures: openCaptures,
+    onBrief: canPreview ? openBrief : undefined,
+  };
   const screenTitle = screen === 'receipt' ? '捕获记录' : screen === 'create' ? '新建项目' : screen === 'edit' ? '编辑项目进度'
-    : screen === 'confirm' ? '人工确认阶段' : screen === 'captures' ? '捕获内容' : '项目详情';
+    : screen === 'brief' ? '项目进展摘要' : screen === 'confirm' ? '人工确认阶段' : screen === 'captures' ? '捕获内容' : '项目详情';
 
   return <section className="project-progress-panel" aria-labelledby="project-progress-title">
     <header className="project-progress-panel-heading">
@@ -671,6 +710,9 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
           </article>)}
         {!request && actionError && <p className="project-progress-message" role="alert">{actionError}</p>}
         {!request && notice && screen && <p className="project-progress-message" role="status">{notice}</p>}
+        {screen === 'brief' && (briefVisible && project
+          ? <ProjectBrief key={project.id} project={project} />
+          : <p className="project-progress-message" role="alert">项目进度或访问权限已变化，请返回并刷新项目。</p>)}
         {screen === 'details' && project && <ProjectDetails project={project} {...detailActions} />}
         {screen === 'create' && <form className="project-progress-form" onSubmit={createProject}>
           <fieldset disabled={busy}>

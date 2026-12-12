@@ -443,3 +443,36 @@
   outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
 }
+
+.project-brief {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+.project-brief textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: clamp(130px, 48dvh, 460px);
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-group);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  user-select: text;
+  resize: none;
+}
+.project-brief-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.project-brief-actions span {
+  flex: 1 1 120px;
+  font-size: var(--text-xs);
+}
