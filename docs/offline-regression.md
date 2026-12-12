@@ -19,6 +19,7 @@ npm run verify:offline -- explore learning workbench
 
 - 同时选择多组时按首次出现的顺序运行。同名检查只执行一次。`project-progress` 覆盖模拟矩阵，`project-progress-live` 里的 live 表示隔离的本地服务和合成账号。
 - `conversations` 先检查在 Pi 中本地查找已经加载的问答，然后检查助手和原管家在各个尺寸与主题下的会话布局。合成的流式回复和权限提示不会调用外部模型。
+- `workbench` 同时验证项目查找与重名识别、项目摘要复制、待整理筛选。项目查找也会进入当前构建，连接临时本地服务验证。
 - `learning` 包含错题自测单。脚本会在隔离的浏览器上下文中检查预览、复制失败恢复及实际下载的 Markdown，下载件只含合成题目。
 - `plans` 包含单条已保存日程的本地日历导出。三个时区分别检查全天与定时日程、备注选择、冲突保护及实际下载的 .ics 文件。验收不调用系统日历。
 - `plans` 还会在临时 SQLite 中装入 103 条同一时刻的周期报告，检查翻页、打开未核对的历史报告、后台刷新和读取失败恢复。翻页不触发新任务。
@@ -26,6 +27,8 @@ npm run verify:offline -- explore learning workbench
 - 验收沿用各脚本的独立实现。有些直接运行 `dist`，有些在内存中构建真实组件。请在相同检出上先构建，再跑验收。期间不要改动源码或重新打包。命令不会安装依赖、连接生产、启用设备或调用付费模型。
 
 ## 判读结果
+
+整组验收固定使用当前检出和完整矩阵。子进程会忽略 `ASTRAL_CONV_APP_ROOT`、`ASTRAL_CONV_MATRIX`、`ASTRAL_WORKBENCH_SCENARIO` 和 `ASTRAL_PROGRESS_SCENARIO/THEME/WIDTH`。报告中的 `ignoredOverrides` 仅列出被忽略的变量名。浏览器和驱动路径仍有效。若只想调试一个场景，可直接运行相应的浏览器脚本。
 
 每次运行会创建独立临时目录并打印路径。可在命令末尾加 `--out /绝对路径/全新目录`，父目录须存在。输出不得放进 `dist`，也不能复用旧的结果目录。
 

@@ -42,6 +42,49 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
   assert.equal(jobs.find((j) => j.name === 'app-entry').outputOnly, true);
   assert.equal(jobs.find((j) => j.name === 'explore-memory-link').outputOnly, false);
   assert.equal(plan(['plans']).find((j) => j.name === 'agenda-calendar-export').outputOnly, false);
+  const workbench = plan(['workbench']);
+  for (const item of ['project-finder', 'project-brief', 'capture-inbox-filter'])
+    assert.equal(workbench.find((job) => job.name === item)?.outputOnly, true);
+  assert.deepEqual(workbench.find((job) => job.name === 'project-finder').flags, ['--live']);
+});
+
+test('offline jobs ignore local matrix filters and alternate checkouts without mutating the parent', (t) => {
+  const { root, out, install } = fixture(t);
+  const keys = [
+    'ASTRAL_CONV_APP_ROOT',
+    'ASTRAL_CONV_MATRIX',
+    'ASTRAL_PROGRESS_SCENARIO',
+    'ASTRAL_PROGRESS_THEME',
+    'ASTRAL_PROGRESS_WIDTH',
+    'ASTRAL_WORKBENCH_SCENARIO',
+  ];
+  const driver = 'ASTRAL_PLAYWRIGHT_MODULE';
+  for (const key of [...keys, driver]) {
+    const saved = process.env[key];
+    t.after(() => {
+      if (saved === undefined) delete process.env[key];
+      else process.env[key] = saved;
+    });
+    process.env[key] = key === driver ? 'local-driver' : 'single-case-override';
+  }
+  install(
+    'explore-browser.mjs',
+    `
+    console.log(JSON.stringify({
+      filters: ${JSON.stringify(keys)}.filter(key => key in process.env),
+      driver: process.env.ASTRAL_PLAYWRIGHT_MODULE,
+    }));
+  `,
+  );
+  const report = run(root, [], out);
+  assert.equal(report.status, 'passed');
+  assert.deepEqual(JSON.parse(readFileSync(join(out, 'explore.log'), 'utf8')), {
+    filters: [],
+    driver: 'local-driver',
+  });
+  assert.deepEqual(report.ignoredOverrides, keys);
+  assert.ok(!JSON.stringify(report).includes('single-case-override'));
+  for (const key of keys) assert.equal(process.env[key], 'single-case-override');
 });
 
 test('the runner preserves argument order, protects dist and refuses to mix earlier results', (t) => {

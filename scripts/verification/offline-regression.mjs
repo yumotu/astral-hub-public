@@ -54,6 +54,9 @@ const suites = {
     'project-progress',
     'project-progress-live',
     'project-progress-destination',
+    'project-finder',
+    'project-brief',
+    'capture-inbox-filter',
     'capture-delivery',
     'capture-explore',
     'capture-project-recovery',
@@ -77,6 +80,9 @@ const outputOnly = new Set([
   'app-entry',
   'mail-compose-draft',
   'project-progress-destination',
+  'project-finder',
+  'project-brief',
+  'capture-inbox-filter',
   ...suites.explore.filter((name) => name !== 'explore-memory-link'),
 ]);
 
@@ -93,7 +99,12 @@ export function plan(groups) {
       name === 'workbench-first-screen-electron'
         ? name + '.mjs'
         : (live ? 'project-progress' : name) + '-browser.mjs';
-    return { name, script, outputOnly: outputOnly.has(name), flags: live ? ['--live'] : [] };
+    return {
+      name,
+      script,
+      outputOnly: outputOnly.has(name),
+      flags: live || name === 'project-finder' ? ['--live'] : [],
+    };
   });
 }
 
@@ -137,8 +148,21 @@ export function run(root, groups, output) {
   const baseline = digest(dist);
   const head = git(root, 'rev-parse', '--verify', 'HEAD');
   const status = git(root, 'status', '--porcelain');
+  // These switches are for individual demos and debugging, never for a full suite.
+  const env = { ...process.env };
+  const ignoredOverrides = [
+    'ASTRAL_CONV_APP_ROOT',
+    'ASTRAL_CONV_MATRIX',
+    'ASTRAL_PROGRESS_SCENARIO',
+    'ASTRAL_PROGRESS_THEME',
+    'ASTRAL_PROGRESS_WIDTH',
+    'ASTRAL_WORKBENCH_SCENARIO',
+  ].filter((key) => Object.hasOwn(env, key));
+  for (const key of ignoredOverrides) delete env[key];
+  if (ignoredOverrides.length) console.log('已忽略单项调试参数', ignoredOverrides.join(', '));
   const report = {
     checkout: head,
+    ignoredOverrides,
     dirty: status === null ? null : Boolean(status),
     node: process.version,
     distSha256: baseline,
@@ -177,6 +201,7 @@ export function run(root, groups, output) {
       ];
       const result = spawnSync(process.execPath, args, {
         cwd: root,
+        env,
         stdio: ['ignore', fd, fd],
         timeout: 600_000,
       });
