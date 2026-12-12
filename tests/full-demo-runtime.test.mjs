@@ -132,6 +132,51 @@ test('Pi yields ordered NDJSON and stores a completed turn in the real conversat
   assert.equal((await ask('/pi/conversations/' + conversation.active.nativeId)).data.turns.length, 1);
 });
 
+test('mail assistant publishes a single private draft task and leaves the simulated inbox alone', async () => {
+  const ask = session();
+  const before = (await ask('/assistant/conversations')).data.conversations;
+  const data = { id: crypto.randomUUID(), conversationId: crypto.randomUUID(),
+    subject: '阅读小组', text: '稍后讨论。', instruction: '请简短润色' };
+  const assist = (body) => ask('/mail/compose/assist', 'POST', body);
+  const initial = await assist(data);
+  assert.equal(initial.status, 202);
+  assert.equal(initial.data.task.id, data.id);
+  assert.equal(initial.data.task.conversationId, data.conversationId);
+  assert.equal((await assist(data)).data.task.id, data.id);
+  assert.equal((await assist({...data, instruction:'新的要求'})).status, 409);
+  assert.equal((await assist({...data, id:crypto.randomUUID(), instruction:' '})).status, 400);
+  const second = {...data, id: crypto.randomUUID()};
+  await assist(second);
+  assert.equal((await ask('/pi/tasks/' + second.id, 'DELETE')).data.task.status, 'cancelled');
+  for (let n = 0; n < 100; n++) {
+    if ((await ask('/pi/tasks/' + data.id)).data.task.status === 'done') break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const tasks = (await ask('/pi/tasks')).data.tasks;
+  assert.equal(tasks.length, 2);
+  const draft = tasks.find(t => t.id === data.id);
+  assert.equal(draft.status, 'done');
+  assert.match(draft.output, /稍后讨论/);
+  assert.equal(tasks.find(t => t.id === second.id).status, 'cancelled');
+  assert.deepEqual((await ask('/assistant/conversations')).data.conversations, before);
+  assert.equal((await ask('/mail/messages?mailbox=Sent')).data.messages.some(m => m.subject === data.subject), false);
+  await ask('/mail/account', 'DELETE');
+  assert.equal((await assist({...data, id:crypto.randomUUID()})).status, 409);
+});
+
+test('simulated compose confirmations match the real response and do not duplicate messages', async () => {
+  const ask = session();
+  const mail = {id:crypto.randomUUID(), to:['demo@example.invalid'], subject:'合成预览', text:'仅保存在当前演示中'};
+  const preview = (await ask('/mail/compose/prepare','POST',mail)).data;
+  const confirm = () => ask('/mail/compose/send','POST',{confirm:true,confirmation:preview.confirmation});
+  const first = await confirm();
+  assert.equal(first.data.ok, true);
+  assert.equal(first.data.subject, mail.subject);
+  assert.deepEqual(first.data.to, mail.to);
+  assert.deepEqual((await confirm()).data, first.data);
+  assert.equal((await ask('/mail/messages?mailbox=Sent')).data.messages.filter(m=>m.subject === mail.subject).length, 1);
+});
+
 test('real workbench, mail, investment, learning and social contracts provide populated state', async () => {
   const ask = session();
   assert.equal((await ask('/auth/me')).data.user.id, DEMO_USER.id);

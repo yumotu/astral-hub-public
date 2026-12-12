@@ -300,6 +300,32 @@ async function walk(page, result, mobile) {
   await visible(page.getByRole('heading', { name: '项目周报等待确认' }));
   await visible(page.getByText(/本周工作台走查已完成/));
   await screenshot(page, result, 'mail');
+  result.stage = 'Mail writing assistant';
+  await button(page, /^回复$/).click();
+  const mailEditor = page.getByRole('dialog', { name: '撰写回复' });
+  const mailBody = mailEditor.getByLabel('邮件正文');
+  await mailBody.fill('请先核对手机端的处理顺序。');
+  if (mobile) await page.locator('.mobile-bottom-nav').waitFor({state:'hidden'});
+  await mailEditor.getByLabel('给邮件助手的要求').fill('请简短润色');
+  await button(mailEditor, '让 Agent 协助').click();
+  await button(mailEditor, '采用此正文').click();
+  const suggestion = await mailBody.inputValue();
+  assert.match(suggestion, /请先核对手机端的处理顺序/);
+  assert.notEqual(suggestion, '请先核对手机端的处理顺序。');
+  await button(mailEditor, '撤销替换').click();
+  assert.equal(await mailBody.inputValue(), '请先核对手机端的处理顺序。');
+  await button(mailEditor, '采用此正文').click();
+  await button(mailEditor, '保存到邮箱草稿').click();
+  await visible(mailEditor.getByText(/已保存到邮箱草稿/));
+  await page.screenshot({ path: resolve(output, result.device + '-mail-assistant.png') });
+  await page.keyboard.press('Escape');
+  await mailEditor.waitFor({state: 'hidden'});
+  if (mobile) await visible(page.locator('.mobile-bottom-nav'));
+  const composeWrites = await page.evaluate(() => window.fullDemoRequests
+    .filter(({ method, path }) => method === 'POST' && path.startsWith('/api/mail/compose/'))
+    .map(({ path }) => path));
+  assert.deepEqual(composeWrites, ['/api/mail/compose/assist', '/api/mail/compose/draft']);
+  result.mailAssistant = 'verified';
 
   result.stage = 'Investment';
   await open(page, mobile, /投资研究/);

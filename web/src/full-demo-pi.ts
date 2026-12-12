@@ -30,6 +30,7 @@ export function createDemoPi() {
   const conversations = new Map<string, UnifiedConversation>();
   const histories = new Map<string, PiTurn[]>();
   const tasks = new Map<string, PiTask>();
+  const mailDrafts = new Map<string, { signature: string; output: string }>();
   const events: { seq: number; taskId: string; event: { type: 'task'; task: PiTask } }[] = [];
   const pending = new Map<string, ReturnType<typeof setTimeout>>();
   let cursor = 0;
@@ -74,19 +75,40 @@ export function createDemoPi() {
     if (events.length > 400) events.shift();
   }
 
+  function draftMail(body: DemoBody) {
+    const id = text(body.id), conversationId = text(body.conversationId);
+    const instruction = text(body.instruction).trim();
+    if (!id || !conversationId || !instruction || instruction.length > 1800)
+      return json({ error: '请填写有效的起草要求。' }, 400);
+    const subject = text(body.subject).trim();
+    const draft = text(body.text).trim();
+    const signature = JSON.stringify([conversationId, instruction, body.to, body.subject, body.text, body.reply]);
+    if (conversations.has(conversationId) || (tasks.has(id) && mailDrafts.get(id)?.signature !== signature))
+      return json({ error: '起草请求与原任务不一致。' }, 409);
+    const content = draft || (subject ? '想和你确认一下「' + subject + '」的进展。' : '想和你核对一下下一步安排。');
+    const output = /简短|简洁/.test(instruction)
+      ? '你好，' + content + '\n\n谢谢！'
+      : '你好，\n\n' + content + '\n\n如有需要补充的信息，请告诉我。谢谢！';
+    mailDrafts.set(id, { signature, output });
+    return json({ task: start({ id, conversationId, input: instruction }) }, 202);
+  }
+
   function start(body: DemoBody) {
-    const conversation = createConversation({ id: body.conversationId, projectId: body.projectId, access: body.access });
     const id = text(body.id) || crypto.randomUUID();
     const previous = tasks.get(id);
     if (previous) return previous;
+    // The mail helper uses Pi task events, without adding mail to ordinary conversations.
+    const conversation = mailDrafts.has(id) ? undefined :
+      createConversation({ id: body.conversationId, projectId: body.projectId, access: body.access });
     const now = stamp();
     const task: PiTask = {
-      id, conversationId: conversation.id, input: text(body.input), projectId: conversation.projectId ?? null,
-      access: conversation.access ?? 'read', attachments: [], mode: 'queue', parentId: null,
+      id, conversationId: conversation?.id ?? text(body.conversationId), input: text(body.input),
+      projectId: conversation?.projectId ?? null, access: conversation?.access ?? 'read',
+      attachments: [], mode: 'queue', parentId: null,
       status: 'running', revision: 1, createdAt: now, startedAt: now, lastActivityAt: now,
       output: '', thinking: '', tools: [], timeline: [], phase: '正在回复', compacting: false,
     };
-    conversation.runState = { busy: true, label: '正在回复' };
+    if (conversation) conversation.runState = { busy: true, label: '正在回复' };
     publish(task);
     pending.set(id, setTimeout(() => advance(id, false), 160));
     return task;
@@ -99,13 +121,19 @@ export function createDemoPi() {
   function advance(id: string, done: boolean) {
     const task = tasks.get(id);
     if (!task || task.status !== 'running') return;
-    const value = answer(task.input);
+    const value = mailDrafts.get(id)?.output ?? answer(task.input);
     if (!done) {
       publish({ ...task, output: value.slice(0, Math.ceil(value.length / 2)), revision: task.revision + 1, lastActivityAt: stamp() });
       pending.set(id, setTimeout(() => advance(id, true), 210));
       return;
     }
     pending.delete(id);
+    if (mailDrafts.has(id)) {
+      const finishedAt = stamp();
+      publish({ ...task, output: value, status: 'done', phase: '', revision: task.revision + 1,
+        finishedAt, lastActivityAt: finishedAt });
+      return;
+    }
     const conversation = conversations.get(task.conversationId);
     if (!conversation) return;
     const turns = histories.get(task.conversationId)!;
@@ -171,7 +199,7 @@ export function createDemoPi() {
     .filter((item) => archived || !item.archivedAt)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
-  return (path: string, method: string, body: DemoBody, url: URL, signal?: AbortSignal): Response | Promise<Response> | undefined => {
+  const route = (path: string, method: string, body: DemoBody, url: URL, signal?: AbortSignal): Response | Promise<Response> | undefined => {
     if (path === '/api/pi/status') return json({ available: true, model: 'astral-demo', nativeSessions: true, streaming: true, attachments: false });
     if (path === '/api/pi/projects') return json({ projects: [workspace] });
     if (path === '/api/pi/skills') return json({ skills: [] });
@@ -199,6 +227,7 @@ export function createDemoPi() {
         json({ events: events.filter((event) => event.seq > after), cursor }));
     }
     if (method === 'POST' && ['/api/pi/submissions', '/api/pi/tasks', '/api/pi/message'].includes(path)) {
+      if (mailDrafts.has(text(body.id))) return json({ error: '任务编号已使用。' }, 409);
       if (!text(body.input).trim()) return json({ error: '请输入要发送的消息。' }, 400);
       const task = start(body);
       return path.endsWith('/message') ? stream(task, signal) : json({ task }, 202);
@@ -246,4 +275,5 @@ export function createDemoPi() {
     const before = Number(url.searchParams.get('before') ?? Infinity);
     return json({ conversation, turns: turns.filter((turn) => (turn.seq ?? 0) < before), hasMore: false, sessionContext: null });
   };
+  return Object.assign(route, { draftMail });
 }

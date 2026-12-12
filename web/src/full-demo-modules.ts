@@ -210,7 +210,8 @@ function mailSummary({ uid, subject, from, to, date, seen, flagged, size }: Mail
   return { uid, subject, from, to, date, seen, flagged, size };
 }
 
-function createMailDemo(): Route {
+type DraftMail = (body: Body) => Response;
+function createMailDemo(draftMail?: DraftMail): Route {
   const address = 'zihao@demo.astral.invalid';
   const account = { provider: 'gmail', providerLabel: 'Gmail · 演示邮箱', address, createdAt: stamp(-4320), updatedAt: stamp(-30) };
   let connected = true;
@@ -235,7 +236,7 @@ function createMailDemo(): Route {
   const drafts = new Map<string, number>();
   const sendPreviews = new Map<string, { id: string; to: string[]; subject: string; text: string; expiresAt: number }>();
   const sent = new Set<string>();
-  const sentReceipts = new Map<string, { sent: boolean }>();
+  const sentReceipts = new Map<string, { ok: boolean; messageId: string; to: string[]; subject: string }>();
   const list = (mailbox: string) => mail.filter((item) => item.mailbox === mailbox);
   const find = (mailbox: string, id: string | number) => mail.find((item) => item.mailbox === mailbox && String(item.uid) === String(id));
   const count = (mailbox: string) => list(mailbox).filter((item) => !item.seen).length;
@@ -379,6 +380,14 @@ function createMailDemo(): Route {
       }
       return body.confirm === true ? applyAction(action) : fail(400, '需要明确确认。');
     }
+    if (method === 'POST' && path === '/api/mail/compose/assist') {
+      if (!connected) return fail(409, '演示邮箱已断开。');
+      if (body.reply !== undefined) {
+        const reply = object(body.reply);
+        if (!find(string(reply.mailbox), Number(reply.uid))) return fail(404, '原邮件已被移动。');
+      }
+      return draftMail?.(body) ?? fail(503, '演示撰写助手未连接。');
+    }
     const composer = /^\/api\/mail\/compose\/(draft|prepare|send)$/.exec(path);
     if (composer && method === 'POST') return compose(composer[1], body);
     if (path === '/api/mail/assistant' && method === 'GET') return json({ settings: assistant, runs: assistantRuns });
@@ -408,7 +417,9 @@ function createMailDemo(): Route {
       if (receipt) return json(receipt);
       const preview = sendPreviews.get(confirmation);
       if (!preview) return fail(404, '发送确认不存在。');
-      if (preview.expiresAt < Date.now() || sent.has(preview.id)) return fail(409, '发送确认无效或已使用。');
+      if (sent.has(preview.id)) return fail(409, '发送确认无效或已使用。');
+      if (preview.expiresAt <= Date.now())
+        return json({ error: '发送确认已过期，请重新检查内容。', code: 'MAIL_CONFIRMATION_EXPIRED' }, 409);
       sent.add(preview.id);
       sendPreviews.delete(confirmation);
       mail.push(makeMail(++serial, preview.subject, address, preview.text, preview.to.join(', '), stamp(), true, 'Sent'));
@@ -416,7 +427,7 @@ function createMailDemo(): Route {
       const index = mail.findIndex((item) => item.mailbox === 'Drafts' && item.uid === saved);
       if (index >= 0) mail.splice(index, 1);
       drafts.delete(preview.id);
-      const result = { sent: true };
+      const result = { ok: true, messageId: uid(), to: preview.to, subject: preview.subject };
       sentReceipts.set(confirmation, result);
       return json(result);
     }
@@ -1007,9 +1018,9 @@ function createSocialDemo(identity?: DemoIdentity): Route {
   };
 }
 
-export function createDemoModules(identity?: DemoIdentity): Route {
+export function createDemoModules(identity?: DemoIdentity, draftMail?: DraftMail): Route {
   const routes = [
-    createWorkbenchDemo(), createMailDemo(), createInvestmentDemo(), createLearningDemo(),
+    createWorkbenchDemo(), createMailDemo(draftMail), createInvestmentDemo(), createLearningDemo(),
     createSocialDemo(identity), createRadarDemo(),
   ];
   return (path, method, body, url) => {

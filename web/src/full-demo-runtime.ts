@@ -61,7 +61,7 @@ function delay(ms: number, signal?: AbortSignal | null): Promise<void> {
 export function createFullDemoRouter(origin = 'http://localhost') {
   const explore = createDemoExplore();
   const pi = createDemoPi();
-  const modules = createDemoModules(DEMO_USER);
+  const modules = createDemoModules(DEMO_USER, pi.draftMail);
   const personal = createDemoPersonal(modules);
   const notices = [{
     id: 'demo-notice-review',

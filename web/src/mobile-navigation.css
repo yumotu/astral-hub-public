@@ -146,6 +146,10 @@ nav.mobile-bottom-nav {
       opacity var(--dur-drawer) var(--ease-out-expo),
       visibility 0s;
   }
+  /* The full-screen editor owns the safe area, including when the keyboard is closed. */
+  body:has(.mail-compose-overlay) nav.mobile-bottom-nav {
+    display: none;
+  }
   /* visibility 为 0s 的离散切换：下移动画结束后才退出焦点顺序，回来时立即恢复。 */
   html[data-keyboard='open'] nav.mobile-bottom-nav {
     transform: translate3d(0, 110%, 0);
