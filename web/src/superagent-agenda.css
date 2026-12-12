@@ -116,6 +116,27 @@
   font: inherit;
 }
 .sa-planning-form textarea { resize: vertical; }
+.sa-agenda-review {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-group);
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.sa-agenda-review p { white-space: pre-wrap; margin: 0; }
+.sa-agenda-review [role="status"] { color: var(--text-secondary); }
+.sa-agenda-review .sa-personal-action {
+  min-block-size: 36px;
+  background: var(--surface-content);
+  border-radius: var(--radius-control);
+}
+.sa-agenda-review .sa-personal-action:hover:not(:disabled) { background: var(--surface-state); }
+.sa-planning-tabs button:disabled { opacity: .55; cursor: default; }
 .sa-planning-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

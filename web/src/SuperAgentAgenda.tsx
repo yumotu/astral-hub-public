@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { CalendarDays, Check, ChevronLeft, ChevronRight, ListTodo, Plus } from 'lucide-react';
 import { api } from './data';
+import { agendaFields, itemDraft, matchesDraft, mergeAgendaDraft, type AgendaDraft } from './agenda-draft';
 import type { Settings } from './types';
 import { agendaCalendarEvents, agendaCalendarSyncedWord } from '../../shared/agenda-calendar.mjs';
 import type { AgendaCalendarPatch } from './agenda-calendar';
@@ -25,7 +26,6 @@ export type AgendaItem = {
   createdAt: string;
   updatedAt: string;
 };
-type AgendaDraft = Pick<AgendaItem, 'id' | 'kind' | 'title' | 'notes' | 'revision'> & { date: string; time: string };
 type View = 'calendar' | 'todos';
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
 const sortDate = (a: AgendaItem, b: AgendaItem) =>
@@ -42,10 +42,6 @@ function monthBounds(month: string) {
   const days = end.getUTCDate();
   return { first: month + '-01', last: month + '-' + days, offset: (first.getUTCDay() + 6) % 7, days, year, number };
 }
-function itemDraft(item: AgendaItem): AgendaDraft {
-  return { ...item, date: item.date ?? '', time: item.time ?? '' };
-}
-
 export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, focusId, embedded = false }: {
   settings: Settings; active: boolean; demo?: boolean; onDemoItems?: (items: AgendaItem[]) => void; focusId?: string; embedded?: boolean;
 }) {
@@ -56,6 +52,11 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
   const [view, setView] = useState<View>('calendar');
   const [items, setItems] = useState<AgendaItem[]>(() => demo ? superagentDemoData.agenda as AgendaItem[] : []);
   const [draft, setDraft] = useState<AgendaDraft | null>(null);
+  const [review, setReview] = useState<{ message: string; latest?: AgendaItem }>();
+  const [discarding, setDiscarding] = useState(false);
+  const uncertain = !!review && draft?.revision === 0;
+  const reconciling = useRef<AbortController | null>(null);
+  useEffect(() => () => reconciling.current?.abort(), []);
   const [archive, setArchive] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -94,8 +95,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
           if (item) {
             setDay(item.date ?? today);
             setView(item.kind === 'todo' ? 'todos' : 'calendar');
-            setDraft(itemDraft(item));
-            setArchive(false);
+            openDraft(itemDraft(item));
           } else {
             setDraft(null);
             setError('此事项已归档或暂时无法访问。');
@@ -122,19 +122,65 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     if (first.slice(0, 7) === today.slice(0, 7)) setDay(today);
     else setDay(first);
   }
-  function startDraft(kind: AgendaItem['kind']) {
+  function openDraft(value: AgendaDraft | null) {
+    setReview(undefined);
+    setDiscarding(false);
     setArchive(false);
     setError('');
     setNotice('');
-    setDraft({ id: crypto.randomUUID(), kind, title: '', date: view === 'calendar' || kind === 'event' ? day : '', time: '', notes: '', revision: 0 });
+    setDraft(value);
+  }
+  async function recheckDraft() {
+    if (!draft || busy || loading || !signedIn) return;
+    const controller = new AbortController();
+    reconciling.current = controller;
+    setBusy(true);
+    setDiscarding(false);
+    try {
+      // An edit on another client may have moved this item outside the visible month.
+      const { items } = await api<{ items: AgendaItem[] }>(settings, '/superagent/agenda',
+        undefined, 'GET', false, { fresh: true, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      const latest = items.find(item => item.id === draft.id);
+      if (!matchesDraft(draft, latest)) {
+        setReview({ message: draft.revision ? '原事项已归档或暂时无法访问。草稿已保留。'
+          : '暂未查到原提交。可重试原请求，沿用同一编号。' });
+        return;
+      }
+      setReview({ latest, message: draft.revision
+        ? '保留修改时，只有你编辑过的字段会沿用本机内容。请核对后再保存。'
+        : '已找到相同编号的事项。请核对后采用服务器版本。' });
+    } catch {
+      if (!controller.signal.aborted) setReview({ message: '暂时无法核对。草稿和原编号已保留。' });
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+      if (reconciling.current === controller) reconciling.current = null;
+    }
+  }
+  function resolveDraft(keepChanges: boolean) {
+    const latest = review?.latest;
+    if (!draft || !matchesDraft(draft, latest)) return;
+    const next = keepChanges ? mergeAgendaDraft(draft, latest) : itemDraft(latest);
+    setItems(current => [...current.filter(item => item.id !== latest.id), latest]);
+    openDraft(next);
+    if (latest.date) setDay(latest.date);
+    setNotice(keepChanges ? '已保留本机修改，请核对后保存。' : '已采用服务器版本。');
+  }
+  function startDraft(kind: AgendaItem['kind']) {
+    openDraft({ id: crypto.randomUUID(), kind, title: '', date: view === 'calendar' || kind === 'event' ? day : '', time: '', notes: '', revision: 0 });
   }
   async function change(make: () => Promise<AgendaItem>, message: string, remove = false) {
     if (busy || loading || !signedIn) return;
+    if (!demo && !navigator.onLine) {
+      setError('当前离线，尚未发送本次请求。请联网后重试。');
+      return;
+    }
     setBusy(true);
     setError('');
     setNotice('');
     try {
       const item = await make();
+      if (draft && !matchesDraft(draft, item)) throw new Error('服务器回执与原事项不符。');
       setItems(current => {
         const remaining = current.filter(value => value.id !== item.id);
         return remove ? remaining : [...remaining, item];
@@ -145,16 +191,23 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
       if (agendaCalendarSync()?.getSnapshot().settings.enabled) void runAgendaCalendar();
       return item;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '操作未完成，请重试。');
+      const status = (cause as { status?: number } | null)?.status;
+      const message = cause instanceof Error ? cause.message : '操作未完成，请重试。';
+      if (draft && !demo && (review || !status || status >= 500 || [404, 408, 409].includes(status))) {
+        setArchive(false);
+        setDiscarding(false);
+        setReview({ message: draft.revision ? message + ' 草稿已保留，请重新读取原事项。'
+          : '新增结果尚未确认。可重新读取或使用原编号重试。' });
+      } else setError(message);
     } finally {
       setBusy(false);
     }
   }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft) return;
+    if (!draft || (review && (!uncertain || review.latest))) return;
     const { id, kind, revision } = draft;
-    const fields = { title: draft.title.trim(), date: draft.date || null, time: draft.date && draft.time || null, notes: draft.notes.trim() };
+    const fields = agendaFields(draft);
     if (!fields.title) { setError('请输入名称。'); return; }
     if (kind === 'event' && !fields.date) { setError('请选择日程日期。'); return; }
     const item = await change(async () => {
@@ -167,6 +220,8 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
       return (await api<{ item: AgendaItem }>(settings, path, revision ? { ...fields, revision } : { ...fields, kind, id }, revision ? 'PATCH' : 'POST')).item;
     }, revision ? '已保存修改。' : kind === 'event' ? '已添加到日历。' : '已添加待办。');
     if (item) {
+      setReview(undefined);
+      setDiscarding(false);
       setDraft(null);
       if (view === 'calendar' && item.date) setDay(item.date);
     }
@@ -272,8 +327,8 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     {!signedIn && <p className="sa-planning-empty">请先登录账号，使用可跨设备同步的日程。</p>}
     {signedIn && <>
       <div className="sa-planning-tabs" role="group" aria-label="日程视图">
-        <button type="button" aria-pressed={view === 'calendar'} onClick={() => { setView('calendar'); setDraft(null); }}><CalendarDays size={15} />日历</button>
-        <button type="button" aria-pressed={view === 'todos'} onClick={() => { setView('todos'); setDraft(null); }}><ListTodo size={15} />待办</button>
+        <button type="button" aria-pressed={view === 'calendar'} disabled={!!draft && view !== 'calendar'} onClick={() => setView('calendar')}><CalendarDays size={15} />日历</button>
+        <button type="button" aria-pressed={view === 'todos'} disabled={!!draft && view !== 'todos'} onClick={() => setView('todos')}><ListTodo size={15} />待办</button>
       </div>
       <div className="sa-planning-toolbar">
         <button type="button" className="sa-personal-action" aria-label="上个月" disabled={busy || !!draft} onClick={() => moveMonth(-1)}><ChevronLeft size={16} /></button>
@@ -301,19 +356,41 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
       </div>
       {draft && <form className="sa-planning-form" aria-label={draft.revision ? '编辑事项' : '新增事项'} onSubmit={save}>
         <h4>{draft.revision ? '编辑' : '新增'}{draft.kind === 'event' ? '日程' : '待办'}</h4>
-        <label>名称<input autoFocus required maxLength={160} value={draft.title} disabled={busy} onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
+        <label>名称<input autoFocus required maxLength={160} value={draft.title} disabled={busy || uncertain} onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
         <div className="sa-planning-pair">
-          <label>日期<input type="date" min="0001-01-01" max="9999-12-31" required={draft.kind === 'event'} value={draft.date} disabled={busy} onChange={event => {
+          <label>日期<input type="date" min="0001-01-01" max="9999-12-31" required={draft.kind === 'event'} value={draft.date} disabled={busy || uncertain} onChange={event => {
             const date = event.target.value;
             setDraft({ ...draft, date, time: date ? draft.time : '' });
           }} /></label>
-          <label>时间<input type="time" value={draft.time} disabled={busy || !draft.date} onChange={event => setDraft({ ...draft, time: event.target.value })} /></label>
+          <label>时间<input type="time" value={draft.time} disabled={busy || uncertain || !draft.date} onChange={event => setDraft({ ...draft, time: event.target.value })} /></label>
         </div>
-        <label>备注<textarea rows={2} maxLength={2000} value={draft.notes} disabled={busy} onChange={event => setDraft({ ...draft, notes: event.target.value })} /></label>
+        <label>备注<textarea rows={2} maxLength={2000} value={draft.notes} disabled={busy || uncertain} onChange={event => setDraft({ ...draft, notes: event.target.value })} /></label>
+        {review && <div className="sa-agenda-review" aria-label="核对日程" role="group">
+          <p role="status">{review.message}</p>
+          {review.latest && <>
+            <strong>服务器版本 · {review.latest.title}</strong>
+            <span>{review.latest.date || '未排期'} {review.latest.time}</span>
+            {review.latest.notes && <p>{review.latest.notes}</p>}
+          </>}
+          <div className="sa-planning-actions">
+            {review.latest && <>
+              {!!draft.revision && <button type="button" className="sa-personal-action" disabled={disabled}
+                onClick={() => resolveDraft(true)}>保留我的修改</button>}
+              <button type="button" className="sa-personal-action" disabled={disabled}
+                onClick={() => resolveDraft(false)}>采用服务器版本</button>
+            </>}
+            <button type="button" className="sa-personal-action" disabled={disabled} onClick={() => void recheckDraft()}>重新读取</button>
+          </div>
+          {discarding && <p>原请求可能已写入。放弃核对后，请先检查日程再新建。</p>}
+        </div>}
         <div className="sa-planning-actions">
-          <button type="submit" className="sa-personal-action primary" disabled={disabled}>保存</button>
-          <button type="button" className="sa-personal-action" disabled={busy} onClick={() => setDraft(null)}>取消</button>
-          {!!draft.revision && <button type="button" className="sa-personal-action sa-planning-archive" disabled={disabled} onClick={() => archive ? void archiveItem() : setArchive(true)}>{archive ? '确认归档' : '归档'}</button>}
+          {(!review || (uncertain && !review.latest)) &&
+            <button type="submit" className="sa-personal-action primary" disabled={disabled}>{uncertain ? '重试原请求' : '保存'}</button>}
+          <button type="button" className="sa-personal-action" disabled={busy} onClick={() => {
+            if (uncertain && !discarding) setDiscarding(true);
+            else openDraft(null);
+          }}>{uncertain ? discarding ? '确认放弃核对' : '放弃核对' : '取消'}</button>
+          {!!draft.revision && !review && <button type="button" className="sa-personal-action sa-planning-archive" disabled={disabled} onClick={() => archive ? void archiveItem() : setArchive(true)}>{archive ? '确认归档' : '归档'}</button>}
         </div>
       </form>}
       {loading && <p className="sa-planning-empty" role="status">正在读取日程…</p>}
@@ -330,18 +407,17 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
               <button type="button" className="sa-personal-action sa-calendar-add" disabled={disabled || !!draft || calendarBusy || calendar.manual.includes(item.id)}
                 onClick={() => addViaCalendar(item)}>{calendar.manual.includes(item.id) ? '已在手机日历' : '加到日历'}</button>}
           </div>
-          <button type="button" className="sa-personal-action" disabled={disabled || !!draft} aria-label={'编辑 ' + item.title} onClick={() => { setDraft(itemDraft(item)); setArchive(false); }}>编辑</button>
+          <button type="button" className="sa-personal-action" disabled={disabled || !!draft} aria-label={'编辑 ' + item.title} onClick={() => openDraft(itemDraft(item))}>编辑</button>
         </li>)}
       </ul>}
       {error && <div className="sa-planning-error" role="alert">
         <span>{error}</span>
-        <button type="button" className="sa-personal-action" disabled={busy} onClick={() => {
+        {!draft && <button type="button" className="sa-personal-action" disabled={busy} onClick={() => {
           // A receipt may now point to a different month. Only retry a failed
           // lookup on explicit request, never when browsing another month.
           if (focused.current?.missing) focused.current = null;
-          setDraft(null);
           setRefresh(current => current + 1);
-        }}>重新读取</button>
+        }}>重新读取</button>}
       </div>}
       {notice && <p className="sa-planning-notice" role="status">{notice}</p>}
     </>}
