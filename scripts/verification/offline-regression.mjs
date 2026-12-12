@@ -54,6 +54,7 @@ const suites = {
     'project-progress-live',
     'project-progress-destination',
     'capture-delivery',
+    'capture-explore',
     'workbench-acceptance',
   ],
   inbox: ['notification-actions', 'notification-recovery', 'app-entry', 'mail-compose-draft'],

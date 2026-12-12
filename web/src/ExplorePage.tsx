@@ -37,6 +37,7 @@ import {
   type Highlight,
 } from './explore/explore-types';
 import type { Settings } from './types';
+import { createImportWorkspace, type ImportWorkspace } from './explore/import-draft';
 import './explore.css';
 
 export type ExplorePageProps = {
@@ -44,6 +45,7 @@ export type ExplorePageProps = {
   scope: string;
   initialConversationId?: string;
   questionDrafts?: QuestionDrafts;
+  imports?: ImportWorkspace;
   connected?: boolean;
   onTheme: () => void;
   onOpenLesson?: (id: string) => void;
@@ -59,7 +61,6 @@ type Panel = {
   review?: 'changed' | 'missing' | 'unavailable';
 };
 type ActiveSelection = { id: string; jump?: ExploreQuote; focus?: 'composer' | 'reading' };
-type ImportDraft = { title: string; text: string; sourceId?: string };
 type RequestOptions = {
   method?: 'POST' | 'PATCH' | 'DELETE';
   body?: object;
@@ -72,7 +73,6 @@ const EMPTY: Pick<ExploreSnapshot, 'conversations' | 'highlights'> = {
   conversations: [],
   highlights: [],
 };
-const EMPTY_IMPORT: ImportDraft = { title: '', text: '' };
 const BLANK_CARD: CreateConversation = { relation: 'root', title: '新探索' };
 const EMPTY_BYOK: ExploreByok = { baseUrl: '', apiKey: '', model: '' };
 const DIALOG_LABELS: Record<DialogName, string> = {
@@ -280,6 +280,7 @@ function ExploreSession({
   connected,
   initialConversationId,
   questionDrafts,
+  imports: workspace,
 }: ExplorePageProps) {
   const [snapshot, setSnapshot] = useState(EMPTY);
   const [readingId, setReadingId] = useState('');
@@ -304,7 +305,14 @@ function ExploreSession({
   const [drawer, setDrawer] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [panelError, setPanelError] = useState('');
-  const [importDraft, setImportDraft] = useState(EMPTY_IMPORT);
+  const [imports] = useState(() => workspace ?? createImportWorkspace());
+  const {
+    draft: importDraft,
+    incoming,
+    requested: importRequested,
+  } = useSyncExternalStore(imports.subscribe, imports.read);
+  const setImportDraft = imports.edit;
+  const importButton = useRef<HTMLButtonElement>(null);
   const creations = useRef(new Map<string, string>());
   const [extracting, setExtracting] = useState(false);
   const extraction = useRef<AbortController | null>(null);
@@ -481,6 +489,16 @@ function ExploreSession({
   useEffect(() => {
     if (!small) setDrawer(false);
   }, [small]);
+  useEffect(() => {
+    if (!importRequested || !auth || inflight || panel || collecting || drawer) return;
+    imports.opened();
+    // Give native dialog restoration a live target after leaving the inbox.
+    // The item button disappears when its dialog closes.
+    importButton.current?.focus({ preventScroll: true });
+    rememberFocus(importButton.current);
+    setPanelError('');
+    setPanel({ name: 'import' });
+  }, [imports, importRequested, auth, inflight, panel, collecting, drawer]);
 
   function rememberFocus(preferred?: HTMLElement | null) {
     returnFocus.current =
@@ -511,6 +529,7 @@ function ExploreSession({
     if (restore) restoreFocus(drawerToggle.current);
   }
   function closePanel() {
+    if (panel?.name === 'import') imports.resolve(false);
     extraction.current?.abort();
     setExtracting(false);
     setPanel(null);
@@ -670,7 +689,7 @@ function ExploreSession({
     }
   }
 
-  // Only keep fingerprints of unacknowledged writes in this account's mounted session.
+  // Import drafts and their uncertain receipts follow this workspace across pages.
   // Changing selection or retrying another operation must not displace a lost receipt.
   async function createEntry<T>(path: '/conversations' | '/highlights', body: object) {
     return run(path === '/conversations' ? 'create' : 'highlight', async (signal) => {
@@ -678,7 +697,8 @@ function ExploreSession({
       const hash = await crypto.subtle.digest('SHA-256', bytes);
       signal.throwIfAborted();
       const fingerprint = body === BLANK_CARD ? 'blank' : new Uint8Array(hash).join('.');
-      const pending = creations.current;
+      const pending =
+        'importText' in body && body.importText ? imports.receipts : creations.current;
       const key = pending.get(fingerprint) ?? crypto.randomUUID();
       pending.set(fingerprint, key);
       try {
@@ -900,7 +920,7 @@ function ExploreSession({
   }
 
   async function submitPanel() {
-    if (extracting) return;
+    if (extracting || (panel?.name === 'import' && incoming)) return;
     if (!panel || (panel.name === 'model' ? !auth || !!inflight : busy)) return;
     setPanelError('');
     try {
@@ -949,7 +969,7 @@ function ExploreSession({
           'reading',
         );
         sessionRef.current?.signal.throwIfAborted();
-        setImportDraft(EMPTY_IMPORT);
+        imports.imported(importDraft);
         setPanel(null);
       } else if (panel.name === 'excerpt' && panel.excerpt) {
         const item = panel.excerpt;
@@ -1109,6 +1129,7 @@ function ExploreSession({
             type="button"
             className="explore-button"
             aria-label="导入文献"
+            ref={importButton}
             title="导入文献"
             disabled={busy}
             onClick={() => openPanel('import')}
@@ -1366,7 +1387,9 @@ function ExploreSession({
         <ExploreOverlay
           title={DIALOG_LABELS[panel.name]}
           initialFocus={
-            panel.name === 'import' || panel.name === 'rename' ? initialField : undefined
+            panel.name === 'rename' || (panel.name === 'import' && !incoming)
+              ? initialField
+              : undefined
           }
           onClose={() => {
             if (!inflight) closePanel();
@@ -1379,8 +1402,36 @@ function ExploreSession({
               void submitPanel();
             }}
           >
-            {panel.name === 'import' && (
+            {panel.name === 'import' && incoming && (
               <>
+                <p role="status">已有未导入的草稿。替换后，原草稿的修改和关联将丢失。</p>
+                <p>当前草稿 · {importDraft.title || '未命名文献'}</p>
+                <p>待整理 · {incoming.title}</p>
+                <div className="explore-dialog-actions">
+                  <button
+                    type="button"
+                    className="explore-button"
+                    onClick={() => imports.resolve(false)}
+                  >
+                    保留当前草稿
+                  </button>
+                  <button
+                    type="button"
+                    className="explore-button"
+                    onClick={() => imports.resolve(true)}
+                  >
+                    改用待整理原文
+                  </button>
+                </div>
+              </>
+            )}
+            {panel.name === 'import' && !incoming && (
+              <>
+                {importDraft.fromInbox && (
+                  <small role="status">
+                    来自待整理。确认后上传标题和正文，保留本机原件，不抓取链接。
+                  </small>
+                )}
                 <label>
                   文献标题
                   <input
@@ -1393,24 +1444,28 @@ function ExploreSession({
                     placeholder="如：论文方法与实验记录"
                   />
                 </label>
-                <label>
-                  从 PDF 提取文本
-                  <input
-                    type="file"
-                    accept=".pdf,application/pdf"
-                    disabled={extracting || busy || !!importDraft.text}
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.target.value = '';
-                      if (file) void loadPdf(file);
-                    }}
-                  />
-                </label>
-                <small role="status">
-                  {extracting
-                    ? '正在本机提取文本…'
-                    : '仅提取文字层，请核对顺序和缺页。清空正文后可换文件，确认导入时只上传文本。'}
-                </small>
+                {!importDraft.fromInbox && (
+                  <>
+                    <label>
+                      从 PDF 提取文本
+                      <input
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        disabled={extracting || busy || !!importDraft.text}
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          event.target.value = '';
+                          if (file) void loadPdf(file);
+                        }}
+                      />
+                    </label>
+                    <small role="status">
+                      {extracting
+                        ? '正在本机提取文本…'
+                        : '仅提取文字层，请核对顺序和缺页。清空正文后可换文件，确认导入时只上传文本。'}
+                    </small>
+                  </>
+                )}
                 <label>
                   文献原文
                   <textarea
@@ -1418,7 +1473,11 @@ function ExploreSession({
                     rows={7}
                     value={importDraft.text}
                     onChange={(event) =>
-                      setImportDraft((value) => ({ ...value, text: event.target.value }))
+                      setImportDraft((value) => ({
+                        ...value,
+                        text: event.target.value,
+                        fromInbox: value.fromInbox && !!event.target.value,
+                      }))
                     }
                     placeholder="粘贴长文、文献或 PDF 提取文本。用 [[术语]] 标记可继续深挖的概念。"
                   />
@@ -1553,51 +1612,53 @@ function ExploreSession({
                 {panelError}
               </p>
             )}
-            <div className="explore-dialog-actions">
-              {panel.card && panelError && panel.review !== 'missing' && (
+            {!(panel.name === 'import' && incoming) && (
+              <div className="explore-dialog-actions">
+                {panel.card && panelError && panel.review !== 'missing' && (
+                  <button
+                    type="button"
+                    className="explore-button"
+                    disabled={busy}
+                    onClick={() => void reviewCard(panel)}
+                  >
+                    重新读取
+                  </button>
+                )}
+                {panel.name === 'excerpt' && panelError && (
+                  <button
+                    type="button"
+                    className="explore-button"
+                    disabled={busy}
+                    onClick={() => {
+                      closePanel();
+                      void refresh(settings);
+                    }}
+                  >
+                    重新读取
+                  </button>
+                )}
                 <button
                   type="button"
                   className="explore-button"
-                  disabled={busy}
-                  onClick={() => void reviewCard(panel)}
+                  disabled={!!inflight}
+                  onClick={closePanel}
                 >
-                  重新读取
+                  取消
                 </button>
-              )}
-              {panel.name === 'excerpt' && panelError && (
                 <button
-                  type="button"
-                  className="explore-button"
-                  disabled={busy}
-                  onClick={() => {
-                    closePanel();
-                    void refresh(settings);
-                  }}
+                  type="submit"
+                  className={`explore-button ${panel.name === 'excerpt' || (deleting && !panel.review && !dependencies.length && !hasBranches) ? 'explore-danger' : 'explore-primary'}`}
+                  disabled={
+                    extracting ||
+                    panel.review === 'missing' ||
+                    panel.review === 'unavailable' ||
+                    (panel.name === 'model' ? !!inflight : busy)
+                  }
                 >
-                  重新读取
+                  {inflight ? '正在处理…' : panelButton}
                 </button>
-              )}
-              <button
-                type="button"
-                className="explore-button"
-                disabled={!!inflight}
-                onClick={closePanel}
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                className={`explore-button ${panel.name === 'excerpt' || (deleting && !panel.review && !dependencies.length && !hasBranches) ? 'explore-danger' : 'explore-primary'}`}
-                disabled={
-                  extracting ||
-                  panel.review === 'missing' ||
-                  panel.review === 'unavailable' ||
-                  (panel.name === 'model' ? !!inflight : busy)
-                }
-              >
-                {inflight ? '正在处理…' : panelButton}
-              </button>
-            </div>
+              </div>
+            )}
           </form>
         </ExploreOverlay>
       )}

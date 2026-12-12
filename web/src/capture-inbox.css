@@ -226,6 +226,14 @@
   background: var(--warning-bg);
 }
 @media (max-width: 768px) {
+  .capture-inbox-destinations {
+    gap: 6px;
+  }
+  .capture-inbox-destinations button {
+    flex: 1 0 auto;
+    min-block-size: 40px;
+    padding-inline: 4px;
+  }
   .capture-inbox :is(input, select) {
     font-size: max(16px, var(--text-sm));
   }

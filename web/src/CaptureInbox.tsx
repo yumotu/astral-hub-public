@@ -48,6 +48,7 @@ type Props = {
   request: CaptureRequest;
   agendaChanged?: () => void;
   onOpenAgenda?: (id?: string) => void;
+  onOpenExplore?: (source: Pick<CaptureItem, 'text' | 'truncated'>) => void;
   onOpenProject?: (target: Extract<CaptureDestination, { kind: 'project' }>) => void;
   children?: ReactNode;
 };
@@ -102,6 +103,7 @@ export function CaptureInbox({
   request,
   agendaChanged,
   onOpenAgenda,
+  onOpenExplore,
   onOpenProject,
   children,
 }: Props) {
@@ -547,7 +549,7 @@ export function CaptureInbox({
                       </div>
                     ) : (
                       <>
-                        <div className="capture-inbox-actions">
+                        <div className="capture-inbox-actions capture-inbox-destinations">
                           <button
                             type="button"
                             disabled={
@@ -566,7 +568,21 @@ export function CaptureInbox({
                           >
                             转成提醒
                           </button>
+                          {onOpenExplore && (
+                            <button
+                              type="button"
+                              disabled={busy || item.truncated || !online}
+                              onClick={() => {
+                                dialog.current?.close();
+                                closeInbox();
+                                onOpenExplore({ text: item.text, truncated: item.truncated });
+                              }}
+                            >
+                              带到探索
+                            </button>
+                          )}
                         </div>
+                        {!online && onOpenExplore && !item.truncated && <p>联网后可带到探索，确认导入前只保留在本机。</p>}
                         {item.truncated ? (
                           <p>原文未完整带入，请分段重新分享后再提交。</p>
                         ) : (

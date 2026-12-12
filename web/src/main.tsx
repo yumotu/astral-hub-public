@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'rea
 import { lazyPage as lazy } from './shell/lazy-page';
 import { createRoot } from 'react-dom/client';
 import type { QuestionDrafts } from './explore/question-drafts';
+import { createImportWorkspace } from './explore/import-draft';
 import type { PaDrafts } from './pa-unsent-drafts';
 import { DesktopWindowBar } from './DesktopWindowBar';
 import { MobilePanelsProvider, useMobilePanels } from './MobilePanels';
@@ -636,6 +637,7 @@ function Workspace({
     () => new Map(),
     [scope, session?.user.id, settings.url, settings.sessionToken],
   );
+  const exploreImports = useMemo(createImportWorkspace, [scope, session?.user.id, settings.url, settings.sessionToken]);
   function openRecord(page: 'explore' | 'learning' | 'personal-agent', id: string) {
     setRecordTarget({ page, id });
     navigate(page);
@@ -1146,6 +1148,7 @@ function Workspace({
                 <Suspense fallback={<p role="status">正在打开探索…</p>}>
                   <ExplorePage
                     questionDrafts={questionDrafts}
+                    imports={exploreImports}
                     settings={settings}
                     scope={scope}
                     initialConversationId={recordTarget?.page === 'explore' ? recordTarget.id : undefined}
@@ -1322,6 +1325,9 @@ function Workspace({
       )}
       agendaChanged={() => window.dispatchEvent(new Event('astral:agenda-changed'))}
       onOpenAgenda={(agendaItemId) => openPersonal({ tab: 'agenda', agendaItemId }, 'personal-agent')}
+      onOpenExplore={(source) => {
+        if (exploreImports.offer(source)) navigate(EXPLORE_PAGE);
+      }}
       onOpenProject={(capture) => {
         setRecordTarget({ page: 'workspace', capture });
         navigate('workspace');
