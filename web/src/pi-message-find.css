@@ -1,0 +1,86 @@
+.assistant-workspace .server-chat-panel .pi-find-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.assistant-workspace .server-chat-panel .assistant-toolbar:has(> .pi-message-find) {
+  display: flex;
+  padding-block: 5px;
+}
+.server-chat-panel .assistant-toolbar:has(> .pi-message-find) > :not(.pi-message-find) {
+  display: none;
+}
+.pi-message-find {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  gap: 14px;
+}
+.pi-find-row,
+.pi-find-info {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+}
+.pi-find-row {
+  flex: 1;
+}
+.pi-find-row input {
+  min-width: 0;
+  flex: 1;
+  height: 34px;
+  padding: 4px 9px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+}
+.pi-find-row input:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.assistant-workspace .assistant-toolbar .pi-find-row button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+}
+.pi-find-info {
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.pi-find-info [role='status'] {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.server-chat-panel .pi-turn[data-find-hit='user'] > .mine,
+.server-chat-panel .pi-turn[data-find-hit='assistant'] > .assistant {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+@media (max-width: 1100px) {
+  .pi-message-find {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+  }
+  .pi-find-row input {
+    font-size: 16px;
+  }
+}
+@media (max-width: 420px) {
+  .pi-find-trigger span {
+    display: none;
+  }
+  .pi-find-info {
+    gap: 3px;
+    font-size: 12px;
+  }
+}
