@@ -1175,3 +1175,87 @@
 }
 .learning-explore-open span { font-size: 13px; color: var(--accent); }
 .learning-explore-open:hover { background: var(--surface-state); }
+
+/* 今日复习一次只展开一道题，较长的反馈和解析留在同一张卡片内。 */
+.learning-review,
+.learning-review-card,
+.learning-review-feedback,
+.learning-review-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.learning-review-head,
+.learning-review-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.learning-review h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-md);
+  margin: 0;
+  scroll-margin-block-start: 64px;
+}
+.learning-review-count {
+  margin-left: auto;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.learning-review .learning-progress {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-active);
+}
+.learning-review .learning-progress > span {
+  display: block;
+  height: 100%;
+  transform-origin: left;
+  background: var(--accent);
+}
+.learning-review-context {
+  display: grid;
+  gap: 4px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.learning-review .learning-q {
+  padding: 0;
+  border: 0;
+}
+.learning-review-answer {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.learning-review-next {
+  justify-self: start;
+}
+.learning-review-history details {
+  border-top: 1px solid var(--border);
+}
+.learning-review-history summary {
+  padding-block: 12px;
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.learning-review-history summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+@media (max-width: 480px) {
+  .learning-review-next,
+  .learning-review-more button {
+    width: 100%;
+  }
+}

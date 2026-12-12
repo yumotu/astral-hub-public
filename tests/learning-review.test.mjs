@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { reviewQuestion, reviewQueue, reviewKey, ROUND_SIZE } from '../web/src/learning-review.ts';
+
+const date = (day) => '2026-12-' + String(day).padStart(2, '0') + 'T10:00:00Z';
+function mistake(lessonId, day, overrides = {}) {
+  return {
+    lessonId, title: '练习 ' + lessonId, questionId: 'q1', wrongCount: 1,
+    question: { kind: 'choice', prompt: '选择', options: ['甲', '乙'] },
+    updatedAt: date(day), resolved: false, ...overrides,
+  };
+}
+const explore = (id, overrides = {}) => ({
+  id, title: '卡片 ' + id, source: 'explore', status: 'ready', ...overrides,
+});
+const queue = (wrong, lessons = [], completed = [], kind = '', details = new Map()) =>
+  reviewQueue(wrong, lessons, completed, kind, details);
+
+test('unresolved first, least recently practised then most mistakes, without mutating the input', () => {
+  const rows = [mistake('recent', 11, { wrongCount: 9 }), mistake('older', 4),
+    mistake('hard', 4, { wrongCount: 3 }), mistake('done', 1, { resolved: true })];
+  const before = structuredClone(rows);
+  const tasks = queue(rows, [explore('fresh')]);
+  assert.deepEqual(tasks.map((t) => t.lessonId), ['hard', 'older', 'recent', 'fresh']);
+  assert.match(tasks[0].reason, /上次练习.*答错 3 次/);
+  assert.equal(tasks[0].question.id, 'q1', 'server question id is on the wrong record');
+  assert.deepEqual(rows, before);
+  assert.equal(ROUND_SIZE, 5);
+});
+
+test('deduplicates paginated records using the latest result and handles unknown dates', () => {
+  const rows = [mistake('passed', 5, { resolved: true }), mistake('passed', 1),
+    mistake('no-time', 1, { updatedAt: 'bad' }),
+    mistake('fallback', 2, { updatedAt: '', lastAttempt: { createdAt: date(4) } }),
+    mistake('timed', 5)];
+  const tasks = queue(rows);
+  assert.deepEqual(tasks.map((t) => t.lessonId), ['fallback', 'timed', 'no-time']);
+  assert.doesNotMatch(tasks.at(-1).reason, /Invalid|NaN|上次练习/);
+  assert.notEqual(reviewKey('ab', 'c'), reviewKey('a', 'bc'));
+});
+
+test('only ready exploration cards can fill in, no overlap with wrong questions or completed lessons', () => {
+  const lessons = [explore('ready'), explore('ready'), explore('queued'), explore('generating', { status: 'generating' }),
+    explore('failed', { status: 'error' }), explore('ordinary', { source: undefined })];
+  const pending = [mistake('queued', 5), mistake('generating', 3)];
+  const tasks = queue(pending, lessons);
+  assert.deepEqual(tasks.map((t) => t.lessonId), ['queued', 'ready']);
+  assert.equal(tasks[1].question, undefined);
+  assert.deepEqual(queue(pending, lessons, [{ ...tasks[0], result: { passed: false } }]), [tasks[1]]);
+  assert.deepEqual(queue([], [explore('queued')], [tasks[0]]), []);
+  assert.deepEqual(queue([], []), []);
+});
+
+test('answering a question suppresses repetitions without suppressing other questions or revisions', () => {
+  const row = mistake('a', 2);
+  const [answered] = queue([row]);
+  const revised = { ...row, question: { ...row.question, revision: 2 } };
+  const other = { ...row, questionId: 'q2' };
+  assert.deepEqual(queue([row, other], [], [answered]).map((t) => t.question.id), ['q2']);
+  assert.equal(queue([revised], [], [answered])[0].question.revision, 2);
+  assert.equal(queue([row], [], [], 'short').length, 0);
+});
+
+test('exploration looks at the latest attempt per revision, never recommends a mastered question', () => {
+  const lesson = explore('x', {
+    questions: [
+      { id: 'q1', kind: 'choice' }, { id: 'q2', kind: 'short', revision: 2 },
+      { id: 'q3', kind: 'choice' }, { id: 'q4', kind: 'choice' },
+    ],
+    attempts: [
+      { questionId: 'q1', passed: true, createdAt: date(6) },
+      { questionId: 'q1', passed: false, createdAt: date(1) },
+      { questionId: 'q2', passed: true, createdAt: date(5) },
+      { questionId: 'q3', passed: false, createdAt: date(4) },
+      { questionId: 'q4', passed: false, createdAt: date(2) },
+    ],
+  });
+  assert.equal(reviewQuestion(lesson, '').question.id, 'q4');
+  assert.equal(reviewQuestion(lesson, 'short').question.id, 'q2');
+  assert.match(reviewQuestion(lesson, 'short').reason, /没练过/);
+  const mastered = { ...lesson, questions: lesson.questions.slice(0, 1) };
+  assert.equal(reviewQuestion(mastered, ''), undefined);
+  assert.equal(reviewQuestion({ ...lesson, status: 'generating' }, ''), undefined);
+  assert.deepEqual(queue([], [lesson], [], '', new Map([['x', mastered]])), []);
+  assert.deepEqual(queue([], [explore('x', { shortCount: 0 })], [], 'short'), []);
+});
+
+test('review previews expose only question fields and never copy solutions or previous answers', () => {
+  const row = mistake('old', 1);
+  row.question.correctIndex = 0;
+  row.question.explanation = '不显示解析';
+  row.lastAttempt = { answer: { choiceIndex: 1 }, passed: false };
+  const [task] = queue([row]);
+  assert.equal('correctIndex' in task.question, false);
+  assert.equal('explanation' in task.question, false);
+  assert.equal('lastAttempt' in task, false);
+  assert.deepEqual(task.question.options, row.question.options);
+});
