@@ -12,7 +12,13 @@ import { BookMarked, FileText, KeyRound, Layers3, Palette, Plus, Trees, X } from
 import { invalidateAPI } from './resource-cache';
 import { useBackLayer } from './back-navigation';
 import { CollectionDrawer } from './explore/CollectionDrawer';
-import { pruneDrafts, selectCards, startDraft, type InsightDraft } from './explore/insight-draft';
+import {
+  hasOtherInsightWork,
+  pruneDrafts,
+  selectCards,
+  startDraft,
+  type InsightDraft,
+} from './explore/insight-draft';
 import { CollectionConflict, suggestedInsight, syncInsight } from './explore/collection';
 import { legacyActiveCard, readingHistory, readingScope } from './explore/reading-position';
 import { ExploreCardStage } from './explore/ExploreCardStage';
@@ -38,6 +44,7 @@ export type ExplorePageProps = {
   initialConversationId?: string;
   connected?: boolean;
   onTheme: () => void;
+  onOpenLesson?: (id: string) => void;
   themeLabel: string;
 };
 
@@ -249,6 +256,7 @@ function ExploreSession({
   scope,
   settings,
   onTheme,
+  onOpenLesson,
   themeLabel,
   connected,
   initialConversationId,
@@ -1066,6 +1074,21 @@ function ExploreSession({
               closeCollection();
             }}
             onValidate={validateCollection}
+            hasOtherDraft={
+              Object.values(drafts).some((text) => text.trim()) ||
+              !!(importDraft.title.trim() || importDraft.text.trim()) ||
+              hasOtherInsightWork(collections, collecting)
+            }
+            onOpenLesson={
+              onOpenLesson && active?.id === collecting && !collectionBlocked
+                ? (id) => {
+                    if (busyRef.current || readRef.current || sessionRef.current?.signal.aborted)
+                      return;
+                    onOpenLesson(id);
+                    setCollecting('');
+                  }
+                : undefined
+            }
             online={online}
             busy={busy}
             onClose={closeCollection}

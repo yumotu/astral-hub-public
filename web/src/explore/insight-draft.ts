@@ -50,6 +50,33 @@ export function outcomeFor(draft: InsightDraft, insight: string, target: Destina
   return draft.attempts.find((entry) => matches(entry, draft.ids, text, target))?.outcome;
 }
 
+// syncInsight checks the exact deterministic ID, source and topic before issuing a receipt.
+// A failed status refresh may retain an old receipt for retries, never for navigation.
+export function openableLessonId(draft: InsightDraft, insight: string) {
+  if (!draft.lesson || !draft.ids.size || !insight.trim()) return;
+  const outcome = outcomeFor(draft, insight, 'lesson');
+  const receipt = outcome?.receipt;
+  if (
+    outcome?.error !== undefined ||
+    !receipt ||
+    (receipt.status !== 'generating' && receipt.status !== 'ready')
+  )
+    return;
+  if (
+    typeof receipt.id === 'string' &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(receipt.id)
+  )
+    return receipt.id;
+}
+
+export function hasOtherInsightWork(collections: Map<string, InsightDraft>, current: string) {
+  for (const [id, draft] of collections) {
+    if (draft.attempts.some(({ outcome }) => outcome.error !== undefined)) return true;
+    if (id !== current && (draft.edited !== undefined || draft.memory || draft.lesson)) return true;
+  }
+  return false;
+}
+
 export function recordOutcome(
   draft: InsightDraft,
   insight: string,
