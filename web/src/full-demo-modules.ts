@@ -144,7 +144,7 @@ function createWorkbenchDemo(): Route {
         return json({ item: previous });
       }
       const project = projects.find((item) => item.id === value.projectId);
-      if (!project) return fail(404, '项目不存在。');
+      if (!project) return json({ code: 'PROJECT_CAPTURE_NOT_WRITTEN', error: '原项目不可用，内容未写入。' }, 404);
       if (!project.configured) Object.assign(project, { configured: true, revision: 1 });
       const item = { ...value, id: uid(), createdAt: stamp() };
       captures.unshift(item);

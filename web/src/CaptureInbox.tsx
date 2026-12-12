@@ -25,6 +25,7 @@ import {
   type CaptureOperation,
 } from '../../shared/capture-inbox.mjs';
 import { useBackLayer } from './back-navigation';
+import { projectLabels } from './project-finder';
 import { isAgendaCapacityError, maxActiveItems } from '../../shared/agenda-capacity.mjs';
 import {
   captureFilters,
@@ -139,6 +140,7 @@ export function CaptureInbox({
     drafts.current.delete(id + ':agenda');
   }
   const [projects, setProjects] = useState<Project[] | null>(null);
+  const labels = useMemo(() => projectLabels(projects ?? []), [projects]);
   const [loading, setLoading] = useState(false);
   const selectedProject = form?.kind === 'project' && !loading
     ? projects?.find((project) => project.id === form.projectId)
@@ -266,10 +268,11 @@ export function CaptureInbox({
     });
     setNotice('');
     setError('');
-    try {
+    async function deliver() {
+      if (controller.signal.aborted) return;
       // Persist the exact payload before making a request. A lost response, process
       // restart or account switch can only replay this original operation.
-      const prepared = await store.prepare(item.id, operation);
+      const prepared = await store.prepare(item.id, operation, item);
       if (controller.signal.aborted) return;
       dropDrafts(item.id);
       setForm((current) => current?.id === item.id ? null : current);
@@ -284,7 +287,12 @@ export function CaptureInbox({
         const result = await request(path, controller.signal, body);
         receipt = captureReceipt(prepared, result);
       } catch (cause) {
-        if (controller.signal.aborted || operation.kind !== 'agenda' ||
+        if (controller.signal.aborted) return;
+        if (await store.recoverProject(prepared, cause)) {
+          if (!controller.signal.aborted) reload();
+          return;
+        }
+        if (operation.kind !== 'agenda' ||
             !isObject(cause) || cause.status !== 409) throw cause;
         if (isAgendaCapacityError(cause)) {
           // Other tabs can have the same submission in flight. Preserve the
@@ -302,7 +310,7 @@ export function CaptureInbox({
         archived = true;
       }
       if (controller.signal.aborted) return;
-      await store.complete(item.id, receipt, archived);
+      await store.complete(item.id, receipt, archived, prepared);
       if (controller.signal.aborted) return;
       if (operation.kind === 'agenda') {
         if (!archived) agendaChanged?.();
@@ -311,8 +319,14 @@ export function CaptureInbox({
       reload();
       setNotice(archived ? '原日程已归档，未重新创建。'
         : operation.kind === 'project' ? '已写入项目。' : '已创建日程提醒。');
+    }
+    try {
+      await store.deliver(item.id, controller.signal, deliver);
     } catch (cause) {
-      if (!controller.signal.aborted) setError(failure(cause));
+      if (!controller.signal.aborted) {
+        reload();
+        setError(failure(cause));
+      }
     } finally {
       if (submit.current === controller) submit.current = null;
       if (!controller.signal.aborted) {
@@ -549,6 +563,7 @@ export function CaptureInbox({
                       </div>
                     ) : (
                       <>
+                        {item.rejected && <p role="status">原项目不可用，已确认未写入。可重新选择项目或其他去向。</p>}
                         <div className="capture-inbox-actions capture-inbox-destinations">
                           <button
                             type="button"
@@ -627,7 +642,7 @@ export function CaptureInbox({
                                       </option>
                                       {projects.map((project) => (
                                         <option key={project.id} value={project.id}>
-                                          {project.name}
+                                          {labels.get(project.id)}
                                         </option>
                                       ))}
                                     </select>
@@ -645,6 +660,8 @@ export function CaptureInbox({
                                 {projects && form?.projectId && !selectedProject && (
                                   <p role="status">原项目已不可用，请选择其他项目后再确认。</p>
                                 )}
+                                {selectedProject && labels.get(selectedProject.id) !== selectedProject.name &&
+                                  <p role="status">将写入「{labels.get(selectedProject.id)}」</p>}
                               </>
                             )}
                             <label>
@@ -653,7 +670,7 @@ export function CaptureInbox({
                                 name="title"
                                 maxLength={captureTitleLimit}
                                 required
-                                defaultValue={draft?.title ?? suggestedTitle(item.text)}
+                                defaultValue={draft?.title ?? item.rejected?.title ?? suggestedTitle(item.text)}
                               />
                             </label>
                             {editing === 'agenda' && (

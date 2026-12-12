@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { captureFinder, findProjects } from '../web/src/project-finder.ts';
+import { captureFinder, findProjects, projectLabels } from '../web/src/project-finder.ts';
 
 test('project captures match visible title and text locally, keeping original text, order and IDs', () => {
   const first = { id: 'opaque', projectId: 'private', title: '星屿文献', text: 'ＴＣＰ\n图例 <img> [A+B]?' };
@@ -47,6 +47,11 @@ test('identical labels keep distinguishable ID suffixes and stable identities af
   assert.notEqual(result[0].suffix, result[1].suffix);
   assert.deepEqual(findProjects([right, left], 'a'), result.toReversed());
   assert.equal(findProjects([left], 'A')[0].suffix, '');
+  const labels = projectLabels([left, right]);
+  assert.deepEqual(labels, projectLabels([{ ...right, briefStale: true }, left]));
+  assert.equal(labels.get(left.id), left.name + ' · 编号 ' + result[0].suffix);
+  assert.equal(labels.get(right.id), right.name + ' · 编号 ' + result[1].suffix);
+  assert.equal(projectLabels([left]).get(left.id), left.name);
 });
 
 test('stale projects stay out of results without consulting other fields', () => {

@@ -1,15 +1,29 @@
 type NamedProject = { id: string; name: string; briefStale?: boolean };
 
+// Distinguish identical names in native selects too. Keep even stale entries
+// in the comparison so a temporary read failure cannot change the labels.
+export function projectLabels(projects: readonly NamedProject[]) {
+  const names = projects.map(({ id, name }) => ({ id, name }));
+  return new Map(
+    findProjects(names, '').map(({ project, suffix }) => [
+      project.id,
+      suffix ? project.name + ' · 编号 ' + suffix : project.name,
+    ]),
+  );
+}
+
 function normalize(value: string) {
   return value.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ');
 }
 
 // Built only inside the opened project. No capture text enters the directory index.
 export function captureFinder<T extends { title: string; text: string }>(items: readonly T[]) {
-  const index = items.map(item => normalize(item.title + '\n' + item.text));
+  const index = items.map((item) => normalize(item.title + '\n' + item.text));
   return (query: string) => {
     const terms = normalize(query).split(' ').filter(Boolean);
-    return terms.length ? items.filter((_, i) => terms.every(term => index[i].includes(term))) : items;
+    return terms.length
+      ? items.filter((_, i) => terms.every((term) => index[i].includes(term)))
+      : items;
   };
 }
 

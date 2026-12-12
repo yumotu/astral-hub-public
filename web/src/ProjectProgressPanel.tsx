@@ -6,7 +6,7 @@ import { loadSession, serverIdentity } from './session';
 import { projectProgressCreate } from '../../shared/project-progress.mjs';
 import type { Settings } from './types';
 import { ProjectBrief } from './ProjectBrief';
-import { captureFinder, findProjects } from './project-finder';
+import { captureFinder, findProjects, projectLabels } from './project-finder';
 import { projectActions, statuses } from './project-brief';
 import './project-progress.css';
 
@@ -404,6 +404,7 @@ export function ProjectProgressPanel(props: ProgressProps) {
 function AccountProgress({ settings, editorStore, refreshId = 0, compactFirstScreen, destination, onCloseDestination }: ProgressProps) {
   const [account] = useState(() => ({ ...settings, token: '' }));
   const [projects, setProjects] = useState<Project[] | null>(null);
+  const labels = useMemo(() => projectLabels(projects ?? []), [projects]);
   // undefined permits the initial default. null requires an explicit choice after removal.
   const [selection, selectProject] = useState<Pick<Project, 'id' | 'name'> | null>();
   const [briefId, setBriefId] = useState('');
@@ -906,7 +907,7 @@ function AccountProgress({ settings, editorStore, refreshId = 0, compactFirstScr
             <div className="project-progress-mobile project-progress-mobile-controls">
               <label>选择项目<select value={project?.id ?? ''} onChange={event => chooseProject(event.target.value)}>
                 {!project && <option value="" disabled>请选择项目</option>}
-                {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                {projects.map(item => <option key={item.id} value={item.id}>{labels.get(item.id)}</option>)}
               </select></label>
               {finder}
               <button type="button" className="secondary" disabled={!project} onClick={event => openScreen(event, 'details')}>项目详情 <ChevronRight size={16} /></button>
@@ -915,7 +916,7 @@ function AccountProgress({ settings, editorStore, refreshId = 0, compactFirstScr
               {finder}
               <ul ref={projectList}>{projects.map(item => <li key={item.id}>
                 <button type="button" aria-pressed={project?.id === item.id} onClick={() => chooseProject(item.id)}>
-                  <strong>{item.name}</strong><small>{item.source === 'manual' ? '手工项目' : '已有项目'}{!item.configured && ' · 待维护'}</small>
+                  <strong>{labels.get(item.id)}</strong><small>{item.source === 'manual' ? '手工项目' : '已有项目'}{!item.configured && ' · 待维护'}</small>
                 </button>
               </li>)}</ul>
             </div>

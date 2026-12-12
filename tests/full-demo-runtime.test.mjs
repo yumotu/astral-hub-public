@@ -235,7 +235,11 @@ test('project receipt lookup is read-only and scoped to the exact project and de
   const base = '/assistant/project-progress';
   const [a, b] = (await ask(base)).data.projects;
   const draft = { projectId: a.id, captureId: crypto.randomUUID(), title: '第一次', text: '相同正文' };
+  const missing = await ask(base + '/captures', 'POST', { ...draft, projectId: 'removed' });
+  assert.equal(missing.status, 404);
+  assert.equal(missing.data.code, 'PROJECT_CAPTURE_NOT_WRITTEN');
   const { item } = (await ask(base + '/captures', 'POST', draft)).data;
+  assert.equal((await ask(base + '/captures', 'POST', { ...draft, projectId: 'removed' })).status, 409);
   await ask(base + '/captures', 'POST', { ...draft, captureId: crypto.randomUUID(), title: '第二次' });
   const path = (project, id) => base + '/projects/' + project.id + '/captures/' + id;
   const before = await ask(base);

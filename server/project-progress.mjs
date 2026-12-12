@@ -142,14 +142,14 @@ export function createProjectProgress(db, { targets, now = Date.now }) {
     return visible;
   }
 
-  async function getIdentity(actor, id) {
+  async function getIdentity(actor, id, optional = false) {
     const row = projectById.get(actor.id, id);
     if (row?.source === 'manual') return { id, name: row.name, source: row.source };
     if (id.startsWith('linked-')) {
       const identity = (await visibleProjects(actor)).get(id);
       if (identity) return identity;
     }
-    throw missingProject();
+    if (!optional) throw missingProject();
   }
 
   function view(actor, identity) {
@@ -238,14 +238,28 @@ export function createProjectProgress(db, { targets, now = Date.now }) {
     return { item: captureView(row), replayed: true };
   }
 
-  async function capture(actor, input) {
-    const data = projectCaptureCreate.parse(input);
+  // Do not authorize a change of destination while another lookup for the
+  // same capture may still commit. Replay a completed write before any 404.
+  const checking = new Map();
+  async function capture(actor, data) {
     const recorded = captureByRequest.get(actor.id, data.captureId);
     if (recorded) return replay(recorded, data);
-    const identity = await getIdentity(actor, data.projectId);
+    const key = JSON.stringify([actor.id, data.captureId]);
+    checking.set(key, (checking.get(key) ?? 0) + 1);
+    let identity;
+    try {
+      identity = await getIdentity(actor, data.projectId, true);
+    } finally {
+      if (checking.get(key) === 1) checking.delete(key);
+      else checking.set(key, checking.get(key) - 1);
+    }
     return transaction(() => {
       const previous = captureByRequest.get(actor.id, data.captureId);
       if (previous) return replay(previous, data);
+      if (!identity) {
+        if (checking.has(key)) throw fail(409, '原提交仍在核对，请稍后重试原请求。');
+        return null;
+      }
       if (!projectById.get(actor.id, identity.id)) {
         insertProject.run(actor.id, identity.id, identity.name, identity.source, JSON.stringify(initialProgress));
       }
@@ -283,8 +297,10 @@ export function createProjectProgress(db, { targets, now = Date.now }) {
       return true;
     }
     if (url.pathname === base + '/captures' && req.method === 'POST') {
-      const { item, replayed } = await capture(actor, await body(req, { maxBytes: 32 * 1024 }));
-      json(replayed ? 200 : 201, { item });
+      const data = projectCaptureCreate.parse(await body(req, { maxBytes: 32 * 1024 }));
+      const result = await capture(actor, data);
+      if (result) json(result.replayed ? 200 : 201, { item: result.item });
+      else json(404, { code: 'PROJECT_CAPTURE_NOT_WRITTEN', error: '原项目不可用，内容未写入。' });
       return true;
     }
     const detail = /^\/api\/assistant\/project-progress\/projects\/([^/]+)\/captures\/([^/]+)$/.exec(url.pathname);

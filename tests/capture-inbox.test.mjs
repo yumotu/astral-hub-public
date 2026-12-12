@@ -29,6 +29,53 @@ const capture = (text = '  https://example.invalid/raw\r\n下一行  ') => ({
 const project = { kind: 'project', projectId: 'current-project', title: '标题' };
 const agenda = { kind: 'agenda', date: '2099-12-09', time: '17:00', title: '提醒' };
 
+test('only a confirmed project non-write restores the local text and edited title for a new choice', async () => {
+  const storage = memoryStorage();
+  const left = createCaptureInbox(storage, 'server', 'owner');
+  const right = createCaptureInbox(storage, 'server', 'owner');
+  const entry = await left.save(capture());
+  const first = await left.prepare(entry.id, project, entry);
+  const missing = { status: 404, code: 'PROJECT_CAPTURE_NOT_WRITTEN' };
+  for (const error of [new Error(), { status: 404 }, { status: 404, code: 'OTHER' },
+    { ...missing, status: 409 }, { ...missing, status: 503 }]) {
+    assert.equal(await left.recoverProject(first, error), false);
+    assert.deepEqual(right.read()[0].operation, project);
+  }
+  assert.equal(await left.recoverProject(first, missing), true);
+  const draft = right.read()[0];
+  assert.equal(draft.text, entry.text);
+  assert.equal(draft.rejected.title, project.title);
+  assert.equal(draft.operation, undefined);
+  await assert.rejects(right.prepare(entry.id, project, first), /状态已变化/);
+  await assert.rejects(right.prepare(entry.id, agenda, entry), /状态已变化/);
+  const restored = await right.prepare(entry.id, project, draft);
+  assert.equal(await left.recoverProject(first, missing), false);
+  await assert.rejects(left.complete(entry.id, randomUUID(), false, first), /去向已变化/);
+  const id = randomUUID();
+  await right.complete(entry.id, id, false, restored);
+  assert.equal(await left.recoverProject(restored, missing), false);
+  assert.equal(left.read()[0].receipt, id);
+  assert.equal(left.read()[0].rejected, undefined);
+});
+
+test('recovered project can be dismissed or redirected but an unknown or agenda write remains frozen', async () => {
+  const inbox = createCaptureInbox(memoryStorage(), 's', 'u');
+  const missing = { status: 404, code: 'PROJECT_CAPTURE_NOT_WRITTEN' };
+  for (const redirect of [true, false]) {
+    const entry = await inbox.save(capture());
+    const first = await inbox.prepare(entry.id, project);
+    assert.equal(await inbox.recoverProject(first, missing), true);
+    if (!redirect) {
+      await inbox.dismiss(entry.id);
+      assert.equal(await inbox.save(entry), null);
+      continue;
+    }
+    const staged = await inbox.prepare(entry.id, agenda, inbox.read()[0]);
+    assert.equal(await inbox.recoverProject(staged, missing), false);
+    await assert.rejects(inbox.dismiss(entry.id), /先核对/);
+  }
+});
+
 test('only confirmed receipts open their exact project record or unarchived agenda item', async () => {
   const inbox = createCaptureInbox(memoryStorage(), 's', 'u');
   const entry = await inbox.save(capture());

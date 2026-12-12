@@ -189,9 +189,52 @@ test('project progress shares authenticated project visibility and isolates acco
   assert.equal((await f.other(detail)).status, 404);
   assert.deepEqual((await f.other(path)).body.projects, []);
   assert.equal((await f.other(projectPath(member[0].id) + '/captures')).status, 404);
-  assert.equal((await f.other(path + '/captures', capture(member[0].id))).status, 404);
-  assert.equal((await f.other(path + '/captures', supplied)).status, 200);
+  const absent = await f.other(path + '/captures', capture(member[0].id));
+  assert.equal(absent.status, 404);
+  assert.equal(absent.body.code, 'PROJECT_CAPTURE_NOT_WRITTEN');
+  const replayed = await f.other(path + '/captures', supplied);
+  assert.equal(replayed.status, 200);
+  assert.deepEqual(replayed.body.item, stored.body.item);
   assert.equal((await f.other(projectPath(member[0].id), progress(1), 'PATCH')).status, 404);
+});
+
+test('a disappearing target cannot release a capture while a concurrent lookup could commit', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec("CREATE TABLE users(id TEXT PRIMARY KEY); INSERT INTO users VALUES ('owner')");
+  const available = [{ projectId: 'one', origin: 'pi', projectName: '合成测试' }];
+  let directory = () => available;
+  const service = createProjectProgress(db, { targets: () => directory() });
+  const actor = { id: 'owner' };
+  const [project] = (await service.list(actor)).projects;
+  const post = async data => {
+    let result;
+    await service.handle({ method: 'POST' }, new URL('http://localhost/api' + path + '/captures'),
+      (status, body) => { result = { status, body }; }, actor, async () => data);
+    return result;
+  };
+  for (const earlyMissing of [true, false]) {
+    const first = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const input = capture(project.id);
+    directory = () => { started.resolve(); return first.promise; };
+    const slow = post(input);
+    await started.promise;
+    directory = () => earlyMissing ? [] : available;
+    if (earlyMissing) {
+      await assert.rejects(post(input), { status: 409 });
+      first.resolve(available);
+      assert.equal((await slow).status, 201);
+    } else {
+      const written = await post(input);
+      assert.equal(written.status, 201);
+      first.resolve([]);
+      assert.deepEqual(await slow, { status: 200, body: written.body });
+    }
+    directory = () => [];
+    assert.equal((await post(input)).status, 200);
+  }
+  assert.equal(db.prepare('SELECT count(*) n FROM assistant_progress_captures').get().n, 2);
 });
 
 test('revision protects concurrent edits and explicit confirmation stays separate from evidence metadata', async (t) => {

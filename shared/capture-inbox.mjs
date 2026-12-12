@@ -33,6 +33,7 @@ const itemSchema = entrySchema
   .extend({
     savedAt: z.iso.datetime(),
     operation: operationSchema.optional(),
+    rejected: z.object({ key: z.uuid(), title: titleField }).optional(),
     receipt: identifier.optional(),
     archived: z.literal(true).optional(),
   })
@@ -178,14 +179,23 @@ export function createCaptureInbox(storage, server, owner) {
         return item;
       });
     },
-    /** @param {string} id @param {CaptureOperation} input */
-    async prepare(id, input) {
+    // Separate from the journal lock so editing other entries never waits for the network.
+    /** @param {string} id @param {AbortSignal} signal @param {() => Promise<void>} run */
+    deliver(id, signal, run) {
+      return globalThis.navigator?.locks
+        ? navigator.locks.request(key + ':delivery:' + id, { signal }, run)
+        : run();
+    },
+    /** @param {string} id @param {CaptureOperation} input @param {CaptureItem} [expected] */
+    async prepare(id, input, expected) {
       const parsed = operationSchema.safeParse(input);
       if (!parsed.success) throw new Error('请填写有效的标题和整理去向。');
       const operation = parsed.data;
       return change(({ items }) => {
         const item = items.find((value) => value.id === id);
         if (!item) throw new Error('这条待整理内容已移除。');
+        if (expected && (expected.id !== id || item.rejected?.key !== expected.rejected?.key))
+          throw new Error('这条内容的整理状态已变化，请重新选择去向。');
         if (item.operation) {
           if (JSON.stringify(item.operation) !== JSON.stringify(operation))
             throw new Error('这条内容已有提交记录，请重试原请求。');
@@ -202,17 +212,35 @@ export function createCaptureInbox(storage, server, owner) {
         return item;
       });
     },
-    /** @param {string} id @param {string} receipt @param {boolean} [archived] */
-    complete(id, receipt, archived = false) {
+    /** @param {CaptureItem} prepared @param {unknown} cause */
+    async recoverProject(prepared, cause) {
+      if (prepared.operation?.kind !== 'project' || prepared.receipt ||
+          cause?.status !== 404 || cause.code !== 'PROJECT_CAPTURE_NOT_WRITTEN') return false;
+      return change(({ items }) => {
+        const item = items.find(value => value.id === prepared.id);
+        if (item?.operation?.kind !== 'project' || item.receipt ||
+            item.rejected?.key !== prepared.rejected?.key ||
+            JSON.stringify(item.operation) !== JSON.stringify(prepared.operation)) return false;
+        item.rejected = { key: crypto.randomUUID(), title: item.operation.title };
+        delete item.operation;
+        return true;
+      });
+    },
+    /** @param {string} id @param {string} receipt @param {boolean} [archived] @param {CaptureItem} [expected] */
+    complete(id, receipt, archived = false, expected) {
       const validReceipt = identifier.parse(receipt);
       return change(({ items }) => {
         const item = items.find((value) => value.id === id);
         if (!item?.operation) return;
+        if (expected && (expected.id !== id || item.rejected?.key !== expected.rejected?.key ||
+            JSON.stringify(expected.operation) !== JSON.stringify(item.operation)))
+          throw new Error('整理去向已变化，请核对服务器结果。');
         if ((item.receipt && item.receipt !== validReceipt) ||
             (item.operation.kind === 'agenda' && validReceipt !== id) ||
             (archived && item.operation.kind !== 'agenda'))
           throw new Error('回执与本机记录不一致，请核对服务器结果。');
         item.receipt = validReceipt;
+        delete item.rejected;
         if (archived) item.archived = true;
       });
     },
