@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { CalendarDays, Check, ChevronLeft, ChevronRight, ListTodo, Plus, Search } from 'lucide-react';
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Download, ListTodo, Plus, Search } from 'lucide-react';
+import { agendaCalendarText, savedCalendarEvent } from './agenda-calendar-export';
 import { AgendaFind } from './AgendaFind';
 import { api } from './data';
 import {
@@ -47,6 +48,60 @@ function monthBounds(month: string) {
   const days = end.getUTCDate();
   return { first: month + '-01', last: month + '-' + days, offset: (first.getUTCDay() + 6) % 7, days, year, number };
 }
+function CalendarExport({ item }: { item: AgendaItem }) {
+  const [expanded, setExpanded] = useState(false);
+  const [includeNotes, setIncludeNotes] = useState(false);
+  const [message, setMessage] = useState('');
+  const pending = useRef<symbol | null>(null);
+  useLayoutEffect(() => () => { pending.current = null; }, []);
+
+  async function download() {
+    if (pending.current) return;
+    const operation = Symbol();
+    pending.current = operation;
+    setMessage('正在生成日历文件…');
+    try {
+      const text = await agendaCalendarText(item, includeNotes);
+      // Closing the editor or changing the item invalidates the pending download.
+      if (pending.current !== operation) return;
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(new Blob([text], { type: 'text/calendar;charset=utf-8' }));
+      link.href = url;
+      link.download = 'agenda.ics';
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      link.click();
+      setMessage('已请求下载。请自行用日历打开文件。');
+    } catch {
+      if (pending.current === operation) setMessage('无法生成日历文件，请检查内容或换用支持下载的浏览器。');
+    } finally {
+      if (pending.current === operation) pending.current = null;
+    }
+  }
+
+  return <div>
+    <button type="button" className="sa-personal-action" aria-expanded={expanded}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 40 }}
+      onClick={() => {
+        pending.current = null;
+        setExpanded(!expanded);
+        setIncludeNotes(false);
+        setMessage('');
+      }}><Download size={15} aria-hidden="true" />导出日历文件</button>
+    {expanded && <div className="sa-agenda-review" role="group" aria-label="日历文件范围">
+      <p>导出这条已保存日程的名称和日期{item.time ? '，保留本地开始时间，不设时长' : '，按全天处理'}。不会自动添加到日历。</p>
+      {item.notes && <label className="sa-planning-check" style={{ minHeight: 36 }}>
+        <input type="checkbox" checked={includeNotes} onChange={event => {
+          pending.current = null;
+          setIncludeNotes(event.target.checked);
+          setMessage('');
+        }} />包含备注
+      </label>}
+      <button type="button" className="sa-personal-action" onClick={() => void download()}>下载 .ics</button>
+      {message && <p role="status">{message}</p>}
+    </div>}
+  </div>;
+}
+
 export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, focusId, embedded = false, draftStore }: {
   draftStore?: AgendaDrafts;
   settings: Settings; active: boolean; demo?: boolean; onDemoItems?: (items: AgendaItem[]) => void; focusId?: string; embedded?: boolean;
@@ -300,6 +355,16 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     }, '已归档。', true);
   }
   const disabled = busy || loading || !signedIn;
+  // Cancelling a review dismisses its warning but does not verify the old list row.
+  // A fresh read or an adopted receipt replaces that row with a new object.
+  const [unconfirmedRows] = useState(() => new WeakSet<AgendaItem>());
+  useLayoutEffect(() => {
+    if (review && draft) {
+      for (const row of items) if (row.id === draft.id) unconfirmedRows.add(row);
+    }
+  }, [draft, items, review, unconfirmedRows]);
+  const exportItem = active && draft && !disabled && !review && !archive && !error
+    ? savedCalendarEvent(draft, items) : undefined;
   const canFind = active && !disabled && !draft && (!targetId || focused.current?.id === targetId);
   function selectResult(item: AgendaItem, snapshot: AgendaItem[]) {
     if (!canFind) return;
@@ -478,6 +543,9 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
           }}>{uncertain ? discarding ? '确认放弃核对' : '放弃核对' : '取消'}</button>
           {!!draft.revision && !review && <button type="button" className="sa-personal-action sa-planning-archive" disabled={disabled} onClick={() => archive ? void archiveItem() : setArchive(true)}>{archive ? '确认归档' : '归档'}</button>}
         </div>
+        {exportItem && (unconfirmedRows.has(exportItem)
+          ? <p className="sa-planning-notice">这条日程的保存结果尚未确认。请重新打开日程并核对后再导出。</p>
+          : <CalendarExport key={exportItem.id + ':' + exportItem.revision} item={exportItem} />)}
       </form>}
       {loading && <p className="sa-planning-empty" role="status">正在读取日程…</p>}
       {!loading && !displayed.length && !error && <p className="sa-planning-empty">{view === 'calendar' ? '当天暂无安排。' : '暂无待办。'}</p>}
