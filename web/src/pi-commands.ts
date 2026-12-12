@@ -51,9 +51,14 @@ export function completeCommand(command: PiCommand) {
   return `/${command.name} `;
 }
 
+export function needsEmptyPiDraft(name: string) {
+  return name === 'status' || name === 'compact' || name === 'new';
+}
+
 // The toolbar is a picker, not a replacement for the draft. A native slash
 // completion, on the other hand, replaces only what the user is completing.
 export function insertPiCommand(command: PiCommand, draft: string, toolbar: boolean, limit = 8000) {
+  if (toolbar && draft && needsEmptyPiDraft(command.name)) return null;
   const prefix = completeCommand(command);
   const value = toolbar ? prefix + draft : prefix;
   return value.length > limit ? null : { value, caret: prefix.length };

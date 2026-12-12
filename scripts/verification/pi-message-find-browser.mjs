@@ -402,6 +402,7 @@ async function run(width, height) {
     assert.ok(await focused(trigger));
     if (width === 390 || width === 1360) {
       await switchTo(conversations[0]);
+      assert.equal(await composer.inputValue(), '未发送草稿');
       await input.fill('仅早期');
       await input.press('Enter');
       await hit(0, 'user', '.mine > p');
@@ -417,6 +418,7 @@ async function run(width, height) {
       if (!(await panel.getByText('第二账号消息').count())) await switchTo(conversations[0]);
       else await trigger.click();
       await panel.getByText('第二账号消息').waitFor();
+      assert.equal(await composer.inputValue(), '');
       assert.equal(await input.inputValue(), '');
       assert.equal(await panel.locator('[data-find-hit]').count(), 0);
       await input.fill('仅早期');

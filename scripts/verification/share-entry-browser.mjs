@@ -179,7 +179,7 @@ try {
   assert.equal((await listed(fresh.token)).length, 0, 'the fresh account has no conversation');
 
   browser = await chromium.launch({
-    executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    executablePath: process.env.ASTRAL_CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     headless: true,
   });
   const enterPage = (context_, { account, theme, kept }) =>
@@ -438,6 +438,18 @@ try {
       assert.equal(state.value, '第二次分享的文字');
       assert.equal(state.notice, noticeText.share);
       checks.push('draft-kept');
+
+      const bottom = page.locator('nav.mobile-bottom-nav');
+      const mobile = await bottom.isVisible();
+      const mainNav = mobile ? bottom : page.locator('aside.sidebar nav[aria-label="主导航"]');
+      await mainNav.getByRole('button', { name: /^工作台/ }).click();
+      await page.getByRole('region', { name: '项目进度' }).waitFor();
+      await mainNav.getByRole('button', { name: mobile ? /^助手$/ : /^智能助手/ }).click();
+      await waitNotice(page, noticeText.share);
+      state = await read(page);
+      assert.equal(state.value, '第二次分享的文字');
+      assert.equal(state.notice, noticeText.share);
+      checks.push('share-draft-after-workbench');
 
       // 10. When the message cannot be saved for sending, the text and the notice stay.
       await page.evaluate(() => {

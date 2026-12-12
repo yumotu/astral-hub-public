@@ -66,7 +66,7 @@ import { ComputerAssistantView } from './ComputerAssistantView';
 import { useAssistantComputers, type ComputerTarget } from './assistant-computers';
 import { assistantTargetStorageKey } from '../../shared/assistant-target.mjs';
 import { serverIdentity } from './session';
-import { commandMenu, insertPiCommand, type PiCommand, type PiSkill } from './pi-commands';
+import { commandMenu, insertPiCommand, needsEmptyPiDraft, type PiCommand, type PiSkill } from './pi-commands';
 import { usePiTasks, taskPending, taskLabel, type PiTask } from './pi-tasks';
 import { useMessageOutbox } from './message-outbox';
 import { MessageOutbox } from './MessageOutbox';
@@ -107,7 +107,8 @@ import { AssistantSettings } from './AssistantSettings';
 import { ProjectConversationList } from './ProjectConversationList';
 import { attachmentSizeMessage } from '../../deploy/pi/attachment-limits.mjs';
 import { insertPastedText } from './composer-paste';
-import { ComposerNotice, type ComposerNoticeState, type ComposerPrefill } from './ComposerNotice';
+import { ComposerNotice, type ComposerPrefill } from './ComposerNotice';
+import { createPiWorkspaceDrafts, type PiWorkspaceDrafts } from './pi-workspace-drafts';
 import { useBackLayer } from './back-navigation';
 import { DshRemoteWorkspace, RemoteConnectionManager } from './DshRemote';
 import {
@@ -147,6 +148,7 @@ type Status = {
   };
 };
 type PiPageProps = {
+  workspaceDrafts?: PiWorkspaceDrafts;
   settings: Settings;
   session: AuthSession | null;
   login: () => void;
@@ -418,6 +420,7 @@ function PiWorkspace(props: PiPageProps) {
   );
 }
 function ServerPiPage({
+  workspaceDrafts,
   settings,
   session,
   login,
@@ -431,6 +434,7 @@ function ServerPiPage({
   prefill,
   prefillShown,
 }: {
+  workspaceDrafts?: PiWorkspaceDrafts;
   engineOptions: ReactNode;
   workspaceActions: ReactNode;
   openNavigation: () => void;
@@ -585,6 +589,9 @@ function ServerPiPage({
     if (computerTarget) selectComputer({ ...computerTarget, conversationId: crypto.randomUUID() });
     else void fresh();
   }
+  const [workspace] = useState(() => workspaceDrafts ?? createPiWorkspaceDrafts());
+  const drafts = useRef(workspace.entries);
+  const branchAttempts = useRef(workspace.branches);
   const [conversation, setConversation] = useState(() => {
     try {
       return (
@@ -601,7 +608,8 @@ function ServerPiPage({
   const [loadingHistory, setLoadingHistory] = useState(
     () => !peekAPI(settings, `/pi/conversations/${conversation}`),
   );
-  const [draftConversations, setDraftConversations] = useState<Conversation[]>([]);
+  const [draftConversations, setDraftConversations] = useState<Conversation[]>(workspace.rows);
+  useLayoutEffect(() => { workspace.rows = draftConversations; }, [workspace, draftConversations]);
   const [status, setStatus] = useState<Status | null>(
       () => peekAPI<Status>(settings, '/pi/status') || null,
     ),
@@ -614,7 +622,7 @@ function ServerPiPage({
       () =>
         peekAPI<{ turns: PiTurn[] }>(settings, `/pi/conversations/${conversation}`)?.turns || [],
     ),
-    [input, setInput] = useState(''),
+    [input, setInput] = useState(() => drafts.current.get(conversation)?.input ?? ''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const [projects, setProjects] = useState<ServerProject[]>(
@@ -628,7 +636,7 @@ function ServerPiPage({
       }
     }),
     [access, setAccess] = useState<'read' | 'edit'>(
-      () => savedOperation(conversation).access || 'read',
+      () => drafts.current.get(conversation)?.access || savedOperation(conversation).access || 'read',
     ),
     [browse, setBrowse] = useState(false),
     [failedTools, setFailedTools] = useState<ToolRun[]>([]);
@@ -661,7 +669,7 @@ function ServerPiPage({
   const [defaultProjectId, setDefaultProjectId] = useState<string | null>(null);
   const [preferencesReady, setPreferencesReady] = useState(false);
   const [emptyConversation, setEmptyConversation] = useState(false);
-  const draftProjects = useRef(new Map<string, string>());
+  const draftProjects = useRef(workspace.localProjects);
   const [projectPurpose, setProjectPurpose] = useState<'project' | 'default'>('project');
   const [deletedConversations, setDeletedConversations] = useState<string[]>([]);
   useEffect(() => {
@@ -713,7 +721,7 @@ function ServerPiPage({
     setMobilePanel,
     unified?.management.projects,
   ]);
-  const [staged, setStaged] = useState<ChatFile[]>([]),
+  const [staged, setStaged] = useState<ChatFile[]>(() => drafts.current.get(conversation)?.staged ?? []),
     [uploadError, setUploadError] = useState(''),
     [uploadLabel, setUploadLabel] = useState(''),
     [uploading, setUploading] = useState(false),
@@ -798,20 +806,6 @@ function ServerPiPage({
   );
   const currentConversation = useRef(conversation);
   currentConversation.current = conversation;
-  const drafts = useRef(
-    new Map<
-      string,
-      {
-        input: string;
-        staged: ChatFile[];
-        pending: string | null;
-        access?: 'read' | 'edit';
-        // Sits above the composer for as long as brought-in text has not been sent.
-        notice?: ComposerNoticeState;
-      }
-    >(),
-  );
-  const branchAttempts = useRef(new Map<string, string>());
   const branchInFlight = useRef(false);
   const [forking, setForking] = useState('');
   const allConversations = (
@@ -855,6 +849,15 @@ function ServerPiPage({
   const [commandIndex, setCommandIndex] = useState(0),
     [commandDismissed, setCommandDismissed] = useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const commandCaret = useRef<ReturnType<typeof insertPiCommand>>(null);
+  useLayoutEffect(() => {
+    const target = commandCaret.current;
+    commandCaret.current = null;
+    const area = composer.current;
+    // Commit the caret with the text, before a subsequent selection or paste.
+    if (target && area && area.value === target.value && document.activeElement === area)
+      area.setSelectionRange(target.caret, target.caret);
+  });
   const [picker, setPicker] = useState<{
     query: '/' | '/skill ';
     start: number;
@@ -865,6 +868,8 @@ function ServerPiPage({
   const menuOpen = !commandDismissed && menu.kind !== null;
   const matchingCommands = menuOpen ? menu.items : [];
   const selectedCommand = Math.min(commandIndex, Math.max(0, matchingCommands.length - 1));
+  const commandHasDraft = (!!picker && !!input) || staged.length > 0;
+  const blockedCommand = (command: PiCommand) => commandHasDraft && needsEmptyPiDraft(command.name);
   useEffect(() => {
     if (!session || !menuOpen) return;
     let live = true;
@@ -928,6 +933,7 @@ function ServerPiPage({
     document.getElementById(`pi-command-${commandIndex}`)?.scrollIntoView({ block: 'nearest' });
   }, [commandIndex]);
   function chooseCommand(command: PiCommand) {
+    if (blockedCommand(command)) return;
     if (picker && command.name === 'skill') {
       setPicker({ ...picker, query: '/skill ' });
       setCommandIndex(0);
@@ -941,14 +947,11 @@ function ServerPiPage({
       setError('插入命令后会超过输入长度上限。草稿已保留，请缩短后重试。');
       return;
     }
+    commandCaret.current = insertion;
     setPicker(null);
     setInput(insertion.value);
     pending.current = null;
     area?.focus();
-    requestAnimationFrame(() => {
-      if (area && composer.current === area && area.value === insertion.value)
-        area.setSelectionRange(insertion.caret, insertion.caret);
-    });
   }
   async function refreshProjects() {
     const r = await api<{ projects: ServerProject[] }>(settings, '/pi/projects');
@@ -1044,6 +1047,14 @@ function ServerPiPage({
   const pending = useRef<string | null>(null),
     scroll = useRef<HTMLDivElement>(null),
     alive = useRef(true);
+  // Mirror the last committed composer value before navigation unmounts Pi.
+  // Do not save on cleanup: that would restore discarded or already sent text.
+  useLayoutEffect(() => {
+    const notice = drafts.current.get(conversation)?.notice;
+    if (input || staged.length || notice)
+      drafts.current.set(conversation, { input, staged, pending: pending.current, access, notice });
+    else drafts.current.delete(conversation);
+  }, [conversation, input, staged, access]);
   useEffect(() => {
     pending.current = null;
   }, [sendMode]);
@@ -1157,11 +1168,12 @@ function ServerPiPage({
                 if (
                   live &&
                   currentConversation.current === restored &&
+                  !drafts.current.has(restored) &&
+                  !draftProjects.current.has(restored) &&
                   !history.conversation &&
                   !history.turns.length
                 ) {
-                  setConversation(recent?.id || crypto.randomUUID());
-                  setProjectId(recent?.projectId || '');
+                  switchLatest.current(recent?.id || crypto.randomUUID(), recent?.projectId || '', recent?.access);
                 }
               })
               .catch(() => {});
@@ -1691,6 +1703,10 @@ function ServerPiPage({
       return;
     }
     const command = sendingInput.trim();
+    if (!prepared && sendingFiles.length && command.startsWith('/') && needsEmptyPiDraft(command.slice(1))) {
+      setError('这条命令不能携带附件。请先移除附件或切换到空对话。');
+      return;
+    }
     if (!prepared && menu.kind === 'skills') {
       setCommandDismissed(false);
       composer.current?.focus();
@@ -1789,6 +1805,9 @@ function ServerPiPage({
         conversation: Conversation;
         draft: { input: string; attachments: ChatFile[] };
       }>(settings, `/pi/conversations/${source}/fork`, { id, turnId: turn.id, position });
+      if (!alive.current) return;
+      if (r.conversation?.id !== id || typeof r.draft?.input !== 'string' || !Array.isArray(r.draft.attachments))
+        throw new Error('分支回执不完整，请重试核对原请求。');
       setConversations((old) => [...old.filter((c) => c.id !== id), r.conversation]);
       drafts.current.set(id, {
         input: r.draft.input,
@@ -1952,6 +1971,9 @@ function ServerPiPage({
               setConversations((old) => old.filter((item) => item.id !== c.id));
               setDraftConversations((old) => old.filter((item) => item.id !== c.id));
               drafts.current.delete(c.id);
+              draftProjects.current.delete(c.id);
+              for (const key of branchAttempts.current.keys())
+                if (key.startsWith(c.id + ':')) branchAttempts.current.delete(key);
               if (c.id === conversation) await fresh(undefined, true);
               reconnect();
             }
@@ -2857,13 +2879,14 @@ function ServerPiPage({
                           role="option"
                           id={`pi-command-${index}`}
                           aria-selected={index === selectedCommand}
-                          title={c.description}
+                          disabled={blockedCommand(c)}
+                          title={blockedCommand(c) ? '这条命令需要空输入框且不能带附件' : c.description}
                           className={index === selectedCommand ? 'selected' : ''}
                           onMouseEnter={() => setCommandIndex(index)}
                           onClick={() => chooseCommand(c)}
                         >
                           <code>/{c.name}</code>
-                          <span>{c.description || c.source}</span>
+                          <span>{blockedCommand(c) ? '请在没有正文和附件时使用' : c.description || c.source}</span>
                         </button>
                       ))}
                     </div>

@@ -3,6 +3,7 @@ import { lazyPage as lazy } from './shell/lazy-page';
 import { createRoot } from 'react-dom/client';
 import type { QuestionDrafts } from './explore/question-drafts';
 import { createProjectEditors } from './project-editors';
+import { createPiWorkspaceDrafts } from './pi-workspace-drafts';
 import { createImportWorkspace } from './explore/import-draft';
 import type { PaDrafts } from './pa-unsent-drafts';
 import { DesktopWindowBar } from './DesktopWindowBar';
@@ -639,6 +640,7 @@ function Workspace({
     [scope, session?.user.id, settings.url, settings.sessionToken],
   );
   const projectEditors = useMemo(createProjectEditors, [scope, session?.user.id, settings.url, settings.sessionToken]);
+  const piDrafts = useMemo(createPiWorkspaceDrafts, [scope, session?.user.id, settings.url, settings.sessionToken]);
   const exploreImports = useMemo(createImportWorkspace, [scope, session?.user.id, settings.url, settings.sessionToken]);
   function openRecord(page: 'explore' | 'learning' | 'personal-agent', id: string) {
     setRecordTarget({ page, id });
@@ -1137,7 +1139,8 @@ function Workspace({
                 />
               ) : page === 'pi' ? (
                 <AssistantEntry
-                  key={`${serverIdentity(settings)}:${session?.user.id || 'guest'}`}
+                  key={piDrafts.instance}
+                  workspaceDrafts={piDrafts}
                   settings={settings}
                   session={session}
                   login={() => navigate('account')}

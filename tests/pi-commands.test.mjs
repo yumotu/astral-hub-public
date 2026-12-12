@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { commandMenu, completeCommand, insertPiCommand } from '../web/src/pi-commands.ts';
+import {
+  commandMenu,
+  completeCommand,
+  insertPiCommand,
+  needsEmptyPiDraft,
+} from '../web/src/pi-commands.ts';
+
+test('no-argument actions cannot turn toolbar drafts into prompts', () => {
+  for (const name of ['new', 'status', 'compact']) {
+    assert.equal(needsEmptyPiDraft(name), true);
+    assert.equal(insertPiCommand({ name }, '保留草稿', true), null);
+    assert.equal(insertPiCommand({ name }, '', true).value, '/' + name + ' ');
+    assert.equal(insertPiCommand({ name }, '/co', false).value, '/' + name + ' ');
+  }
+  assert.equal(needsEmptyPiDraft('skill:review'), false);
+});
 
 test('toolbar commands preserve every code unit of the draft and typed slash queries still complete', () => {
   const text = '  𠮷文\n  这里还有第二行  ';

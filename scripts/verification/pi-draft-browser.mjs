@@ -141,6 +141,28 @@ async function check(width) {
   const composer = panel.locator('.assistant-composer textarea');
   const command = button(page, '打开Pi命令');
   const list = panel.locator('#pi-command-menu');
+  async function roundTrip() {
+    const nav = page.locator(
+      phone ? 'nav.mobile-bottom-nav' : 'aside.sidebar nav[aria-label="主导航"]',
+    );
+    await nav.getByRole('button', { name: /^工作台/ }).click();
+    await page.getByRole('region', { name: '项目进度' }).waitFor();
+    await nav.getByRole('button', { name: phone ? /^助手$/ : /^智能助手/ }).click();
+    await panel.locator('[data-message-id="turn-17"]').waitFor();
+  }
+  async function protectedCommands(draft) {
+    await command.click();
+    for (const name of ['status', 'compact', 'new']) {
+      const item = list
+        .getByRole('option')
+        .filter({ has: page.getByText('/' + name, { exact: true }) });
+      await item.waitFor({ state: 'attached' });
+      assert.ok(await item.isDisabled(), 'draft cannot become /' + name + ' arguments');
+    }
+    await composer.press('Enter');
+    assert.equal(await composer.inputValue(), draft);
+    await composer.press('Escape');
+  }
   const long = '中文草稿𠮷\n' + '保留文字和标点。'.repeat(45);
   async function switchTo(item) {
     const nav = button(page, '打开项目与对话');
@@ -209,6 +231,9 @@ async function check(width) {
     await composer.press('Tab');
     assert.equal(await composer.inputValue(), '/plan ');
     await composer.fill('初版草稿');
+    await protectedCommands('初版草稿');
+    await roundTrip();
+    assert.equal(await composer.inputValue(), '初版草稿');
     await button(page, '查找本对话消息').click();
     const find = page.getByRole('searchbox', { name: '查找消息正文' });
     await find.fill('开头的一段文字');
@@ -230,11 +255,16 @@ async function check(width) {
     assert.equal(await composer.inputValue(), '初版草稿+续写段落');
     await button(panel, '预览 续写.txt').waitFor();
     await shot('restored');
+    await composer.fill('');
+    await protectedCommands('');
     await branch(17);
     await composer.fill('失败也保留的草稿');
     pending.allow.resolve(false);
     await page.getByText('合成分支失败', { exact: true }).waitFor();
     assert.equal(await composer.inputValue(), '失败也保留的草稿');
+    await roundTrip();
+    assert.equal(await composer.inputValue(), '失败也保留的草稿');
+    await button(panel, '预览 续写.txt').waitFor();
     await branch(17);
     await switchTo(other);
     await composer.fill('另一条对话的草稿');

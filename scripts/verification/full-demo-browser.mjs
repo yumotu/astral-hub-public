@@ -266,6 +266,13 @@ async function walk(page, result, mobile) {
   await button(chooseTarget, /Pi · 星屿演示工作区/).click();
   await chooseTarget.waitFor({ state: 'hidden' });
   assert.equal(await composer.inputValue(), '');
+  await composer.fill('新对话里待续写的内容');
+  await open(page, mobile, /^工作台$/, true);
+  await visible(page.getByRole('region', { name: '项目进度' }));
+  await open(page, mobile, mobile ? /^助手$/ : /^智能助手$/, true);
+  await visible(composer);
+  assert.equal(await composer.inputValue(), '新对话里待续写的内容');
+  result.newPiDraft = 'verified';
 
   result.stage = 'Explore';
   await open(page, mobile, /^探索$/, true);

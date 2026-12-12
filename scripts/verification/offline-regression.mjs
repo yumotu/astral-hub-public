@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 const suites = {
   core: ['pa-conversation', 'explore', 'project-progress-live', 'full-demo'],
-  conversations: ['pi-message-find', 'pi-draft', 'conversation-ui'],
+  conversations: ['pi-message-find', 'pi-draft', 'share-entry', 'conversation-ui'],
   pa: [
     'pa-conversation',
     'pa-links',
@@ -79,6 +79,7 @@ const suites = {
 };
 const outputOnly = new Set([
   'app-entry',
+  'share-entry',
   'mail-compose-draft',
   'project-progress-destination',
   'project-finder',
