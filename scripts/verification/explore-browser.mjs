@@ -603,6 +603,48 @@ try {
   assert.notEqual(transfers.at(-1).body.id, failedId);
   assert.equal((await api('/learning/lessons/' + failedId)).lesson.status, 'error');
   assert.equal((await api('/memory')).items.length, 1);
+  await notes.getByRole('button', { name: '关闭整理与沉淀' }).click();
+
+  // Opening a card without a question never seeds a prompt or starts a model call.
+  const beforeStarters = writes.length;
+  const callsBeforeStarters = modelCalls.length;
+  const starters = card(page).getByRole('group', { name: '快捷提问' });
+  const composer = card(page).getByRole('textbox', { name: '探索问题' });
+  for (const [relation, action, first] of [
+    ['child', '深挖', '这段内容的核心概念是什么？'],
+    ['divergent', '发散', '有哪些容易与这里的说法混淆的概念？'],
+  ]) {
+    await page.locator('.explore-tree button[title="合成文献"]').click();
+    await title(page, '合成文献').waitFor();
+    assert.equal(await starters.count(), 0);
+    await selectText(card(page).locator('[data-explore-source]'));
+    await float(page).getByRole('button', { name: action }).click();
+    assert.equal(await float(page).getByRole('textbox').inputValue(), '');
+    await openQuote(page).click();
+    await starters.waitFor();
+    assert.equal(await card(page).getAttribute('data-relation'), relation);
+    assert.equal(await card(page).locator('.explore-anchor blockquote').textContent(), extracted);
+    assert.equal(await composer.inputValue(), '');
+    const choices = starters.getByRole('button');
+    assert.equal(await choices.count(), 3);
+    assert.equal(await choices.first().textContent(), first);
+    await page.screenshot({ path: join(output, 'desktop-starters-' + relation + '.png') });
+    await choices.first().click();
+    assert.equal(await composer.inputValue(), first);
+    assert.ok(await composer.evaluate((node) => node === document.activeElement));
+    await composer.fill('保留自写草稿');
+    await choices.last().click();
+    assert.equal(await composer.inputValue(), '保留自写草稿\n' + (await choices.last().textContent()));
+    assert.ok(await composer.evaluate((node) => node === document.activeElement));
+    await composer.fill('文'.repeat(8000));
+    assert.ok(await choices.first().isDisabled());
+    assert.equal((await composer.inputValue()).length, 8000);
+  }
+  assert.deepEqual(writes.slice(beforeStarters).map(({ path }) => path), [
+    '/api/explore/conversations',
+    '/api/explore/conversations',
+  ]);
+  assert.equal(modelCalls.length, callsBeforeStarters);
   for (const target of [page, phone]) {
     assert.equal(await target.getByRole('button', { name: /思维宇宙|费曼|星图/ }).count(), 0);
   }

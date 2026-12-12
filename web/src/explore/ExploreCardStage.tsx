@@ -67,6 +67,19 @@ export type StageProps = {
   ) => Promise<boolean>;
 };
 
+const QUICK_QUESTIONS = {
+  child: [
+    '这段内容的核心概念是什么？',
+    '它和上层卡片的主题有什么关系？',
+    '可以用一个具体例子解释它吗？',
+  ],
+  divergent: [
+    '有哪些容易与这里的说法混淆的概念？',
+    '从另一个领域看，可以怎样类比？',
+    '是否存在反例或适用范围的边界？',
+  ],
+};
+
 function readSelection(body: HTMLElement): QuoteTarget | null {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
@@ -391,6 +404,10 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
     lastCount.current = count;
   }, [count]);
 
+  const questions =
+    card.relation === 'child' || card.relation === 'divergent'
+      ? QUICK_QUESTIONS[card.relation]
+      : [];
   const [flash, setFlash] = useState(props.jump);
   useLayoutEffect(() => {
     if (!props.jump) return;
@@ -600,15 +617,36 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
             </section>
           );
         })}
-        {!count && !sending && !imported && (
+        {!count && !sending && (!imported || questions.length > 0) && (
           <div className="explore-card-guide">
             <p>
-              {card.anchor !== null
-                ? '围绕引用提出自己的问题。'
-                : card.relation === 'branch'
-                  ? '已从选中的回复分支，可以在这里继续提问。'
-                  : '输入问题，开始探索。'}
+              {questions.length
+                ? '自由输入问题，或点击快捷提问加入草稿。'
+                : card.anchor !== null
+                  ? '围绕引用提出自己的问题。'
+                  : card.relation === 'branch'
+                    ? '已从选中的回复分支，可以在这里继续提问。'
+                    : '输入问题，开始探索。'}
             </p>
+            {questions.length > 0 && (
+              <div className="explore-starters" role="group" aria-label="快捷提问">
+                {questions.map((question) => (
+                  <button
+                    type="button"
+                    key={question}
+                    disabled={
+                      draft.length + (draft ? 1 : 0) + question.length > MAX_QUESTION_LENGTH
+                    }
+                    onClick={() => {
+                      onDraft(draft ? `${draft}\n${question}` : question);
+                      composer.current?.focus({ preventScroll: true });
+                    }}
+                  >
+                    {question}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

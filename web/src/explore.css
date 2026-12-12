@@ -712,14 +712,14 @@ main:has(> .explore-page) {
   background: color-mix(in srgb, var(--explore-rel-root) 23%, var(--explore-paper));
 }
 
-.explore-page .explore-turn-actions {
+.explore-page :is(.explore-turn-actions, .explore-starters) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 9px;
 }
 
-.explore-page .explore-turn-actions button {
+.explore-page :is(.explore-turn-actions button, .explore-starters button) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -736,7 +736,7 @@ main:has(> .explore-page) {
   overflow-wrap: anywhere;
 }
 
-.explore-page .explore-turn-actions button:hover:not(:disabled) {
+.explore-page :is(.explore-turn-actions, .explore-starters) button:hover:not(:disabled) {
   background: var(--explore-sheet);
 }
 
