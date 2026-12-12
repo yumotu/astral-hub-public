@@ -230,9 +230,24 @@ try {
   await approval.waitFor({ state: 'detached' });
   const job = (await req('/relay/device/workspace/jobs/poll?capacity=2', device.token)).job;
   assert.equal(job.authorization.backgroundPlanId, plan.plan.id);
+  // Deterministically advance queued -> running after the browser captures the
+  // version and before the revoke reaches SQLite. The grant must not change.
+  const revocations = [];
+  await page.route('**/api/superagent/computer/authorize', async route => {
+    const input = route.request().postDataJSON();
+    assert.equal(input.text, '撤销授权');
+    const current = (await req('/superagent/tasks', owner.token)).tasks.find(t => t.id === input.taskId);
+    assert.equal(current.authorization.backgroundPlanId, plan.plan.id);
+    const response = await route.fetch();
+    revocations.push({ requested: input.revision, current: current.revision, status: response.status() });
+    await writeFile(join(output, 'revocations.json'), JSON.stringify(revocations));
+    await route.fulfill({ response });
+  });
   await text.fill('撤销授权');
   await page.getByRole('button', { name: '发送给 SuperAgent' }).click();
   await page.getByText('已撤销对应电脑授权。', { exact: true }).waitFor();
+  assert.ok(revocations.length >= 1 && revocations.length <= 2);
+  assert.equal(revocations.at(-1).status, 200);
   assert.equal(
     (await req('/relay/device/heartbeat', device.token, { jobId: job.id })).cancelled,
     true,

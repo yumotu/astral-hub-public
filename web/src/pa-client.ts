@@ -1,4 +1,5 @@
 import { AgendaDrafts } from './agenda-draft';
+import { submitComputerDecision } from './computer-decision';
 import {
   Fragment,
   Suspense,
@@ -941,9 +942,10 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           : { id: crypto.randomUUID(), taskId: target.id, revision, text };
       approval.current = payload;
       try {
-        const result = await request<{ task: DelegatedTask }>(
-          '/superagent/computer/authorize',
-          payload,
+        const result = await submitComputerDecision(
+          target, payload,
+          decision => request('/superagent/computer/authorize', decision),
+          () => request('/superagent/tasks', undefined, 'GET'),
         );
         accept(
           { id: payload.id, role: 'user', text: '已确认权限变更。', createdAt: new Date().toISOString() },

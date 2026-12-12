@@ -26,6 +26,7 @@ import {
 } from './SuperAgentPersonalPanel';
 import type { FocusRadarItem } from './FocusRadarPage';
 import { uploadChatFile } from './chat-file-transport';
+import { submitComputerDecision } from './computer-decision';
 import { useBackLayer } from './back-navigation';
 import { useOptionalMobilePanels } from './MobilePanels';
 import { PageSectionPanel } from './PageSectionPanel';
@@ -823,7 +824,7 @@ export function SuperAgentCaretaker({
       [];
     const task = selected ?? (candidates.length === 1 ? candidates[0] : undefined);
     const previous = authorizationAttempt.current;
-    if (!task && previous?.text !== text) {
+    if (!task) {
       setSendError(
         decision.action === 'revoke'
           ? candidates.length > 1
@@ -835,24 +836,26 @@ export function SuperAgentCaretaker({
       );
       return;
     }
-    const currentRevision = task!.revision ?? 1;
+    const currentRevision = task.revision ?? 1;
     const input =
       previous?.text === text &&
-      previous.taskId === task!.id &&
+      previous.taskId === task.id &&
       previous.revision === currentRevision
         ? previous
-        : { id: crypto.randomUUID(), taskId: task!.id, revision: currentRevision, text };
+        : { id: crypto.randomUUID(), taskId: task.id, revision: currentRevision, text };
     authorizationAttempt.current = input;
     submission.current = true;
     setSubmitting(true);
     setSendError('');
     try {
       const next: DelegatedTask = demo
-        ? demoAction({ type: 'authorize', taskId: task!.id, text }).tasks.find(
-            (t: DelegatedTask) => t.id === task!.id,
+        ? demoAction({ type: 'authorize', taskId: task.id, text }).tasks.find(
+            (t: DelegatedTask) => t.id === task.id,
           )!
-        : (await api<{ task: DelegatedTask }>(settings, '/superagent/computer/authorize', input))
-            .task;
+        : (await submitComputerDecision(task, input,
+            decision => api(settings, '/superagent/computer/authorize', decision),
+            () => api(settings, '/superagent/tasks', undefined, 'GET', false, { fresh: true }),
+          )).task;
       setTasks((current) => [
         next,
         ...current
