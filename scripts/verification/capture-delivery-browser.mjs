@@ -83,7 +83,12 @@ try {
   await phone.addInitScript(installShareBridge);
   const page = await phone.newPage();
   const mutations = [];
+  const errors = [];
+  const offlineScripts = [];
+  let disconnected = false;
+  page.on('pageerror', (error) => errors.push(error.message));
   page.on('request', (request) => {
+    if (disconnected && /\/PiPage-[^/]+\.js$/.test(request.url())) offlineScripts.push(request.url());
     if (request.method() === 'POST' && request.url().endsWith(progress + '/captures')) {
       mutations.push(request.postDataJSON());
     }
@@ -92,18 +97,32 @@ try {
   await page.waitForFunction(() => window.captureDeliveryBridge?.ready());
   await action('离线保存分享，确认前不提交项目', async () => {
     await phone.setOffline(true);
+    disconnected = true;
     await page.evaluate(({ entryId, text }) => window.captureDeliveryBridge.share(entryId, text), { entryId, text });
     // Offline delivery hands the draft to the preparation shell. Its header
     // replaces the ordinary conversation's initially visible actions.
-    await page.getByRole('region', { name: '准备中的对话消息' }).waitFor();
+    const draft = page.getByRole('region', { name: '准备中的对话消息' });
+    await draft.waitFor();
+    assert.equal(await draft.locator('.capture-inbox-text').textContent(), text);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.screenshot({ path: join(output, 'offline-share.png'), animations: 'disabled' });
     await page.locator('button.capture-inbox-trigger:visible').first().click();
     const inbox = page.getByRole('dialog', { name: '待整理' });
     await inbox.getByRole('button', { name: '保存到待整理', exact: true }).click();
     await inbox.getByText('已保存到本机待整理。', { exact: true }).waitFor();
     assert.equal(mutations.length, 0);
+    assert.deepEqual(offlineScripts, []);
+    await inbox.getByRole('button', { name: '关闭待整理' }).click();
+  });
+  await action('首次离线分享恢复联网后自动带回原文，仍未写入项目', async () => {
+    disconnected = false;
+    await phone.setOffline(false);
+    await page.waitForFunction((draft) => Array.from(document.querySelectorAll('.assistant-composer textarea'))
+      .some((el) => el.offsetWidth > 0 && el.value === draft), text);
+    assert.equal(mutations.length, 0);
+    assert.deepEqual(errors, []);
   });
   await action('刷新后原文仍在，由用户确认写入', async () => {
-    await phone.setOffline(false);
     await page.reload();
     await page.locator('button.capture-inbox-trigger:visible').first().click();
     const inbox = page.getByRole('dialog', { name: '待整理' });
@@ -157,6 +176,7 @@ try {
     await main.getByText('证据 · 未核验', { exact: true }).waitFor();
   });
   assert.equal(externalOrigins.has('https://example.invalid'), false, '原文链接不可自动请求');
+  assert.deepEqual(errors, []);
   await writeFile(join(output, 'result.json'), JSON.stringify({ passed: journal, externalOrigins: [...externalOrigins] }, null, 2) + '\n');
   console.log(journal.join('\n'));
 } finally {

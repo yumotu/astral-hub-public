@@ -1,3 +1,29 @@
+.capture-offline {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  width: min(100%, 64ch);
+  margin-inline: auto;
+  padding: max(16px, env(safe-area-inset-top)) 16px 24px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+}
+.capture-offline header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.capture-offline h2 {
+  margin: 0 auto 0 0;
+  color: var(--text-primary);
+  font-size: var(--text-lg);
+}
+.capture-offline .capture-inbox-text {
+  padding: 14px;
+  background: var(--surface-group);
+  border-radius: var(--radius-control);
+}
 .capture-inbox-trigger {
   position: relative;
   display: inline-grid;

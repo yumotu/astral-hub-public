@@ -82,6 +82,7 @@ import {
   type ShellPage,
 } from './app-entry';
 import { CaptureInbox, CaptureInboxButton } from './CaptureInbox';
+import { AssistantEntry } from './shell/AssistantEntry';
 import {
   createCaptureDeliveries,
   createCaptureInbox,
@@ -1103,7 +1104,7 @@ function Workspace({
                   notify={setNotice}
                 />
               ) : page === 'pi' ? (
-                <PiPage
+                <AssistantEntry
                   key={`${serverIdentity(settings)}:${session?.user.id || 'guest'}`}
                   settings={settings}
                   session={session}
@@ -1308,7 +1309,6 @@ const Tarot = lazy(() => import('./TarotViews').then(({ Tarot }) => ({ default: 
 const History = lazy(() => import('./TarotViews').then(({ History }) => ({ default: History })));
 const Gallery = lazy(() => import('./Gallery').then(({ Gallery }) => ({ default: Gallery })));
 const Plugins = lazy(() => import('./PluginsPage'));
-const PiPage = lazy(() => import('./PiPage').then(({ PiPage }) => ({ default: PiPage })));
 const LearningPage = lazy(() => import('./LearningPage').then(({ LearningPage }) => ({ default: LearningPage })));
 const SocialPage = lazy(async () => {
   const [{ SocialPage }] = await Promise.all([import('./SocialPage'), import('./social.css')]);

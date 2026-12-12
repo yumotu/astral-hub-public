@@ -354,9 +354,13 @@ export function useNotifications(
       return () => {
         mounted.current = false;
       };
-    void permission().then((value) => {
-      if (!cancelled) setPermission(value);
-    });
+    void permission()
+      .then((value) => {
+        if (!cancelled) setPermission(value);
+      })
+      .catch(() => {
+        if (!cancelled) setPermission('unsupported');
+      });
     void api<ServerStatus>(settings, '/notifications/status')
       .then((value) => {
         if (!cancelled) setServer(value);
@@ -372,9 +376,12 @@ export function useNotifications(
     const removeDesktop = window.astralDesktop?.notifications.onClick(open);
     const removeAndroid =
       platform() === 'android'
-        ? LocalNotifications.addListener('localNotificationActionPerformed', (e) =>
-            open(e.notification.extra || {}),
-          )
+        ? LocalNotifications.addListener('localNotificationActionPerformed', (e) => {
+            if (!cancelled) open(e.notification.extra || {});
+          }).catch(() => {
+            if (!cancelled) setError('无法监听系统通知，仍可在应用内查看通知。');
+            return null;
+          })
         : null;
     if (live.current.prefs.enabled)
       void register(live.current.prefs).catch((e) => {
@@ -467,7 +474,7 @@ export function useNotifications(
       permissionStatus?.removeEventListener('change', syncPermission);
       navigator.serviceWorker?.removeEventListener('message', message);
       removeDesktop?.();
-      void removeAndroid?.then((h) => h.remove());
+      void removeAndroid?.then((h) => h?.remove()).catch(() => {});
       if (platform() === 'web') if (live.current.owner !== owner) clearWebNotificationScope(owner);
       if (platform() === 'web')
         void navigator.serviceWorker
