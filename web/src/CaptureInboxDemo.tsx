@@ -36,7 +36,7 @@ function Demo() {
     records.set(key, frozen);
     setAttempts((value) => value + 1);
     if (mode === 'fail' && !previous) throw new Error('模拟回执丢失，服务器已收到，重试同一请求。');
-    return { item: { id } };
+    return { item: { ...body, id: body.captureId ? 'project-' + id : id } };
   };
   (window as Window & { captureDemoRequests?: typeof requestLog }).captureDemoRequests = requestLog;
   return (

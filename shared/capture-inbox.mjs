@@ -33,8 +33,10 @@ const itemSchema = entrySchema
     savedAt: z.iso.datetime(),
     operation: operationSchema.optional(),
     receipt: identifier.optional(),
+    archived: z.literal(true).optional(),
   })
-  .refine(({ receipt, operation }) => !receipt || !!operation);
+  .refine(({ receipt, operation, archived, id }) =>
+    (!receipt || !!operation) && (!archived || (operation?.kind === 'agenda' && receipt === id)));
 const journalSchema = z.object({ items: z.array(itemSchema), dismissed: z.array(z.uuid()) });
 
 /** @typedef {z.infer<typeof entrySchema>} CaptureEntry */
@@ -104,6 +106,21 @@ export function captureRequest(item) {
   };
 }
 
+/** @param {CaptureItem} item @param {unknown} result */
+export function captureReceipt(item, result) {
+  const operation = item.operation;
+  const parsed = z.object({ item: z.object({ id: identifier }).passthrough() }).safeParse(result);
+  const row = parsed.success ? parsed.data.item : null;
+  if (row && row.id.trim() && operation) {
+    // An agenda item may already have been edited on another device.
+    if (operation.kind === 'agenda' && row.id === item.id) return row.id;
+    if (operation.kind === 'project' && row.captureId === item.id &&
+        row.projectId === operation.projectId && row.title === operation.title &&
+        row.text === item.text) return row.id;
+  }
+  throw new Error('服务器回执与原请求不匹配，请核对后重试原请求。');
+}
+
 /** @param {Storage} storage @param {string} server @param {string} owner */
 export function createCaptureInbox(storage, server, owner) {
   if (!server || !owner) throw new Error('登录后才能保存到待整理。');
@@ -170,15 +187,18 @@ export function createCaptureInbox(storage, server, owner) {
         return item;
       });
     },
-    /** @param {string} id @param {string} receipt */
-    complete(id, receipt) {
+    /** @param {string} id @param {string} receipt @param {boolean} [archived] */
+    complete(id, receipt, archived = false) {
       const validReceipt = identifier.parse(receipt);
       return change(({ items }) => {
         const item = items.find((value) => value.id === id);
         if (!item?.operation) return;
-        if (item.receipt && item.receipt !== validReceipt)
+        if ((item.receipt && item.receipt !== validReceipt) ||
+            (item.operation.kind === 'agenda' && validReceipt !== id) ||
+            (archived && item.operation.kind !== 'agenda'))
           throw new Error('回执与本机记录不一致，请核对服务器结果。');
         item.receipt = validReceipt;
+        if (archived) item.archived = true;
       });
     },
     /** @param {string} id */

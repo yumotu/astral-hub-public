@@ -14,6 +14,7 @@ import {
   captureAgendaNotesLimit,
   captureProjectPath,
   captureProjectTextLimit,
+  captureReceipt,
   captureRequest,
   captureTitleLimit,
   createCaptureInbox,
@@ -251,16 +252,33 @@ export function CaptureInbox({
       if (prepared.receipt) return;
       if (!navigator.onLine) throw new Error('当前离线，联网后可重试原请求。');
       const { path, body } = captureRequest(prepared);
-      const result = await request(path, controller.signal, body);
+      let receipt: string;
+      let archived = false;
+      try {
+        const result = await request(path, controller.signal, body);
+        receipt = captureReceipt(prepared, result);
+      } catch (cause) {
+        if (controller.signal.aborted || operation.kind !== 'agenda' ||
+            !isObject(cause) || cause.status !== 409) throw cause;
+        // The legacy endpoint still rejects archived IDs. Resolve only if
+        // the original create is confirmed, without creating a new event.
+        const check = await request(path + '/creation-receipt', controller.signal, body)
+          .catch(() => null);
+        if (!isObject(check) || !isObject(check.receipt) ||
+            check.receipt.status !== 'archived' || check.receipt.id !== item.id) throw cause;
+        receipt = item.id;
+        archived = true;
+      }
       if (controller.signal.aborted) return;
-      if (!isObject(result) || !isObject(result.item) || typeof result.item.id !== 'string')
-        throw new Error('服务器回执无法识别，请重试原请求。');
-      await store.complete(item.id, result.item.id);
+      await store.complete(item.id, receipt, archived);
       if (controller.signal.aborted) return;
-      if (operation.kind === 'agenda') agendaChanged?.();
+      if (operation.kind === 'agenda') {
+        if (!archived) agendaChanged?.();
+      }
       else window.dispatchEvent(new Event('astral:project-capture-changed'));
       reload();
-      setNotice(operation.kind === 'project' ? '已写入项目。' : '已创建日程提醒。');
+      setNotice(archived ? '原日程已归档，未重新创建。'
+        : operation.kind === 'project' ? '已写入项目。' : '已创建日程提醒。');
     } catch (cause) {
       if (!controller.signal.aborted) setError(failure(cause));
     } finally {
@@ -458,7 +476,7 @@ export function CaptureInbox({
                     <p className="capture-inbox-text">{item.text}</p>
                     {complete ? (
                       <>
-                        <p>{staged?.kind === 'agenda' ? '已创建日程提醒' : '已写入项目'}</p>
+                        <p>{item.archived ? '原日程已归档' : staged?.kind === 'agenda' ? '已创建日程提醒' : '已写入项目'}</p>
                         {staged && staged.title !== suggestedTitle(item.text) && <p>{staged.title}</p>}
                       </>
                     ) : staged ? (

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import {
   captureRequest,
+  captureReceipt,
   createCaptureDeliveries,
   createCaptureInbox,
 } from '../shared/capture-inbox.mjs';
@@ -26,6 +27,29 @@ const capture = (text = '  https://example.invalid/raw\r\n下一行  ') => ({
 });
 const project = { kind: 'project', projectId: 'current-project', title: '标题' };
 const agenda = { kind: 'agenda', date: '2099-12-09', time: '17:00', title: '提醒' };
+
+test('receipts must bind the correct delivery and destination before a local item is completed', async () => {
+  const storage = memoryStorage();
+  const inbox = createCaptureInbox(storage, 's', 'u');
+  const first = await inbox.save(capture());
+  const second = await inbox.save(capture());
+  const reminder = await inbox.prepare(first.id, agenda);
+  const task = await inbox.prepare(second.id, project);
+  const valid = { ...captureRequest(task).body, id: randomUUID() };
+  assert.equal(captureReceipt(task, { item: valid }), valid.id);
+  for (const bad of [null, {}, { id: second.id }, { ...valid, projectId: 'other' },
+    { ...valid, captureId: first.id }, { ...valid, text: 'wrong' }, { ...valid, id: '  ' }])
+    assert.throws(() => captureReceipt(task, { item: bad }), /回执/);
+  assert.throws(() => captureReceipt(reminder, { item: { id: second.id } }), /回执/);
+  await assert.rejects(inbox.complete(first.id, second.id), /回执/);
+  assert.equal(captureReceipt(reminder, { item: { id: first.id, title: '已在另一设备修改' } }), first.id);
+  assert.ok(inbox.read().every((item) => item.operation && !item.receipt));
+  await inbox.complete(first.id, first.id, true);
+  const resumed = createCaptureInbox(storage, 's', 'u');
+  assert.equal(resumed.read().find((item) => item.id === first.id).archived, true);
+  await resumed.dismiss(first.id);
+  assert.equal(resumed.read().length, 1);
+});
 
 test('capture inbox is per account and server and preserves raw whitespace and independent deliveries', async () => {
   const storage = memoryStorage();

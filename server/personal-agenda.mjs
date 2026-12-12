@@ -62,6 +62,10 @@ export const agendaCalendarReportSchema = z
   .strict()
   .refine(({ status, count }) => status !== 'synced' || count !== undefined, '请带上同步的日程数量。');
 
+function creationDigest({ kind, title, date, time, notes }) {
+  return createHash('sha256').update(JSON.stringify([kind, title, date, time, notes])).digest('hex');
+}
+
 function publicItem(row) {
   return {
     id: row.id,
@@ -145,7 +149,7 @@ export function createPersonalAgenda(db, { now = Date.now } = {}) {
 
   function create(owner, input) {
     const { id, kind, title, date, time, notes } = agendaCreateSchema.parse(input);
-    const digest = createHash('sha256').update(JSON.stringify([kind, title, date, time, notes])).digest('hex');
+    const digest = creationDigest({ kind, title, date, time, notes });
     const at = new Date(now()).toISOString();
     insert.run(owner, id, kind, title, date, time, notes, at, at, digest, owner, maxActiveItems);
     const row = byId.get(owner, id);
@@ -256,6 +260,15 @@ export function createPersonalAgenda(db, { now = Date.now } = {}) {
     else if (url.pathname === path && req.method === 'GET')
       json(200, { items: list(owner, Object.fromEntries(url.searchParams)) });
     else if (url.pathname === path && req.method === 'POST') json(201, { item: create(owner, await read()) });
+    else if (url.pathname === path + '/creation-receipt' && req.method === 'POST') {
+      // A lost create reply may be retried after a later archive. Check only the
+      // original request; do not restore the event or return archived contents.
+      const input = agendaCreateSchema.parse(await read());
+      const row = byId.get(owner, input.id);
+      if (!row?.archived_at || row.creation_digest !== creationDigest(input))
+        throw fail(409, '未能核对原日程的归档结果。');
+      json(200, { receipt: { id: input.id, status: 'archived' } });
+    }
     else {
       const route = url.pathname.match(/^\/api\/superagent\/agenda\/([^/]+)$/);
       if (route && req.method === 'PATCH') json(200, { item: update(owner, route[1], await read()) });

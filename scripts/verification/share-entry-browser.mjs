@@ -614,12 +614,22 @@ try {
     if (route.request().method() === 'GET')
       return route.fulfill({ json: { projects: [{ id: projectId, name: '合成项目' }] } });
     projectWrites.push(route.request().postDataJSON());
-    return route.fulfill({ json: { item: { id: projectWrites[0].captureId } } });
+    const item = { ...projectWrites[0], id: randomUUID() };
+    if (projectWrites.length === 1) item.projectId = randomUUID();
+    if (projectWrites.length === 2) item.captureId = randomUUID();
+    return route.fulfill({ json: { item } });
   });
   const reminderWrites = [];
   await capturePage.route('**/api/superagent/agenda', async (route) => {
     if (route.request().method() !== 'POST') return route.continue();
     reminderWrites.push(route.request().postDataJSON());
+    if (reminderWrites.length === 3) {
+      const res = await route.fetch();
+      assert.ok(res.ok());
+      const { item } = await res.json();
+      await req('/superagent/agenda/' + item.id, owner.token, { revision: item.revision }, 'DELETE');
+      return route.fulfill({ json: { item: { ...item, id: randomUUID() } } });
+    }
     if (reminderWrites.length > 1) return route.continue();
     const committed = await route.fetch();
     assert.ok(committed.ok(), 'the first request reached the real isolated agenda server');
@@ -654,8 +664,17 @@ try {
   await captureRow.getByLabel('目标项目').selectOption(projectId);
   assert.deepEqual(projectWrites, []);
   await captureRow.getByRole('button', { name: '确认写入项目' }).click();
+  for (const count of [1, 2]) {
+    await captureDialog.getByText(/服务器回执与原请求不匹配/).waitFor();
+    await captureRow.getByRole('button', { name: '重试原请求' }).waitFor();
+    assert.equal(projectWrites.length, count);
+    assert.equal(await captureRow.getByText('已写入项目', { exact: true }).count(), 0);
+    await captureRow.getByRole('button', { name: '重试原请求' }).click();
+  }
   await captureRow.getByText('已写入项目', { exact: true }).waitFor();
-  assert.equal(projectWrites.length, 1);
+  assert.equal(projectWrites.length, 3);
+  assert.deepEqual(projectWrites[1], projectWrites[0]);
+  assert.deepEqual(projectWrites[2], projectWrites[0]);
   assert.equal(projectWrites[0].captureId, deliveryId);
   assert.equal(projectWrites[0].text, raw);
   const reminderId = randomUUID();
@@ -693,6 +712,31 @@ try {
   );
   assert.deepEqual(captureErrors, []);
   await capturePage.screenshot({ path: join(output, 'capture-inbox-320-dark.png') });
+  const archivedId = randomUUID();
+  await emit(capturePage, { ...event, deliveryId: archivedId });
+  await captureDialog.getByRole('button', { name: '保存到待整理' }).click();
+  await captureDialog.locator('article').nth(2).waitFor();
+  await captureRow.getByRole('button', { name: '转成提醒' }).click();
+  await captureRow.getByLabel('日期').fill('2099-12-10');
+  await captureRow.getByLabel('时间').fill('16:40');
+  await captureRow.getByRole('button', { name: '确认创建提醒' }).click();
+  await captureDialog.getByText(/服务器回执与原请求不匹配/).waitFor();
+  assert.equal(await captureRow.getByText('已创建日程提醒').count(), 0);
+  await captureRow.getByRole('button', { name: '重试原请求' }).click();
+  await captureRow.getByText('原日程已归档', { exact: true }).waitFor();
+  assert.equal(reminderWrites.length, 4);
+  assert.deepEqual(reminderWrites[2], reminderWrites[3]);
+  assert.equal(reminderWrites[2].id, archivedId);
+  assert.equal((await req('/superagent/agenda', owner.token)).items.some((item) => item.id === archivedId), false);
+  await capturePage.reload();
+  await captureOpen.click();
+  await captureRow.getByText('原日程已归档', { exact: true }).waitFor();
+  await capturePage.screenshot({ path: join(output, 'archived-receipt-320.png') });
+  await captureRow.getByRole('button', { name: '从本机移除' }).click();
+  await captureRow.getByRole('button', { name: '确认移除' }).click();
+  await captureDialog.getByText('已从本机移除。').waitFor();
+  assert.equal(await captureDialog.locator('article').count(), 2);
+  assert.deepEqual(captureErrors, []);
   const storageState = await captureContext.storageState();
   await captureContext.close();
 
@@ -717,6 +761,8 @@ try {
       'capture-deduplication',
       'capture-project-contract',
       'capture-real-agenda-lost-response',
+      'capture-mismatched-project-and-reminder-receipts',
+      'capture-archived-reminder-reconciliation',
       'capture-account-isolation',
     ],
     errors: captureErrors,

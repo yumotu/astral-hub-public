@@ -19,6 +19,33 @@ function add(agenda, owner, title, fields = {}) {
   return agenda.create(owner, { id: randomUUID(), kind: 'todo', title, ...fields });
 }
 
+test('archived creation lookup checks owner and original content without restoring or changing any item', async (t) => {
+  const { agenda, owner, other } = fixture(t);
+  const input = { id: randomUUID(), title: '提醒', kind: 'event', date: '2099-12-09', time: '17:00', notes: '原文' };
+  const lookup = async (actor, body) => {
+    let result;
+    await agenda.handle({ method: 'POST' }, new URL('http://localhost/api/superagent/agenda/creation-receipt'),
+      (status, json) => { result = { status, json }; }, { id: actor }, async () => body);
+    return result;
+  };
+  await assert.rejects(lookup(owner, input), { status: 409 });
+  const item = agenda.create(owner, input);
+  await assert.rejects(lookup(owner, input), { status: 409 });
+  const edited = agenda.update(owner, input.id, { revision: item.revision, title: '后来修改' });
+  const revision = { revision: edited.revision };
+  const archived = agenda.archive(owner, input.id, revision);
+  assert.throws(() => agenda.create(owner, input), { status: 409 });
+  await assert.rejects(lookup(other, input), { status: 409 });
+  await assert.rejects(lookup(owner, { ...input, title: edited.title }), { status: 409 });
+  for (let n = 0; n < 2; n++) {
+    assert.deepEqual(await lookup(owner, input), {
+      status: 200, json: { receipt: { id: input.id, status: 'archived' } },
+    });
+  }
+  assert.deepEqual(agenda.archive(owner, input.id, revision), archived);
+  assert.deepEqual(agenda.list(owner), []);
+});
+
 test('calendar and todo views retain the same account item through scheduling, completion and archive', (t) => {
   const { agenda, owner, other } = fixture(t);
   const credentials = { id: randomUUID(), title: '  整理材料  ', kind: 'todo' };
