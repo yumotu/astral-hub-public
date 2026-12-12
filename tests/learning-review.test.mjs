@@ -1,6 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reviewQuestion, reviewQueue, reviewKey, ROUND_SIZE } from '../web/src/learning-review.ts';
+import { clearConfirmedAnswer, latestGrade, reviewQuestion, reviewQueue, reviewKey, ROUND_SIZE } from '../web/src/learning-review.ts';
+
+test('show only the current revision and keep the newest answer and score together', () => {
+  const first = { id: 'first', questionId: 'q1', answer: { choiceIndex: 0 }, passed: true };
+  const last = { id: 'last', questionId: 'q1', answer: { choiceIndex: 1 }, passed: false };
+  const edited = { id: 'new', questionId: 'q1', questionRevision: 2, answer: { text: '太阳' } };
+  const lesson = { attempts: [first, last, edited, { ...first, questionId: 'q2' }] };
+  assert.equal(latestGrade(lesson, { id: 'q1' }), last);
+  assert.equal(latestGrade(lesson, { id: 'q1', revision: 2 }), edited);
+  assert.equal(latestGrade(lesson, { id: 'q1', revision: 3 }), undefined);
+});
+
+test('a late grade must never erase a new draft or a different pending request', () => {
+  let saved;
+  const storage = { getItem: () => JSON.stringify(saved), removeItem: () => { saved = null; } };
+  for (const draft of [{ text: '新想法' }, { choice: 1, attempt: { id: 'second' } }]) {
+    saved = draft;
+    clearConfirmedAnswer(storage, 'card', 'first');
+    assert.equal(saved, draft);
+  }
+  clearConfirmedAnswer(storage, 'card', 'second');
+  assert.equal(saved, null);
+});
 
 const date = (day) => '2026-12-' + String(day).padStart(2, '0') + 'T10:00:00Z';
 function mistake(lessonId, day, overrides = {}) {

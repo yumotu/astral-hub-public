@@ -71,6 +71,22 @@ export function reviewKey(lessonId: string, id: string, revision = 1) {
   return JSON.stringify([lessonId, id, revision]);
 }
 
+// Lesson details are ordered by creation time and row id. A grade from an
+// earlier question revision must not lock its replacement or count as mastery.
+export function latestGrade(lesson: Lesson, question: Question) {
+  const attempts = lesson.attempts ?? [];
+  for (let index = attempts.length - 1; index >= 0; index--) {
+    const a = attempts[index];
+    if (a.questionId === question.id && (a.questionRevision ?? 1) === (question.revision ?? 1))
+      return a;
+  }
+}
+
+export function clearConfirmedAnswer(storage: Storage, key: string, id: string) {
+  const saved = JSON.parse(storage.getItem(key) || '{}');
+  if (saved?.attempt?.id === id) storage.removeItem(key);
+}
+
 function timestamp(value: string) {
   const time = Date.parse(value);
   return Number.isFinite(time) ? time : null;

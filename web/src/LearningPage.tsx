@@ -34,6 +34,8 @@ import { PageSectionPanel } from './PageSectionPanel';
 import type { AuthSession, Settings } from './types';
 import { useLearningReview } from './learning-review-session';
 import {
+  clearConfirmedAnswer,
+  latestGrade,
   reviewKey,
   type Question,
   type Answer,
@@ -203,7 +205,8 @@ function Exercise({
 }) {
   const [draft] = useState(() => {
     try {
-      return JSON.parse(sessionStorage.getItem(draftKey) || '{}');
+      const value = JSON.parse(sessionStorage.getItem(draftKey) || '{}');
+      return latest && value?.attempt?.id === latest.id ? {} : value || {};
     } catch {
       return {};
     }
@@ -230,7 +233,12 @@ function Exercise({
       sessionStorage.setItem(draftKey, JSON.stringify({ choice, text, attempt: attempt.current }));
     } catch {}
   }
-  useEffect(save, [draftKey, choice, text]);
+  useEffect(() => {
+    if (!result) save();
+    else {
+      try { clearConfirmedAnswer(sessionStorage, draftKey, result.id); } catch {}
+    }
+  }, [draftKey, choice, text, result]);
   const answer: Answer = question.kind === 'choice' ? { choiceIndex: choice ?? -1 } : { text };
   const valid = question.kind === 'choice' ? choice !== null : !!text.trim();
   // 已有判题结果时先锁定选项，重新作答后才能改选。
@@ -245,11 +253,14 @@ function Exercise({
     setBusy(true);
     setError('');
     try {
-      const confirmed = await onGrade(answer, attempt.current!.id);
+      const submittedId = attempt.current.id;
+      const confirmed = await onGrade(answer, submittedId);
+      if (confirmed.id !== submittedId) throw new Error('答题回执不匹配，请核对后重试。');
+      // This attempt can settle after navigating away or starting a new draft.
+      try { clearConfirmedAnswer(sessionStorage, draftKey, submittedId); } catch {}
+      if (attempt.current?.id !== submittedId) return;
+      attempt.current = null;
       setResult(confirmed);
-      if (review) {
-        try { sessionStorage.removeItem(draftKey); } catch {}
-      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -291,7 +302,7 @@ function Exercise({
         <fieldset disabled={locked} className="learning-options">
           <legend className="sr-only">选择一个答案</legend>
           {question.options?.map((option, i) => {
-            const picked = choice === i,
+            const picked = (result ? lastChoice(result) : choice) === i,
               right = !!result && result.correctIndex === i,
               wrong = !!result && picked && !result.passed;
             return (
@@ -331,7 +342,7 @@ function Exercise({
             className="standard-input"
             rows={3}
             maxLength={6000}
-            value={text}
+            value={result ? lastText(result) : text}
             onChange={(e) => setText(e.target.value)}
             disabled={locked}
             placeholder="用自己的话解释，也可以举例说明。"
@@ -761,7 +772,7 @@ export function LearningPage({
     refreshVersion = useRef(0),
     currentFilter = useRef(resolved),
     selection = useRef(selected),
-    generation = useRef<{ signature: string; id: string } | null>(null);
+    generation = useRef<{ signature: string; id: string } | null>(saved.generation ?? null);
   selection.current = selected;
   currentFilter.current = resolved;
   useEffect(() => {
@@ -774,10 +785,11 @@ export function LearningPage({
     try {
       sessionStorage.setItem(
         viewKey,
-        JSON.stringify({ topic, level, choiceCount, shortCount, tab, selected }),
+        JSON.stringify({ topic, level, choiceCount, shortCount, tab, selected,
+          generation: generation.current }),
       );
     } catch {}
-  }, [viewKey, topic, level, choiceCount, shortCount, tab, selected]);
+  }, [viewKey, topic, level, choiceCount, shortCount, tab, selected, busy]);
   useEffect(() => {
     let live = true;
     if (session)
@@ -1004,8 +1016,13 @@ export function LearningPage({
       background: true,
     };
     const signature = JSON.stringify(payload);
-    if (generation.current?.signature !== signature)
+    const previous = generation.current;
+    const failed = previous && (lesson?.id === previous.id
+      ? lesson.status === 'error'
+      : lessons.some((row) => row.id === previous.id && row.status === 'error'));
+    if (previous?.signature !== signature || failed)
       generation.current = { signature, id: crypto.randomUUID() };
+    const id = generation.current!.id;
     setBusy('generate');
     setError('');
     try {
@@ -1014,12 +1031,13 @@ export function LearningPage({
         '/learning/lessons',
         {
           ...payload,
-          id: generation.current!.id,
+          id,
         },
         undefined,
         false,
         { timeout: 210000 },
       );
+      if (r.lesson?.id !== id) throw new Error('生成回执不匹配，请核对学习记录。');
       setAPICache(settings, '/learning/lessons/' + r.lesson.id, r);
       if (alive.current) {
         focusLesson.current = true;
@@ -1027,9 +1045,25 @@ export function LearningPage({
         setSelected(r.lesson.id);
         setLesson(r.lesson);
         setTab('learn');
-        await refresh();
+        await refresh().catch((error) => {
+          if (alive.current) setError(error.message);
+        });
       }
     } catch (e) {
+      if (alive.current && (e as { status?: number }).status === 409) {
+        // A lost response might hide a terminal failure. Only an exact lookup
+        // can retire the existing id, and the next POST still needs a click.
+        const record = await api<{ lesson: Lesson }>(
+          settings, '/learning/lessons/' + encodeURIComponent(id), undefined, 'GET', false,
+          { fresh: true },
+        ).catch(() => null);
+        if (!alive.current || generation.current?.id !== id) return;
+        if (record?.lesson.id === id && record.lesson.status === 'error') {
+          generation.current = null;
+          setError('上次生成已失败。请核对内容，再点击“生成讲解与练习”新建。');
+          return;
+        }
+      }
       if (alive.current) setError((e as Error).message);
     } finally {
       if (alive.current) setBusy('');
@@ -1095,9 +1129,9 @@ export function LearningPage({
     );
   const pending = wrong.filter((w) => !w.resolved).length,
     questions = lesson?.status === 'ready' ? lesson.questions || [] : [],
-    answered = questions.filter((q) => lesson?.attempts?.some((a) => a.questionId === q.id)).length,
-    mastered = questions.filter((q) => lesson?.attempts?.some((a) => a.questionId === q.id && a.passed))
-      .length,
+    grades = questions.map((q) => lesson && latestGrade(lesson, q)),
+    answered = grades.filter(Boolean).length,
+    mastered = grades.filter((grade) => grade?.passed).length,
     generating = busy === 'generate';
   const cards = lessons.filter((item) =>
     (!lessonLevel || item.level === lessonLevel) && (!exploreOnly || item.source === 'explore'),
@@ -1542,11 +1576,11 @@ export function LearningPage({
                         <ol className="learning-questions">
                           {questions.map((q, index) => (
                             <Exercise
-                              key={lesson.id + q.id + ':' + (q.revision || 1)}
+                              key={reviewKey(lesson.id, q.id, q.revision) + (grades[index]?.id || '')}
                               index={index}
                               draftKey={viewKey + lesson.id + q.id + ':' + (q.revision || 1)}
                               question={q}
-                              latest={lesson.attempts?.filter((a) => a.questionId === q.id).at(-1)}
+                              latest={grades[index] ?? undefined}
                               onGrade={(answer, id) => grade(lesson.id, q.id, answer, id, q.revision || 1)}
                             />
                           ))}
