@@ -73,7 +73,7 @@ function createMock(mode) {
   let projects = mode === 'empty' ? [] : [initial, available];
   const captures = Array.from({ length: initial.captureCount }, (_, i) => ({
     id: 'mock-capture-' + i, captureId: randomUUID(), projectId: initial.id,
-    title: '合成捕获 ' + (21 - i), text: captureText, createdAt: at,
+    title: '合成捕获 ' + (21 - i), text: i === 20 ? '深海ＡＰＩ\n' + captureText : captureText, createdAt: at,
   }));
   let conflictOnEdit = mode === 'boundary';
   let paginationFailure = mode === 'boundary';
@@ -324,12 +324,30 @@ async function verifyMock(width, height, theme, mode) {
       await dialog.getByText('查看正文').first().click();
       assert.equal(await dialog.locator('ol details p').first().textContent(), captureText);
       assert.equal(await dialog.locator('img').count(), 0);
+      const search = dialog.getByRole('searchbox', { name: '查找捕获标题或正文' });
+      await search.fill('合成  深海api');
+      await dialog.getByText(/已加载的 20 条中没有匹配项.*更早/).waitFor();
+      assert.equal(await dialog.locator('ol > li').count(), 0);
+      await assertNoOverflow(view);
       await dialog.getByRole('button', { name: '加载更早的捕获' }).click();
       if (mode === 'boundary') {
         await dialog.getByRole('alert').filter({ hasText: '合成分页暂不可用' }).waitFor();
+        assert.equal(await search.inputValue(), '合成  深海api');
+        await shot('capture-query-retry');
         await dialog.getByRole('button', { name: '重试读取捕获' }).click();
       }
       await dialog.getByRole('heading', { name: '合成捕获 1', exact: true }).waitFor();
+      assert.equal(await dialog.locator('ol > li').count(), 1);
+      await dialog.getByText('查看正文').click();
+      assert.equal(await dialog.locator('ol details p').textContent(), '深海ＡＰＩ\n' + captureText);
+      assert.equal(await dialog.locator('img').count(), 0);
+      await dialog.getByText(/匹配 1 条.*已加载 21 条/).waitFor();
+      await assertNoOverflow(view);
+      await shot('capture-query');
+      await search.press('Escape');
+      await focused(search);
+      assert.equal(await search.inputValue(), '');
+      checks.push('仅查已加载捕获、跨页保留关键词、标题和正文多词匹配、Esc 清空');
       assert.equal(await dialog.locator('ol > li').count(), 21);
       assert.equal(await dialog.getByRole('button', { name: '加载更早的捕获' }).count(), 0);
       await shot('captures');
@@ -584,8 +602,19 @@ async function verifyLiveCaptures() {
       await opener.click();
       await view.dialog.getByRole('heading', { name: '新捕获 20', exact: true }).waitFor();
       assert.equal(await view.dialog.locator('ol > li').count(), 20);
+      const search = view.dialog.getByRole('searchbox', { name: '查找捕获标题或正文' });
+      const reads = () => view.requests.filter(row => row.path.includes('/captures')).length;
+      const beforeSearch = reads();
+      await search.fill('最早 ＩＭＧ 两行');
+      await view.dialog.getByText(/已加载的 20 条中没有匹配项/).waitFor();
+      assert.equal(reads(), beforeSearch);
       await view.dialog.getByRole('button', { name: '加载更早的捕获' }).click();
       await view.dialog.getByRole('heading', { name: oldest.title }).waitFor();
+      assert.equal(await view.dialog.locator('ol > li').count(), 1);
+      assert.equal(reads(), beforeSearch + 1);
+      await view.page.screenshot({ path: resolve(output, 'live-320-capture-search.png') });
+      await view.dialog.getByRole('button', { name: '清空捕获查找' }).click();
+      await focused(search);
       assert.equal(await view.dialog.locator('ol > li').count(), 21);
       assert.equal(view.requests.filter(item => item.path.includes('/captures?before=')).length, 1);
       const last = view.dialog.locator('ol > li').last();

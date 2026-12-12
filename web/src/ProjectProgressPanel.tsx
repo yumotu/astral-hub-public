@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { ArrowLeft, Check, ChevronRight, FileText, FolderPlus, Plus, Search, X } from 'lucide-react';
 import { useBackLayer } from './back-navigation';
 import { api } from './data';
@@ -6,7 +6,7 @@ import { loadSession, serverIdentity } from './session';
 import { projectProgressCreate } from '../../shared/project-progress.mjs';
 import type { Settings } from './types';
 import { ProjectBrief } from './ProjectBrief';
-import { findProjects } from './project-finder';
+import { captureFinder, findProjects } from './project-finder';
 import { projectActions, statuses } from './project-brief';
 import './project-progress.css';
 
@@ -327,6 +327,44 @@ function ProjectFinder({ projects, activeId, loading, onSelect }: {
       </li>)}
     </ul>}
   </div>;
+}
+
+function CaptureList({ items, nextCursor }: CapturePage) {
+  const [query, setQuery] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const find = useMemo(() => captureFinder(items), [items]);
+  const matches = find(query);
+  function clear() {
+    setQuery('');
+    input.current?.focus();
+  }
+  return <>
+    <div className="project-finder-field">
+      <input ref={input} type="text" role="searchbox" aria-label="查找捕获标题或正文"
+        placeholder="查找捕获标题或正文" maxLength={160} autoComplete="off" spellCheck={false}
+        value={query} onChange={event => setQuery(event.target.value)}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && query && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.stopPropagation();
+            clear();
+          }
+        }} />
+      {query && <button type="button" className="secondary" aria-label="清空捕获查找" onClick={clear}>
+        <X size={16} aria-hidden="true" />
+      </button>}
+    </div>
+    <p className="project-progress-muted" role="status">
+      {!query.trim() ? `仅查找本项目已加载的 ${items.length} 条内容。`
+        : matches.length ? `匹配 ${matches.length} 条 · 已加载 ${items.length} 条`
+          : `已加载的 ${items.length} 条中没有匹配项。${nextCursor ? '可加载更早的捕获。' : ''}`}
+    </p>
+    {!!matches.length && <ol>{matches.map(item => <li key={item.id}>
+      <h4>{item.title}</h4>
+      <time dateTime={item.createdAt}>{displayDate(item.createdAt)}</time>
+      <details><summary>查看正文</summary><p>{item.text}</p></details>
+    </li>)}</ol>}
+  </>;
 }
 
 export function ProjectProgressPanel(props: ProgressProps) {
@@ -942,11 +980,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
           {captureError && <p className="project-progress-message" role="alert">{captureError}</p>}
           {captureBusy && <p className="project-progress-muted" role="status">正在读取捕获内容…</p>}
           {captures?.items.length === 0 && <p className="project-progress-muted">暂无捕获内容。</p>}
-          {captures && captures.items.length > 0 && <ol>{captures.items.map(item => <li key={item.id}>
-            <h4>{item.title}</h4>
-            <time dateTime={item.createdAt}>{displayDate(item.createdAt)}</time>
-            <details><summary>查看正文</summary><p>{item.text}</p></details>
-          </li>)}</ol>}
+          {captures && captures.items.length > 0 && <CaptureList key={project.id} {...captures} />}
           {(captures?.nextCursor || (!captures && captureError)) && <button type="button" className="secondary"
             disabled={captureBusy} onClick={() => void loadCaptures(project.id, captures?.nextCursor ?? undefined)}>
             {captureError ? '重试读取捕获' : '加载更早的捕获'}

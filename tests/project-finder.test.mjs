@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findProjects } from '../web/src/project-finder.ts';
+import { captureFinder, findProjects } from '../web/src/project-finder.ts';
+
+test('project captures match visible title and text locally, keeping original text, order and IDs', () => {
+  const first = { id: 'opaque', projectId: 'private', title: '星屿文献', text: 'ＴＣＰ\n图例 <img> [A+B]?' };
+  const last = { ...first, id: 'next', text: '长'.repeat(3997) + 'Tcp' };
+  const items = [first, { id: 'unrelated', title: 'TCP', text: '另一项目' }, last];
+  const find = captureFinder(items);
+  assert.deepEqual(find(' 星屿  tcp '), [first, last]);
+  assert.equal(find('图例  <img>  [a+b]?')[0], first);
+  assert.deepEqual(find('opaque'), []);
+  assert.deepEqual(find('private'), []);
+  assert.equal(find('　 '), items);
+  assert.deepEqual(captureFinder([])('星屿'), []);
+  assert.equal(first.text, 'ＴＣＰ\n图例 <img> [A+B]?');
+});
 
 const projects = Array.from({ length: 100 }, (_, i) => ({
   id: 'project-' + i,
