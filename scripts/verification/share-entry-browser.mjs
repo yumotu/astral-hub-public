@@ -296,6 +296,7 @@ try {
       await waitNotice(page, noticeText.share);
       let state = await read(page);
       assert.equal(state.value, sharedText);
+      assert.equal(await page.locator('.pi-suggestions button').count(), 0);
       assert.equal(state.notice, noticeText.share);
       assert.equal(state.more, '');
       assert.equal(state.heading, '新对话');

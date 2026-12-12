@@ -107,13 +107,14 @@ async function check(width) {
         current = pending;
       forks.push(body);
       const ok = await current.allow.promise;
-      if (!ok) return route.fulfill({ status: 503, json: { error: '合成分支失败' } });
-      const conversation = add('已确认分支' + forks.length, body.id);
+      if (ok === 'lost') add('已建待核对' + forks.length, body.id);
+      if (!ok || ok === 'lost') return route.fulfill({ status: 503, json: { error: '合成分支失败' } });
+      const conversation = history.find(row => row.id === body.id) ?? add('已确认分支' + forks.length, body.id);
       return route.fulfill({
         json: { conversation, draft: { input: '取自历史提问', attachments: [] } },
       });
     }
-    if (p === path + '/files' && req.method() === 'POST') {
+    if (p.startsWith('/api/pi/conversations/') && p.endsWith('/files') && req.method() === 'POST') {
       return route.fulfill({
         json: {
           file: {
@@ -167,6 +168,8 @@ async function check(width) {
   async function switchTo(item) {
     const nav = button(page, '打开项目与对话');
     if (await nav.isVisible()) await nav.click();
+    const filter = page.locator('.unified-conversation-navigation input[placeholder="搜索对话或项目"]');
+    await filter.fill(item.title);
     await page
       .locator('.unified-conversation-navigation')
       .getByText(item.title, { exact: true })
@@ -177,6 +180,39 @@ async function check(width) {
     pending = { allow: Promise.withResolvers() };
     const edit = button(panel.locator('[data-message-id="turn-' + i + '"]'), '编辑并分支');
     await Promise.all([page.waitForRequest(app.server + path + '/fork'), edit.click()]);
+  }
+  async function lostReceipt(mode) {
+    await switchTo(source);
+    await branch(17);
+    pending.allow.resolve('lost');
+    await page.getByText('合成分支失败', { exact: true }).waitFor();
+    const id = forks.at(-1).id;
+    const target = history.find(row => row.id === id);
+    await roundTrip();
+    await switchTo(target);
+    const suggestions = panel.locator('.pi-suggestions button');
+    await suggestions.first().waitFor();
+    if (mode !== 'untouched') {
+      await composer.fill('在目的分支新写的内容');
+      if (mode === 'cleared' || mode === 'attachment') await composer.fill('');
+      if (mode === 'attachment') {
+        await panel.locator('input[type=file]').first().setInputFiles({
+          name: '目标稿.txt', mimeType: 'text/plain', buffer: Buffer.from('new file'),
+        });
+        await button(panel, '预览 目标稿.txt').waitFor();
+      }
+    }
+    const expected = mode === 'untouched' ? '取自历史提问' : await composer.inputValue();
+    await switchTo(source);
+    await branch(17);
+    assert.equal(forks.at(-1).id, id);
+    pending.allow.resolve(true);
+    await page.getByRole('heading', { name: target.title, exact: true }).waitFor();
+    assert.equal(await composer.inputValue(), expected, 'replayed fork ' + mode);
+    assert.equal(await button(panel, '预览 目标稿.txt').count(), Number(mode === 'attachment'));
+    if (mode === 'cleared') await suggestions.first().waitFor();
+    else assert.equal(await suggestions.count(), 0);
+    if (mode === 'edited') await shot('branch-replayed');
   }
   async function shot(label) {
     await page.screenshot({ path: resolve(output, width + '-' + label + '.png') });
@@ -333,6 +369,14 @@ async function check(width) {
     assert.equal(await composer.inputValue(), '另一条对话的草稿');
     assert.equal(forks.length, 3);
     assert.equal(forks[1].id, forks[2].id);
+    for (const mode of ['edited', 'untouched', 'cleared', 'attachment']) await lostReceipt(mode);
+    assert.equal(forks.length, 11);
+    await switchTo(other);
+    assert.equal(await panel.locator('.pi-suggestions button').count(), 0);
+    await composer.fill('');
+    await panel.locator('.pi-suggestions button').first().click();
+    assert.equal(await composer.inputValue(), '帮我把一个想法整理成行动清单');
+    assert.equal(await panel.locator('.pi-suggestions button').count(), 0);
     assert.deepEqual(errors, []);
     assert.deepEqual(external, []);
     assert.deepEqual(writes, []);

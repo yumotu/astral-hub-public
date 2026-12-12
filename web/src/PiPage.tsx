@@ -595,7 +595,6 @@ function ServerPiPage({
   }
   const [workspace] = useState(() => workspaceDrafts ?? createPiWorkspaceDrafts());
   const drafts = useRef(workspace.entries);
-  const branchAttempts = useRef(workspace.branches);
   const [conversation, setConversation] = useState(() => {
     try {
       return (
@@ -1055,10 +1054,8 @@ function ServerPiPage({
   // Do not save on cleanup: that would restore discarded or already sent text.
   useLayoutEffect(() => {
     const notice = drafts.current.get(conversation)?.notice;
-    if (input || staged.length || notice)
-      drafts.current.set(conversation, { input, staged, pending: pending.current, access, notice });
-    else drafts.current.delete(conversation);
-  }, [conversation, input, staged, access]);
+    workspace.remember(conversation, { input, staged, pending: pending.current, access, notice });
+  }, [workspace, conversation, input, staged, access]);
   useEffect(() => {
     pending.current = null;
   }, [sendMode]);
@@ -1800,8 +1797,7 @@ function ServerPiPage({
     const visit = activeVisit.current;
     const source = conversation,
       attemptKey = `${source}:${turn.id}:${position}`;
-    const id = branchAttempts.current.get(attemptKey) || crypto.randomUUID();
-    branchAttempts.current.set(attemptKey, id);
+    const id = workspace.beginFork(attemptKey);
     setForking(attemptKey);
     setError('');
     try {
@@ -1812,14 +1808,18 @@ function ServerPiPage({
       if (!alive.current) return;
       if (r.conversation?.id !== id || typeof r.draft?.input !== 'string' || !Array.isArray(r.draft.attachments))
         throw new Error('分支回执不完整，请重试核对原请求。');
-      setConversations((old) => [...old.filter((c) => c.id !== id), r.conversation]);
-      drafts.current.set(id, {
+      const result = workspace.finishFork(attemptKey, id, {
         input: r.draft.input,
         staged: r.draft.attachments,
         pending: null,
         access: r.conversation.access || 'read',
       });
-      branchAttempts.current.delete(attemptKey);
+      if (result === 'stale') return;
+      setConversations((old) => [...old.filter((c) => c.id !== id), r.conversation]);
+      if (result === 'initialized' && currentConversation.current === id) {
+        setInput(r.draft.input);
+        setStaged(r.draft.attachments);
+      }
       if (alive.current && currentConversation.current === source && activeVisit.current === visit && !uploadBusy.current) {
         switchLatest.current(id, r.conversation.projectId || '', r.conversation.access || 'read');
         setTimeout(() => {
@@ -1976,8 +1976,7 @@ function ServerPiPage({
               setDraftConversations((old) => old.filter((item) => item.id !== c.id));
               drafts.current.delete(c.id);
               draftProjects.current.delete(c.id);
-              for (const key of branchAttempts.current.keys())
-                if (key.startsWith(c.id + ':')) branchAttempts.current.delete(key);
+              workspace.forgetForks(c.id);
               if (c.id === conversation) await fresh(undefined, true);
               reconnect();
             }
@@ -2499,19 +2498,21 @@ function ServerPiPage({
                     </div>
                     <h2>今天想一起完成什么？</h2>
                     <p>提出问题，或选择一个项目开始工作。</p>
-                    <div className="pi-suggestions">
-                      {[
-                        '帮我把一个想法整理成行动清单',
-                        ...(projectId
-                          ? ['浏览这个项目，解释它的结构']
-                          : ['帮我设计一个插件的数据结构']),
-                        '帮我检查一段代码',
-                      ].map((q) => (
-                        <button className="secondary" key={q} onClick={() => setInput(q)}>
-                          {q}
-                        </button>
-                      ))}
-                    </div>
+                    {!input && !staged.length && !uploading && (
+                      <div className="pi-suggestions">
+                        {[
+                          '帮我把一个想法整理成行动清单',
+                          ...(projectId
+                            ? ['浏览这个项目，解释它的结构']
+                            : ['帮我设计一个插件的数据结构']),
+                          '帮我检查一段代码',
+                        ].map((q) => (
+                          <button className="secondary" key={q} onClick={() => setInput(q)}>
+                            {q}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
                 {entries.slice(-visible).map((entry) => {
