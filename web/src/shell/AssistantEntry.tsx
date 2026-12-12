@@ -1,10 +1,11 @@
-import { lazy, useEffect, useState, type ComponentProps } from 'react';
+import { useEffect, useState, type ComponentProps } from 'react';
+import { lazyPage } from './lazy-page';
 import { Capacitor } from '@capacitor/core';
 import { Menu } from 'lucide-react';
 import { CaptureInboxButton } from '../CaptureInbox';
 
 let loaded = false;
-const PiPage = lazy(async () => {
+const PiPage = lazyPage(async () => {
   const { PiPage } = await import('../PiPage');
   loaded = true;
   return { default: PiPage };

@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'react';
+import { lazyPage as lazy } from './shell/lazy-page';
 import { createRoot } from 'react-dom/client';
 import type { PaDrafts } from './pa-unsent-drafts';
 import { DesktopWindowBar } from './DesktopWindowBar';

@@ -1,4 +1,5 @@
-import { Fragment, lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazyPage } from './shell/lazy-page';
 import {
   ArrowRight,
   ArrowUp,
@@ -46,7 +47,7 @@ export type PaRequest = <T>(
   signal?: AbortSignal,
 ) => Promise<T>;
 
-const ConnectedPersonalAgent = lazy(() => import('./pa-client'));
+const ConnectedPersonalAgent = lazyPage(() => import('./pa-client'));
 
 export default function PersonalAgentPage(props: PersonalAgentPageProps | { demo: true }) {
   if (props.demo) return <PersonalAgentDemo />;
