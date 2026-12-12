@@ -207,11 +207,11 @@ try {
     return rowStatus(page);
   };
   const openAgenda = async (page) => {
-    await page.getByRole('button', { name: /^跟进/ }).click();
+    await page.locator('.page-section-trigger').click();
     await page.getByRole('complementary', { name: '个人助理面板' }).getByRole('tab', { name: '日程', exact: true }).click();
     await region(page).locator('.sa-calendar-sync-row').waitFor();
   };
-  const phone = async (owner, { width = 375, theme = 'light', mode = 'one', signedIn = true } = {}) => {
+  const phone = async (owner, { width = 375, theme = 'light', mode = 'one', signedIn = true, personal = false } = {}) => {
     const context = await browser.newContext({ viewport: { width, height: 860 }, timezoneId: 'Asia/Shanghai', colorScheme: theme });
     await context.addInitScript(
       ({ account, theme, mode, install, enterSource }) => {
@@ -224,7 +224,7 @@ try {
     page.setDefaultTimeout(15000);
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(server + '/?demo=superagent&view=legacy');
+    await page.goto(server + (personal ? '/' : '/?demo=superagent&view=legacy'));
     return { context, page, errors };
   };
   const fits = async (page, name) => {
@@ -247,6 +247,33 @@ try {
     }
     assert.ok(ok, name + ': the sheet stays inside the screen');
   };
+
+  // Exercise today's PA entry and the existing compatibility route independently.
+  {
+    const owner = await account();
+    await seed(owner.token);
+    const { context, page, errors } = await phone(owner, { width: 320, theme: 'dark', personal: true });
+    const trigger = page.locator('.pa-conversation').getByRole('button', { name: '日程', exact: true });
+    await trigger.click();
+    const agenda = page.getByRole('dialog', { name: '日程与待办' });
+    await agenda.waitFor();
+    await rowButton(page).waitFor();
+    await fits(page, 'PA agenda');
+    assert.equal((await phoneState(page)).events.length, 0);
+    await rowButton(page).click();
+    await waitStatus(page, '已同步到手机日历 · 3 项');
+    assert.equal((await phoneState(page)).events.length, 3);
+    await page.screenshot({ path: join(output, 'pa-calendar-320-dark.png') });
+    await page.keyboard.press('Escape');
+    await agenda.waitFor({ state: 'hidden' });
+    assert.ok(await trigger.evaluate((node) => document.activeElement === node));
+    await trigger.click();
+    await waitStatus(page, '已同步到手机日历 · 3 项');
+    assert.equal((await phoneState(page)).calls.filter((call) => call === 'insert').length, 3);
+    assert.deepEqual(errors, []);
+    await context.close();
+    results.push({ width: 320, theme: 'dark', checks: ['pa-entry', 'pa-sync', 'pa-focus', 'pa-reopen-no-duplicate'], errors });
+  }
 
   for (const width of [375, 320])
     for (const theme of ['light', 'dark']) {
@@ -348,7 +375,9 @@ try {
       // An item added while the app is open, as the butler adds it through the account, reaches the phone
       // as soon as the butler reports back in the chat.
       if (two) {
-        await page.getByRole('button', { name: '关闭个人助理面板' }).click();
+        await page.getByRole('complementary', { name: '个人助理', exact: true })
+          .getByRole('button', { name: '收起栏目面板' }).click();
+        await region(page).waitFor({ state: 'hidden' });
         await add(owner.token, { title: '管家添加的日程', date: day(3), time: '11:00' });
         const text = page.getByRole('textbox', { name: '和 SuperAgent 对话' });
         await text.fill('帮我安排下周的日程');
