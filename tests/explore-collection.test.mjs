@@ -109,3 +109,32 @@ test('sync bounds, mismatched replies, ambiguous memory commits and explicit les
   const regenerate = await syncInsight(submit, 'lesson', [root], '复习主题', initial.id);
   assert.notEqual(initial.id, regenerate.id);
 });
+
+test('a conflicting memory can only yield a saved receipt after checking the exact record', async () => {
+  for (const patch of [
+    { id: 'wrong' },
+    { kind: 'fact' },
+    { content: 'stale' },
+    { key: 'same title' },
+  ]) {
+    const paths = [];
+    let posted;
+    await assert.rejects(
+      syncInsight(
+        async (path, body) => {
+          paths.push(path);
+          if (body) {
+            posted = body;
+            throw new CollectionConflict();
+          }
+          return { memory: { ...posted, ...patch } };
+        },
+        'memory',
+        [root],
+        '相同标题的另一条洞见',
+      ),
+      /不一致/,
+    );
+    assert.deepEqual(paths, ['/memory', '/memory/' + posted.id]);
+  }
+});

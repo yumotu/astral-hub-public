@@ -45,6 +45,7 @@ export type ExplorePageProps = {
   connected?: boolean;
   onTheme: () => void;
   onOpenLesson?: (id: string) => void;
+  onOpenMemory?: (id: string) => void;
   themeLabel: string;
 };
 
@@ -257,6 +258,7 @@ function ExploreSession({
   settings,
   onTheme,
   onOpenLesson,
+  onOpenMemory,
   themeLabel,
   connected,
   initialConversationId,
@@ -430,6 +432,23 @@ function ExploreSession({
     if (busyRef.current) return;
     setCollecting('');
     restoreFocus();
+  }
+  function receiptOpener(open?: (id: string) => void) {
+    if (!open || active?.id !== collecting || collectionBlocked) return;
+    return (id: string) => {
+      const session = sessionRef.current;
+      if (
+        !session ||
+        session.signal.aborted ||
+        busyRef.current ||
+        readRef.current ||
+        !onlineRef.current ||
+        !browserOnline()
+      )
+        return;
+      open(id);
+      setCollecting('');
+    };
   }
   useBackLayer(!!collection, closeCollection, 90);
   useEffect(() => {
@@ -1079,16 +1098,8 @@ function ExploreSession({
               !!(importDraft.title.trim() || importDraft.text.trim()) ||
               hasOtherInsightWork(collections, collecting)
             }
-            onOpenLesson={
-              onOpenLesson && active?.id === collecting && !collectionBlocked
-                ? (id) => {
-                    if (busyRef.current || readRef.current || sessionRef.current?.signal.aborted)
-                      return;
-                    onOpenLesson(id);
-                    setCollecting('');
-                  }
-                : undefined
-            }
+            onOpenLesson={receiptOpener(onOpenLesson)}
+            onOpenMemory={receiptOpener(onOpenMemory)}
             online={online}
             busy={busy}
             onClose={closeCollection}
