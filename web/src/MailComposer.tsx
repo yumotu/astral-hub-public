@@ -1,5 +1,5 @@
 import { useBackLayer } from './back-navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X, Send, Save, Sparkles, LoaderCircle, Square, Check, ChevronDown } from 'lucide-react';
 import { api } from './data';
 import { usePiTasks, taskPending, taskLabel, type PiTask } from './pi-tasks';
@@ -7,24 +7,9 @@ import { PiMarkdown } from './PiMarkdown';
 import { useComposerSize, useMailEditorFocus } from './mobile-viewport';
 import { lockBodyScroll } from './scroll-lock';
 import type { Settings } from './types';
+import type { ComposeDraft as Draft, MailDraftSlot, ReplySource } from './mail-compose-draft';
 import './mail-composer.css';
-export type ReplySource = {
-  uid: number;
-  mailbox: string;
-  to: string;
-  subject: string;
-  text: string;
-  initialDraft?: string;
-};
-type Draft = {
-  id: string;
-  to: string;
-  subject: string;
-  text: string;
-  conversationId: string;
-  taskId?: string;
-  instruction?: string;
-};
+
 type Confirmation = {
   confirmation: string;
   expiresAt: number;
@@ -33,37 +18,78 @@ type Confirmation = {
   subject: string;
   text: string;
 };
-export function MailComposer({
-  settings,
-  address,
-  reply,
-  onClose,
-}: {
+type ComposerProps = {
   settings: Settings;
   address: string;
   reply: ReplySource | null;
+  slot: MailDraftSlot;
   onClose: () => void;
-}) {
-  const key = `astral.mail.compose:${address}:${reply ? `${reply.mailbox}:${reply.uid}` : 'new'}`;
-  const [draft, setDraft] = useState<Draft>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(key) || 'null');
-      if (
-        saved &&
-        typeof saved.text === 'string' &&
-        typeof saved.to === 'string' &&
-        typeof saved.id === 'string'
-      )
-        return saved;
-    } catch {}
-    return {
-      id: crypto.randomUUID(),
-      to: reply?.to || '',
-      subject: reply ? (/^re:/i.test(reply.subject) ? reply.subject : `Re: ${reply.subject}`) : '',
-      text: reply?.initialDraft || '',
-      conversationId: crypto.randomUUID(),
+};
+
+function blankDraft(reply: ReplySource | null): Draft {
+  return {
+    id: crypto.randomUUID(),
+    to: reply?.to || '',
+    subject: reply ? (/^re:/i.test(reply.subject) ? reply.subject : `Re: ${reply.subject}`) : '',
+    text: '',
+    conversationId: crypto.randomUUID(),
+  };
+}
+
+export function MailComposer(props: ComposerProps) {
+  const [loaded, setLoaded] = useState<{ slot: MailDraftSlot; saved?: Draft }>();
+  const { slot, onClose } = props;
+  useEffect(() => {
+    let live = true;
+    void slot.read().then((saved) => {
+      if (live) setLoaded({ slot, saved });
+    });
+    return () => {
+      live = false;
     };
+  }, [slot]);
+  useBackLayer(loaded?.slot !== slot, onClose, 100);
+  if (loaded?.slot !== slot)
+    return (
+      <div className="mail-compose-overlay">
+        <button
+          type="button"
+          className="secondary"
+          autoFocus
+          onClick={onClose}
+          onKeyDown={(e) => {
+            if (e.key === 'Tab') e.preventDefault();
+            if (e.key === 'Escape' && !e.nativeEvent.isComposing) onClose();
+          }}
+        >
+          正在读取本机草稿 · 取消
+        </button>
+      </div>
+    );
+  return <Editor {...props} saved={loaded.saved} />;
+}
+
+function Editor({
+  settings,
+  address,
+  reply,
+  slot,
+  onClose,
+  saved,
+}: ComposerProps & { saved?: Draft }) {
+  const [draft, setDraft] = useState<Draft>(() => {
+    if (!saved || (reply && saved.to !== reply.to)) return blankDraft(reply);
+    return { ...saved, to: reply?.to ?? saved.to };
   });
+  const [temporary, setTemporary] = useState(slot.temporary);
+  const mounted = useRef(false);
+  const dirty = useRef(false);
+  const pending = useRef<Promise<void> | undefined>(undefined);
+  async function close() {
+    const saving = pending.current;
+    await saving;
+    if (mounted.current && saving === pending.current) onClose();
+  }
   const [instruction, setInstruction] = useState(draft.instruction || ''),
     [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
@@ -73,7 +99,7 @@ export function MailComposer({
     [localTask, setLocalTask] = useState<PiTask | null>(null),
     [sent, setSent] = useState(false),
     [previousText, setPreviousText] = useState<string | null>(null),
-    [sendUnknown, setSendUnknown] = useState(false),
+    [sendUnknown, setSendUnknown] = useState(!!draft.sendUnknown),
     [agentOpen, setAgentOpen] = useState(true);
   const { tasks, connection, failure, reconnect } = usePiTasks(settings, true);
   const task = tasks.find((t) => t.id === draft.taskId) || localTask;
@@ -92,33 +118,51 @@ export function MailComposer({
     () => {
       if (busy) return;
       if (confirmation) setConfirmation(null);
-      else onClose();
+      else void close();
     },
     100,
   );
-  useEffect(() => {
-    if (innerWidth > 800 && !reply) input.current?.focus();
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
   }, []);
+  useLayoutEffect(() => {
+    const dialog = panel.current?.querySelector<HTMLElement>('[role="alertdialog"]');
+    const destination =
+      dialog ??
+      (innerWidth <= 800 || sent || sendUnknown
+        ? panel.current
+        : reply
+          ? body.current
+          : input.current);
+    destination?.focus({ preventScroll: true });
+  }, [confirmation, draft.id, sent, sendUnknown, reply]);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) {
+      if (e.key === 'Escape' && !e.isComposing && !busy) {
         e.preventDefault();
         if (confirmation) setConfirmation(null);
-        else onClose();
+        else void close();
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [busy, confirmation, onClose]);
   useEffect(() => {
-    try {
-      if (!sent) localStorage.setItem(key, JSON.stringify({ ...draft, instruction }));
-    } catch {
-      setNotice('本机无法保存草稿，请手动保存到邮箱。');
-    }
-  }, [key, draft, instruction, sent]);
+    if (!dirty.current || sent || sendUnknown) return;
+    pending.current = slot.save({ ...draft, instruction }).then(() => {
+      if (mounted.current && slot.temporary) setTemporary(true);
+    });
+  }, [slot, draft, instruction, sent, sendUnknown]);
+  function changeInstruction(value: string) {
+    dirty.current = true;
+    setInstruction(value);
+  }
   useEffect(() => lockBodyScroll(), []);
   const update = (field: 'to' | 'subject' | 'text', value: string) => {
+    dirty.current = true;
     setDraft((d) => ({ ...d, [field]: value }));
     setConfirmation(null);
     setConfirmed(false);
@@ -155,7 +199,18 @@ export function MailComposer({
     setError('');
     setConfirmed(false);
     try {
-      setConfirmation(await api<Confirmation>(settings, '/mail/compose/prepare', fields()));
+      const payload = fields();
+      const result = await api<Confirmation>(settings, '/mail/compose/prepare', payload);
+      if (
+        !result.confirmation ||
+        !Number.isFinite(result.expiresAt) ||
+        result.from !== address ||
+        result.subject !== payload.subject.trim() ||
+        result.text !== payload.text.trim() ||
+        JSON.stringify(result.to) !== JSON.stringify(payload.to)
+      )
+        throw new Error('发件人或邮件内容已变化，请返回核对。');
+      setConfirmation(result);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -163,21 +218,24 @@ export function MailComposer({
     }
   }
   async function send() {
-    if (!confirmation || !confirmed) return;
+    if (!confirmation || !confirmed || busy || sendUnknown) return;
     setBusy('send');
     setError('');
     try {
-      await api(settings, '/mail/compose/send', {
+      // Only this explicit confirmation can send. A lost receipt must reopen as unknown.
+      await slot.save({ ...draft, instruction, sendUnknown: true });
+      if (!mounted.current) return;
+      const receipt = await api<{ ok: boolean }>(settings, '/mail/compose/send', {
         confirmation: confirmation.confirmation,
         confirm: true,
       });
+      if (receipt?.ok !== true) throw new Error('未收到明确的发送回执。');
+      pending.current = slot.clearSent(draft.id);
       setSent(true);
       setNotice('邮件已发送');
       setConfirmation(null);
-      try {
-        localStorage.removeItem(key);
-      } catch {}
     } catch (e) {
+      setConfirmation(null);
       setError((e as Error).message);
       setSendUnknown(true);
     } finally {
@@ -198,6 +256,7 @@ export function MailComposer({
     ]);
     const id = attempt.current?.signature === signature ? attempt.current.id : crypto.randomUUID();
     attempt.current = { id, signature };
+    dirty.current = true;
     setDraft((d) => ({ ...d, taskId: id }));
     try {
       const r = await api<{ task: PiTask }>(settings, '/mail/compose/assist', {
@@ -222,23 +281,45 @@ export function MailComposer({
     <div className="mail-compose-overlay">
       <section
         ref={panel}
+        tabIndex={-1}
+        onKeyDown={(event) => {
+          if (event.key !== 'Tab') return;
+          const root =
+            event.currentTarget.querySelector('[role="alertdialog"]') ?? event.currentTarget;
+          const focusable = [
+            ...root.querySelectorAll<HTMLElement>(
+              'button:enabled, input:enabled, textarea:enabled, summary, a[href]',
+            ),
+          ].filter((element) => element.getClientRects().length);
+          const first = focusable[0],
+            last = focusable.at(-1);
+          if (
+            !root.contains(document.activeElement) ||
+            (event.shiftKey
+              ? document.activeElement === first || document.activeElement === root
+              : document.activeElement === last)
+          ) {
+            event.preventDefault();
+            (event.shiftKey ? last : first)?.focus();
+          }
+        }}
         className="mail-composer"
         role="dialog"
         aria-modal="true"
         aria-label={reply ? '撰写回复' : '编写邮件'}
       >
         <header>
-          <div>
+          <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
             <h2>{reply ? '撰写回复' : '编写邮件'}</h2>
             <small>
-              {address} · {sent ? '已发送' : '草稿自动保存在本机'}
+              {address} · {sent ? '已发送' : temporary ? '草稿仅本页保留' : '本机草稿'}
             </small>
           </div>
           <button
             className="icon-btn"
             aria-label="关闭写信窗口"
             disabled={busy === 'send'}
-            onClick={onClose}
+            onClick={close}
           >
             <X size={20} />
           </button>
@@ -251,10 +332,10 @@ export function MailComposer({
                 ref={input}
                 value={draft.to}
                 onChange={(e) => update('to', e.target.value)}
-                readOnly={!!reply || sent}
+                readOnly={!!reply || sent || !!busy || sendUnknown}
                 maxLength={2600}
                 placeholder="name@example.com；多个地址用分号分隔"
-                autoComplete="email"
+                autoComplete="off"
               />
             </label>
             <label>
@@ -263,7 +344,8 @@ export function MailComposer({
                 value={draft.subject}
                 onChange={(e) => update('subject', e.target.value)}
                 maxLength={300}
-                readOnly={sent}
+                readOnly={sent || !!busy || sendUnknown}
+                autoComplete="off"
                 placeholder="邮件主题"
               />
             </label>
@@ -271,11 +353,12 @@ export function MailComposer({
               ref={body}
               className="mail-compose-body"
               aria-label="邮件正文"
+              autoComplete="off"
               placeholder="在这里写下你的邮件，也可以让右侧助手先起草…"
               value={draft.text}
               onChange={(e) => update('text', e.target.value)}
               maxLength={20000}
-              readOnly={sent}
+              readOnly={sent || !!busy || sendUnknown}
             />
             {reply && (
               <details className="mail-compose-original">
@@ -303,7 +386,11 @@ export function MailComposer({
               </p>
               <div className="mail-compose-presets">
                 {['简洁、礼貌地起草', '润色当前正文，保持原意', '检查语气、事实和遗漏'].map((x) => (
-                  <button key={x} disabled={active || sent} onClick={() => setInstruction(x)}>
+                  <button
+                    key={x}
+                    disabled={active || sent || sendUnknown || !!busy}
+                    onClick={() => changeInstruction(x)}
+                  >
                     {x}
                   </button>
                 ))}
@@ -311,12 +398,13 @@ export function MailComposer({
               <textarea
                 ref={agentInput}
                 aria-label="给邮件助手的要求"
+                autoComplete="off"
                 rows={3}
                 placeholder="例如：回复已收到，周五前提供资料，语气自然简洁。"
                 maxLength={1800}
                 value={instruction}
-                onChange={(e) => setInstruction(e.target.value)}
-                disabled={sent}
+                onChange={(e) => changeInstruction(e.target.value)}
+                disabled={sent || sendUnknown || !!busy}
               />
               <div className="action-row">
                 {active ? (
@@ -334,7 +422,7 @@ export function MailComposer({
                 ) : (
                   <button
                     className="secondary"
-                    disabled={!!busy || !instruction.trim() || sent}
+                    disabled={!!busy || !instruction.trim() || sent || sendUnknown}
                     onClick={() => void assist()}
                   >
                     {busy === 'agent' ? (
@@ -366,7 +454,7 @@ export function MailComposer({
                   {task.status === 'done' && !!task.output && (
                     <button
                       className="secondary"
-                      disabled={sent}
+                      disabled={sent || sendUnknown || !!busy}
                       onClick={() => {
                         setPreviousText(draft.text);
                         update('text', task.output);
@@ -391,7 +479,7 @@ export function MailComposer({
             {notice}
           </p>
         )}
-        {previousText !== null && !sent && (
+        {previousText !== null && !sent && !sendUnknown && !busy && (
           <div className="mail-compose-undo">
             <span>已替换正文</span>
             <button
@@ -407,10 +495,33 @@ export function MailComposer({
           </div>
         )}
         <footer>
-          <span>{reply ? '回复原发件人' : '新邮件'} · 发送需再次确认</span>
+          <span>
+            {sendUnknown
+              ? '发送结果待核对，请先查看已发送邮件。'
+              : (reply ? '回复原发件人' : '新邮件') + ' · 发送需再次确认'}
+          </span>
           {sent ? (
-            <button className="primary" onClick={onClose}>
+            <button className="primary" onClick={close}>
               完成
+            </button>
+          ) : sendUnknown ? (
+            <button
+              className="secondary"
+              onClick={() => {
+                dirty.current = false;
+                setDraft(blankDraft(reply));
+                setInstruction('');
+                setLocalTask(null);
+                setPreviousText(null);
+                setNotice('');
+                setError('');
+                setSendUnknown(false);
+                setConfirmed(false);
+                attempt.current = null;
+                pending.current = slot.save(undefined);
+              }}
+            >
+              已核对，清空并另写
             </button>
           ) : (
             <>
@@ -433,6 +544,7 @@ export function MailComposer({
           <div
             className="mail-compose-confirm"
             role="alertdialog"
+            tabIndex={-1}
             aria-modal="true"
             aria-label="确认发送邮件"
           >

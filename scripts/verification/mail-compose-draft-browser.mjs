@@ -1,0 +1,632 @@
+// Real MailPage and MailComposer, isolated browser. No servers, mail transports or model services.
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { build } from 'vite';
+import { chromePath, loadChromium } from './offline-app.mjs';
+
+const output = resolve(process.argv[2] || '/tmp/astral-mail-compose');
+await mkdir(output, { recursive: true });
+const entry = 'virtual:mail-compose';
+const bundle = await build({
+  root: fileURLToPath(new URL('../../web', import.meta.url)),
+  configFile: false,
+  envFile: false,
+  logLevel: 'error',
+  build: {
+    write: false,
+    cssCodeSplit: false,
+    minify: false,
+    rollupOptions: { input: entry, output: { inlineDynamicImports: true } },
+  },
+  plugins: [
+    {
+      name: 'test-mail',
+      resolveId(id) {
+        if (id === entry) return '\0' + entry;
+      },
+      load(id) {
+        if (id !== '\0' + entry) return;
+        return `
+        import { createElement as h } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { flushSync } from 'react-dom';
+        import '/src/motion.css';
+        import '/src/style.css';
+        import '/src/theme.css';
+        import '/src/assistant-deepseek.css';
+        import '/src/icons.css';
+        import '/src/chat-layout.css';
+        import '/src/page-kit.css';
+        import { MailPage } from '/src/MailPage';
+        import '/src/mail-workspace.css';
+        import { persistSession } from '/src/session';
+        window.logout = () => persistSession(null);
+        const root = createRoot(document.getElementById('root'));
+        let key = 0;
+        window.mountMail = (id = 'a', url = location.origin) => {
+          const settings = { url, sessionToken: 'synthetic', model: 'synthetic' };
+          flushSync(() => root.render(h(MailPage, {
+            key: ++key, settings, session: { user: { id } }, login() {},
+          })));
+        };
+        window.mountMail();
+      `;
+      },
+    },
+  ],
+});
+const js = bundle.output.find((item) => item.type === 'chunk').code;
+const css = bundle.output.find((item) => item.fileName.endsWith('.css')).source;
+const origin = 'http://127.0.0.1:31961';
+const other = 'http://127.0.0.1:31962';
+const address = 'reader@example.invalid';
+const date = '2026-11-02T00:00:00.000Z';
+const account = { provider: 'qq', providerLabel: 'QQ', address, createdAt: date, updatedAt: date };
+const legacy = {
+  ['astral.mail.compose:' + address + ':new']: JSON.stringify({
+    id: 'old-new',
+    text: '旧版无归属的新邮件',
+    to: 'wrong@example.invalid',
+    subject: '旧标题',
+  }),
+  ['astral.mail.draft:' + address + ':INBOX:1']: '旧版无归属的回复',
+  ['astral.mail.compose:' + address + ':INBOX:1']: JSON.stringify({
+    id: 'old',
+    text: '旧版写信窗口',
+    to: 'wrong@example.invalid',
+    subject: '旧标题',
+  }),
+};
+const message = (uid, sender) => ({
+  uid,
+  subject: '阅读计划 ' + uid,
+  from: sender,
+  fromAddress: sender,
+  replyTo: sender,
+  messageId: '<' + sender + '>',
+  to: address,
+  text: '合成邮件正文 ' + uid,
+  date,
+  hasHtml: false,
+  size: 512,
+  seen: true,
+  flagged: false,
+  attachments: [],
+});
+const button = (el, name) => el.getByRole('button', { name, exact: true });
+const chromium = await loadChromium();
+const browser = await chromium.launch({ executablePath: chromePath });
+const results = [];
+try {
+  for (const [width, height] of [
+    [320, 568],
+    [390, 844],
+    [1280, 800],
+  ])
+    await verify(width, height);
+  await writeFile(resolve(output, 'results.json'), JSON.stringify(results, null, 2));
+} finally {
+  await browser.close();
+}
+
+async function verify(width, height) {
+  const context = await browser.newContext({
+    viewport: { width, height },
+    hasTouch: width < 600,
+    isMobile: width < 600,
+    reducedMotion: 'reduce',
+    serviceWorkers: 'block',
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  page.setDefaultNavigationTimeout(10000);
+  const errors = [],
+    checks = [],
+    writes = [];
+  const mails = [message(1, 'first@example.invalid'), message(2, 'second@example.invalid')];
+  let validity = '123',
+    current = account,
+    empty = false,
+    fail = false;
+  let gate,
+    simulate = '';
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route('**/*', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname;
+    const headers = {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+    };
+    const json = (json, status = 200) => route.fulfill({ json, headers, status });
+    if (url.origin !== origin && url.origin !== other) {
+      errors.push('unexpected remote URL');
+      return route.abort();
+    }
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    // These two in-memory responses simulate UI acknowledgements. No HTTP requests escape.
+    if (req.method() === 'POST' && simulate && path === '/api/mail/compose/prepare') {
+      const { to, subject, text } = req.postDataJSON();
+      writes.push('prepare');
+      return json({
+        from: address,
+        to: simulate === 'mismatch' ? ['wrong@example.invalid'] : to,
+        subject,
+        text,
+        confirmation: 'stub-confirmation',
+        expiresAt: Date.now() + 60000,
+      });
+    }
+    if (
+      req.method() === 'POST' &&
+      ['success', 'unknown', 'malformed'].includes(simulate) &&
+      path === '/api/mail/compose/send'
+    ) {
+      writes.push('confirm');
+      if (simulate === 'malformed') return json({});
+      return simulate === 'unknown' ? route.abort() : json({ ok: true });
+    }
+    if (req.method() !== 'GET') {
+      errors.push('unexpected write ' + path);
+      return route.abort();
+    }
+    if (path === '/')
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `
+      <!doctype html><html lang="zh-CN" data-theme="${width === 320 ? 'dark' : 'light'}">
+      <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+      <link rel="stylesheet" href="/test.css">
+      <div class="workspace mail-workspace plugin-workspace"><main class="mail-main" id="root"></main></div>
+      <script type="module" src="/test.js"></script></html>`,
+      });
+    if (path === '/test.js') return route.fulfill({ contentType: 'text/javascript', body: js });
+    if (path === '/test.css') return route.fulfill({ contentType: 'text/css', body: css });
+    if (path === '/api/pi/tasks') return json({ tasks: [], cursor: 0 });
+    if (path === '/api/pi/tasks/updates') {
+      await delay(150);
+      return json({ events: [], cursor: 0 });
+    }
+    if (path === '/api/mail/account') return json({ account: current });
+    if (path === '/api/mail/cache')
+      return json({
+        settings: { cacheMB: 128, retentionDays: 365, pageSize: 50 },
+        usage: { entries: 0, bytes: 0 },
+      });
+    if (path === '/api/mail/mailboxes')
+      return json({
+        mailboxes: [
+          { path: 'INBOX', name: '收件箱' },
+          { path: 'Archive', name: '归档' },
+        ],
+      });
+    if (path === '/api/mail/messages')
+      return json({
+        messages: empty
+          ? []
+          : mails.map(({ uid, subject, from, to, date, size, seen }) => ({
+              uid,
+              subject,
+              from,
+              to,
+              date,
+              size,
+              seen,
+            })),
+        total: empty ? 0 : mails.length,
+        hasMore: false,
+        uidValidity: validity,
+      });
+    const mail = mails.find((item) => path === '/api/mail/messages/' + item.uid);
+    if (mail) {
+      if (fail) return json({ error: '合成邮件读取失败' }, 503);
+      if (gate && mail.uid === 1) {
+        gate.started.resolve();
+        await gate.finish.promise;
+      }
+      return json(mail);
+    }
+    if (path.startsWith('/api/')) errors.push('unexpected ' + path);
+    return route.fulfill({ status: 204, headers });
+  });
+  const composer = page.locator('.mail-composer');
+  const body = composer.getByLabel('邮件正文');
+  const to = composer.getByLabel('收件人', { exact: true });
+  const subject = composer.getByLabel('主题', { exact: true });
+  const write = button(page, '写邮件');
+  const reply = button(page, '回复');
+  const row = (uid) => page.locator('[data-mail-uid="' + uid + '"]');
+  const shot = async (label) => {
+    const overflow = await page.evaluate(() =>
+      [
+        document.documentElement,
+        ...document.querySelectorAll(
+          '.mail-composer, .mail-composer > header, .mail-composer > footer',
+        ),
+      ]
+        .filter((node) => node.clientWidth && node.scrollWidth > node.clientWidth + 1)
+        .map((node) => node.className),
+    );
+    assert.deepEqual(overflow, [], 'overflow ' + label);
+    await page.screenshot({
+      path: resolve(output, width + '-' + label + '.png'),
+      animations: 'disabled',
+    });
+  };
+  async function mount(id, server = origin) {
+    await page.evaluate(([id, url]) => window.mountMail(id, url), [id, server]);
+    await write.waitFor();
+  }
+  async function close() {
+    await page.keyboard.press('Escape');
+    await composer.waitFor({ state: 'hidden' });
+  }
+  async function open(uid = 1) {
+    await row(uid).click();
+    if (width < 600) await page.locator('.mail-list-panel').waitFor({ state: 'hidden' });
+    await page.locator('.mail-reader-actions button:enabled').filter({ hasText: '回复' }).waitFor();
+  }
+  async function edit(recipient, text = '') {
+    await body.waitFor();
+    assert.equal(await to.inputValue(), recipient);
+    assert.equal(await body.inputValue(), text);
+    assert(await composer.evaluate((node) => node.contains(document.activeElement)));
+  }
+  async function back() {
+    if (width < 600) await button(page, '返回邮件列表').click();
+  }
+  async function folder(box) {
+    await back();
+    const loaded = page.waitForResponse((r) => {
+      const url = new URL(r.url());
+      return url.pathname === '/api/mail/messages' && url.searchParams.get('mailbox') === box;
+    });
+    if (width < 600) await page.getByLabel('选择邮件文件夹').selectOption(box);
+    else await page.locator('.mail-folders button').filter({ hasText: box }).click();
+    await loaded;
+    await open();
+    await reply.click();
+  }
+  async function refresh() {
+    await button(page, '邮件同步').click();
+    await button(page, '刷新邮件').click();
+  }
+  async function explicitConfirm() {
+    await button(composer, '检查并发送').click();
+    const alert = page.getByRole('alertdialog');
+    assert(await alert.evaluate((node) => node.contains(document.activeElement)));
+    assert(await button(alert, '确认发送').isDisabled());
+    await page.keyboard.press('Shift+Tab');
+    assert(await alert.evaluate((node) => node.contains(document.activeElement)));
+    await alert.getByRole('checkbox').check();
+    await button(alert, '确认发送').click();
+  }
+  async function legacyIntact() {
+    assert(
+      await page.evaluate(
+        (legacy) =>
+          Object.entries(legacy).every(([key, value]) => localStorage.getItem(key) === value),
+        legacy,
+      ),
+    );
+  }
+  try {
+    await page.goto(origin);
+    await write.waitFor();
+    await page.evaluate((data) => {
+      for (const [key, value] of Object.entries(data)) localStorage.setItem(key, value);
+    }, legacy);
+    await write.click();
+    await edit('');
+    await to.fill('intended@example.invalid');
+    await subject.fill('独立主题');
+    await body.fill('账号甲的写信草稿');
+    await close();
+    await mount('b');
+    await write.click();
+    await edit('');
+    await shot('other-account');
+    await close();
+    await open();
+    assert.equal(await page.getByText('旧版无归属的回复').count(), 0);
+    await reply.click();
+    await edit(mails[0].replyTo);
+    await shot('old-isolated');
+    await close();
+    await legacyIntact();
+    checks.push('same address, separate application users and no legacy reply or wrong recipient');
+
+    await mount('a', other);
+    await write.click();
+    await edit('');
+    await close();
+    await mount('a');
+    await write.click();
+    await edit('intended@example.invalid', '账号甲的写信草稿');
+    assert.equal(await subject.inputValue(), '独立主题');
+    await composer.getByLabel('给邮件助手的要求').fill('写信专用要求');
+    await close();
+    assert(await write.evaluate((el) => document.activeElement === el));
+    await page.reload();
+    await write.click();
+    await edit('intended@example.invalid', '账号甲的写信草稿');
+    assert.equal(await composer.getByLabel('给邮件助手的要求').inputValue(), '写信专用要求');
+    await shot('restored');
+    await close();
+    checks.push('different server, reload, compose fields, assistant instruction and return focus');
+
+    // Hold decryption of A's saved draft while B opens a fresh editor.
+    await mount('a');
+    await page.evaluate(() => {
+      const original = crypto.subtle.decrypt.bind(crypto.subtle);
+      window.held = Promise.withResolvers();
+      crypto.subtle.decrypt = async (...args) => {
+        crypto.subtle.decrypt = original;
+        window.started = true;
+        await window.held.promise;
+        const value = await original(...args);
+        window.released = true;
+        return value;
+      };
+    });
+    await write.click();
+    await page.waitForFunction(() => window.started);
+    await page.keyboard.press('Escape');
+    await page.locator('.mail-compose-overlay').waitFor({ state: 'hidden' });
+    await write.click();
+    await page.getByText(/正在读取本机草稿/).waitFor();
+    await mount('b');
+    await write.click();
+    await edit('');
+    await body.fill('不应被覆盖');
+    await page.evaluate(() => window.held.resolve());
+    await page.waitForFunction(() => window.released);
+    await edit('', '不应被覆盖');
+    await close();
+    await mount('a');
+    checks.push('cancel pending read and reject delayed draft after user change');
+
+    await open();
+    await reply.click();
+    await edit(mails[0].replyTo);
+    await body.fill('回复甲正文');
+    await subject.fill('修改过的回复主题');
+    await close();
+    await page.getByText('回复甲正文').waitFor();
+    assert(await reply.evaluate((el) => document.activeElement === el));
+    await button(page, '继续编辑').click();
+    await edit(mails[0].replyTo, '回复甲正文');
+    assert.equal(await subject.inputValue(), '修改过的回复主题');
+    await close();
+    await back();
+    await open(2);
+    assert.equal(await page.getByText('回复甲正文').count(), 0);
+    await reply.click();
+    await edit(mails[1].replyTo);
+    await body.fill('回复乙正文');
+    await close();
+    await back();
+    await open();
+    await reply.click();
+    await edit(mails[0].replyTo, '回复甲正文');
+    await close();
+    await page.reload();
+    await reply.click();
+    await edit(mails[0].replyTo, '回复甲正文');
+    await close();
+    checks.push('reply preview and editor reopen only for the exact selected message');
+
+    await folder('Archive');
+    await edit(mails[0].replyTo);
+    await body.fill('归档中的回复');
+    await close();
+    await folder('INBOX');
+    await edit(mails[0].replyTo, '回复甲正文');
+    await close();
+    checks.push('identical UID, sender, validity and Message-ID in separate folders');
+
+    validity = '124';
+    await refresh();
+    await reply.waitFor({ state: 'hidden' });
+    await open();
+    await reply.click();
+    await edit(mails[0].replyTo);
+    await body.fill('新有效期的草稿');
+    await close();
+    mails[0] = { ...mails[0], messageId: '<replacement@example.invalid>' };
+    const replaced = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === '/api/mail/messages/1',
+    );
+    await refresh();
+    await replaced;
+    await reply.click();
+    await edit(mails[0].replyTo);
+    await body.fill('替代邮件的草稿');
+    await close();
+    mails[0] = { ...mails[0], replyTo: 'updated@example.invalid' };
+    const updated = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === '/api/mail/messages/1',
+    );
+    await refresh();
+    await updated;
+    await reply.click();
+    await edit(mails[0].replyTo);
+    await shot('changed-recipient');
+    await close();
+    checks.push('same UID, changed UIDVALIDITY, message ID or Reply-To');
+
+    validity = null;
+    await refresh();
+    await reply.waitFor({ state: 'hidden' });
+    await open();
+    await reply.click();
+    await edit(mails[0].replyTo);
+    await composer.getByText(/仅本页保留/).waitFor();
+    await body.fill('临时回复');
+    await close();
+    await reply.click();
+    await edit(mails[0].replyTo, '临时回复');
+    await shot('temporary');
+    await close();
+    await page.reload();
+    await reply.click();
+    await edit(mails[0].replyTo);
+    await close();
+    checks.push('without UIDVALIDITY the same editor survives close, but not reload');
+
+    await back();
+    if (width >= 600) await button(page, '返回邮件上一级').click();
+    gate = { started: Promise.withResolvers(), finish: Promise.withResolvers() };
+    await row(1).click();
+    await Promise.race([
+      gate.started.promise,
+      delay(5000, null, { ref: false }).then(() => assert.fail('missing detail request')),
+    ]);
+    await back();
+    await open(2);
+    gate.finish.resolve();
+    await reply.click();
+    await edit(mails[1].replyTo);
+    await close();
+    gate = null;
+    await back();
+    fail = true;
+    await row(1).click();
+    await page.getByText('合成邮件读取失败').waitFor();
+    if (await reply.count()) assert(await reply.isDisabled());
+    await shot('read-failure');
+    fail = false;
+    await back();
+    checks.push('late details and failed revalidation do not authorize another reply');
+
+    validity = '125';
+    mails[0] = { ...mails[0], messageId: null };
+    await mount('a');
+    await open();
+    await reply.click();
+    await composer.getByText(/仅本页保留/).waitFor();
+    await body.fill('没有邮件标识');
+    await close();
+    await reply.click();
+    await edit(mails[0].replyTo, '没有邮件标识');
+    await close();
+    await page.reload();
+    await reply.click();
+    await edit(mails[0].replyTo);
+    await close();
+    checks.push('missing Message-ID cannot reuse persistent drafts');
+
+    current = { ...account, updatedAt: '2026-12-09T12:00:00Z' };
+    empty = true;
+    await mount('a');
+    await page.locator('.mail-empty-list').waitFor();
+    await shot('empty');
+    await write.click();
+    await edit('');
+    await close();
+    current = account;
+    empty = false;
+    await mount('a');
+    await write.click();
+    await edit('intended@example.invalid', '账号甲的写信草稿');
+    assert.deepEqual(writes, []);
+    simulate = 'mismatch';
+    await button(composer, '检查并发送').click();
+    await composer.getByText(/请返回核对/).waitFor();
+    assert.equal(await page.getByRole('alertdialog').count(), 0);
+    simulate = 'unknown';
+    await explicitConfirm();
+    await composer.getByText(/发送结果待核对/).waitFor();
+    await close();
+    await page.reload();
+    await write.click();
+    await edit('intended@example.invalid', '账号甲的写信草稿');
+    await composer.getByText(/发送结果待核对/).waitFor();
+    assert.equal(await button(composer, '检查并发送').count(), 0);
+    await shot('unknown');
+    assert.deepEqual(writes, ['prepare', 'prepare', 'confirm']);
+    await button(composer, '已核对，清空并另写').click();
+    await edit('');
+    await to.fill('another@example.invalid');
+    await subject.fill('模拟确认');
+    await body.fill('回执缺少成功标记');
+    simulate = 'malformed';
+    await explicitConfirm();
+    await composer.getByText(/发送结果待核对/).waitFor();
+    await close();
+    await write.click();
+    await edit('another@example.invalid', '回执缺少成功标记');
+    await button(composer, '已核对，清空并另写').click();
+    await to.fill('confirmed@example.invalid');
+    await subject.fill('模拟确认');
+    await body.fill('模拟成功正文');
+    simulate = 'success';
+    await explicitConfirm();
+    await button(composer, '完成').click();
+    await write.click();
+    await edit('');
+    await close();
+    await page.reload();
+    await write.click();
+    await edit('');
+    await close();
+    assert.deepEqual(writes, [
+      'prepare',
+      'prepare',
+      'confirm',
+      'prepare',
+      'confirm',
+      'prepare',
+      'confirm',
+    ]);
+    checks.push(
+      'reconnect and empty inbox, mismatched confirmation blocked, synthetic unknown and success never resend',
+    );
+    const dump = () =>
+      page.evaluate(async () => {
+        const opening = indexedDB.open('astral-mail-archive-v1');
+        const db = await new Promise((resolve) => {
+          opening.onsuccess = () => resolve(opening.result);
+        });
+        const entries = db.transaction('entries').objectStore('entries').getAll();
+        const rows = await new Promise((resolve) => {
+          entries.onsuccess = () => resolve(entries.result);
+        });
+        db.close();
+        return {
+          plain: JSON.stringify([localStorage, sessionStorage, rows]),
+          drafts: rows.filter((row) => row.scope.startsWith('compose-v2:')).length,
+        };
+      });
+    const { plain, drafts } = await dump();
+    assert(drafts > 0);
+    for (const value of [
+      '账号甲的写信草稿',
+      '独立主题',
+      '回复甲正文',
+      '临时回复',
+      '写信专用要求',
+      'stub-confirmation',
+    ])
+      assert(!plain.includes(value));
+    await page.evaluate(() => window.logout());
+    assert.equal((await dump()).drafts, 0);
+    await legacyIntact();
+    checks.push('new records sealed, sign-out clears archive while legacy keys stay untouched');
+    assert.deepEqual(errors, []);
+    console.log('PASS', width, checks.length);
+    results.push({ width, height, checks, errors, simulatedActions: writes });
+  } catch (error) {
+    console.error(width, checks, errors);
+    await shot('failure').catch(() => {});
+    throw error;
+  } finally {
+    gate?.finish.resolve();
+    await context.unrouteAll({ behavior: 'wait' });
+    await context.close();
+  }
+}
