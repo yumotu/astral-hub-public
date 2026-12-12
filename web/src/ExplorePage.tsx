@@ -54,7 +54,7 @@ export type ExplorePageProps = {
 type DialogName = 'import' | 'model' | 'rename' | 'delete';
 type Panel = { name: DialogName; card?: Conversation };
 type ActiveSelection = { id: string; jump?: ExploreQuote; focus?: 'composer' | 'reading' };
-type ImportDraft = { title: string; text: string; divergent: boolean };
+type ImportDraft = { title: string; text: string; sourceId?: string };
 type RequestOptions = {
   method?: 'POST' | 'PATCH' | 'DELETE';
   body?: object;
@@ -67,7 +67,7 @@ const EMPTY: Pick<ExploreSnapshot, 'conversations' | 'highlights'> = {
   conversations: [],
   highlights: [],
 };
-const EMPTY_IMPORT: ImportDraft = { title: '', text: '', divergent: false };
+const EMPTY_IMPORT: ImportDraft = { title: '', text: '' };
 const EMPTY_BYOK: ExploreByok = { baseUrl: '', apiKey: '', model: '' };
 const DIALOG_LABELS: Record<DialogName, string> = {
   import: '导入文献',
@@ -81,6 +81,7 @@ function errorText(error: unknown) {
 }
 
 class ExploreAccessError extends Error {}
+class ExploreModelFailure extends Error {}
 
 async function request<T>(
   settings: Settings,
@@ -149,7 +150,10 @@ async function request<T>(
       throw new Error(`服务器未确认本次同步（${response.status}）。`);
     }
     const message = typeof data?.error === 'string' ? data.error : '服务器未能完成本次操作。';
-    throw new Error(byok?.apiKey ? message.replaceAll(byok.apiKey, '[已隐藏]') : message);
+    const safe = byok?.apiKey ? message.replaceAll(byok.apiKey, '[已隐藏]') : message;
+    if (options.model && response.headers.get('Astral-Explore-Result') === 'failed')
+      throw new ExploreModelFailure(safe);
+    throw new Error(safe);
   }
   return data;
 }
@@ -290,6 +294,7 @@ function ExploreSession({
   const [panel, setPanel] = useState<Panel | null>(null);
   const [panelError, setPanelError] = useState('');
   const [importDraft, setImportDraft] = useState(EMPTY_IMPORT);
+  const importAttempt = useRef<{ input: CreateConversation; key: string } | null>(null);
   const [extracting, setExtracting] = useState(false);
   const extraction = useRef<AbortController | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -603,6 +608,8 @@ function ExploreSession({
       );
       setComposeErrors((current) => ({ ...current, [conversation.id]: '' }));
     } catch (error) {
+      // Only a recorded failure closes an attempt. A lost response must reuse the key.
+      if (error instanceof ExploreModelFailure) attempts.current.delete(conversation.id);
       if (!sessionRef.current?.signal.aborted)
         setComposeErrors((current) => ({ ...current, [conversation.id]: errorText(error) }));
     }
@@ -622,10 +629,23 @@ function ExploreSession({
       );
     }
     const previous = selectedRef.current;
+    let key: string | undefined;
+    if (input.importText) {
+      const prior = importAttempt.current;
+      key =
+        prior &&
+        prior.input.importText === input.importText &&
+        prior.input.title === input.title &&
+        prior.input.sourceConversationId === input.sourceConversationId
+          ? prior.key
+          : crypto.randomUUID();
+      importAttempt.current = { input, key };
+    }
     const { conversation } = await run('create', (signal) =>
       request<{ conversation: Conversation }>(settings, '/conversations', signal, {
         method: 'POST',
         body: input,
+        key,
       }),
     );
     sessionRef.current?.signal.throwIfAborted();
@@ -820,17 +840,17 @@ function ExploreSession({
         closePanel();
       } else if (panel.name === 'import') {
         if (!importDraft.text.trim()) throw new Error('请粘贴文献正文。');
-        const source = importDraft.divergent && active ? active : null;
         await create(
           {
-            relation: source ? 'divergent' : 'root',
+            relation: importDraft.sourceId ? 'divergent' : 'root',
             title: importDraft.title.trim() || '导入文献',
-            sourceConversationId: source?.id,
+            sourceConversationId: importDraft.sourceId,
             importText: importDraft.text,
           },
           'reading',
         );
         sessionRef.current?.signal.throwIfAborted();
+        importAttempt.current = null;
         setImportDraft(EMPTY_IMPORT);
         setPanel(null);
       } else if (panel.card) {
@@ -1215,6 +1235,7 @@ function ExploreSession({
                   文献标题
                   <input
                     ref={initialField}
+                    disabled={!!inflight}
                     value={importDraft.title}
                     onChange={(event) =>
                       setImportDraft((value) => ({ ...value, title: event.target.value }))
@@ -1243,7 +1264,7 @@ function ExploreSession({
                 <label>
                   文献原文
                   <textarea
-                    disabled={extracting}
+                    disabled={extracting || !!inflight}
                     rows={7}
                     value={importDraft.text}
                     onChange={(event) =>
@@ -1260,16 +1281,20 @@ function ExploreSession({
                   {Array.from(importDraft.text).length.toLocaleString()} /{' '}
                   {MAX_SOURCE_LENGTH.toLocaleString()}
                 </small>
-                {active && (
+                {(active || importDraft.sourceId) && (
                   <label className="explore-check">
                     <input
                       type="checkbox"
-                      checked={importDraft.divergent}
-                      onChange={(event) =>
-                        setImportDraft((value) => ({ ...value, divergent: event.target.checked }))
-                      }
+                      disabled={!!inflight}
+                      checked={!!importDraft.sourceId}
+                      onChange={(event) => {
+                        const sourceId = event.target.checked ? active?.id : undefined;
+                        setImportDraft((value) => ({ ...value, sourceId }));
+                      }}
                     />{' '}
-                    作为当前卡片的关联卡
+                    {importDraft.sourceId && importDraft.sourceId !== active?.id
+                      ? '关联原卡片：' + (snapshot.conversations.find((c) => c.id === importDraft.sourceId)?.title ?? '原卡片不可用')
+                      : '作为当前卡片的关联卡'}
                   </label>
                 )}
               </>

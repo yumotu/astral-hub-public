@@ -5,14 +5,37 @@ import { destinationFromNotification, destinationFromNotificationRef } from '../
 
 function session() {
   const route = createFullDemoRouter('https://demo.astral.invalid');
-  return async (path, method = 'GET', data) => {
+  return async (path, method = 'GET', data, key) => {
     const response = await route(new Request('https://demo.astral.invalid/api' + path, {
       method,
-      ...(data && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+      ...(data && { headers: { 'Content-Type': 'application/json', ...(key && { 'Idempotency-Key': key }) }, body: JSON.stringify(data) }),
     }));
     return { status: response.status, data: await (path === '/pi/message' ? response.text() : response.json()) };
   };
 }
+
+test('演示探索重放导入与提问只落一张卡和一轮对话，显式另建允许同文', async () => {
+  const ask = session();
+  const create = (body, key = 'sample') => ask('/explore/conversations', 'POST', body, key);
+  const body = { relation: 'root', title: '样本', importText: '独立合成的文献正文。' };
+  const first = await create(body);
+  assert.equal(first.status, 201);
+  const conversationId = first.data.conversation.id;
+  assert.equal((await create({ ...body, importText: '不同原文' })).status, 409);
+  const chat = text => ask('/explore/chat', 'POST', { conversationId, text }, 'sample');
+  const turn = await chat('说明一下');
+  assert.equal(turn.status, 200);
+  assert.deepEqual(await chat('说明一下'), turn);
+  assert.equal((await chat('其他问题')).status, 409);
+  const replay = await create(body);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.data.conversation.id, conversationId);
+  assert.equal(replay.data.conversation.messages.length, 2);
+  assert.notEqual((await create(body, 'another')).data.conversation.id, conversationId);
+  await ask('/explore/conversations/' + conversationId, 'DELETE');
+  assert.equal((await create(body)).status, 404);
+  assert.equal((await ask('/explore')).data.conversations.filter(c => c.title === '样本').length, 1);
+});
 
 test('演示通知能从编号读取对应简报，已读回执不虚增消息序号', async () => {
   const ask = session();

@@ -285,6 +285,41 @@ test('raw whitespace and Unicode survive, large input is rejected before any mod
   assert.ok(!original.messages.some(({ text }) => text.includes('我的分支问题')));
 });
 
+test('import retries recover the exact card across concurrency, restart and rename without reviving deletions', async (t) => {
+  const f = await fixture(t);
+  const data = { relation: 'root', title: '导入边界', importText: '保留原文\n完整段落。  ' };
+  const key = 'reading-1';
+  const [first, replay] = (await Promise.all([f.create(data, { key }), f.create(data, { key })]))
+    .sort((a, b) => b.status - a.status);
+  assert.deepEqual([first.status, replay.status], [201, 200]);
+  const id = first.body.conversation.id;
+  assert.deepEqual(replay.body, first.body);
+  assert.equal((await f.create({ ...data, importText: data.importText.trim() }, { key })).status, 409);
+  assert.equal((await f.create({ ...data, title: '另一标题' }, { key })).status, 409);
+  assert.equal((await f.create(data, { key: 'wrong key' })).status, 400);
+  const other = await f.create(data, { key, token: f.other.token });
+  assert.equal(other.status, 201);
+  assert.notEqual(other.body.conversation.id, id);
+  assert.equal((await f.patch('conversations', id, { title: '已改名' })).status, 200);
+  await f.restart();
+  const after = await f.create({ importText: data.importText, title: data.title, relation: 'root' }, { key });
+  assert.equal(after.status, 200);
+  assert.equal(after.body.conversation.id, id);
+  assert.equal(after.body.conversation.title, '已改名');
+  assert.equal((await f.snapshot()).body.conversations.length, 1);
+  const another = await f.create(data, { key: 'reading-2' });
+  assert.equal(another.status, 201);
+  const second = another.body.conversation.id;
+  const link = { ...data, relation: 'divergent', sourceConversationId: second };
+  const linked = await f.create(link, { key: 'reading-3' });
+  assert.equal(linked.status, 201);
+  assert.equal((await f.create({ ...link, sourceConversationId: id }, { key: 'reading-3' })).status, 409);
+  await f.delete('conversations', id);
+  assert.equal((await f.create(data, { key })).status, 404);
+  assert.equal((await f.snapshot()).body.conversations.length, 2);
+  assert.equal((await f.create(data, { key, token: f.other.token })).status, 200);
+});
+
 test('paired turns and durable idempotency protect concurrent writes, deletion and ambiguous retries', async (t) => {
   const f = await fixture(t);
   const { id } = (await f.create()).body.conversation;
@@ -297,7 +332,9 @@ test('paired turns and durable idempotency protect concurrent writes, deletion a
   const first = f.chat(id, '一个问题', { key: 'first' });
   try {
     await entered.promise;
-    assert.equal((await f.chat(id, '一个问题', { key: 'first' })).status, 409);
+    const busy = await f.chat(id, '一个问题', { key: 'first' });
+    assert.equal(busy.status, 409);
+    assert.equal(busy.headers.get('Astral-Explore-Result'), null);
     assert.equal((await f.chat(id, '不同但并发的问题', { key: 'second' })).status, 409);
     assert.equal((await f.delete('conversations', id)).status, 409);
     assert.deepEqual((await f.snapshot()).body.conversations[0].messages, []);
@@ -319,8 +356,12 @@ test('paired turns and durable idempotency protect concurrent writes, deletion a
   f.reply(() => '');
   const invalid = await f.chat(id, '空结果', { key: 'fail' });
   assert.equal(invalid.status, 502);
+  assert.equal(invalid.headers.get('Astral-Explore-Result'), 'failed');
+  assert.equal(invalid.headers.get('Access-Control-Expose-Headers'), 'Astral-Explore-Result');
   assert.deepEqual(Object.keys(invalid.body), ['error']);
-  assert.deepEqual((await f.chat(id, '空结果', { key: 'fail' })).body, invalid.body);
+  const failedReplay = await f.chat(id, '空结果', { key: 'fail' });
+  assert.deepEqual(failedReplay.body, invalid.body);
+  assert.equal(failedReplay.headers.get('Astral-Explore-Result'), 'failed');
   assert.equal(f.calls.length, 2);
   assert.equal((await f.snapshot()).body.conversations[0].messages.length, 2);
 
@@ -331,7 +372,9 @@ test('paired turns and durable idempotency protect concurrent writes, deletion a
     WHERE request_key='fail'`,
     )
     .run(Date.now() - 180_000);
-  assert.equal((await f.chat(id, '空结果', { key: 'fail' })).status, 409);
+  const interrupted = await f.chat(id, '空结果', { key: 'fail' });
+  assert.equal(interrupted.status, 409);
+  assert.equal(interrupted.headers.get('Astral-Explore-Result'), null);
   assert.equal(f.calls.length, 2);
   f.reply(() => '新提交的答复');
   assert.equal((await f.chat(id, '空结果', { key: 'fresh' })).status, 200);

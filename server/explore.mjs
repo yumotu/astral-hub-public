@@ -421,8 +421,19 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
     );
     if (bytes > maxStoredBytes) throw fail(409, '探索存储已达上限，请先移除不需要的条目。');
   }
-  function makeConversation(owner, input) {
+  function makeConversation(owner, input, requestKey) {
     return transaction(() => {
+      // Bind the original, validated input, not a mutable card title or its current messages.
+      const fingerprint = requestKey && createHash('sha256').update(encode(input)).digest('hex');
+      if (requestKey) {
+        const prior = receipt(owner, 'create', null, requestKey, fingerprint, Date.now());
+        if (prior) {
+          return {
+            status: 200,
+            conversation: conversationView(owned('conversation', owner, prior.target_id)),
+          };
+        }
+      }
       const count = sql('SELECT COUNT(*) AS count FROM explore_conversations WHERE owner=?').get(
         owner,
       ).count;
@@ -482,7 +493,16 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
         stamp,
       );
       assertCapacity(owner);
-      return conversationView(owned('conversation', owner, key));
+      if (requestKey) {
+        const now = Date.now();
+        const operation = remember(owner, 'create', key, requestKey, fingerprint, now);
+        sql('UPDATE explore_operations SET finished=? WHERE owner=? AND id=?').run(
+          now,
+          owner,
+          operation,
+        );
+      }
+      return { status: 201, conversation: conversationView(owned('conversation', owner, key)) };
     });
   }
   function makeHighlight(owner, input) {
@@ -572,7 +592,12 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
   }
   function replay(row) {
     if (!row.finished) throw fail(409, '此模型请求仍在处理中。');
-    if (row.error_status) throw fail(row.error_status, row.error_message);
+    if (row.error_status) {
+      // Expired leases are unknown, not a confirmed model failure.
+      throw Object.assign(fail(row.error_status, row.error_message), {
+        modelFailed: row.error_status !== 409,
+      });
+    }
     return JSON.parse(row.result);
   }
   async function model(owner, kind, input, messages, signal) {
@@ -651,15 +676,16 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
             429: '模型请求较多，请稍后重新提交。',
             503: '模型请求中断或尚未配置，请检查后重新提交。',
           }[status] ?? '模型未返回有效结果，请检查后重新提交。';
-        sql(`UPDATE explore_operations SET finished=?, error_status=?, error_message=?
+        const { changes } =
+          sql(`UPDATE explore_operations SET finished=?, error_status=?, error_message=?
           WHERE owner=? AND id=? AND finished IS NULL`).run(
-          Date.now(),
-          status,
-          message,
-          owner,
-          claim.operation,
-        );
-        throw fail(status, message);
+            Date.now(),
+            status,
+            message,
+            owner,
+            claim.operation,
+          );
+        throw Object.assign(fail(status, message), { modelFailed: !!changes && status !== 409 });
       }
     })();
   }
@@ -861,6 +887,14 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
             target,
           );
           sql('DELETE FROM explore_conversations WHERE owner=? AND id=?').run(owner, target);
+          // Keep recent tombstones so delayed retries cannot recreate deleted cards.
+          sql(
+            "UPDATE explore_operations SET finished=? WHERE owner=? AND kind='create' AND target_id=?",
+          ).run(Date.now(), owner, target);
+          sql(`DELETE FROM explore_operations WHERE owner=? AND kind='create' AND id IN (
+            SELECT id FROM explore_operations WHERE owner=? AND kind='create'
+            AND target_id NOT IN (SELECT id FROM explore_conversations WHERE owner=?)
+            ORDER BY finished DESC, rowid DESC LIMIT -1 OFFSET 96)`).run(owner, owner, owner);
         }
       } else if (bucket === 'highlights') {
         const row = owned('highlight', owner, target);
@@ -898,6 +932,12 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
     if (!actor?.id) throw fail(401, '请先登录账号。');
     const owner = actor.id;
     const method = req.method;
+    const readKey = () => {
+      const key = req.headers['idempotency-key'];
+      if (key !== undefined && (typeof key !== 'string' || !/^[\w.-]{1,128}$/.test(key)))
+        throw fail(400, '幂等键格式不正确。');
+      return key;
+    };
     const read = async (schema) => {
       const input = schema.safeParse(await body(req, { maxBytes: 768 * 1024 }));
       if (!input.success) {
@@ -912,7 +952,12 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
       return;
     }
     if (path === '/api/explore/conversations' && method === 'POST') {
-      json(201, { conversation: makeConversation(owner, await read(conversationInput)) });
+      const { status, conversation } = makeConversation(
+        owner,
+        await read(conversationInput),
+        readKey(),
+      );
+      json(status, { conversation });
       return;
     }
     if (path === '/api/explore/highlights' && method === 'POST') {
@@ -938,13 +983,7 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
       (path === '/api/explore/chat' || path === '/api/explore/feynman-verify')
     ) {
       const doChat = path === '/api/explore/chat';
-      const requestKey = req.headers['idempotency-key'];
-      if (
-        requestKey !== undefined &&
-        (typeof requestKey !== 'string' || !/^[\w.-]{1,128}$/.test(requestKey))
-      ) {
-        throw fail(400, '幂等键格式不正确。');
-      }
+      const requestKey = readKey();
       const input = await read(doChat ? inputs.chat : inputs.verify);
       input.byok = byok.authorize(input.byok);
       if (input.byok && (doChat ? input.text : input.explanation).includes(input.byok.apiKey)) {
@@ -957,6 +996,12 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
       try {
         const action = doChat ? chat : verify;
         json(200, await action(owner, input, requestKey, controller.signal));
+      } catch (error) {
+        if (error.modelFailed && !res.headersSent) {
+          res.setHeader('Astral-Explore-Result', 'failed');
+          res.setHeader('Access-Control-Expose-Headers', 'Astral-Explore-Result');
+        }
+        throw error;
       } finally {
         res.off('close', abort);
       }

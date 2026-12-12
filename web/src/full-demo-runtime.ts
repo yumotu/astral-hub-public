@@ -139,7 +139,7 @@ export function createFullDemoRouter(origin = 'http://localhost') {
       notification.readAt ??= new Date().toISOString();
       return json({ ok: true });
     }
-    const response = explore(path, method, body, url)
+    const response = explore(path, method, body, url, request.headers.get('Idempotency-Key'))
       ?? personal(path, method, body, url)
       ?? pi(path, method, body, url, signal)
       ?? modules(path, method, body, url);

@@ -227,11 +227,14 @@ export function createDemoExplore(): (
   method: string,
   body: Body,
   url: URL,
+  key: string | null,
 ) => Response | undefined {
   const state = initialSnapshot();
   const now = () => new Date().toISOString();
+  const creates = new Map<string, { id: string; input: string }>();
+  const chats = new Map<string, { id: string; text: string; anchorIds: string[] }>();
 
-  function createConversation(body: Body) {
+  function createConversation(body: Body, key: string | null) {
     fields(
       body,
       'relation',
@@ -251,6 +254,22 @@ export function createDemoExplore(): (
     const title = body.title === undefined ? undefined : raw(body.title, titleLimit);
     const anchor = body.anchor == null ? null : raw(body.anchor, sourceLimit);
     const importText = body.importText == null ? null : raw(body.importText, sourceLimit);
+    const input = JSON.stringify([
+      relation,
+      sourceId,
+      messageId,
+      nodeId,
+      title,
+      anchor,
+      body.sourceOffset,
+      importText,
+    ]);
+    const prior = key && creates.get(key);
+    if (prior) {
+      const conversation = find(state.conversations, prior.id);
+      if (prior.input !== input) fail(409, '此幂等键已用于其他请求。');
+      return Response.json({ conversation });
+    }
     if (state.conversations.length >= 96) fail(409, '探索卡片已达上限。');
     if (relation === 'root' ? sourceId || messageId : !sourceId) {
       fail(400, '所选卡片关系需要有效的来源。');
@@ -284,6 +303,7 @@ export function createDemoExplore(): (
       updatedAt: stamp,
     };
     state.conversations.unshift(conversation);
+    if (key) creates.set(key, { id: conversation.id, input });
     return Response.json({ conversation }, { status: 201 });
   }
 
@@ -310,12 +330,16 @@ export function createDemoExplore(): (
     return Response.json({ highlight }, { status: 201 });
   }
 
-  function chat(body: Body) {
+  function chat(body: Body, key: string | null) {
     fields(body, 'conversationId', 'text', 'byok');
     const conversationId = id(body.conversationId);
     const text = raw(body.text, questionLimit);
     if (body.byok !== undefined) fail(400, '演示模式仅使用本地仿真模型。');
+    const prior = key && chats.get(key);
+    if (prior && (prior.id !== conversationId || prior.text !== text))
+      fail(409, '此幂等键已用于其他请求。');
     const conversation = find(state.conversations, conversationId);
+    if (prior) return Response.json({ conversation, anchorIds: prior.anchorIds });
     const nodes = relevantNodes(state.mindNodes, `${text}\n${conversation.anchor ?? ''}`);
     const reference = nodes.length
       ? `可以从「${nodes.map(({ label }) => label).join('、')}」这些知识锚点入手。`
@@ -333,7 +357,9 @@ export function createDemoExplore(): (
     }
     conversation.messages = messages;
     conversation.updatedAt = stamp;
-    return Response.json({ conversation, anchorIds: nodes.map(({ id }) => id) });
+    const anchorIds = nodes.map(({ id }) => id);
+    if (key) chats.set(key, { id: conversationId, text, anchorIds });
+    return Response.json({ conversation, anchorIds });
   }
 
   function verify(body: Body) {
@@ -397,6 +423,8 @@ export function createDemoExplore(): (
         fail(409, '此卡片仍有衍生卡片或摘录。');
       }
       state.conversations = state.conversations.filter(({ id }) => id !== target);
+      for (const [key, item] of chats) if (item.id === target) chats.delete(key);
+      for (const item of creates.values()) if (item.id === target) item.input = '';
     } else if (bucket === 'highlights') {
       const highlight = find(state.highlights, target);
       if (patch) fields(body, 'quote');
@@ -418,14 +446,15 @@ export function createDemoExplore(): (
     return Response.json({ ok: true });
   }
 
-  return (path, method, body, _url) => {
+  return (path, method, body, _url, key) => {
     if (path !== prefix && !path.startsWith(prefix + '/')) return undefined;
     try {
       if (path === prefix && method === 'GET') return Response.json(state);
       if (method === 'POST') {
-        if (path === prefix + '/conversations') return createConversation(body);
+        if (key !== null && !/^[\w.-]{1,128}$/.test(key)) fail(400, '幂等键格式不正确。');
+        if (path === prefix + '/conversations') return createConversation(body, key);
         if (path === prefix + '/highlights') return createHighlight(body);
-        if (path === prefix + '/chat') return chat(body);
+        if (path === prefix + '/chat') return chat(body, key);
         if (path === prefix + '/feynman-verify') return verify(body);
       }
       if (method === 'PATCH' || method === 'DELETE') {

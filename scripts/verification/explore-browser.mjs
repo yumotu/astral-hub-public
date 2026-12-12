@@ -15,6 +15,7 @@ const token = 'explore-synthetic-admin-' + randomUUID();
 const byokBase = 'https://explore-fixture.example.test/v1';
 const byokKey = 'explore-synthetic-byok-' + randomUUID();
 const modelCalls = [];
+const aiLimits = {};
 const lessonCalls = [];
 const transfers = [];
 const fixture = learningFixture();
@@ -54,6 +55,7 @@ try {
     startFocusRadar: false,
     startInvestmentScheduler: false,
     notifications: { start: false },
+    aiLimits,
     aiConfig: {
       apiKey: 'synthetic-system-key',
       model: 'deepseek-flash',
@@ -645,6 +647,98 @@ try {
     '/api/explore/conversations',
   ]);
   assert.equal(modelCalls.length, callsBeforeStarters);
+  // First persist each action in the real isolated SQLite database, then lose its HTTP reply.
+  for (const mobile of [true, false]) {
+    const label = mobile ? 'mobile' : 'desktop';
+    const { page: reader, context } = await open(
+      mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 }, mobile,
+    );
+    const keys = { conversations: [], chat: [] };
+    reader.on('request', request => {
+      const kind = new URL(request.url()).pathname.split('/').at(-1);
+      if (request.method() === 'POST' && Object.hasOwn(keys, kind))
+        keys[kind].push(request.headers()['idempotency-key']);
+    });
+    const name = '重试验收-' + label;
+    const form = reader.getByRole('dialog', { name: '导入文献' });
+    const openImport = () => reader.getByRole('button', { name: '导入文献' }).first().click();
+    const submit = () => form.getByRole('button', { name: '导入', exact: true }).click();
+    await openImport();
+    const fields = [form.getByLabel('文献标题'), form.getByLabel('文献原文'), form.getByRole('checkbox')];
+    await fields[0].fill(name);
+    await fields[1].fill(article);
+    await fields[2].check();
+    const gate = Promise.withResolvers();
+    const committed = Promise.withResolvers();
+    await reader.route('**/api/explore/conversations', async route => {
+      const response = await route.fetch();
+      committed.resolve(response.status());
+      await gate.promise;
+      await route.fulfill({ status: 503, json: { error: '合成导入回执中断' } });
+    }, { times: 1 });
+    try {
+      await submit();
+      assert.equal(await committed.promise, 201);
+      for (const field of fields) assert.ok(await field.isDisabled(), '提交期间不可改动原稿');
+      await reader.keyboard.press('Escape');
+      assert.ok(await form.isVisible());
+      await reader.screenshot({ path: join(output, label + '-import-pending.png') });
+    } finally {
+      gate.resolve();
+    }
+    await form.getByText('合成导入回执中断').waitFor();
+    await form.getByRole('button', { name: '取消' }).click();
+    await openImport();
+    assert.equal(await fields[0].inputValue(), name);
+    assert.equal(await fields[1].inputValue(), article);
+    assert.ok(await fields[2].isChecked());
+    const recovered = reader.waitForResponse('**/api/explore/conversations');
+    await submit();
+    assert.equal((await recovered).status(), 200);
+    await title(reader, name).waitFor();
+    assert.ok(keys.conversations[0]);
+    assert.deepEqual(keys.conversations, [keys.conversations[0], keys.conversations[0]]);
+    const stored = async () => (await api('/explore')).conversations.filter(c => c.title === name);
+    const rows = await stored();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].importText, article);
+    assert.equal(rows[0].relation, 'divergent');
+
+    const input = card(reader).getByRole('textbox', { name: '探索问题' });
+    const send = () => card(reader).getByRole('button', { name: '发送探索问题' }).click();
+    const startCalls = modelCalls.length;
+    const prompt = '请核对重试边界-' + label;
+    await input.fill(prompt);
+    aiLimits.perMinute = 0;
+    await send();
+    await reader.getByText('模型请求较多，请稍后重新提交。').waitFor();
+    assert.equal(await input.inputValue(), prompt);
+    assert.equal(modelCalls.length, startCalls);
+    aiLimits.perMinute = 20;
+    let delivered;
+    await reader.route('**/api/explore/chat', async route => {
+      delivered = (await route.fetch()).status();
+      await route.fulfill({ status: 503, json: { error: '合成对话回执中断' } });
+    }, { times: 1 });
+    await send();
+    await reader.getByText('合成对话回执中断').waitFor();
+    assert.equal(delivered, 200);
+    assert.equal(await input.inputValue(), prompt);
+    assert.equal(modelCalls.length, startCalls + 1);
+    await send();
+    await reader.waitForFunction(() => document.querySelector('.explore-composer textarea')?.value === '');
+    assert.equal(keys.chat.length, 3);
+    assert.ok(keys.chat.every(Boolean));
+    assert.notEqual(keys.chat[0], keys.chat[1]);
+    assert.equal(keys.chat[1], keys.chat[2]);
+    assert.equal(modelCalls.length, startCalls + 1);
+    const [saved] = await stored();
+    assert.equal(saved.messages.length, rows[0].messages.length + 2);
+    assert.equal(saved.messages.at(-2).text, prompt);
+    await reader.screenshot({ path: join(output, label + '-recovered.png') });
+    await context.close();
+    console.log(label, 'import 201→200, model 429→new request→lost reply→same request, one stored turn');
+  }
   for (const target of [page, phone]) {
     assert.equal(await target.getByRole('button', { name: /思维宇宙|费曼|星图/ }).count(), 0);
   }
