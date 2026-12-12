@@ -1211,9 +1211,12 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     if (item.sourceRef.type !== 'task') sourceTrigger.current = trigger;
     switch (item.sourceRef.type) {
       case 'mail':
+        props.onNavigate?.('mail');
+        break;
       case 'explore':
       case 'learning':
-        props.onNavigate?.(item.sourceRef.type);
+        if (props.onOpenRecord && id) props.onOpenRecord(item.sourceRef.type, id);
+        else props.onNavigate?.(item.sourceRef.type);
         break;
       case 'memory':
         setDetail({

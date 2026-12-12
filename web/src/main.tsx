@@ -219,6 +219,10 @@ function Workspace({
   );
   const mobilePreview = new URLSearchParams(location.search).get('mobile') === '1';
   const [followRequest, setFollowRequest] = useState<SuperAgentFollowRequest>();
+  const [recordTarget, setRecordTarget] = useState<{ page: 'explore' | 'learning'; id: string }>();
+  useEffect(() => {
+    if (recordTarget && recordTarget.page !== page) setRecordTarget(undefined);
+  }, [recordTarget, page]);
   const isConversationPage = page === 'pi' || page === 'superagent' || page === 'focus-radar';
   const investmentScope = JSON.stringify([serverIdentity(settings), session?.user.id || 'guest']);
   const pageHistory = useRef<ShellPage[]>([]);
@@ -618,6 +622,10 @@ function Workspace({
       setFollowRequest(followRequest);
     },
     onNavigate: navigate,
+    onOpenRecord: (page: 'explore' | 'learning', id: string) => {
+      setRecordTarget({ page, id });
+      navigate(page);
+    },
     onNotice: setNotice,
     onOpenSource: openFocusRadarSource,
     onOpenTask: openSubagentConversation,
@@ -1110,6 +1118,7 @@ function Workspace({
                   <ExplorePage
                     settings={settings}
                     scope={scope}
+                    initialConversationId={recordTarget?.page === 'explore' ? recordTarget.id : undefined}
                     connected={!!session && !!status}
                     onTheme={toggleTheme}
                     themeLabel={appearance === 'dark' ? '切换为浅色主题' : '切换为深色主题'}

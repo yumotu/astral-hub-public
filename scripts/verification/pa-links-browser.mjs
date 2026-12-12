@@ -1,0 +1,116 @@
+// Verify PA links against real local records, with no model or remote service.
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromePath, loadChromium, signInContext, startOfflineApp } from './offline-app.mjs';
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const distDir = resolve(process.argv[2] || join(repoRoot, 'dist'));
+const output = resolve(process.argv[3] || '/tmp/astral-pa-links');
+await mkdir(output, { recursive: true });
+const chromium = await loadChromium();
+const browser = await chromium.launch({ executablePath: chromePath, headless: true });
+const results = [];
+try {
+  for (const [width, height] of [
+    [1280, 800],
+    [390, 844],
+  ]) {
+    const app = await startOfflineApp({ repoRoot, distDir, tag: 'pa-links' });
+    const mobile = width < 600;
+    const context = await browser.newContext({
+      viewport: { width, height },
+      isMobile: mobile,
+      hasTouch: mobile,
+    });
+    const errors = [];
+    const external = [];
+    async function api(path, method = 'GET', body) {
+      const response = await fetch(app.server + '/api' + path, {
+        method,
+        headers: { Authorization: 'Bearer ' + app.owner.token, 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      assert.ok(response.ok, method + ' ' + path + ' returned ' + response.status);
+      if (response.status !== 204) return response.json();
+    }
+    try {
+      for (const title of ['关于行星的笔记', '有关恒星的记录']) {
+        await api('/explore/conversations', 'POST', {
+          title,
+          relation: 'root',
+          importText: '合成资料 · ' + title,
+        });
+      }
+      const { conversations } = await api('/explore');
+      const [first, second] = conversations;
+      assert.notEqual(first.id, second.id);
+      await signInContext(context, { ...app, theme: mobile ? 'dark' : 'light' });
+      const page = await context.newPage();
+      page.setDefaultTimeout(8000);
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.route(/^https?:/, (route) => {
+        const url = new URL(route.request().url());
+        if (url.origin === app.server) return route.continue();
+        external.push(url.origin);
+        return route.abort();
+      });
+      const nav = page.locator(mobile ? '.mobile-bottom-nav' : 'aside.sidebar');
+      const go = (name) => nav.getByRole('button', { name }).click();
+      const pa = page.locator('.pa-conversation');
+      async function query(kind, question) {
+        await pa.getByRole('textbox', { name: '给 Personal Agent 写消息' }).fill(question);
+        await pa.getByRole('button', { name: '发送消息' }).click();
+        const links = pa.locator('[data-query="' + kind + '"] .pa-inline button');
+        await links.nth(1).waitFor();
+        return links;
+      }
+      async function capture(name) {
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await page.screenshot({
+          path: join(output, width + '-' + name + '.png'),
+          animations: 'disabled',
+        });
+      }
+      await page.goto(app.server);
+      await pa.waitFor();
+      const active = page.locator('.explore-card[data-role="active"]');
+      const heading = active.locator('#explore-card-title');
+      await go(/^探索$/);
+      await heading.waitFor();
+      assert.equal(await heading.innerText(), first.title);
+      await go(/^星屿(?:，|$)/);
+      const links = await query('explore', '查看探索记录');
+      assert.equal(await links.nth(1).locator('strong').innerText(), second.title);
+      await links.nth(1).click();
+      await heading.waitFor();
+      assert.equal(await heading.innerText(), second.title);
+      await capture('exact-explore');
+      await go(/^星屿(?:，|$)/);
+      const stale = await query('explore', '查看探索记录');
+      await api('/explore/conversations/' + first.id, 'DELETE');
+      await stale.first().click();
+      await active.getByText(/这条探索记录已删除或不可用/).waitFor();
+      assert.equal(await heading.count(), 0);
+      await capture('missing-explore');
+      await active.getByRole('button', { name: '打开最近的卡片' }).click();
+      await heading.waitFor();
+      assert.equal(await heading.innerText(), second.title);
+      await go(/^星屿(?:，|$)/);
+      await go(/^探索$/);
+      await heading.waitFor();
+      assert.equal(await heading.innerText(), second.title);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(external, []);
+      results.push({ width, height, explore: ['exact', 'missing', 'return'], errors, external });
+    } finally {
+      await context.close();
+      await app.close();
+    }
+  }
+} finally {
+  await browser.close();
+  await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2));
+}
+console.log(JSON.stringify(results));

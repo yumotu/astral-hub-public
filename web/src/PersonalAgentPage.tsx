@@ -30,6 +30,7 @@ export type PersonalAgentPageProps = {
   onAssistant: () => void;
   onLegacy: () => void;
   onNavigate?: (page: ShellPage) => void;
+  onOpenRecord?: (page: 'explore' | 'learning', id: string) => void;
   onNotice?: (message: string) => void;
   onOpenSource?: (item: FocusRadarItem) => void;
   onOpenTask?: (conversationId: string, origin?: 'server' | 'computer' | 'remote' | 'dph') => void;

@@ -33,6 +33,7 @@ import './explore.css';
 export type ExplorePageProps = {
   settings: Settings;
   scope: string;
+  initialConversationId?: string;
   connected?: boolean;
   onTheme: () => void;
   themeLabel: string;
@@ -234,10 +235,19 @@ function ExploreOverlay({
 
 type ModelAttempt = { value: string; byok: ExploreByok | null; id: string };
 
-function ExploreSession({ scope, settings, onTheme, themeLabel, connected }: ExplorePageProps) {
+function ExploreSession({
+  scope,
+  settings,
+  onTheme,
+  themeLabel,
+  connected,
+  initialConversationId,
+}: ExplorePageProps) {
   const [snapshot, setSnapshot] = useState(EMPTY);
   const activeKey = 'astral.explore.active:' + scope;
+  const requested = useRef(initialConversationId);
   const [selection, setSelection] = useState<ActiveSelection | undefined>(() => {
+    if (requested.current) return { id: requested.current, focus: 'reading' };
     try {
       const id = sessionStorage.getItem(activeKey);
       return id ? { id } : undefined;
@@ -281,9 +291,10 @@ function ExploreSession({ scope, settings, onTheme, themeLabel, connected }: Exp
   const online = browserConnected && !!connected;
   const onlineRef = useRef(online);
   onlineRef.current = online;
-  const active =
-    snapshot.conversations.find((conversation) => conversation.id === selection?.id) ??
-    snapshot.conversations[0];
+  const exact = snapshot.conversations.find((conversation) => conversation.id === selection?.id);
+  // A stale PA link must not silently open a different record.
+  const missingTarget = requested.current && selection?.id === requested.current && !exact;
+  const active = missingTarget ? undefined : (exact ?? snapshot.conversations[0]);
   useEffect(() => {
     if (!active) return;
     try {
@@ -328,7 +339,10 @@ function ExploreSession({ scope, settings, onTheme, themeLabel, connected }: Exp
       );
       signal.throwIfAborted();
       setSnapshot({ conversations, highlights });
-      if (!conversations.some(({ id }) => id === selectedRef.current)) {
+      if (
+        (!requested.current || requested.current !== selectedRef.current) &&
+        !conversations.some(({ id }) => id === selectedRef.current)
+      ) {
         selectedRef.current = conversations[0]?.id;
         setSelection(selectedRef.current ? { id: selectedRef.current } : undefined);
       }
@@ -950,6 +964,22 @@ function ExploreSession({ scope, settings, onTheme, themeLabel, connected }: Exp
                 <p>{loadError}</p>
                 {refreshButton}
               </div>
+            ) : missingTarget ? (
+              <>
+                <p role="status">这条探索记录已删除或不可用。</p>
+                <div className="explore-empty-actions">
+                  {snapshot.conversations.length > 0 && (
+                    <button
+                      type="button"
+                      className="explore-button"
+                      onClick={() => activate(snapshot.conversations[0].id)}
+                    >
+                      打开最近的卡片
+                    </button>
+                  )}
+                  {refreshButton}
+                </div>
+              </>
             ) : undefined
           }
         />
