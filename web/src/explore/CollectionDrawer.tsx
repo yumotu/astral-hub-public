@@ -1,7 +1,12 @@
-import { useMemo, useRef, useState } from 'react';
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Copy, Download, NotebookText, X } from 'lucide-react';
 import { treeRows } from './ExploreTreeRail';
-import { collectionMarkdown, suggestedInsight, type Destination, type Receipt } from './collection';
+import {
+  prepareCollectionExport,
+  suggestedInsight,
+  type Destination,
+  type Receipt,
+} from './collection';
 import {
   adoptSuggestion,
   editInsight,
@@ -134,28 +139,6 @@ export function CollectionDrawer({
     setDiscarding(false);
   }
 
-  async function exportNotes(copy: boolean) {
-    const markdown = collectionMarkdown(selected, highlights);
-    try {
-      if (copy) {
-        await navigator.clipboard.writeText(markdown);
-        setLocalMessage('Markdown 已复制');
-      } else {
-        const link = document.createElement('a');
-        const url = URL.createObjectURL(
-          new Blob([markdown], { type: 'text/markdown;charset=utf-8' }),
-        );
-        link.href = url;
-        link.download = '探索笔记.md';
-        link.click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 30000);
-        setLocalMessage('已请求下载 Markdown');
-      }
-    } catch {
-      setLocalMessage(copy ? '无法复制，请允许剪贴板访问或下载文件。' : '无法下载，请尝试复制。');
-    }
-  }
-
   async function sync(checkId?: string) {
     if ((checkId ? busy || !online || invalid || discarding : disabled) || lock.current) return;
     const work: Destination[] = checkId ? ['lesson'] : targets;
@@ -279,29 +262,7 @@ export function CollectionDrawer({
             已选卡片发生变化，请重新勾选。
           </p>
         )}
-        <small>
-          {selected.length
-            ? '导出完整原文、引用、卡内对话（含继承轮次）和摘录。'
-            : '请至少选择一张卡片。'}
-        </small>
-        <div className="explore-collection-row">
-          <button
-            className="explore-button"
-            type="button"
-            disabled={missing || !selected.length}
-            onClick={() => void exportNotes(false)}
-          >
-            <Download size={15} /> 下载 Markdown
-          </button>
-          <button
-            className="explore-button"
-            type="button"
-            disabled={missing || !selected.length}
-            onClick={() => void exportNotes(true)}
-          >
-            <Copy size={15} /> 复制 Markdown
-          </button>
-        </div>
+        <MarkdownExport selected={selected} highlights={highlights} missing={missing} />
         <label>
           核心洞见
           <textarea
@@ -464,3 +425,154 @@ export function CollectionDrawer({
     </section>
   );
 }
+
+// Export controls are local to the open drawer and never modify the insight or sync targets.
+const MarkdownExport = memo(function MarkdownExport({
+  selected,
+  highlights,
+  missing,
+}: {
+  selected: Conversation[];
+  highlights: Highlight[];
+  missing: boolean;
+}) {
+  const id = useId();
+  const [excerptsOnly, setExcerptsOnly] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const [message, setMessage] = useState('');
+  const [copying, setCopying] = useState('');
+  const toggle = useRef<HTMLButtonElement>(null);
+  const operation = useRef(0);
+  const plan = useMemo(
+    () => prepareCollectionExport(selected, highlights, excerptsOnly),
+    [selected, highlights, excerptsOnly],
+  );
+  const disabled = missing || !plan.cardCount;
+  useLayoutEffect(() => {
+    setMessage('');
+    return () => {
+      // A clipboard permission prompt can outlive the selection or drawer.
+      operation.current++;
+    };
+  }, [plan, missing]);
+
+  async function exportNotes(copy: boolean) {
+    if (disabled || (copy && copying)) return;
+    const current = ++operation.current;
+    setMessage('');
+    try {
+      const markdown = plan.markdown();
+      if (!markdown) return;
+      if (copy) {
+        setCopying(plan.filename);
+        await navigator.clipboard.writeText(markdown);
+        if (current === operation.current) setMessage('Markdown 已复制');
+      } else {
+        const link = document.createElement('a');
+        const url = URL.createObjectURL(
+          new Blob([markdown], { type: 'text/markdown;charset=utf-8' }),
+        );
+        link.href = url;
+        link.download = plan.filename;
+        window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+        link.click();
+        setMessage('已请求下载 Markdown');
+      }
+    } catch {
+      if (current === operation.current)
+        setMessage(copy ? '无法复制，请允许剪贴板访问或下载文件。' : '无法下载，请尝试复制。');
+    } finally {
+      if (copy) setCopying('');
+    }
+  }
+
+  return (
+    <div
+      className="explore-export"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && preview && !disabled) {
+          event.preventDefault();
+          event.stopPropagation();
+          setPreview(false);
+          toggle.current?.focus();
+        }
+      }}
+    >
+      <div className="explore-collection-row">
+        <div className="explore-export-modes" role="radiogroup" aria-label="Markdown 导出范围">
+          <label className="explore-check">
+            <input
+              type="radio"
+              name={id}
+              checked={!excerptsOnly}
+              onChange={() => setExcerptsOnly(false)}
+            />
+            完整笔记
+          </label>
+          <label className="explore-check">
+            <input
+              type="radio"
+              name={id}
+              checked={excerptsOnly}
+              onChange={() => setExcerptsOnly(true)}
+            />
+            仅摘录
+          </label>
+        </div>
+        <button
+          type="button"
+          ref={toggle}
+          className="explore-button"
+          disabled={disabled}
+          aria-expanded={preview && !disabled}
+          aria-controls={preview && !disabled ? id : undefined}
+          aria-label={preview && !disabled ? '收起 Markdown 预览' : '预览 Markdown'}
+          onClick={() => setPreview(!preview)}
+        >
+          {preview && !disabled ? '收起' : '预览'}
+        </button>
+      </div>
+      <small aria-live="polite">
+        {missing ? (
+          '请重新勾选后再导出。'
+        ) : !selected.length ? (
+          '请至少选择一张卡片。'
+        ) : !excerptsOnly ? (
+          '导出卡名、完整原文、引用、卡内对话（含继承轮次）和摘录。'
+        ) : !plan.cardCount ? (
+          '所选卡片暂无摘录。可先划词加入待消化，或改选其他卡片。'
+        ) : (
+          <>
+            共 {plan.excerptCount} 条摘录，按知识树顺序给 {plan.cardCount}{' '}
+            张有摘录的卡片编号。不含卡名、原文、锚点和对话（含继承轮次）。
+          </>
+        )}
+      </small>
+      {preview && !disabled && (
+        <pre id={id} tabIndex={0} role="region" aria-label="Markdown 预览">
+          {plan.markdown()}
+        </pre>
+      )}
+      <div className="explore-collection-row">
+        <button
+          className="explore-button"
+          type="button"
+          disabled={disabled}
+          onClick={() => void exportNotes(false)}
+        >
+          <Download size={15} /> 下载 Markdown
+        </button>
+        <button
+          className="explore-button"
+          type="button"
+          disabled={disabled || !!copying}
+          onClick={() => void exportNotes(true)}
+        >
+          <Copy size={15} /> 复制 Markdown
+        </button>
+      </div>
+      {copying && <small role="status">正在复制《{copying}》，请等待剪贴板响应。</small>}
+      {message && <small role="status">{message}</small>}
+    </div>
+  );
+});
