@@ -66,7 +66,7 @@ import { ComputerAssistantView } from './ComputerAssistantView';
 import { useAssistantComputers, type ComputerTarget } from './assistant-computers';
 import { assistantTargetStorageKey } from '../../shared/assistant-target.mjs';
 import { serverIdentity } from './session';
-import { commandMenu, completeCommand, type PiCommand, type PiSkill } from './pi-commands';
+import { commandMenu, insertPiCommand, type PiCommand, type PiSkill } from './pi-commands';
 import { usePiTasks, taskPending, taskLabel, type PiTask } from './pi-tasks';
 import { useMessageOutbox } from './message-outbox';
 import { MessageOutbox } from './MessageOutbox';
@@ -855,7 +855,13 @@ function ServerPiPage({
   const [commandIndex, setCommandIndex] = useState(0),
     [commandDismissed, setCommandDismissed] = useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const menu = commandMenu(input, commands, availableSkills, session?.user.role === 'owner');
+  const [picker, setPicker] = useState<{
+    query: '/' | '/skill ';
+    start: number;
+    end: number;
+    direction: HTMLTextAreaElement['selectionDirection'];
+  } | null>(null);
+  const menu = commandMenu(picker?.query ?? input, commands, availableSkills, session?.user.role === 'owner');
   const menuOpen = !commandDismissed && menu.kind !== null;
   const matchingCommands = menuOpen ? menu.items : [];
   const selectedCommand = Math.min(commandIndex, Math.max(0, matchingCommands.length - 1));
@@ -890,14 +896,59 @@ function ServerPiPage({
   useEffect(() => {
     setCommandIndex(0);
     setCommandDismissed(false);
-  }, [input]);
+    setPicker(null);
+  }, [input, messageScopeKey, computerTarget, driver]);
+  function closeCommands(restore = true) {
+    setCommandDismissed(true);
+    setPicker(null);
+    const area = composer.current;
+    if (restore && area && picker) {
+      area.focus({ preventScroll: true });
+      area.setSelectionRange(picker.start, picker.end, picker.direction);
+    }
+  }
+  useBackLayer(menuOpen && !!picker, closeCommands, 70);
+  useEffect(() => {
+    if (!picker) return;
+    const outside = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Element) ||
+          target.closest('#pi-command-menu, [aria-label="打开Pi命令"]') ||
+          (target === composer.current && event.type === 'focusin')) return;
+      closeCommands(false);
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+    };
+  }, [picker]);
   useEffect(() => {
     document.getElementById(`pi-command-${commandIndex}`)?.scrollIntoView({ block: 'nearest' });
   }, [commandIndex]);
   function chooseCommand(command: PiCommand) {
-    setInput(completeCommand(command));
+    if (picker && command.name === 'skill') {
+      setPicker({ ...picker, query: '/skill ' });
+      setCommandIndex(0);
+      composer.current?.focus();
+      return;
+    }
+    const area = composer.current;
+    const insertion = insertPiCommand(command, input, !!picker, area?.maxLength);
+    if (!insertion) {
+      closeCommands();
+      setError('插入命令后会超过输入长度上限。草稿已保留，请缩短后重试。');
+      return;
+    }
+    setPicker(null);
+    setInput(insertion.value);
     pending.current = null;
-    composer.current?.focus();
+    area?.focus();
+    requestAnimationFrame(() => {
+      if (area && composer.current === area && area.value === insertion.value)
+        area.setSelectionRange(insertion.caret, insertion.caret);
+    });
   }
   async function refreshProjects() {
     const r = await api<{ projects: ServerProject[] }>(settings, '/pi/projects');
@@ -1717,9 +1768,16 @@ function ServerPiPage({
       }
     outbox.confirm([...ids]);
   }, [outboxRows, tasks, outbox]);
+  // A fork may finish after typing, staging files, or leaving and returning
+  // to this conversation. Only switch away from the original visit.
+  const activeVisit = useRef(0);
+  const switchLatest = useRef(switchConversation);
+  useLayoutEffect(() => { switchLatest.current = switchConversation; });
+  useLayoutEffect(() => { activeVisit.current += 1; }, [messageScopeKey, canFindMessages]);
   async function forkMessage(turn: PiTurn, position: 'before' | 'after') {
     if (branchInFlight.current || uploading || manualCompacting) return;
     branchInFlight.current = true;
+    const visit = activeVisit.current;
     const source = conversation,
       attemptKey = `${source}:${turn.id}:${position}`;
     const id = branchAttempts.current.get(attemptKey) || crypto.randomUUID();
@@ -1739,12 +1797,14 @@ function ServerPiPage({
         access: r.conversation.access || 'read',
       });
       branchAttempts.current.delete(attemptKey);
-      if (alive.current && currentConversation.current === source) {
-        switchConversation(id, r.conversation.projectId || '', r.conversation.access || 'read');
-        setTimeout(() => composer.current?.focus(), 0);
+      if (alive.current && currentConversation.current === source && activeVisit.current === visit && !uploadBusy.current) {
+        switchLatest.current(id, r.conversation.projectId || '', r.conversation.access || 'read');
+        setTimeout(() => {
+          if (alive.current && currentConversation.current === id) composer.current?.focus();
+        }, 0);
       }
     } catch (e) {
-      if (alive.current && currentConversation.current === source) setError((e as Error).message);
+      if (alive.current && currentConversation.current === source && activeVisit.current === visit) setError((e as Error).message);
     } finally {
       branchInFlight.current = false;
       if (alive.current) setForking('');
@@ -2726,7 +2786,7 @@ function ServerPiPage({
               if (menuOpen && e.key === 'Escape') {
                 e.preventDefault();
                 e.stopPropagation();
-                setCommandDismissed(true);
+                closeCommands();
                 return;
               }
               if (matchingCommands.length) {
@@ -2750,7 +2810,14 @@ function ServerPiPage({
               <>
                 {todo && <TodoDropdown key={`todo:${conversation}`} items={todo.items} />}
                 {menuOpen && (
-                  <div className="pi-command-menu" id="pi-command-menu">
+                  <div className="pi-command-menu" id="pi-command-menu" onKeyDown={(event) => {
+                    if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      closeCommands();
+                      composer.current?.focus();
+                    }
+                  }}>
                     <div className="pi-command-heading" aria-hidden="true">
                       <b>{menu.kind === 'skills' ? '技能' : '命令'}</b>
                       <small>↑↓ 选择 · Tab / ↵ 插入 · Esc 关闭</small>
@@ -2898,8 +2965,13 @@ function ServerPiPage({
               }
               attachmentTitle={`上传图片、PDF或文件，也可直接粘贴或拖到聊天窗口。${attachmentSizeMessage}`}
               commands={() => {
-                setInput('/');
-                composer.current?.focus();
+                if (picker) return closeCommands();
+                const area = composer.current;
+                if (!area) return;
+                setPicker({ query: '/', start: area.selectionStart, end: area.selectionEnd, direction: area.selectionDirection });
+                setCommandDismissed(false);
+                setCommandIndex(0);
+                area.focus();
                 if (!generating) void inspect().catch(() => {});
               }}
               commandsDisabled={busy}
