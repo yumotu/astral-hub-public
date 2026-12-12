@@ -40,6 +40,7 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
     );
   assert.equal(jobs.find((j) => j.name === 'app-entry').outputOnly, true);
   assert.equal(jobs.find((j) => j.name === 'explore-memory-link').outputOnly, false);
+  assert.equal(plan(['plans']).find((j) => j.name === 'agenda-calendar-export').outputOnly, false);
 });
 
 test('the runner preserves argument order, protects dist and refuses to mix earlier results', (t) => {

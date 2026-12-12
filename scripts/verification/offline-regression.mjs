@@ -59,7 +59,14 @@ const suites = {
     'workbench-acceptance',
   ],
   inbox: ['notification-actions', 'notification-recovery', 'app-entry', 'mail-compose-draft'],
-  plans: ['agenda-draft', 'agenda-find', 'agenda-limit', 'cycle-editor', 'cycle-receipts'],
+  plans: [
+    'agenda-draft',
+    'agenda-find',
+    'agenda-limit',
+    'agenda-calendar-export',
+    'cycle-editor',
+    'cycle-receipts',
+  ],
   electron: ['workbench-first-screen-electron'],
 };
 const outputOnly = new Set([
