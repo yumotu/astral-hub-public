@@ -118,8 +118,16 @@ function createWorkbenchDemo(): Route {
     if (path === base + '/projects' && method === 'POST') {
       const input = projectProgressCreate.safeParse(body);
       if (!input.success) return fail(400, '请输入有效的项目名称。');
+      const { name, requestId } = input.data;
+      const existing = requestId && projects.find(item => item.id === requestId);
+      if (existing) {
+        if (existing.source !== 'manual' || existing.name !== name) return fail(409, '此创建编号已用于其他项目。');
+        return json({ project: expose(existing) });
+      }
+      if (projects.filter(item => item.source === 'manual').length >= 100)
+        return fail(409, '当前账号已达到手工项目上限。');
       const project: Project = {
-        ...input.data, id: uid(), source: 'manual', configured: true, revision: 1,
+        name, id: requestId ?? uid(), source: 'manual', configured: true, revision: 1,
         version: '', commit: '', nextStep: '', stages: [],
       };
       projects.unshift(project);

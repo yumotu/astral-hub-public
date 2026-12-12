@@ -172,15 +172,22 @@ export function createProjectProgress(db, { targets, now = Date.now }) {
   }
 
   function create(actor, input) {
-    const { name } = projectProgressCreate.parse(input);
-    const identity = { id: randomUUID(), name, source: 'manual' };
+    const { name, requestId } = projectProgressCreate.parse(input);
+    // A manual project's UUID and immutable name are its creation receipt. Older callers
+    // still get a new server-generated ID for every request.
+    const identity = { id: requestId ?? randomUUID(), name, source: 'manual' };
     return transaction(() => {
+      const existing = requestId && projectById.get(actor.id, requestId);
+      if (existing) {
+        if (existing.source !== 'manual' || existing.name !== name) throw fail(409, '此创建编号已用于其他项目。');
+        return { project: view(actor, identity), replayed: true };
+      }
       const count = db.prepare(
         "SELECT count(*) AS count FROM assistant_progress_projects WHERE owner=? AND source='manual'",
       ).get(actor.id).count;
       if (count >= 100) throw fail(409, '当前账号已达到手工项目上限。');
       insertProject.run(actor.id, identity.id, name, identity.source, JSON.stringify(initialProgress));
-      return view(actor, identity);
+      return { project: view(actor, identity), replayed: false };
     });
   }
 
@@ -271,7 +278,8 @@ export function createProjectProgress(db, { targets, now = Date.now }) {
       return true;
     }
     if (url.pathname === base + '/projects' && req.method === 'POST') {
-      json(201, { project: create(actor, await body(req)) });
+      const { project, replayed } = create(actor, await body(req));
+      json(replayed ? 200 : 201, { project });
       return true;
     }
     if (url.pathname === base + '/captures' && req.method === 'POST') {

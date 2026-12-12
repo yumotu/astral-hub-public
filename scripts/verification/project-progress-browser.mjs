@@ -11,6 +11,7 @@ const [dist, output] = process.argv.slice(2).filter(arg => !arg.startsWith('--')
 if (!dist || !output) throw new Error('用法：node project-progress-browser.mjs <临时构建目录> <证据目录> [--demo|--live]');
 const demo = process.argv.includes('--demo');
 const live = process.argv.includes('--live');
+const races = process.argv.includes('--races');
 if (demo && live) throw new Error('交互 Demo 只使用 Mock。');
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const endpoint = '/api/assistant/project-progress';
@@ -81,7 +82,7 @@ function createMock(mode) {
     handle(method, url, body) {
       if (url.pathname === endpoint && method === 'GET') return { json: { projects: projects.map(expose) } };
       if (url.pathname === endpoint + '/projects' && method === 'POST') {
-        const project = { ...available, id: randomUUID(), name: body.name, source: 'manual', configured: true, revision: 1 };
+        const project = { ...available, id: body.requestId ?? randomUUID(), name: body.name, source: 'manual', configured: true, revision: 1 };
         projects.push(project);
         return { status: 201, json: { project: expose(project) } };
       }
@@ -148,6 +149,9 @@ try {
     await page.waitForEvent('close', { timeout: 0 });
   } else if (live) {
     await verifyLive();
+    await verifyRaces();
+  } else if (races) {
+    await verifyRaces();
   } else {
     for (const [width, height] of screens) {
       for (const theme of themes) {
@@ -155,7 +159,7 @@ try {
       }
     }
   }
-  if (!demo) await writeFile(resolve(output, live ? 'live-results.json' : 'mock-results.json'), JSON.stringify(results, null, 2));
+  if (!demo) await writeFile(resolve(output, live ? 'live-results.json' : races ? 'race-results.json' : 'mock-results.json'), JSON.stringify(results, null, 2));
 } finally {
   await browser?.close();
   await app.close();
@@ -603,4 +607,123 @@ async function verifyLiveCaptures() {
   } finally {
     await captureApp.close();
   }
+}
+
+async function verifyRaces() {
+  const errors = [];
+  for (const mode of ['captures', 'edit', 'removed', 'mismatched', 'create']) {
+    for (const width of [1360, 375]) {
+      const instance = await startOfflineApp({ repoRoot, distDir: resolve(dist), tag: 'project-race' });
+      const request = liveRequests(instance, []);
+      let view;
+      try {
+        const { project: original } = await request(endpoint + '/projects', 'POST', { name: 'Zulu' }, 201);
+        await request(endpoint + '/captures', 'POST', {
+          projectId: original.id, captureId: randomUUID(), title: '仅属于 Zulu', text: '原项目的正文',
+        }, 201);
+        view = await openWorkbench(width, width === 375 ? 812 : 900, width === 375 ? 'dark' : 'light', undefined, instance);
+        const { page, panel, dialog } = view;
+        const button = (root, name) => root.getByRole('button', { name, exact: true });
+        if (mode === 'create') {
+          const body = [], codes = [];
+          await page.route(instance.server + endpoint + '/projects', async route => {
+            body.push(route.request().postDataJSON());
+            const response = await route.fetch();
+            codes.push(response.status());
+            if (body.length === 1) return route.fulfill({ status: 503, json: { error: '合成回执中断' } });
+            await route.fulfill({ response });
+          });
+          const start = button(panel, '新建项目');
+          const submit = dialog.getByRole('button', { name: /创建项目|重试原请求/ });
+          const count = async () => (await request(endpoint)).projects.filter(x => x.name === '同名项目').length;
+          await start.click();
+          await dialog.getByLabel('项目名称').fill('同名项目');
+          await submit.click();
+          await dialog.getByRole('alert').waitFor();
+          assert.equal(await count(), 1);
+          await button(dialog, '返回').click();
+          if (view.mobile) {
+            await page.reload();
+            await page.locator('nav.mobile-bottom-nav').getByRole('button', { name: /^工作台/ }).click();
+          }
+          await panel.getByText(/项目创建待核对/).waitFor();
+          await start.click();
+          assert.equal(await dialog.getByLabel('项目名称').inputValue(), '同名项目');
+          assert.ok(!await dialog.getByLabel('项目名称').isEditable());
+          assert.equal(body.length, 1);
+          await page.screenshot({ path: resolve(output, 'pending-' + width + '.png'), animations: 'disabled' });
+          await submit.click();
+          await dialog.waitFor({ state: 'hidden' });
+          assert.equal(await count(), 1, 'lost receipt retry must not create a second project');
+          assert.ok(body[0].requestId);
+          assert.deepEqual(body[1], body[0]);
+          await start.click();
+          await dialog.getByLabel('项目名称').fill('同名项目');
+          await submit.click();
+          await dialog.waitFor({ state: 'hidden' });
+          assert.equal(await count(), 2);
+          assert.notEqual(body[2].requestId, body[0].requestId);
+          assert.deepEqual(codes, [201, 200, 201]);
+        } else if (mode === 'mismatched') {
+          const detail = await openDetails(view);
+          await page.route(instance.server + endpoint + '/projects/' + original.id + '/captures', route =>
+            route.fulfill({ json: { items: [{ projectId: randomUUID(), title: '其他项目的记录' }], nextCursor: randomUUID() } }),
+            { times: 1 });
+          await button(detail, '捕获内容（1）').click();
+          await dialog.getByRole('alert').filter({ hasText: /不匹配/ }).waitFor();
+          assert.equal(await dialog.getByText('其他项目的记录').count(), 0);
+          await button(dialog, '重试读取捕获').click();
+          await dialog.getByText('仅属于 Zulu', { exact: true }).waitFor();
+          assert.ok(view.requests.some(item => item.path.endsWith(original.id + '/captures')));
+        } else {
+          await request(endpoint + '/projects', 'POST', { name: 'Alpha' }, 201);
+          const release = Promise.withResolvers();
+          await page.route(instance.server + endpoint, async route => {
+            const response = await route.fetch();
+            const { projects } = await response.json();
+            await release.promise;
+            await route.fulfill({ json: { projects: mode === 'removed' ? projects.filter(p => p.id !== original.id) : projects } });
+          }, { times: 1 });
+          const refreshing = page.waitForRequest(instance.server + endpoint);
+          try {
+            await button(panel, '刷新项目').click();
+            await refreshing;
+            const detail = await openDetails(view);
+            await button(detail, mode === 'edit' ? '编辑进度' : '捕获内容（1）').click();
+            if (mode === 'edit') await dialog.getByRole('textbox', { name: '项目下一步', exact: true }).waitFor();
+            else await dialog.getByText('仅属于 Zulu', { exact: true }).waitFor();
+          } finally {
+            release.resolve();
+          }
+          if (mode === 'removed') {
+            await dialog.waitFor({ state: 'hidden' });
+            await panel.getByText(/Zulu.*已不在/).waitFor();
+            assert.equal(await page.getByText('仅属于 Zulu', { exact: true }).count(), 0);
+          } else {
+            await page.waitForFunction(() => !document.querySelector('.project-progress-dialog header button')?.disabled);
+            await page.screenshot({ path: resolve(output, mode + '-' + width + '.png'), animations: 'disabled' });
+            assert.equal(await dialog.getByText('Zulu', { exact: true }).count(), 1, 'refresh changed the dialog project');
+            if (mode === 'edit') {
+              const step = dialog.getByRole('textbox', { name: '项目下一步', exact: true });
+              await step.fill('正在编辑 Zulu');
+              assert.equal(await step.inputValue(), '正在编辑 Zulu');
+            }
+            else assert.ok(await dialog.getByText('仅属于 Zulu', { exact: true }).isVisible());
+          }
+        }
+        assert.deepEqual(view.external, []);
+        assert.deepEqual(view.pageErrors, []);
+        await assertNoOverflow(view);
+        results.push({ scenario: 'race-' + mode, width });
+        console.log('PASS', mode, width);
+      } catch (error) {
+        console.error('FAIL', mode, width, error.message);
+        errors.push(error);
+      } finally {
+        await view?.context.close();
+        await instance.close();
+      }
+    }
+  }
+  if (errors.length) throw new AggregateError(errors, 'Project race regressions');
 }

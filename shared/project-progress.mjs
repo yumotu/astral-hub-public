@@ -27,7 +27,7 @@ const stage = z.object({
   evidence: z.array(evidence).max(6),
 }).strict();
 
-export const projectProgressCreate = z.object({ name: required(160) }).strict();
+export const projectProgressCreate = z.object({ name: required(160), requestId: uuid.optional() }).strict();
 export const projectProgressUpdate = z.object({
   revision,
   version,

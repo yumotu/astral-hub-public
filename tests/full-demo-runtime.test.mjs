@@ -52,6 +52,22 @@ test('demo enforces the agenda limit without blocking exact replays or subsequen
   assert.equal((await ask(path)).data.items.length, 500);
 });
 
+test('manual demo projects replay the original request even at capacity and never deduplicate by name', async () => {
+  const ask = session();
+  const base = '/assistant/project-progress';
+  const add = body => ask(base + '/projects', 'POST', body);
+  const body = { name: '同名项目', requestId: crypto.randomUUID() };
+  const first = await add(body);
+  assert.equal(first.status, 201);
+  assert.equal(first.data.project.id, body.requestId);
+  assert.equal((await add({ ...body, name: '冲突' })).status, 409);
+  assert.equal((await add({ ...body, requestId: crypto.randomUUID() })).status, 201);
+  const count = (await ask(base)).data.projects.filter(row => row.source === 'manual').length;
+  for (let n = count; n < 100; n++) assert.equal((await add({ name: '容量' + n })).status, 201);
+  assert.equal((await add({ name: '额外项目' })).status, 409);
+  assert.deepEqual(await add(body), { status: 200, data: first.data });
+});
+
 test('project receipt lookup is read-only and scoped to the exact project and demo session', async () => {
   const ask = session();
   const base = '/assistant/project-progress';

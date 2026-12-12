@@ -8,6 +8,7 @@ import test from 'node:test';
 import { createAppFunctions } from '../server/app-functions.mjs';
 import { registerProjectProgressFeatures } from '../server/app-feature-tools.mjs';
 import { createApp } from '../server/index.mjs';
+import { createProjectProgress } from '../server/project-progress.mjs';
 
 const path = '/assistant/project-progress';
 const secret = 'synthetic-project-progress-admin-token-not-for-network';
@@ -101,6 +102,57 @@ async function fixture(t) {
     async restart() { await stop(); await start(); },
   };
 }
+
+test('manual creation retries are scoped, durable and distinct from explicit new same-name projects', async (t) => {
+  const f = await fixture(t);
+  const input = { name: ' 研究笔记 ', requestId: randomUUID() };
+  const post = path + '/projects';
+  const pair = await Promise.all([f.own(post, input), f.own(post, input)]);
+  assert.deepEqual(pair.map(x => x.status).sort(), [200, 201]);
+  const id = pair[0].body.project.id;
+  assert.equal(id, input.requestId);
+  assert.deepEqual(pair[0].body.project, pair[1].body.project);
+  assert.equal((await f.own(post, { ...input, name: '不同项目' })).status, 409);
+  assert.equal((await f.own(post, { ...input, requestId: 'not-a-uuid' })).status, 400);
+  assert.equal((await f.own(projectPath(id), progress(1), 'PATCH')).status, 200);
+  const other = await f.other(post, { ...input, name: '另一个账号' });
+  assert.equal(other.status, 201);
+  assert.equal(other.body.project.revision, 1);
+  await f.restart();
+  const replay = await f.own(post, { ...input, name: '研究笔记' });
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.project.id, id);
+  assert.equal(replay.body.project.revision, 2);
+  assert.equal(replay.body.project.nextStep, progress(1).nextStep);
+  assert.equal((await f.own(path)).body.projects.filter(p => p.source === 'manual').length, 1);
+  const next = await f.own(post, { ...input, requestId: randomUUID() });
+  assert.equal(next.status, 201);
+  assert.notEqual(next.body.project.id, id);
+  const legacy = await f.own(post, { name: input.name });
+  assert.equal(legacy.status, 201);
+  assert.notEqual(legacy.body.project.id, id);
+});
+
+test('a lost creation receipt can still be recovered after reaching the manual project limit', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec("CREATE TABLE users(id TEXT PRIMARY KEY); INSERT INTO users VALUES ('owner')");
+  const service = createProjectProgress(db, { targets: async () => [] });
+  const actor = { id: 'owner' };
+  async function add(input) {
+    let result;
+    await service.handle({ method: 'POST' }, new URL('/api' + path + '/projects', 'http://localhost'),
+      (status, data) => { result = { status, data }; }, actor, async () => input);
+    return result;
+  }
+  for (let i = 0; i < 99; i++) assert.equal((await add({ name: '项目' + i })).status, 201);
+  const last = { requestId: randomUUID(), name: '最后一条' };
+  const created = await add(last);
+  assert.equal(created.status, 201);
+  await assert.rejects(add({ ...last, requestId: randomUUID() }), { status: 409 });
+  assert.deepEqual(await add(last), { status: 200, data: created.data });
+  assert.equal((await service.list(actor)).projects.length, 100);
+});
 
 test('project progress shares authenticated project visibility and isolates account metadata and captures', async (t) => {
   const f = await fixture(t);

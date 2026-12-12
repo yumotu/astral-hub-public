@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { ArrowLeft, ChevronRight, FileText, FolderPlus, Plus } from 'lucide-react';
 import { useBackLayer } from './back-navigation';
 import { api } from './data';
+import { loadSession, serverIdentity } from './session';
+import { projectProgressCreate } from '../../shared/project-progress.mjs';
 import type { Settings } from './types';
 import { ProjectBrief } from './ProjectBrief';
 import { projectActions, statuses } from './project-brief';
@@ -48,6 +50,27 @@ type ProgressProps = {
   onCloseDestination: () => void;
 };
 type CapturePage = { items: Capture[]; nextCursor: string | null };
+type Creation = { requestId: string; name: string };
+
+// A reload in this tab may happen after the POST committed but before its response.
+// Never put credentials in the key, and never send anything on mount.
+function creationKey(account: Settings) {
+  const session = loadSession(account);
+  return session && session.token === account.sessionToken && session.user.id
+    ? 'astral.project.pending:' + JSON.stringify([serverIdentity(account), session.user.id]) : '';
+}
+
+function readCreation(key: string): Creation | null {
+  try {
+    const saved = key && sessionStorage.getItem(key);
+    if (saved) {
+      const parsed = projectProgressCreate.safeParse(JSON.parse(saved));
+      if (parsed.success && parsed.data.requestId)
+        return { name: parsed.data.name, requestId: parsed.data.requestId };
+    }
+  } catch { /* The current form can still retry with its in-memory ID. */ }
+  return null;
+}
 type Screen = 'details' | 'brief' | 'create' | 'edit' | 'confirm' | 'captures';
 
 const projectPath = (id: string) => `${endpoint}/projects/${encodeURIComponent(id)}`;
@@ -256,7 +279,7 @@ export function ProjectProgressPanel(props: ProgressProps) {
 function AccountProgress({ settings, compactFirstScreen, destination, onCloseDestination }: ProgressProps) {
   const [account] = useState(() => ({ ...settings, token: '' }));
   const [projects, setProjects] = useState<Project[] | null>(null);
-  const [selectedId, selectProject] = useState('');
+  const [selection, selectProject] = useState<Pick<Project, 'id' | 'name'>>();
   const [briefId, setBriefId] = useState('');
   const [loadError, setLoadError] = useState('');
   const [panelScreen, setScreen] = useState<Screen | null>(null);
@@ -264,11 +287,14 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
   const [editors, setEditors] = useState<Record<string, { draft: Draft; conflict: boolean }>>({});
   const [stageId, setStageId] = useState('');
   const [confirmRevision, setConfirmRevision] = useState<number | null>(null);
-  const [name, setName] = useState('');
+  const [pendingKey] = useState(() => creationKey(account));
+  const [creation, setCreation] = useState(() => readCreation(pendingKey));
+  const [discardCreation, setDiscardCreation] = useState(false);
+  const [name, setName] = useState(creation?.name ?? '');
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
-  const [captures, setCaptures] = useState<CapturePage | null>(null);
+  const [capturePage, setCaptures] = useState<(CapturePage & { projectId: string }) | null>(null);
   const [captureError, setCaptureError] = useState('');
   const [captureBusy, setCaptureBusy] = useState(false);
   const captureRequest = useRef<AbortController | null>(null);
@@ -288,7 +314,8 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
   const result = receipt?.request === request ? receipt : undefined;
   const project = request
     ? projects?.find(item => item.id === request.projectId)
-    : projects?.find(item => item.id === selectedId) ?? projects?.[0];
+    : selection ? projects?.find(item => item.id === selection.id) : projects?.[0];
+  const captures = capturePage && capturePage.projectId === project?.id ? capturePage : null;
   const canPreview = project && !busy && !loadError && !project.briefStale;
   const briefVisible = canPreview && project.id === briefId;
   const editor = project ? editors[project.id] : undefined;
@@ -298,6 +325,11 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
   const confirmStage = project?.stages.find(stage => stage.id === stageId);
   const dialogOpen = screen !== null;
 
+  // Read the current selection, not the project that happened to be first when refresh started.
+  useLayoutEffect(() => {
+    if (!request && selection && projects && !project) closeUnavailableProject(selection);
+  }, [request, selection, projects, project]);
+
   useEffect(() => {
     if (!request && projects) return;
     const controller = new AbortController();
@@ -305,6 +337,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
     if (request) {
       captureRequest.current?.abort();
       captureRequest.current = null;
+      setCaptures(null);
       opener.current = null;
       setScreen(null);
       setReturnTo(null);
@@ -336,7 +369,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
         setReceipt({ request, error: '捕获记录与回执不一致，未展示内容。' });
         return;
       }
-      selectProject(projectId);
+      selectProject(latest.find(item => item.id === projectId));
       setReceipt({ request, item });
     }
     void load().catch(error => {
@@ -446,6 +479,8 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
   }
 
   function openScreen(event: MouseEvent<HTMLButtonElement>, next: Screen) {
+    if (project && next !== 'create') selectProject(project);
+    setDiscardCreation(false);
     if (screen === 'details') {
       detailsAction.current = event.currentTarget.dataset.progressAction;
       setReturnTo('details');
@@ -493,16 +528,20 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
   }
 
   function retry() {
-    void perform(async () => {
-      const latest = await loadProjects();
-      if (project && !latest.some(item => item.id === project.id)) closeUnavailableProject(project);
-    }, error => setLoadError(errorMessage(error)));
+    if (project) selectProject(project);
+    void perform(async () => { await loadProjects(); }, error => setLoadError(errorMessage(error)));
   }
 
-  function closeUnavailableProject(unavailable: Project) {
+  function closeUnavailableProject(unavailable: Pick<Project, 'id' | 'name'>) {
+    selectProject(undefined);
+    if (screen === 'create') return;
+    captureRequest.current?.abort();
+    captureRequest.current = null;
+    setCaptures(null);
+    setCaptureBusy(false);
+    setCaptureError('');
     setScreen(null);
     setReturnTo(null);
-    selectProject('');
     const retained = editors[unavailable.id] ? '。草稿已保留，项目重新可见后可继续编辑' : '';
     setNotice(`「${unavailable.name}」已不在当前账号的项目列表中${retained}。`);
   }
@@ -522,7 +561,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
       return list.some(item => item.id === updated.id)
         ? list.map(item => item.id === updated.id ? updated : item) : [...list, updated];
     });
-    selectProject(updated.id);
+    selectProject(updated);
   }
 
   function finish(updated: Project, message: string) {
@@ -532,13 +571,34 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
     setNotice(message);
   }
 
+  function clearCreation(input: Creation) {
+    setCreation(null);
+    setDiscardCreation(false);
+    try {
+      if (readCreation(pendingKey)?.requestId === input.requestId) sessionStorage.removeItem(pendingKey);
+    } catch { /* Storage may be unavailable. */ }
+  }
+
   function createProject(event: FormEvent) {
     event.preventDefault();
     if (!name.trim()) return;
+    const input = creation ?? { requestId: crypto.randomUUID(), name: name.trim() };
     void perform(async () => {
-      const { project: created } = await api<{ project: Project }>(account, endpoint + '/projects', { name: name.trim() }, 'POST');
+      setCreation(input);
+      setDiscardCreation(false);
+      try {
+        if (pendingKey) sessionStorage.setItem(pendingKey, JSON.stringify(input));
+      } catch { /* Keep the pending request in this editor. */ }
+      const { project: created } = await api<{ project: Project }>(account, endpoint + '/projects', input, 'POST');
+      if (created?.id !== input.requestId || created.name !== input.name || created.source !== 'manual')
+        throw new Error('创建回执与原项目不一致，请核对。');
+      clearCreation(input);
       setName('');
-      finish(created, '项目已创建。');
+      finish(created, creation ? '已核对原项目。' : '项目已创建。');
+    }, error => {
+      const status = (error as { status?: number }).status;
+      if (status === 400 || status === 409) clearCreation(input);
+      setActionError(errorMessage(error));
     });
   }
 
@@ -613,13 +673,17 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
         undefined, 'GET', false, { signal: controller.signal },
       );
       if (!controller.signal.aborted) {
+        if (!Array.isArray(data.items) || data.items.some(item => item.projectId !== id))
+          throw new Error('捕获记录与当前项目不匹配，请重新读取。');
         setCaptures(current => ({
-          items: before ? [...(current?.items ?? []), ...data.items] : data.items,
+          projectId: id,
+          items: before && current?.projectId === id ? [...current.items, ...data.items] : data.items,
           nextCursor: data.nextCursor,
         }));
       }
     } catch (error) {
       if (!controller.signal.aborted) {
+        if ([401, 403, 404].includes((error as { status?: number }).status ?? 0)) setCaptures(null);
         invalidateBrief(error, id);
         setCaptureError(errorMessage(error));
       }
@@ -673,14 +737,14 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
               <strong>下一步</strong><p>{project.nextStep || '还没有填写下一步。'}</p>
             </div>}
             <div className="project-progress-mobile project-progress-mobile-controls">
-              <label>选择项目<select value={project.id} onChange={event => selectProject(event.target.value)}>
+              <label>选择项目<select value={project.id} onChange={event => selectProject(projects.find(item => item.id === event.target.value))}>
                 {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select></label>
               <button type="button" className="secondary" onClick={event => openScreen(event, 'details')}>项目详情 <ChevronRight size={16} /></button>
             </div>
             <div className="project-progress-desktop project-progress-list" role="group" aria-label="项目列表">
               <ul>{projects.map(item => <li key={item.id}>
-                <button type="button" aria-pressed={project.id === item.id} onClick={() => selectProject(item.id)}>
+                <button type="button" aria-pressed={project.id === item.id} onClick={() => selectProject(item)}>
                   <strong>{item.name}</strong><small>{item.source === 'manual' ? '手工项目' : '已有项目'}{!item.configured && ' · 待维护'}</small>
                 </button>
               </li>)}</ul>
@@ -690,6 +754,7 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
             </div>
           </div>
         </>}
+    {creation && !screen && <p className="project-progress-message" role="status">项目创建待核对，请从“新建项目”继续。</p>}
     {notice && !screen && <p className="project-progress-message" role="status">{notice}</p>}
     <dialog className="project-progress-dialog" ref={dialog} aria-labelledby="project-progress-dialog-title" aria-modal="true"
       onCancel={event => { event.preventDefault(); leaveScreen(); }} onKeyDown={wrapDialogFocus}>
@@ -716,8 +781,19 @@ function AccountProgress({ settings, compactFirstScreen, destination, onCloseDes
         {screen === 'details' && project && <ProjectDetails project={project} {...detailActions} />}
         {screen === 'create' && <form className="project-progress-form" onSubmit={createProject}>
           <fieldset disabled={busy}>
-            <label>项目名称<input required pattern=".*\S.*" maxLength={limits.title} value={name} onChange={event => setName(event.target.value)} /></label>
-            <button type="submit" className="primary">{busy ? '正在创建…' : '创建项目'}</button>
+            <label>项目名称<input required pattern=".*\S.*" maxLength={limits.title} readOnly={!!creation}
+              value={name} onChange={event => setName(event.target.value)} /></label>
+            {creation && !busy && <p role="status" className="project-progress-muted">
+              {discardCreation ? '放弃核对不会删除已经创建的项目。另建前请先刷新项目列表。'
+                : '创建结果尚未确认。重试会沿用原编号，已创建的项目不会重复添加。'}
+            </p>}
+            <button type="submit" className="primary">{busy ? '正在创建…' : creation ? '重试原请求' : '创建项目'}</button>
+            {creation && !busy && <button type="button" className="secondary" onClick={() => {
+              if (!discardCreation) return setDiscardCreation(true);
+              clearCreation(creation);
+              setActionError('');
+              setName('');
+            }}>{discardCreation ? '确认放弃核对' : '放弃核对'}</button>}
           </fieldset>
         </form>}
         {screen === 'edit' && draft && project && <form className="project-progress-form" onSubmit={saveDraft}>
