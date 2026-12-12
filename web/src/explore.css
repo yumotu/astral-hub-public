@@ -1098,6 +1098,29 @@ main:has(> .explore-page) {
   text-decoration: underline;
 }
 
+.explore-page .explore-digest-meta .explore-remove-excerpt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding-inline: 6px;
+  text-decoration: none;
+}
+.explore-page .explore-remove-excerpt:hover {
+  background: var(--surface-state);
+  color: var(--danger);
+}
+.explore-page .explore-excerpt-check {
+  margin: 0;
+  max-height: 28dvh;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-group);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .explore-page .explore-overlay {
   position: fixed;
   width: min(512px, calc(100% - 26px));
@@ -1226,6 +1249,7 @@ main:has(> .explore-page) {
 }
 .explore-page .explore-dialog-actions {
   justify-content: flex-end;
+  flex-wrap: wrap;
   margin-top: 6px;
 }
 .explore-page .explore-danger {

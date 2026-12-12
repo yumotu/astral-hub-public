@@ -806,6 +806,88 @@ try {
     assert.equal(keys.conversations.length, 4);
     assert.equal(await card(reader).getByText('第一张空卡的问题').count(), 0);
     console.log(label, 'confirmed a lost creation via GET, explicit new card received a new ID');
+    await openImport();
+    const reading = '两条摘录-' + label;
+    const originalText = '只移除这段原文的摘录。正文不动。';
+    await fields[0].fill(reading);
+    await fields[1].fill(originalText);
+    await submit();
+    await title(reader, reading).waitFor();
+    await input.fill('用两个角度演示摘录。');
+    await send();
+    const mark = card(reader).getByRole('button', { name: '摘录首句' });
+    await mark.nth(1).waitFor();
+    for (const index of [0, 1]) {
+      const response = reader.waitForResponse('**/api/explore/highlights');
+      await mark.nth(index).click();
+      assert.equal((await response).status(), 201);
+    }
+    const selectedCard = (await api('/explore')).conversations.find(c => c.title === reading);
+    const excerpts = async () => (await api('/explore')).highlights.filter(h => h.conversationId === selectedCard.id);
+    const [original, replyExcerpt] = await excerpts();
+    assert.ok(original && replyExcerpt && original.id !== replyExcerpt.id);
+    const removeCard = card(reader).getByRole('button', { name: '删除卡片' });
+    const warning = reader.getByRole('dialog', { name: '删除卡片' });
+    await removeCard.click();
+    await warning.getByText(/还有 2 条摘录/).waitFor();
+    await warning.getByRole('button', { name: '查看待消化' }).click();
+    const rail = reader.getByRole('tabpanel', { name: /待消化/ });
+    const buttons = rail.locator('.explore-digest-item').filter({ hasText: reading })
+      .getByRole('button', { name: '移除摘录' });
+    const dialog = reader.getByRole('dialog', { name: '移除摘录' });
+    const confirm = dialog.getByRole('button', { name: '确认移除' });
+    await buttons.last().click();
+    assert.equal(await dialog.locator('blockquote').textContent(), original.quote);
+    await reader.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await reader.waitForFunction(() => document.activeElement?.classList.contains('explore-remove-excerpt'));
+    assert.equal((await excerpts()).length, 2);
+    await buttons.last().click();
+    await reader.route('**/api/explore/highlights/' + original.id + '?revision=0', route =>
+      route.fulfill({ status: 503, json: { error: '模拟保留摘录' } }), { times: 1 });
+    await confirm.click();
+    await dialog.getByText('模拟保留摘录').waitFor();
+    assert.equal((await excerpts()).length, 2);
+    await reader.screenshot({ path: join(output, label + '-remove-retry.png') });
+    if (mobile) {
+      await reader.setViewportSize({ width: 320, height: 568 });
+      const edit = await fetch(server + '/api/explore/highlights/' + original.id, {
+        method: 'PATCH',
+        headers: { Authorization: 'Bearer ' + owner.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quote: '另一端重新摘录的原文' }),
+      });
+      assert.equal(edit.status, 200);
+      await confirm.click();
+      await dialog.getByText(/摘录已在其他设备更新/).waitFor();
+      assert.equal((await excerpts()).length, 2);
+      assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+      await reader.screenshot({ path: join(output, '320-excerpt-conflict.png') });
+      await dialog.getByRole('button', { name: '重新读取' }).click();
+      await rail.getByText('另一端重新摘录的原文').waitFor();
+      await buttons.last().click();
+      assert.equal(await dialog.locator('blockquote').textContent(), '另一端重新摘录的原文');
+    }
+    await confirm.click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual((await excerpts()).map(h => h.id), [replyExcerpt.id]);
+    assert.equal(await buttons.count(), 1);
+    await buttons.first().click();
+    await reader.route('**/api/explore/highlights/' + replyExcerpt.id + '?revision=0', async route => {
+      assert.equal((await route.fetch()).status(), 200);
+      await route.fulfill({ status: 503, json: { error: '模拟移除回执中断' } });
+    }, { times: 1 });
+    await confirm.click();
+    await dialog.getByText('模拟移除回执中断').waitFor();
+    await confirm.click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(await excerpts(), []);
+    if (mobile) await reader.keyboard.press('Escape');
+    assert.equal((await api('/explore')).conversations.find(c => c.id === selectedCard.id).importText, originalText);
+    await removeCard.click();
+    await warning.getByRole('button', { name: '删除卡片', exact: true }).click();
+    await warning.waitFor({ state: 'hidden' });
+    assert.ok(!(await api('/explore')).conversations.some(c => c.id === selectedCard.id));
+    console.log(label, 'excerpt dependency, escape focus, retry and lost delete receipt passed');
     await context.close();
     console.log(label, 'import 201→200, model 429→new request→lost reply→same request, one stored turn');
   }

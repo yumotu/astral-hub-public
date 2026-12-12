@@ -1,5 +1,5 @@
 import { memo, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
-import { Bookmark, Check, Search, Trees, X } from 'lucide-react';
+import { Bookmark, BookmarkMinus, Check, Search, Trees, X } from 'lucide-react';
 import {
   citationLocation,
   RELATION_LABELS,
@@ -25,6 +25,9 @@ type Props = {
   tab: RailTab;
   onTab: (tab: RailTab) => void;
   onSelect: (id: string, highlight?: FindLocation) => void;
+  onRemove: (highlight: Highlight) => void;
+  busy: boolean;
+  digestFocus: RefObject<HTMLButtonElement | null>;
   onClose?: () => void;
   drawerFocus?: RefObject<HTMLButtonElement | null>;
 };
@@ -156,7 +159,9 @@ const Digest = memo(function Digest({
   conversations,
   highlights,
   onSelect,
-}: Pick<Props, 'conversations' | 'highlights' | 'onSelect'>) {
+  onRemove,
+  busy,
+}: Pick<Props, 'conversations' | 'highlights' | 'onSelect' | 'onRemove' | 'busy'>) {
   const cardTitles = new Map(conversations.map((card) => [card.id, card.title]));
   return (
     <>
@@ -188,6 +193,17 @@ const Digest = memo(function Digest({
                       waitingTime(highlight.createdAt)
                     )}
                   </span>
+                  {!digested && (
+                    <button
+                      type="button"
+                      className="explore-remove-excerpt"
+                      disabled={busy}
+                      aria-haspopup="dialog"
+                      onClick={() => onRemove(highlight)}
+                    >
+                      <BookmarkMinus size={14} aria-hidden="true" /> 移除摘录
+                    </button>
+                  )}
                 </div>
               </li>
             );
@@ -214,6 +230,9 @@ export function ExploreTreeRail({
   tab,
   onTab,
   onSelect,
+  onRemove,
+  busy,
+  digestFocus,
   onClose,
   drawerFocus,
 }: Props) {
@@ -296,6 +315,7 @@ export function ExploreTreeRail({
           </button>
           <button
             id={id + 'digest'}
+            ref={digestFocus}
             type="button"
             role="tab"
             aria-controls={id + (filtering && tab === 'digest' ? 'results' : 'digest-panel')}
@@ -445,7 +465,13 @@ export function ExploreTreeRail({
         aria-labelledby={id + 'digest'}
         hidden={filtering || tab !== 'digest'}
       >
-        <Digest conversations={conversations} highlights={highlights} onSelect={onSelect} />
+        <Digest
+          conversations={conversations}
+          highlights={highlights}
+          onSelect={onSelect}
+          onRemove={onRemove}
+          busy={busy}
+        />
       </div>
     </aside>
   );

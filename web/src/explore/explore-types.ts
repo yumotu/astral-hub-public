@@ -24,6 +24,7 @@ export type Conversation = {
 
 export type Highlight = {
   id: string;
+  revision?: number;
   conversationId: string;
   messageId: string | null;
   sourceOffset?: number;

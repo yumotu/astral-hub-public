@@ -145,6 +145,7 @@ function initialSnapshot(): ExploreSnapshot {
     messageId: null,
     quote: `${label}：${explanation}`,
     status: 'digested',
+    revision: 0,
     createdAt: at(-108 + index),
   }));
   const mindNodes = topics.map(([label, explanation], index) => ({
@@ -160,6 +161,7 @@ function initialSnapshot(): ExploreSnapshot {
     messageId: idForFixture(4),
     quote: '一旦越过事件视界，所有可能的时空路径都指向内部',
     status: 'pending',
+    revision: 0,
     createdAt: at(-40),
   });
   return { conversations: [child, root], highlights, mindNodes };
@@ -332,6 +334,7 @@ export function createDemoExplore(): (
       quote,
       ...locationInSource(body.sourceOffset, conversation, messageId, quote),
       status: 'pending',
+      revision: 0,
       createdAt: now(),
     };
     state.highlights.push(highlight);
@@ -411,7 +414,7 @@ export function createDemoExplore(): (
     });
   }
 
-  function changeResource(bucket: string, target: string, method: string, body: Body) {
+  function changeResource(bucket: string, target: string, method: string, body: Body, url: URL) {
     if (!uuid.test(target)) fail(404, missingError);
     const patch = method === 'PATCH';
     if (bucket === 'conversations') {
@@ -436,11 +439,15 @@ export function createDemoExplore(): (
       for (const item of creates.values()) if (item.id === target) item.input = '';
     } else if (bucket === 'highlights') {
       const highlight = find(state.highlights, target);
+      const revision = url.searchParams.get('revision');
+      if (!patch && revision != null && String(highlight.revision) !== revision)
+        fail(409, '摘录已在其他设备更新，请重新读取后确认。');
       if (patch) fields(body, 'quote');
       const quote = patch ? raw(body.quote, sourceLimit) : null;
       if (highlight.status === 'digested') fail(409, '请先移除与此摘录关联的思维节点。');
       if (quote !== null) {
         highlight.quote = quote;
+        highlight.revision = (highlight.revision ?? 0) + 1;
         Reflect.deleteProperty(highlight, 'sourceOffset');
         return Response.json({ highlight });
       }
@@ -452,11 +459,12 @@ export function createDemoExplore(): (
       const highlight = find(state.highlights, node.highlightId);
       state.mindNodes = state.mindNodes.filter(({ id }) => id !== target);
       highlight.status = 'pending';
+      highlight.revision = (highlight.revision ?? 0) + 1;
     }
     return Response.json({ ok: true });
   }
 
-  return (path, method, body, _url, key) => {
+  return (path, method, body, url, key) => {
     if (path !== prefix && !path.startsWith(prefix + '/')) return undefined;
     try {
       if (path === prefix && method === 'GET')
@@ -472,7 +480,7 @@ export function createDemoExplore(): (
         const resource = /^\/api\/explore\/(conversations|highlights|mind-nodes)\/([^/]+)$/.exec(
           path,
         );
-        if (resource) return changeResource(resource[1], resource[2], method, body);
+        if (resource) return changeResource(resource[1], resource[2], method, body, url);
       }
       return undefined;
     } catch (error) {

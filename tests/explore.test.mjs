@@ -872,6 +872,14 @@ test('rendered offsets survive restart, isolate duplicates and reject mismatched
   assert.deepEqual((await f.snapshot(f.other)).body, empty);
   const edit = await f.patch('highlights', highlight.id, { quote: '编辑后的摘录' });
   assert.equal(edit.body.highlight.sourceOffset, undefined);
+  assert.equal(edit.body.highlight.revision, 1);
+  const remove = (revision, params) =>
+    f.delete('highlights', highlight.id + '?revision=' + revision, params);
+  assert.equal((await remove(0)).status, 409);
+  assert.equal((await remove(1, f.other)).status, 404);
+  assert.equal((await f.snapshot()).body.highlights[0].quote, '编辑后的摘录');
+  assert.equal((await remove(1)).status, 200);
+  assert.equal((await f.snapshot()).body.highlights.length, 0);
 });
 
 test('only the explicit explore lesson source is accepted, persisted and owner scoped', async (t) => {

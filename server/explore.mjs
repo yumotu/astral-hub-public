@@ -271,6 +271,8 @@ function highlightView(row) {
     id: row.id,
     conversationId: row.conversation_id,
     messageId: row.message_id,
+    // An absent revision is the original (v0) excerpt on legacy clients.
+    revision: row.revision || undefined,
     quote,
     sourceOffset,
     status: row.node_id ? 'digested' : 'pending',
@@ -871,7 +873,7 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
       SELECT id FROM explore_operations WHERE owner=? AND kind=? AND error_status=404
       ORDER BY finished DESC, rowid DESC LIMIT -1 OFFSET 96)`).run(owner, owner, kind);
   }
-  function updateOrDelete(owner, bucket, target, patch) {
+  function updateOrDelete(owner, bucket, target, patch, revision) {
     transaction(() => {
       if (bucket === 'conversations') {
         owned('conversation', owner, target);
@@ -906,6 +908,8 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
       } else if (bucket === 'highlights') {
         const row = owned('highlight', owner, target);
         requireIdle(owner, 'verify', target);
+        if (!patch && revision != null && String(row.revision) !== revision)
+          throw fail(409, '摘录已在其他设备更新，请重新读取后确认。');
         if (row.node_id) throw fail(409, '请先移除与此摘录关联的思维节点。');
         if (patch) {
           sql(
@@ -990,7 +994,8 @@ export function createExplore(db, { complete, now = Date.now, byok: byokOptions 
       if (method === 'PATCH' && !schemas[bucket])
         throw fail(405, '修改理解内容前须重新进行费曼复述。');
       const patch = method === 'PATCH' ? await read(schemas[bucket]) : null;
-      json(200, updateOrDelete(owner, bucket, target, patch));
+      const revision = new URL(req.url ?? path, 'http://localhost').searchParams.get('revision');
+      json(200, updateOrDelete(owner, bucket, target, patch, revision));
       return;
     }
     if (
