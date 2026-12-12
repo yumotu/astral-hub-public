@@ -17,8 +17,10 @@ import {
   captureProjectTextLimit,
   captureReceipt,
   captureRequest,
+  captureTextLimit,
   captureTitleLimit,
   createCaptureInbox,
+  piReplyCapture,
   type CaptureDestination,
   type CaptureEntry,
   type CaptureItem,
@@ -53,9 +55,16 @@ type Props = {
   onOpenProject?: (target: Extract<CaptureDestination, { kind: 'project' }>) => void;
   children?: ReactNode;
 };
-const InboxControls = createContext<{ open: boolean; hasNew: boolean; show: () => void } | null>(
+type PiReply = { conversation: string; turn: string; text: string };
+const InboxControls = createContext<{
+  open: boolean; hasNew: boolean; show: () => void; preview: (reply: PiReply) => void;
+} | null>(
   null,
 );
+
+export function usePiReplyPreview() {
+  return useContext(InboxControls)?.preview;
+}
 
 export function CaptureInboxButton() {
   const controls = useContext(InboxControls);
@@ -110,10 +119,14 @@ export function CaptureInbox({
 }: Props) {
   const store = useRef(createCaptureInbox(localStorage, server, owner)).current;
   const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const submit = useRef<AbortController | null>(null);
   const directory = useRef<AbortController | null>(null);
   const alive = useRef(false);
   const [open, setOpen] = useState(false);
+  const [reply, setReply] = useState<PiReply | null>(null);
+  const [savingReply, setSavingReply] = useState(false);
+  const [replyError, setReplyError] = useState('');
   const [items, setItems] = useState<CaptureItem[]>([]);
   const [storageError, setStorageError] = useState('');
   const [notice, setNotice] = useState('');
@@ -190,12 +203,41 @@ export function CaptureInbox({
     setOutcomeId('');
   }
   function closeInbox() {
+    if (savingReply) return;
+    setReply(null);
     setOpen(false);
     changeFilter('', 'all');
   }
   function openInbox() {
     if (form?.kind === 'project' && !submit.current) void loadProjects();
     setOpen(true);
+  }
+  function preview(reply: PiReply) {
+    setReply(reply);
+    setReplyError('');
+    setOpen(true);
+  }
+  async function saveReply() {
+    if (!reply || savingReply) return;
+    setSavingReply(true);
+    setReplyError('');
+    try {
+      const entry = await piReplyCapture(reply.conversation, reply.turn, reply.text);
+      if (!alive.current) return;
+      const saved = await store.save(entry);
+      if (!alive.current) return;
+      if (!saved) throw new Error('该记录已移除。');
+      setReply(null);
+      setNotice(saved.id === entry.id ? '已保存到本机待整理。' : '这段回复已在待整理中。');
+      setOutcomeId(saved.id);
+      reload();
+      openInbox();
+      closeButton.current?.focus();
+    } catch {
+      if (alive.current) setReplyError('无法保存到本机，摘录仍在，可重试。');
+    } finally {
+      if (alive.current) setSavingReply(false);
+    }
   }
   useBackLayer(open, closeInbox, 110);
 
@@ -381,7 +423,7 @@ export function CaptureInbox({
 
   const hasNew = incoming.length > 0 || items.some((item) => !item.receipt);
   return (
-    <InboxControls.Provider value={{ open, hasNew, show: openInbox }}>
+    <InboxControls.Provider value={{ open, hasNew, show: openInbox, preview }}>
       {children ?? <CaptureInboxButton />}
       {createPortal(
         <dialog
@@ -398,19 +440,54 @@ export function CaptureInbox({
             <>
               <header className="capture-inbox-heading">
                 <h2>待整理</h2>
-                {incoming.length > 0 && (
+                {!reply && incoming.length > 0 && (
                   <button type="button" onClick={() => firstIncoming.current?.focus()}>
                     待保存 {incoming.length}
                   </button>
                 )}
-                {active && (
+                {!reply && active && (
                   <button type="button" onClick={resetFilters}>返回全部</button>
                 )}
-                <button type="button" aria-label="关闭待整理" onClick={closeInbox}>
+                <button ref={closeButton} type="button" aria-label="关闭待整理" onClick={closeInbox}>
                   <X size={18} aria-hidden="true" />
                 </button>
               </header>
               {!online && <p role="status">当前离线，可继续保存到本机。</p>}
+              {reply && (
+                <section className="capture-inbox-form">
+                  <label>
+                    Pi 回复摘录
+                    <textarea
+                      value={reply.text}
+                      readOnly={savingReply}
+                      onChange={(e) => setReply({ ...reply, text: e.target.value })}
+                      rows={7}
+                      aria-describedby="pi-reply-limit"
+                    />
+                  </label>
+                  <p id="pi-reply-limit">
+                    {reply.text.length > captureTextLimit
+                      ? `请把摘录精简至 ${captureTextLimit} 字以内，原回复会完整保留。`
+                      : '仅保存到本机，编辑摘录不会修改原回复。'}
+                  </p>
+                  {replyError && <p role="alert">{replyError}</p>}
+                  <div className="capture-inbox-actions">
+                    <button type="button" disabled={savingReply} onClick={closeInbox}>取消</button>
+                    <button
+                      className="capture-inbox-primary"
+                      type="button"
+                      disabled={savingReply || !reply.text.trim() || reply.text.length > captureTextLimit}
+                      onClick={() => void saveReply()}
+                    >
+                      保存到待整理
+                    </button>
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+          {open && !reply && (
+            <>
               {storageError && <p role="alert">{storageError}</p>}
               {error && <p role="alert">{error}</p>}
               {notice && <p role="status">{notice}</p>}
@@ -520,7 +597,7 @@ export function CaptureInbox({
                     data-state={complete ? 'complete' : staged ? 'pending' : undefined}
                   >
                     <h3>
-                      {sourceLabel[item.source]} ·{' '}
+                      {item.piReply ? 'Pi 回复' : sourceLabel[item.source]} ·{' '}
                       {complete ? '已完成' : staged && capacityIds.has(item.id) ? '日程已满'
                         : staged ? '待确认提交结果' : '本机已保存'}
                     </h3>

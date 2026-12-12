@@ -4,6 +4,7 @@ import { projectCaptureCursor, projectProgressId } from './project-progress.mjs'
 export const captureProjectPath = '/assistant/project-progress';
 export const captureAgendaPath = '/superagent/agenda';
 export const captureTitleLimit = 160;
+export const captureTextLimit = 8000;
 export const captureProjectTextLimit = 4000;
 export const captureAgendaNotesLimit = 2000;
 
@@ -22,10 +23,12 @@ const operationSchema = z.discriminatedUnion('kind', [
 const entrySchema = z.object({
   id: z.uuid(),
   source: z.enum(['share', 'selection', 'link']),
+  // Optional so older journals and clients can read these entries as plain shares.
+  piReply: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   text: z
     .string()
     .min(1)
-    .max(8000)
+    .max(captureTextLimit)
     .refine((value) => !!value.trim()),
   truncated: z.boolean(),
 });
@@ -84,14 +87,23 @@ export function createCaptureDeliveries(storage = () => globalThis.localStorage)
 /** @param {unknown} id @param {CaptureEntry['source']} source @param {string} text @param {boolean} truncated */
 export function captureDelivery(id, source, text, truncated) {
   const parsed = z.uuid().safeParse(id);
-  const last = text.charCodeAt(7999);
+  const last = text.charCodeAt(captureTextLimit - 1);
   const result = entrySchema.safeParse({
     id: parsed.success ? parsed.data : crypto.randomUUID(),
     source,
-    text: text.length > 8000 ? text.slice(0, last >= 0xd800 && last <= 0xdbff ? 7999 : 8000) : text,
-    truncated: truncated || text.length > 8000,
+    text: text.length > captureTextLimit
+      ? text.slice(0, captureTextLimit - Number(last >= 0xd800 && last <= 0xdbff)) : text,
+    truncated: truncated || text.length > captureTextLimit,
   });
   return result.success ? result.data : null;
+}
+
+/** @param {string} conversation @param {string} turn @param {string} text */
+export async function piReplyCapture(conversation, turn, text) {
+  const bytes = new TextEncoder().encode(JSON.stringify([conversation, turn]));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const piReply = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  return entrySchema.parse({ id: crypto.randomUUID(), source: 'share', piReply, text, truncated: false });
 }
 
 /** @param {CaptureItem} item */
@@ -171,7 +183,8 @@ export function createCaptureInbox(storage, server, owner) {
     save(incoming) {
       const entry = entrySchema.parse(incoming);
       return change(({ items, dismissed }) => {
-        const existing = items.find((item) => item.id === entry.id);
+        const existing = items.find((item) => item.id === entry.id ||
+          (entry.piReply && item.piReply === entry.piReply && item.text === entry.text));
         if (existing) return existing;
         if (dismissed.includes(entry.id)) return null;
         const item = { ...entry, savedAt: new Date().toISOString() };

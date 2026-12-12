@@ -5,6 +5,7 @@ import {
   captureRequest,
   captureReceipt,
   captureDestination,
+  piReplyCapture,
   createCaptureDeliveries,
   createCaptureInbox,
 } from '../shared/capture-inbox.mjs';
@@ -27,6 +28,35 @@ const capture = (text = '  https://example.invalid/raw\r\n下一行  ') => ({
   truncated: false,
 });
 const project = { kind: 'project', projectId: 'current-project', title: '标题' };
+test('Pi capture keeps only the chosen excerpt and deduplicates a reply within its inbox', async () => {
+  const storage = memoryStorage();
+  const a = createCaptureInbox(storage, 'server', 'alpha');
+  const b = createCaptureInbox(storage, 'server', 'beta');
+  const excerpt = '  合成段落\n第二行  ';
+  const prepare = (id = 'local-turn', text = excerpt) =>
+    piReplyCapture('local-conversation', id, text);
+  const entry = await prepare();
+  assert.equal(storage.getItem(a.key), null);
+  assert.equal(entry.text, excerpt);
+  assert.equal(entry.truncated, false);
+  const saved = await a.save(entry);
+  const otherTab = createCaptureInbox(storage, 'server', 'alpha');
+  assert.equal((await otherTab.save(await prepare())).id, saved.id);
+  assert.equal(a.read().length, 1);
+  assert.doesNotMatch(storage.getItem(a.key), /local-conversation|local-turn/);
+  assert.equal(b.read().length, 0);
+  await a.save(await prepare('another-turn'));
+  await a.save(await prepare('local-turn', '另一段'));
+  await a.save(capture(excerpt));
+  assert.equal(a.read().length, 4);
+  await a.dismiss(saved.id);
+  const restored = await a.save(await prepare());
+  assert.notEqual(restored.id, saved.id);
+  assert.equal(a.read().length, 4);
+  await assert.rejects(prepare('local-turn', '  '));
+  await assert.rejects(prepare('local-turn', '字'.repeat(8001)));
+  assert.equal((await prepare('local-turn', '字'.repeat(8000))).text.length, 8000);
+});
 const agenda = { kind: 'agenda', date: '2099-12-09', time: '17:00', title: '提醒' };
 
 test('only a confirmed project non-write restores the local text and edited title for a new choice', async () => {

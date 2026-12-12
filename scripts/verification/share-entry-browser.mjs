@@ -647,6 +647,16 @@ try {
     assert.ok(committed.ok(), 'the first request reached the real isolated agenda server');
     await route.abort('failed');
   });
+  await capturePage.route('**/api/pi/conversations/' + draftConversation + '*', async (route) => {
+    if (route.request().method() !== 'GET' ||
+        new URL(route.request().url()).pathname !== '/api/pi/conversations/' + draftConversation)
+      return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    const turn = { id: randomUUID(), seq: 1, createdAt: new Date().toISOString(),
+      input: '合成问题', output: '分享抵达时正在摘录的 Pi 回复' };
+    await route.fulfill({ response, json: { ...body, turns: [turn] } });
+  });
   await capturePage.goto(server + '/');
   // Draft preparation and its underlying conversation briefly render separate
   // shell headers. Select the actionable header after that transition.
@@ -659,10 +669,23 @@ try {
   const deliveryId = randomUUID();
   const raw = ' https://example.invalid/raw\r\n待整理正文 ';
   const event = { deliveryId, draft: { source: 'share', text: raw } };
+  await capturePage.locator('nav.mobile-bottom-nav').getByRole('button', { name: '助手', exact: true }).click();
+  await capturePage.locator(AREA).waitFor();
+  await open(capturePage, draftConversation);
+  await waitHeading(capturePage, '草稿验收对话');
+  await capturePage.getByRole('button', { name: '将回复保存到待整理' }).click();
+  const excerpt = captureDialog.getByRole('textbox', { name: 'Pi 回复摘录' });
+  await excerpt.fill('独立摘录，取消后不能落盘');
   await emit(capturePage, event);
   await waitNotice(capturePage, noticeText.share);
+  assert.equal(await excerpt.inputValue(), '独立摘录，取消后不能落盘');
+  assert.equal(await captureDialog.getByRole('button', { name: /待保存/ }).count(), 0);
+  await captureDialog.getByRole('button', { name: '取消' }).click();
+  await captureDialog.waitFor({ state: 'hidden' });
   assert.equal((await read(capturePage)).value, raw.replace('\r\n', '\n'));
   await captureOpen.click();
+  assert.equal(await captureDialog.locator('article').count(), 0);
+  assert.equal(await captureDialog.locator('.capture-inbox-text').textContent(), raw);
   await captureDialog.getByRole('button', { name: '保存到待整理' }).click();
   await captureDialog.getByText('已保存到本机待整理。').waitFor();
   assert.deepEqual(projectWrites, []);
@@ -769,6 +792,7 @@ try {
     theme: 'dark',
     checks: [
       'capture-entry',
+      'pi-preview-during-android-share',
       'capture-local-save',
       'capture-deduplication',
       'capture-project-contract',

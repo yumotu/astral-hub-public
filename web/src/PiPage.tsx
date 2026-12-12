@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 're
 import type { ReactNode } from 'react';
 import {
   Bot,
+  Inbox,
   Plus,
   Send,
   LoaderCircle,
@@ -29,6 +30,8 @@ import {
   Pencil,
 } from 'lucide-react';
 import { CopyButton } from './CopyButton';
+import { usePiReplyPreview } from './CaptureInbox';
+import { assistantCopyText } from '../../shared/assistant-artifacts.mjs';
 import { readAssistantSelection, saveAssistantSelection } from '../../shared/assistant-resume.mjs';
 import { useMobilePanels } from './MobilePanels';
 import { AssistantComposer } from './AssistantComposer';
@@ -449,6 +452,7 @@ function ServerPiPage({
   prefillShown?: () => void;
 }) {
   const unified = useUnifiedConversations();
+  const previewReply = usePiReplyPreview();
   const [unifiedNew, setUnifiedNew] = useState(false);
   const viewKey = `astral.pi.last:${settings.url}:${session?.user.id || 'guest'}`;
   const operationKey = (id: string) =>
@@ -2688,6 +2692,18 @@ function ServerPiPage({
                         {!running && (
                           <div className="message-actions">
                             <CopyButton text={t.output} label="复制 Agent 回复" assistant />
+                            {driver === 'pi' && !unfinished && previewReply && t.output?.trim() && (
+                              <button
+                                type="button"
+                                className="message-action"
+                                aria-label="将回复保存到待整理"
+                                aria-haspopup="dialog"
+                                onClick={() => previewReply({ conversation, turn: t.id, text: assistantCopyText(t.output) })}
+                              >
+                                <Inbox size={14} aria-hidden="true" />
+                                <span>待整理</span>
+                              </button>
+                            )}
                             {!running && !unfinished && (
                               <button
                                 type="button"

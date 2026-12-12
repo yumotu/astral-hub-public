@@ -166,6 +166,7 @@
   margin-block: 4px 0;
 }
 .capture-inbox-form input,
+.capture-inbox-form textarea,
 .capture-inbox-form select {
   box-sizing: border-box;
   inline-size: 100%;
@@ -173,6 +174,7 @@
 }
 .capture-inbox button,
 .capture-inbox input,
+.capture-inbox textarea,
 .capture-inbox select {
   min-block-size: 36px;
   padding: 5px 10px;
@@ -182,6 +184,11 @@
   color: var(--text);
   font: inherit;
   font-size: var(--text-sm);
+}
+.capture-inbox-form textarea {
+  resize: none;
+  font-size: max(16px, var(--text-sm));
+  max-block-size: 35dvh;
 }
 :root[data-theme='dark'] .capture-inbox :is(input:not([type='checkbox'], [type='radio']), select) {
   background-color: var(--surface-content);

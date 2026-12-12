@@ -63,7 +63,7 @@ async function check(width) {
     seq: i + 1,
     createdAt: new Date(1765202400000 + i * 1000).toISOString(),
     input: i ? '原问题' + i : '开头的一段文字',
-    output: '合成回复' + i,
+    output: i === 16 ? '完整长文' + '字'.repeat(8000) + '结尾' : '合成回复' + i,
   }));
   const errors = [],
     external = [],
@@ -183,6 +183,55 @@ async function check(width) {
     if (label !== 'failed')
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
   }
+  async function replyInbox() {
+    const reply = (id) => button(panel.locator('[data-message-id="turn-' + id + '"]'), '将回复保存到待整理');
+    const inbox = page.getByRole('dialog', { name: '待整理' });
+    const editor = inbox.getByRole('textbox', { name: 'Pi 回复摘录' });
+    const save = button(inbox, '保存到待整理');
+    const items = () => page.evaluate(() => Object.keys(localStorage)
+      .filter(key => key.startsWith('astral.capture-inbox:'))
+      .flatMap(key => JSON.parse(localStorage.getItem(key)).items));
+    const submissions = [];
+    const record = req => {
+      if (req.method() !== 'GET' && new URL(req.url()).pathname.startsWith('/api/')) submissions.push(req.url());
+    };
+    page.on('request', record);
+    await composer.fill('保留输入');
+    await reply(17).click();
+    assert.equal(await editor.inputValue(), turns[17].output);
+    await page.keyboard.press('Escape');
+    await inbox.waitFor({ state: 'hidden' });
+    assert.ok(await reply(17).evaluate(el => el === document.activeElement));
+    assert.deepEqual(await items(), []);
+    await reply(16).click();
+    assert.equal(await editor.inputValue(), turns[16].output);
+    assert.ok(await save.isDisabled());
+    await editor.fill('  ');
+    assert.ok(await save.isDisabled());
+    await editor.fill('保留结尾的摘录');
+    await ctx.setOffline(true);
+    await inbox.getByText('当前离线，可继续保存到本机。').waitFor();
+    await shot('reply-preview');
+    await save.click();
+    await inbox.getByText('Pi 回复 · 本机已保存', { exact: true }).waitFor();
+    await shot('reply-saved');
+    await page.keyboard.press('Escape');
+    await inbox.waitFor({ state: 'hidden' });
+    await ctx.setOffline(false);
+    await reply(16).click();
+    await editor.fill('保留结尾的摘录');
+    await save.click();
+    await inbox.getByText('Pi 回复 · 本机已保存', { exact: true }).waitFor();
+    const rows = await items();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].text, '保留结尾的摘录');
+    await page.keyboard.press('Escape');
+    await inbox.waitFor({ state: 'hidden' });
+    assert.equal(await composer.inputValue(), '保留输入');
+    await composer.fill('');
+    page.off('request', record);
+    assert.deepEqual(submissions, []);
+  }
   try {
     await page.goto(app.server);
     await page.locator('.workspace').waitFor();
@@ -195,6 +244,7 @@ async function check(width) {
           .click();
     }
     await panel.locator('[data-message-id="turn-17"]').waitFor();
+    await replyInbox();
     await command.click();
     await list.waitFor();
     await composer.press('Escape');
@@ -289,6 +339,7 @@ async function check(width) {
     results.push({
       width,
       commands: true,
+      replyInbox: true,
       forks: forks.length,
       attachment: true,
       errors,
