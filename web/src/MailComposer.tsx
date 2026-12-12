@@ -142,12 +142,20 @@ function Editor({
   useComposerSize(agentInput, instruction, { min: 68 });
   useMailEditorFocus(panel);
   useEffect(() => {
-    if (!task || taskPending(task) || !draft.pendingAssist || sent || sendUnknown) return;
+    if (
+      busy === 'send' ||
+      !task ||
+      taskPending(task) ||
+      !draft.pendingAssist ||
+      sent ||
+      sendUnknown
+    )
+      return;
     dirty.current = true;
     setDraft((current) =>
       current.taskId === task.id ? { ...current, pendingAssist: undefined } : current,
     );
-  }, [task, draft.pendingAssist, sent, sendUnknown]);
+  }, [task, draft.pendingAssist, sent, sendUnknown, busy]);
   useBackLayer(
     true,
     () => {
@@ -186,9 +194,9 @@ function Editor({
     return () => window.removeEventListener('keydown', handler);
   }, [busy, confirmation, onClose]);
   useEffect(() => {
-    if (!dirty.current || sent || sendUnknown) return;
+    if (!dirty.current || sent || sendUnknown || busy === 'send') return;
     trackWrite(slot.save({ ...draft, instruction }));
-  }, [slot, draft, instruction, sent, sendUnknown]);
+  }, [slot, draft, instruction, sent, sendUnknown, busy === 'send']);
   async function chooseVersion(choice: 'mine' | 'other') {
     if (!conflict || busy) return;
     setBusy('resolve');
@@ -250,6 +258,10 @@ function Editor({
     try {
       await pending.current;
       if (!mounted.current || slot.conflict) return;
+      // Even an untouched tab can hold an old body. Claim its expected revision
+      // in the same transaction as the local write before replacing a remote draft.
+      await trackWrite(slot.save({ ...draft, instruction }));
+      if (!mounted.current || slot.conflict) return;
       const result = await api<{ draftMailbox: string; warning?: string }>(
         settings,
         '/mail/compose/draft',
@@ -300,6 +312,8 @@ function Editor({
   async function send() {
     if (!confirmation || !confirmed || busy || sendUnknown) return;
     if (confirmation.expiresAt <= Date.now()) return expirePreview();
+    // From here until a definite result, only the send path owns the draft.
+    dirty.current = false;
     setBusy('send');
     setError('');
     const restoreExpired = () => {

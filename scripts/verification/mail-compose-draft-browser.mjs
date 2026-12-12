@@ -134,6 +134,9 @@ async function verify(width, height) {
   let gate,
     simulate = '';
   const assistance = [];
+  let race;
+  let cursor = 0;
+  const remoteDrafts = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await context.route('**/*', async (route) => {
     const req = route.request();
@@ -150,6 +153,27 @@ async function verify(width, height) {
     }
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     // Only synthetic acknowledgements. No HTTP requests escape.
+    if (path === '/api/mail/compose/draft' && req.method() === 'POST') {
+      remoteDrafts.push(req.postDataJSON());
+      return json({ draftMailbox: 'Drafts' });
+    }
+    if (race && path === '/api/mail/compose/assist' && req.method() === 'POST') {
+      const { id, conversationId } = req.postDataJSON();
+      race.task = {
+        id,
+        conversationId,
+        status: 'running',
+        revision: 1,
+        createdAt: new Date().toISOString(),
+      };
+      return json({ task: race.task }, 202);
+    }
+    if (race && path === '/api/mail/compose/send' && req.method() === 'POST') {
+      const current = race;
+      current.started.resolve();
+      await current.release.promise;
+      return current.ok ? json({ ok: true }) : json({ error: '合成回执中断' }, 503);
+    }
     if (req.method() === 'POST' && path === '/api/mail/compose/assist') {
       const p = req.postDataJSON();
       assistance.push(p);
@@ -213,6 +237,19 @@ async function verify(width, height) {
     if (path === '/api/pi/tasks') return json({ tasks: [], cursor: 0 });
     if (path === '/api/pi/tasks/updates') {
       await delay(150);
+      if (race?.complete && race.task) {
+        race.complete = false;
+        const task = {
+          ...race.task,
+          status: 'done',
+          revision: 2,
+          output: '挂起期间收到的助手建议',
+        };
+        return json({
+          cursor: ++cursor,
+          events: [{ seq: cursor, taskId: task.id, event: { type: 'task', task } }],
+        });
+      }
       return json({ events: [], cursor: 0 });
     }
     if (path === '/api/mail/account') return json({ account: current });
@@ -401,6 +438,23 @@ async function verify(width, height) {
       await otherBody.waitFor({ state: 'hidden' });
     }
     await otherTab.goto(origin);
+    await button(otherTab, '写邮件').click();
+    await otherBody.fill('先保存的邮箱新版');
+    await button(otherTab, '保存到邮箱草稿').click();
+    await otherTab.getByText(/已保存到邮箱草稿/).waitFor();
+    await otherTab.keyboard.press('Escape');
+    await otherBody.waitFor({ state: 'hidden' });
+    await button(composer, '保存到邮箱草稿').click();
+    const stale = composer.getByRole('region', { name: '草稿版本冲突' });
+    await stale.waitFor();
+    assert.deepEqual(
+      remoteDrafts.map((item) => item.text),
+      ['先保存的邮箱新版'],
+    );
+    await button(stale, '采用另一版').click();
+    await stale.waitFor({ state: 'hidden' });
+    assert.equal(await body.inputValue(), '先保存的邮箱新版');
+    checks.push('unchanged stale tab cannot replace the newer remote mailbox draft');
     await editElsewhere('另一页的新正文');
     await subject.fill('本页的新标题');
     const conflict = composer.getByRole('region', { name: '草稿版本冲突' });
@@ -741,6 +795,52 @@ async function verify(width, height) {
     checks.push(
       'reconnect and empty inbox, mismatched confirmation blocked, synthetic unknown and success never resend',
     );
+    for (const complete of [false, true]) {
+      for (const ok of [true, false]) {
+        current = { ...account, updatedAt: 'connection-' + complete + '-' + ok };
+        await mount('a');
+        await write.click();
+        await edit('');
+        race = { started: Promise.withResolvers(), release: Promise.withResolvers(), ok };
+        await to.fill('compose@example.invalid');
+        await subject.fill('并发确认');
+        await body.fill('需要核对的原文');
+        await composer.getByLabel('给邮件助手的要求').fill('简短');
+        await button(composer, '让 Agent 协助').click();
+        await button(composer, '停止起草').waitFor();
+        simulate = 'success';
+        await explicitConfirm();
+        await Promise.race([
+          race.started.promise,
+          delay(3000, null, { ref: false }).then(() => assert.fail('send did not start')),
+        ]);
+        race.complete = complete;
+        if (complete) {
+          await button(composer, '采用此正文').waitFor();
+          await page.evaluate(
+            () =>
+              new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+          );
+        }
+        race.release.resolve();
+        if (ok) await button(composer, '完成').click();
+        else {
+          await composer.getByText(/发送结果待核对/).waitFor();
+          await close();
+        }
+        race = undefined;
+        await page.reload();
+        await write.click();
+        await edit(ok ? '' : 'compose@example.invalid', ok ? '' : '需要核对的原文');
+        assert.equal(await body.isEditable(), ok);
+        if (!ok) {
+          await composer.getByText(/发送结果待核对/).waitFor();
+          assert.equal(await button(composer, '检查并发送').count(), 0);
+        }
+        await close();
+        checks.push('assistant completed during send=' + complete + ', confirmed=' + ok);
+      }
+    }
     const dump = () =>
       page.evaluate(async () => {
         const opening = indexedDB.open('astral-mail-archive-v1');
@@ -781,6 +881,7 @@ async function verify(width, height) {
     throw error;
   } finally {
     gate?.finish.resolve();
+    race?.release.resolve();
     await context.unrouteAll({ behavior: 'wait' });
     await context.close();
   }
