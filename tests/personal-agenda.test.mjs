@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { ZodError } from 'zod';
 import { createPersonalAgenda } from '../server/personal-agenda.mjs';
+import { agendaCapacity, isAgendaCapacityError } from '../shared/agenda-capacity.mjs';
 
 function fixture(t) {
   const db = new DatabaseSync(':memory:');
@@ -18,6 +19,32 @@ function fixture(t) {
 function add(agenda, owner, title, fields = {}) {
   return agenda.create(owner, { id: randomUUID(), kind: 'todo', title, ...fields });
 }
+
+test('capacity rejection is distinguishable from a replay, archive or reused ID, and does not consume the draft ID', async t => {
+  const { agenda, owner, other } = fixture(t);
+  const original = { id: randomUUID(), kind: 'todo', title: '第一条' };
+  const first = agenda.create(owner, original);
+  for (let i = 1; i < 500; i++) add(agenda, owner, '已有事项 ' + i);
+  const next = { id: randomUUID(), kind: 'todo', title: '暂存后提交' };
+  const url = new URL('http://localhost/api/superagent/agenda');
+  const response = [];
+  await agenda.handle({ method: 'POST' }, url, (status, body) => response.push({ status, body }),
+    { id: owner }, async () => next);
+  assert.deepEqual(response, [{ status: 409, body: agendaCapacity }]);
+  assert.throws(() => agenda.create(owner, next), isAgendaCapacityError);
+  assert.ok(isAgendaCapacityError({ status: 409, message: agendaCapacity.error }));
+  assert.ok(!isAgendaCapacityError({ status: 503, message: agendaCapacity.error }));
+  assert.ok(!isAgendaCapacityError({ status: 409, code: 'OTHER', message: agendaCapacity.error }));
+  assert.equal(agenda.create(other, next).id, next.id);
+  assert.deepEqual(agenda.create(owner, original), first);
+  const conflict = err => err.status === 409 && !isAgendaCapacityError(err);
+  assert.throws(() => agenda.create(owner, { ...original, title: '不同内容' }), conflict);
+  agenda.archive(owner, first.id, { revision: first.revision });
+  assert.throws(() => agenda.create(owner, original), conflict);
+  assert.equal(agenda.list(owner).length, 499);
+  assert.deepEqual(agenda.create(owner, next), agenda.create(owner, next));
+  assert.equal(agenda.list(owner).length, 500);
+});
 
 test('archived creation lookup checks owner and original content without restoring or changing any item', async (t) => {
   const { agenda, owner, other } = fixture(t);

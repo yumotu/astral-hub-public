@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { fail } from './accounts.mjs';
+import { agendaCapacity, maxActiveItems } from '../shared/agenda-capacity.mjs';
 
 const idSchema = z.string().uuid();
 const dateSchema = z.iso.date().refine((date) => date >= '0001-01-01', '日期格式不正确。');
@@ -9,7 +10,6 @@ const titleSchema = z.string().trim().min(1).max(160);
 const notesSchema = z.string().trim().max(2000);
 const revisionSchema = z.number().int().positive();
 const dayMs = 86_400_000;
-const maxActiveItems = 500;
 const briefGroupLimit = 10;
 
 export const agendaListSchema = z
@@ -153,7 +153,7 @@ export function createPersonalAgenda(db, { now = Date.now } = {}) {
     const at = new Date(now()).toISOString();
     insert.run(owner, id, kind, title, date, time, notes, at, at, digest, owner, maxActiveItems);
     const row = byId.get(owner, id);
-    if (!row) throw fail(409, `每个账号最多保留 ${maxActiveItems} 条未归档事项。`);
+    if (!row) throw Object.assign(fail(409, agendaCapacity.error), { code: agendaCapacity.code });
     if (row.archived_at) throw fail(409, '事项编号已归档，请使用新编号。');
     if (row.creation_digest !== digest) throw fail(409, '事项编号已用于其他内容。');
     return publicItem(row);
@@ -259,7 +259,15 @@ export function createPersonalAgenda(db, { now = Date.now } = {}) {
       json(200, { lastSync: reportCalendarSync(owner, await read()) });
     else if (url.pathname === path && req.method === 'GET')
       json(200, { items: list(owner, Object.fromEntries(url.searchParams)) });
-    else if (url.pathname === path && req.method === 'POST') json(201, { item: create(owner, await read()) });
+    else if (url.pathname === path && req.method === 'POST') {
+      const input = await read();
+      try {
+        json(201, { item: create(owner, input) });
+      } catch (error) {
+        if (error.code !== agendaCapacity.code) throw error;
+        json(409, agendaCapacity);
+      }
+    }
     else if (url.pathname === path + '/creation-receipt' && req.method === 'POST') {
       // A lost create reply may be retried after a later archive. Check only the
       // original request; do not restore the event or return archived contents.

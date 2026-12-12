@@ -34,6 +34,24 @@ test('demo cannot recreate an archived capture or acknowledge a different agenda
   assert.equal((await session()(lookup, 'POST', draft)).status, 409);
 });
 
+test('demo enforces the agenda limit without blocking exact replays or subsequent recovery', async () => {
+  const ask = session();
+  const path = '/superagent/agenda';
+  let draft;
+  for (let i = (await ask(path)).data.items.length; i < 500; i++) {
+    draft = { kind: 'todo', id: crypto.randomUUID(), title: '容量验证 ' + i };
+    assert.equal((await ask(path, 'POST', draft)).status, 201);
+  }
+  assert.equal((await ask(path, 'POST', draft)).data.item.id, draft.id);
+  const next = { ...draft, id: crypto.randomUUID() };
+  const response = await ask(path, 'POST', next);
+  assert.equal(response.status, 409);
+  assert.equal(response.data.code, 'AGENDA_CAPACITY');
+  await ask(path + '/' + draft.id, 'DELETE', { revision: 1 });
+  assert.equal((await ask(path, 'POST', next)).status, 201);
+  assert.equal((await ask(path)).data.items.length, 500);
+});
+
 test('project receipt lookup is read-only and scoped to the exact project and demo session', async () => {
   const ask = session();
   const base = '/assistant/project-progress';

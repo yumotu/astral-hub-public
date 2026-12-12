@@ -1,5 +1,6 @@
 import dataset from '../../demo/superagent/dataset.json' with { type: 'json' };
 import { parseComputerAuthorization } from '../../shared/computer-authorization.mjs';
+import { agendaCapacity, maxActiveItems } from '../../shared/agenda-capacity.mjs';
 import type { FocusRadarSnapshot } from './FocusRadarPage';
 import type { DelegatedTask } from './SuperAgentCaretaker';
 import type { PaTimelineItem } from './PersonalAgentPage';
@@ -239,6 +240,7 @@ export function createDemoPersonal(modules: Route) {
         if (!previous && original !== undefined) return fail(409, '事项编号已归档，请使用新编号。');
         if (previous) return original === receipt ? json({ item: previous })
           : fail(409, '此事项编号已使用。');
+        if (agendaItems.size >= maxActiveItems) return json(agendaCapacity, 409);
         const item = { ...normalized, kind, done: false, revision: 1, createdAt: now(), updatedAt: now() };
         agendaItems.set(id, item);
         agendaRequests.set(id, receipt);

@@ -1,3 +1,4 @@
+import { AgendaDrafts } from './agenda-draft';
 import {
   Fragment,
   Suspense,
@@ -534,6 +535,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const [drafts] = useState<PaDrafts>(() =>
     owner && props.unsentDrafts ? props.unsentDrafts : { entries: new Map() },
   );
+  const [agendaDrafts] = useState(() => drafts.agenda ??= new AgendaDrafts());
+  const agendaStatus = useSyncExternalStore(agendaDrafts.subscribe, agendaDrafts.status);
   const [mode, setMode] = useState<'delegate' | 'conversation'>(() =>
     drafts.resume ? 'delegate' : 'conversation',
   );
@@ -1228,7 +1231,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         title: '日程与待办',
         body: h(Agenda, {
           key: follow.agendaItemId || 'agenda', settings, active: true, embedded: true,
-          focusId: follow.agendaItemId, draftStore: drafts.agenda ??= new Map(),
+          focusId: follow.agendaItemId, draftStore: agendaDrafts,
         }),
       });
     } else if (follow.tab === 'briefings') {
@@ -1687,6 +1690,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             {
               type: 'button',
               'aria-haspopup': 'dialog',
+              'aria-label': '日程',
+              'aria-description': agendaStatus || undefined,
               onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
                 sourceTrigger.current = event.currentTarget;
                 closePreferences();
@@ -1694,7 +1699,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               },
             },
             h(CalendarDays, { size: 15, 'aria-hidden': true }),
-            '日程',
+            agendaStatus ? '日程·' + agendaStatus : '日程',
           ),
           h(
             'button',

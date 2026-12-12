@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  agendaFields, forgetAgenda, itemDraft, matchesDraft, mergeAgendaDraft, rememberAgenda, resumeAgenda,
+  AgendaDrafts, agendaFields, forgetAgenda, itemDraft, matchesDraft, mergeAgendaDraft, rememberAgenda, resumeAgenda,
 } from '../web/src/agenda-draft.ts';
 
 const original = { id: 'a', kind: 'event', revision: 1, title: '原名', notes: '原文', date: '2099-11-01', time: '10:00' };
 const newer = { ...original, revision: 2, title: '远端新标题', date: '2100-02-14', time: '09:00' };
 
 test('PA restores only edited or unconfirmed drafts from the same workspace and target', () => {
-  const a = new Map(), b = new Map();
+  const a = new AgendaDrafts(), b = new AgendaDrafts();
   const initial = { draft: itemDraft(original), day: original.date, view: 'calendar', pending: false };
   rememberAgenda(a, initial);
   assert.equal(resumeAgenda(a), undefined);
@@ -27,7 +27,28 @@ test('PA restores only edited or unconfirmed drafts from the same workspace and 
   forgetAgenda(a, reopened.draft);
   assert.deepEqual(resumeAgenda(a), pending);
   forgetAgenda(a, pending.draft);
-  assert.equal(a.size, 0);
+  assert.equal(a.entries.size, 0);
+});
+
+test('a parked creation survives editing a second item and keeps the right status until saved', () => {
+  const store = new AgendaDrafts();
+  const labels = [];
+  const unsubscribe = store.subscribe(() => labels.push(store.status()));
+  const creation = {
+    draft: { ...itemDraft(original), revision: 0, original: undefined },
+    day: original.date, view: 'calendar', pending: false, parked: true,
+  };
+  rememberAgenda(store, creation);
+  assert.equal(resumeAgenda(store), undefined);
+  const other = { ...creation, draft: itemDraft({ ...original, id: 'b' }), parked: false, pending: true };
+  rememberAgenda(store, other);
+  assert.deepEqual(resumeAgenda(store), other);
+  forgetAgenda(store, other.draft);
+  assert.equal(store.parked(), creation);
+  forgetAgenda(store, creation.draft);
+  unsubscribe();
+  rememberAgenda(store, creation);
+  assert.deepEqual(labels, ['草稿', '待核对', '草稿', '']);
 });
 
 test('reapplying only edited fields preserves a cross-month move and the newest revision', () => {

@@ -7,8 +7,20 @@ export type AgendaDraft = Pick<AgendaItem, 'id' | 'kind' | 'title' | 'notes' | '
   original?: AgendaItem;
 };
 
-type Snapshot = { draft: AgendaDraft; day: string; view: 'calendar' | 'todos'; pending: boolean };
-export type AgendaDrafts = Map<string, Snapshot>;
+type Snapshot = { draft: AgendaDraft; day: string; view: 'calendar' | 'todos'; pending: boolean; parked?: boolean };
+
+export class AgendaDrafts {
+  readonly entries = new Map<string, Snapshot>();
+  private readonly listeners = new Set<() => void>();
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => { this.listeners.delete(fn); };
+  };
+  status = () => !this.entries.size ? '' :
+    [...this.entries.values()].some(item => item.pending) ? '待核对' : '草稿';
+  parked = () => [...this.entries.values()].find(item => item.parked);
+  notify() { this.listeners.forEach(fn => fn()); }
+}
 
 export function rememberAgenda(store: AgendaDrafts, snapshot: Snapshot) {
   const { draft, pending } = snapshot;
@@ -17,19 +29,23 @@ export function rememberAgenda(store: AgendaDrafts, snapshot: Snapshot) {
     ? draft.title !== base.title || draft.notes !== base.notes ||
       draft.date !== (base.date ?? '') || draft.time !== (base.time ?? '')
     : draft.title.trim() || draft.notes.trim() || draft.time || draft.date !== (snapshot.view === 'calendar' ? snapshot.day : '');
-  store.delete(draft.id);
-  if (changed || pending) store.set(draft.id, snapshot);
+  store.entries.delete(draft.id);
+  if (changed || pending) store.entries.set(draft.id, snapshot);
+  store.notify();
 }
 
 export function resumeAgenda(store?: AgendaDrafts, id?: string) {
   if (!store) return;
-  const saved = id ? store.get(id) : [...store.values()].at(-1);
+  const saved = id ? store.entries.get(id) : [...store.entries.values()].reverse().find(item => !item.parked);
   // A late response from the previous drawer must not clear this new editor.
   if (saved) return { ...saved, draft: { ...saved.draft } };
 }
 
 export function forgetAgenda(store: AgendaDrafts | undefined, draft: AgendaDraft | null) {
-  if (draft && store?.get(draft.id)?.draft === draft) store.delete(draft.id);
+  if (draft && store?.entries.get(draft.id)?.draft === draft) {
+    store.entries.delete(draft.id);
+    store.notify();
+  }
 }
 
 export function itemDraft(item: AgendaItem): AgendaDraft {

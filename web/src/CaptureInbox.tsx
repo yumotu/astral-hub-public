@@ -25,6 +25,7 @@ import {
   type CaptureOperation,
 } from '../../shared/capture-inbox.mjs';
 import { useBackLayer } from './back-navigation';
+import { isAgendaCapacityError } from '../../shared/agenda-capacity.mjs';
 import {
   captureFilters,
   filterCaptures,
@@ -274,7 +275,7 @@ export function CaptureInbox({
         receipt = captureReceipt(prepared, result);
       } catch (cause) {
         if (controller.signal.aborted || operation.kind !== 'agenda' ||
-            !isObject(cause) || cause.status !== 409) throw cause;
+            !isObject(cause) || cause.status !== 409 || isAgendaCapacityError(cause)) throw cause;
         // The legacy endpoint still rejects archived IDs. Resolve only if
         // the original create is confirmed, without creating a new event.
         const check = await request(path + '/creation-receipt', controller.signal, body)
