@@ -13,6 +13,7 @@ import { invalidateAPI } from './resource-cache';
 import { useBackLayer } from './back-navigation';
 import { CollectionDrawer } from './explore/CollectionDrawer';
 import { CollectionConflict, syncInsight } from './explore/collection';
+import { legacyActiveCard, readingHistory, readingScope } from './explore/reading-position';
 import { ExploreCardStage } from './explore/ExploreCardStage';
 import { ExploreTreeRail, type RailTab } from './explore/ExploreTreeRail';
 import {
@@ -244,17 +245,11 @@ function ExploreSession({
   initialConversationId,
 }: ExplorePageProps) {
   const [snapshot, setSnapshot] = useState(EMPTY);
-  const activeKey = 'astral.explore.active:' + scope;
+  const [readingId, setReadingId] = useState('');
   const requested = useRef(initialConversationId);
-  const [selection, setSelection] = useState<ActiveSelection | undefined>(() => {
-    if (requested.current) return { id: requested.current, focus: 'reading' };
-    try {
-      const id = sessionStorage.getItem(activeKey);
-      return id ? { id } : undefined;
-    } catch {
-      return undefined;
-    }
-  });
+  const [selection, setSelection] = useState<ActiveSelection | undefined>(() =>
+    requested.current ? { id: requested.current, focus: 'reading' } : undefined,
+  );
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [composeErrors, setComposeErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(!!settings.sessionToken);
@@ -295,14 +290,6 @@ function ExploreSession({
   // A stale PA link must not silently open a different record.
   const missingTarget = requested.current && selection?.id === requested.current && !exact;
   const active = missingTarget ? undefined : (exact ?? snapshot.conversations[0]);
-  useEffect(() => {
-    if (!active) return;
-    try {
-      sessionStorage.setItem(activeKey, active.id);
-    } catch {
-      // Browsers can disable session storage. Source positions still live on the server.
-    }
-  }, [activeKey, active?.id]);
   const draft = active ? (drafts[active.id] ?? '') : '';
   const busy = loading || !!inflight || !online || !auth;
   const backgroundChat =
@@ -323,38 +310,45 @@ function ExploreSession({
     setNotice(jump ? '' : '已打开来源卡片，旧引用缺少唯一位置，请在卡内核对。');
   }
 
-  const refresh = useCallback(async (serverSettings: Settings) => {
-    const session = sessionRef.current?.signal;
-    if (!session || session.aborted || busyRef.current || readRef.current) return;
-    const read = new AbortController();
-    readRef.current = read;
-    const signal = AbortSignal.any([session, read.signal]);
-    setLoading(true);
-    setLoadError('');
-    try {
-      const { conversations, highlights } = await request<ExploreSnapshot>(
-        serverSettings,
-        '',
-        signal,
-      );
-      signal.throwIfAborted();
-      setSnapshot({ conversations, highlights });
-      if (
-        (!requested.current || requested.current !== selectedRef.current) &&
-        !conversations.some(({ id }) => id === selectedRef.current)
-      ) {
-        selectedRef.current = conversations[0]?.id;
-        setSelection(selectedRef.current ? { id: selectedRef.current } : undefined);
+  const refresh = useCallback(
+    async (serverSettings: Settings) => {
+      const session = sessionRef.current?.signal;
+      if (!session || session.aborted || busyRef.current || readRef.current) return;
+      const read = new AbortController();
+      readRef.current = read;
+      const signal = AbortSignal.any([session, read.signal]);
+      setLoading(true);
+      setLoadError('');
+      try {
+        const [{ conversations, highlights }, id] = await Promise.all([
+          request<ExploreSnapshot>(serverSettings, '', signal),
+          readingScope(scope),
+        ]);
+        signal.throwIfAborted();
+        setReadingId(id);
+        setSnapshot({ conversations, highlights });
+        // Preserve explicit PA targets, even if a stale link points to a removed card.
+        if (!requested.current || requested.current !== selectedRef.current) {
+          const preferred =
+            selectedRef.current ?? readingHistory.latest(id) ?? legacyActiveCard(scope);
+          const next =
+            conversations.find((card) => card.id === preferred)?.id ?? conversations[0]?.id;
+          if (next !== selectedRef.current) {
+            selectedRef.current = next;
+            setSelection(next ? { id: next } : undefined);
+          }
+        }
+      } catch (error) {
+        if (!signal.aborted) setLoadError(errorText(error));
+      } finally {
+        if (readRef.current === read) {
+          readRef.current = null;
+          if (!session.aborted) setLoading(false);
+        }
       }
-    } catch (error) {
-      if (!signal.aborted) setLoadError(errorText(error));
-    } finally {
-      if (readRef.current === read) {
-        readRef.current = null;
-        if (!session.aborted) setLoading(false);
-      }
-    }
-  }, []);
+    },
+    [scope],
+  );
 
   useLayoutEffect(() => {
     const controller = new AbortController();
@@ -904,6 +898,7 @@ function ExploreSession({
 
       <div className="explore-workspace">
         <ExploreCardStage
+          readingScope={readingId}
           cards={snapshot.conversations}
           active={active}
           highlights={snapshot.highlights.filter(
