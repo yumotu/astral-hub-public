@@ -203,6 +203,15 @@
   color: var(--text);
   background: var(--surface-group);
 }
+.sa-briefing-conflict {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.sa-briefing-conflict strong { color: var(--text); }
 .sa-planning-form .sa-planning-check { display: flex; align-items: center; gap: 7px; }
 .sa-planning-check input { accent-color: var(--accent); }
 .sa-planning-archive { margin-inline-start: auto; }
