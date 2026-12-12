@@ -45,6 +45,10 @@
     animation: m3Pop var(--dur-normal, 220ms) var(--ease-spring-gentle) both;
   }
 }
+/* Keep the search box stationary as a long list narrows to a few results. */
+.capture-inbox[data-many] {
+  block-size: min(700px, calc(100dvh - 24px));
+}
 .capture-inbox::backdrop {
   background: var(--scrim);
 }
@@ -58,8 +62,7 @@
 .capture-inbox-heading {
   position: sticky;
   inset-block-start: -16px;
-  z-index: var(--z-base);
-  justify-content: space-between;
+  z-index: var(--z-sticky);
   margin: -16px -16px 0;
   padding: 12px 16px;
   border-block-end: 1px solid var(--border);
@@ -71,6 +74,7 @@
   font-weight: 650;
 }
 .capture-inbox h2 {
+  margin-inline-end: auto;
   font-size: var(--text-lg);
 }
 .capture-inbox h3 {
@@ -163,6 +167,10 @@
   color: var(--text-secondary);
 }
 .capture-inbox-heading button {
+  padding-inline: 6px;
+  font-size: var(--text-xs);
+}
+.capture-inbox-heading button:last-child {
   display: inline-grid;
   place-items: center;
   inline-size: 36px;
@@ -183,5 +191,99 @@
 @media (max-width: 768px) {
   .capture-inbox :is(input, select) {
     font-size: max(16px, var(--text-sm));
+  }
+}
+
+.capture-inbox-filters {
+  display: grid;
+  gap: 8px;
+  margin-block-start: 12px;
+}
+.capture-inbox-search {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 36px;
+  align-items: center;
+}
+.capture-inbox-search > svg,
+.capture-inbox-search button {
+  grid-row: 1;
+  z-index: var(--z-base);
+  justify-self: center;
+  color: var(--muted);
+}
+.capture-inbox-search > svg {
+  grid-column: 1;
+  pointer-events: none;
+}
+.capture-inbox-search input {
+  box-sizing: border-box;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  width: 100%;
+  min-inline-size: 0;
+  min-block-size: 40px;
+  padding-inline: 36px;
+}
+.capture-inbox-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.capture-inbox-search button {
+  display: grid;
+  place-items: center;
+  grid-column: 3;
+  width: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.capture-inbox-states {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-control);
+  background: var(--surface-group);
+}
+.capture-inbox-states button {
+  padding-inline: 2px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.capture-inbox-states button[aria-pressed='true'] {
+  background: var(--surface-content);
+  border-color: var(--border);
+  color: var(--text);
+  font-weight: 650;
+  box-shadow: var(--shadow-sm);
+}
+.capture-inbox-counts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+}
+.capture-inbox-counts button {
+  padding-inline: 4px;
+  font-size: var(--text-xs);
+}
+.capture-inbox-filters p,
+.capture-inbox-card .capture-inbox-kept {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.capture-inbox-actions > span {
+  min-inline-size: 0;
+}
+.capture-inbox-card:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .capture-inbox button {
+    transition: none;
   }
 }
