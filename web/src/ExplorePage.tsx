@@ -12,10 +12,11 @@ import { BookMarked, FileText, KeyRound, Layers3, Palette, Plus, Trees, X } from
 import { invalidateAPI } from './resource-cache';
 import { useBackLayer } from './back-navigation';
 import { CollectionDrawer } from './explore/CollectionDrawer';
-import { CollectionConflict, syncInsight } from './explore/collection';
+import { pruneDrafts, selectCards, startDraft, type InsightDraft } from './explore/insight-draft';
+import { CollectionConflict, suggestedInsight, syncInsight } from './explore/collection';
 import { legacyActiveCard, readingHistory, readingScope } from './explore/reading-position';
 import { ExploreCardStage } from './explore/ExploreCardStage';
-import { ExploreTreeRail, type RailTab } from './explore/ExploreTreeRail';
+import { ExploreTreeRail, treeRows, type RailTab } from './explore/ExploreTreeRail';
 import {
   displayTitle,
   locateQuote,
@@ -69,6 +70,8 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : '请求失败，请检查连接后重试。';
 }
 
+class ExploreAccessError extends Error {}
+
 async function request<T>(
   settings: Settings,
   path: string,
@@ -110,9 +113,16 @@ async function request<T>(
       redirect: 'error',
       signal: AbortSignal.any([signal, timeout]),
     });
+    if (response.status === 401 || (response.status === 403 && (options.collection || !path)))
+      throw new ExploreAccessError(
+        response.status === 401
+          ? '登录已失效，请重新登录星屿账号。'
+          : '当前账号无权访问，请重新加载探索。',
+      );
     data = await response.json();
   } catch (error) {
     signal.throwIfAborted();
+    if (error instanceof ExploreAccessError) throw error;
     if (timeout.aborted)
       throw new Error(
         options.collection
@@ -123,7 +133,6 @@ async function request<T>(
     throw new Error('无法连接星屿服务器，请检查连接后重试。');
   }
   signal.throwIfAborted();
-  if (response.status === 401) throw new Error('登录已失效，请重新登录星屿账号。');
   if (!response.ok) {
     if (options.collection) {
       if (response.status === 409) throw new CollectionConflict('记录冲突，请核对后重试。');
@@ -258,7 +267,10 @@ function ExploreSession({
   const [notice, setNotice] = useState('');
   const [inflight, setInflight] = useState<string>();
   const [railTab, setRailTab] = useState<RailTab>('tree');
-  const [collecting, setCollecting] = useState(false);
+  const [collecting, setCollecting] = useState('');
+  const [collections, setCollections] = useState(new Map<string, InsightDraft>());
+  const [collectionBlocked, setCollectionBlocked] = useState(false);
+  const collection = collections.get(collecting);
   const [drawer, setDrawer] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [panelError, setPanelError] = useState('');
@@ -310,6 +322,14 @@ function ExploreSession({
     setNotice(jump ? '' : '已打开来源卡片，旧引用缺少唯一位置，请在卡内核对。');
   }
 
+  const revokeCollection = useCallback((error: ExploreAccessError) => {
+    setCollections(new Map());
+    setCollecting('');
+    setCollectionBlocked(true);
+    setLoadError(error.message);
+    setNotice('');
+  }, []);
+
   const refresh = useCallback(
     async (serverSettings: Settings) => {
       const session = sessionRef.current?.signal;
@@ -325,6 +345,9 @@ function ExploreSession({
           readingScope(scope),
         ]);
         signal.throwIfAborted();
+        setCollectionBlocked(false);
+        const available = new Set(conversations.map((card) => card.id));
+        setCollections((current) => pruneDrafts(current, available));
         setReadingId(id);
         setSnapshot({ conversations, highlights });
         // Preserve explicit PA targets, even if a stale link points to a removed card.
@@ -339,7 +362,10 @@ function ExploreSession({
           }
         }
       } catch (error) {
-        if (!signal.aborted) setLoadError(errorText(error));
+        if (!signal.aborted) {
+          if (error instanceof ExploreAccessError) revokeCollection(error);
+          else setLoadError(errorText(error));
+        }
       } finally {
         if (readRef.current === read) {
           readRef.current = null;
@@ -347,7 +373,7 @@ function ExploreSession({
         }
       }
     },
-    [scope],
+    [scope, revokeCollection],
   );
 
   useLayoutEffect(() => {
@@ -394,10 +420,17 @@ function ExploreSession({
   }
   function closeCollection() {
     if (busyRef.current) return;
-    setCollecting(false);
+    setCollecting('');
     restoreFocus();
   }
-  useBackLayer(collecting, closeCollection, 90);
+  useBackLayer(!!collection, closeCollection, 90);
+  useEffect(() => {
+    if (collecting && !collection) {
+      setCollecting('');
+      setNotice('整理涉及的卡片已移除，本次整理已清除。');
+      restoreFocus();
+    }
+  }, [collecting, collection]);
   useBackLayer(small && drawer, () => closeDrawer(), 82);
   useBackLayer(
     !!panel,
@@ -420,10 +453,42 @@ function ExploreSession({
       const result = await action(signal);
       signal.throwIfAborted();
       return result;
+    } catch (error) {
+      if (error instanceof ExploreAccessError && !signal.aborted) {
+        revokeCollection(error);
+        if (name.startsWith('collect:')) throw new DOMException('同步已停止。', 'AbortError');
+      }
+      throw error;
     } finally {
       busyRef.current = false;
       if (!signal.aborted) setInflight(undefined);
     }
+  }
+
+  // Validate once per explicit action, before either destination receives any content.
+  function validateCollection(insight: string) {
+    return run('collect:validate', async (signal) => {
+      const { conversations, highlights } = await request<ExploreSnapshot>(settings, '', signal);
+      const available = new Set(conversations.map((card) => card.id));
+      const removed = snapshot.conversations.some((card) => !available.has(card.id));
+      const changed =
+        collection?.edited === undefined &&
+        suggestedInsight(
+          treeRows(conversations)
+            .map(({ card }) => card)
+            .filter(({ id }) => collection?.ids.has(id)),
+          highlights,
+        ) !== insight;
+      if (!removed && !changed) return true;
+
+      // A different client may have removed a card or changed the suggested text.
+      const retained = pruneDrafts(collections, available);
+      const current = retained.get(collecting);
+      if (current) retained.set(collecting, selectCards(current, current.ids));
+      setCollections(retained);
+      setSnapshot({ conversations, highlights });
+      return false;
+    });
   }
 
   function writeConversation(conversation: Conversation) {
@@ -732,6 +797,9 @@ function ExploreSession({
               ({ conversationId }) => conversationId !== item.id,
             ),
           }));
+          const available = new Set(snapshot.conversations.map((card) => card.id));
+          available.delete(item.id);
+          setCollections((current) => pruneDrafts(current, available));
           const fallback =
             item.parentId ?? snapshot.conversations.find(({ id }) => id !== item.id)?.id;
           selectedRef.current = fallback;
@@ -821,10 +889,13 @@ function ExploreSession({
             aria-label="整理与沉淀"
             title="整理与沉淀"
             aria-haspopup="dialog"
-            disabled={!active || !!inflight || loading}
+            disabled={!active || !!inflight || loading || collectionBlocked}
             onClick={() => {
               rememberFocus();
-              setCollecting(true);
+              if (!active) return;
+              if (!collections.has(active.id))
+                setCollections(new Map(collections).set(active.id, startDraft(active.id)));
+              setCollecting(active.id);
             }}
           >
             <BookMarked size={17} aria-hidden="true" />
@@ -981,12 +1052,20 @@ function ExploreSession({
         {!small && rail}
       </div>
 
-      {collecting && (
+      {collection && (
         <ExploreOverlay id="explore-collection" title="整理与沉淀" drawer onClose={closeCollection}>
           <CollectionDrawer
             cards={snapshot.conversations}
             highlights={snapshot.highlights}
-            activeId={active?.id ?? ''}
+            draft={collection}
+            onChange={(next) => setCollections((current) => new Map(current).set(collecting, next))}
+            onDiscard={() => {
+              const next = new Map(collections);
+              next.delete(collecting);
+              setCollections(next);
+              closeCollection();
+            }}
+            onValidate={validateCollection}
             online={online}
             busy={busy}
             onClose={closeCollection}
