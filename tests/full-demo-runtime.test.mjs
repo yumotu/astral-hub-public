@@ -363,6 +363,70 @@ test('Pi yields ordered NDJSON and stores a completed turn in the real conversat
   assert.equal((await ask('/pi/conversations/' + conversation.active.nativeId)).data.turns.length, 1);
 });
 
+test('opening Pi commands before a first message inspects the empty draft without creating a conversation', async () => {
+  const ask = session();
+  const list = async () => (await ask('/pi/conversations')).data.conversations;
+  const before = await list();
+  const inspect = id => ask('/pi/conversations/' + id + '/inspect', 'POST', { access: 'read', projectId: null });
+  const result = await inspect(crypto.randomUUID());
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.data, { commands: [], context: null, sessionContext: null });
+  assert.deepEqual(await list(), before);
+  assert.equal((await inspect(before[0].id)).status, 409);
+});
+
+test('Pi demo forks return editable drafts, preserve the chosen history boundary and never replace an existing branch', async () => {
+  const ask = session();
+  const source = (await ask('/pi/conversations')).data.conversations[0].id;
+  const path = (id) => '/pi/conversations/' + id;
+  const read = async id => (await ask(path(id))).data.turns;
+  const post = (body, id = source) => ask(path(id) + '/fork', 'POST', body);
+  const [first] = await read(source);
+  const before = { id: crypto.randomUUID(), turnId: first.id, position: 'before' };
+  const created = await post(before);
+  assert.equal(created.status, 201);
+  assert.deepEqual(created.data.draft, { input: first.input, attachments: [] });
+  assert.deepEqual(created.data.branch, { conversationId: source, turnId: first.id, position: 'before' });
+  assert.deepEqual(await read(before.id), []);
+  assert.equal((await post({ ...before, position: 'after' })).status, 409);
+  assert.equal((await post({ ...before, id: source })).status, 409);
+  assert.equal((await post({ ...before, id: crypto.randomUUID(), turnId: crypto.randomUUID() })).status, 404);
+  assert.equal((await post({ ...before, id: crypto.randomUUID(), position: 'invalid' })).status, 400);
+  const after = { ...before, id: crypto.randomUUID(), position: 'after' };
+  assert.deepEqual((await post(after)).data.draft, { input: '', attachments: [] });
+  const [inherited] = await read(after.id);
+  assert.equal(inherited.output, first.output);
+  assert.notEqual(inherited.id, first.id);
+  assert.equal((await post({ ...before, id: crypto.randomUUID() }, after.id)).status, 404);
+  const append = { id: crypto.randomUUID(), conversationId: after.id, input: '分支里的新问题' };
+  await ask('/pi/message', 'POST', append);
+  const replay = await post(after);
+  assert.equal(replay.status, 201);
+  assert.equal(replay.data.conversation.id, after.id);
+  assert.deepEqual((await read(after.id)).map(row => row.id), [inherited.id, append.id]);
+  assert.deepEqual(await read(source), [first]);
+  await ask(path(before.id), 'DELETE');
+  assert.equal((await post(before)).status, 409);
+  assert.equal((await ask('/pi/conversations')).data.conversations.length, 2);
+});
+
+test('the demo can edit a running question but cannot inherit an unfinished reply', async () => {
+  const ask = session();
+  const conversationId = (await ask('/pi/conversations')).data.conversations[0].id;
+  const input = '还在写回复的问题';
+  const turnId = crypto.randomUUID();
+  const submission = await ask('/pi/submissions', 'POST', { id: turnId, conversationId, input });
+  assert.equal(submission.data.task.status, 'running');
+  const fork = position => ask('/pi/conversations/' + conversationId + '/fork', 'POST', {
+    id: crypto.randomUUID(), turnId, position,
+  });
+  assert.equal((await fork('after')).status, 409);
+  const editable = await fork('before');
+  assert.equal(editable.status, 201);
+  assert.deepEqual(editable.data.draft, { input, attachments: [] });
+  await ask('/pi/tasks/' + turnId, 'DELETE');
+});
+
 test('mail assistant publishes a single private draft task and leaves the simulated inbox alone', async () => {
   const ask = session();
   const before = (await ask('/assistant/conversations')).data.conversations;

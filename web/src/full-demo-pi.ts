@@ -2,6 +2,7 @@ import type { DemoBody } from './full-demo-runtime.ts';
 import type { PiTurn } from './types';
 import type { PiTask } from './pi-tasks';
 import type { UnifiedConversation } from './UnifiedConversations';
+import { z } from 'zod';
 
 const workspace = { id: 'demo-workspace', name: '星屿演示工作区', path: '/demo/astral-hub' };
 const target = { origin: 'server', projectId: workspace.id, projectName: workspace.name, label: workspace.name, online: true };
@@ -10,6 +11,7 @@ const stamp = () => new Date().toISOString();
 const lines = new TextEncoder();
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const missing = () => json({ error: '此演示对话或任务不存在。' }, 404);
+const forkInput = z.strictObject({ id: z.uuid(), turnId: z.uuid(), position: z.enum(['before', 'after']) });
 
 function wait(ms: number, signal?: AbortSignal) {
   signal?.throwIfAborted();
@@ -29,6 +31,11 @@ function wait(ms: number, signal?: AbortSignal) {
 export function createDemoPi() {
   const conversations = new Map<string, UnifiedConversation>();
   const histories = new Map<string, PiTurn[]>();
+  const closed = new Set<string>();
+  const branches = new Map<string, {
+    branch: { conversationId: string; turnId: string; position: 'before' | 'after' };
+    draft: { input: string; attachments: NonNullable<PiTurn['attachments']> };
+  }>();
   const tasks = new Map<string, PiTask>();
   const mailDrafts = new Map<string, { signature: string; output: string }>();
   const events: { seq: number; taskId: string; event: { type: 'task'; task: PiTask } }[] = [];
@@ -57,9 +64,9 @@ export function createDemoPi() {
     return value;
   }
 
-  const seeded = createConversation({ id: 'demo-pi-project', title: '星屿演示项目回顾' });
+  const seeded = createConversation({ id: crypto.randomUUID(), title: '星屿演示项目回顾' });
   histories.get(seeded.id)?.push({
-    id: 'demo-pi-first-turn',
+    id: crypto.randomUUID(),
     seq: 1,
     input: '用三句话介绍这个演示工作区。',
     output: '这里可以使用助手整理资料，并在探索里分支追问。工作台汇总任务与日程。你可以创建一个新对话试试流式回复。',
@@ -242,6 +249,14 @@ export function createDemoPi() {
     const [, id, action] = route;
     const conversation = conversations.get(id);
     if (action === 'context') return json({ context: null });
+    // The command palette also inspects unsent conversations. Looking up
+    // available commands must not create an empty conversation in the list.
+    if (action === 'inspect' && method === 'POST' && path.startsWith('/api/pi/')) {
+      if (closed.has(id)) return missing();
+      if (conversation && conversation.projectId !== (body.projectId ?? null))
+        return json({ error: '对话的项目不一致。' }, 409);
+      return json({ commands: [], context: null, sessionContext: null });
+    }
     if (!conversation && path.startsWith('/api/pi/') && !action && method === 'GET')
       return json({ conversation: null, turns: [], hasMore: false, sessionContext: null });
     if (!conversation) return missing();
@@ -250,13 +265,41 @@ export function createDemoPi() {
       for (const task of tasks.values()) if (task.conversationId === id) cancel(task.id);
       return json({ ok: true });
     }
-    if (action === 'inspect' || action === 'compact') return json({ conversation, turns, sessionContext: null });
+    if (action === 'compact') return json({ conversation, turns, sessionContext: null });
     if (action === 'fork' && method === 'POST') {
-      const branch = createConversation({ ...body, id: body.id || body.newConversationId, title: '对话分支 · ' + conversation.title, projectId: conversation.projectId });
-      const position = turns.findIndex(({ id: turnId }) => turnId === body.turnId);
-      const selected = position < 0 ? turns : turns.slice(0, position + (body.position === 'before' ? 0 : 1));
-      histories.set(branch.id, structuredClone(selected));
-      return json({ conversation: branch, turns: selected }, 201);
+      const parsed = forkInput.safeParse(body);
+      if (!parsed.success) return json({ error: '分支编号或位置无效。' }, 400);
+      const { id: destination, turnId, position } = parsed.data;
+      const prior = branches.get(destination);
+      if (prior) {
+        const source = prior.branch;
+        if (source.conversationId !== id || source.turnId !== turnId || source.position !== position)
+          return json({ error: '分支编号已存在不同来源。' }, 409);
+        // Replaying a lost response must not rebuild or truncate the branch.
+        return json({ conversation: conversations.get(destination), ...prior }, 201);
+      }
+      if (closed.has(destination) || conversations.has(destination))
+        return json({ error: '目标对话已存在或已删除。' }, 409);
+      const index = turns.findIndex(turn => turn.id === turnId);
+      const turn = turns[index];
+      const running = tasks.get(turnId);
+      if (!turn && (!running || running.conversationId !== id || running.parentId)) return missing();
+      if (!turn && position === 'after')
+        return json({ error: '请等待这条回复完成，或从问题处编辑并分支。' }, 409);
+      const original = turn ?? running!;
+      const selected = turn ? turns.slice(0, index + (position === 'after' ? 1 : 0))
+        : turns.filter(row => row.createdAt < original.createdAt);
+      const branch = createConversation({ id: destination, title: '对话分支 · ' + conversation.title,
+        projectId: original.projectId, access: original.access });
+      histories.set(destination, structuredClone(selected).map(row => ({ ...row, id: crypto.randomUUID() })));
+      const receipt = {
+        branch: { conversationId: id, turnId, position },
+        draft: position === 'before'
+          ? { input: original.input, attachments: structuredClone(turn?.attachments ?? []) }
+          : { input: '', attachments: [] },
+      };
+      branches.set(destination, receipt);
+      return json({ conversation: branch, ...receipt }, 201);
     }
     if (action) return;
     if (method === 'PATCH') {
@@ -270,6 +313,8 @@ export function createDemoPi() {
       for (const task of tasks.values()) if (task.conversationId === id) cancel(task.id);
       conversations.delete(id);
       histories.delete(id);
+      branches.delete(id);
+      closed.add(id);
       return json({ ok: true });
     }
     const before = Number(url.searchParams.get('before') ?? Infinity);

@@ -242,10 +242,24 @@ async function walk(page, result, mobile) {
   result.stage = 'Pi';
   await open(page, mobile, mobile ? /^助手$/ : /^智能助手$/, true);
   const composer = page.getByRole('textbox', { name: '发送给 Pi 的问题' });
+  await composer.fill('请保留我的输入');
+  await button(page, '打开Pi命令').click();
+  await visible(page.locator('#pi-command-options'));
+  await composer.press('Escape');
+  assert.equal(await composer.inputValue(), '请保留我的输入');
   await composer.fill('请用一句话概括验收计划。');
   await button(page, '发送给 Pi').click();
   await visible(page.getByText(/如果需要深入比较/));
   await screenshot(page, result, 'pi');
+  const piQuestion = page.locator('.server-chat-panel [data-message-id]').filter({ hasText: '请用一句话概括验收计划。' }).last();
+  await button(piQuestion, '编辑并分支').click();
+  await page.waitForFunction(() => document.querySelector('.server-chat-panel textarea')?.value === '请用一句话概括验收计划。');
+  await visible(page.getByRole('heading', { name: /^对话分支/ }));
+  assert.equal(await page.evaluate(() => window.fullDemoRequests.filter(
+    r => r.method === 'POST' && r.path.endsWith('/fork') && r.status === 201,
+  ).length), 1);
+  result.piEditBranch = 'verified';
+  await page.screenshot({ path: resolve(output, result.device + '-pi-edit-branch.png') });
   if (mobile) await button(page, '打开项目与对话').click();
   await button(page.locator('.unified-conversation-navigation'), /^新对话$/).click();
   const chooseTarget = page.getByRole('dialog', { name: '新对话' });
@@ -375,6 +389,23 @@ async function walk(page, result, mobile) {
   await visible(page.getByRole('button', { name: '捕获内容（2）' }));
   if (mobile) await page.keyboard.press('Escape');
   await screenshot(page, result, 'workbench');
+  await button(page, '待整理').click();
+  await button(inbox, '查看项目记录').click();
+  await button(captureRecord, '带到探索').click();
+  const importPanel = page.getByRole('dialog', { name: '导入文献' });
+  await visible(importPanel.getByText(/来自项目捕获/));
+  assert.equal(await importPanel.getByLabel('文献原文').inputValue(), originalCapture.replace(/\r\n?/g, '\n'));
+  const cardWrites = () => page.evaluate(() => window.fullDemoRequests.filter(
+    r => r.method === 'POST' && r.path === '/api/explore/conversations',
+  ).length);
+  const priorImports = await cardWrites();
+  await importPanel.getByLabel('文献标题').fill('项目捕获 · 演示导入');
+  await button(importPanel, /^导入$/).click();
+  await importPanel.waitFor({ state: 'hidden' });
+  await visible(active.getByRole('heading', { name: '项目捕获 · 演示导入' }));
+  assert.equal(await cardWrites(), priorImports + 1);
+  result.projectExplore = 'verified';
+  await page.screenshot({path:resolve(output, result.device+'-project-explore.png')});
 
   result.stage = 'Mail';
   await open(page, mobile, /打开插件 邮件|^邮件(?:，|$)/);
