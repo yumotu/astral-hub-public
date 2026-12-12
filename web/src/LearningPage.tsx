@@ -16,6 +16,7 @@ import {
   ChevronUp,
   CircleAlert,
   CircleCheck,
+  ClipboardList,
   Compass,
   GraduationCap,
   CalendarCheck,
@@ -38,6 +39,7 @@ import { PageSectionPanel } from './PageSectionPanel';
 import type { AuthSession, Settings } from './types';
 import { findLibraryLessons } from './learning-library-find';
 import { wrongMatcher } from './learning-wrong-find';
+import { LearningPracticeSheet } from './LearningPracticeSheet';
 import { sourceProblem, wrongSource, type WrongSource } from './learning-wrong-source';
 import { lessonQuiz, type QuizPhase } from './learning-next-question';
 import { useLearningReview } from './learning-review-session';
@@ -640,11 +642,12 @@ function ReviewPanel({
 }
 
 function WrongFind({
-  query, setQuery, matches, total, pending, resolved, partial, filtered,
+  query, setQuery, matches, total, pending, resolved, partial, filtered, ready,
 }: {
   query: string;
   setQuery: (query: string) => void;
-  matches: number;
+  matches: ReadonlySet<Wrong>;
+  ready: boolean;
   total: number;
   pending: number;
   resolved: boolean;
@@ -655,6 +658,9 @@ function WrongFind({
   const [composition, setComposition] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const sheetButton = useRef<HTMLButtonElement>(null);
+  const sheetLabel = sheetOpen ? '收起自测单' : '生成自测单';
   const label = open ? '收起查找并清空错题关键词' : '查找错题';
   function clear() {
     setComposition(null);
@@ -670,12 +676,18 @@ function WrongFind({
   return <>
     <div className="learning-wrong-toolbar">
       <span className="learning-wrong-summary" role="status">
-        {partial && '仅已加载 · '}
-        {filtered ? <>匹配 <b className="learning-num">{matches}</b> / {total} 题</> : <>
-          待复习 <b className="learning-num">{pending}</b>
-          {resolved && <> · 已掌握 <b className="learning-num">{total - pending}</b></>}
+        {partial && <span>仅已加载</span>}
+        {filtered ? <span>匹配 <b className="learning-num">{matches.size}</b> / {total} 题</span> : <>
+          <span>待复习 <b className="learning-num">{pending}</b></span>
+          {resolved && <span>已掌握 <b className="learning-num">{total - pending}</b></span>}
         </>}
       </span>
+      <button type="button" className="page-link learning-sheet-toggle" ref={sheetButton}
+        aria-expanded={sheetOpen} aria-label={sheetLabel} title={sheetLabel}
+        aria-controls={sheetOpen ? 'learning-practice-sheet' : undefined}
+        onClick={() => setSheetOpen(!sheetOpen)}>
+        <ClipboardList size={15} aria-hidden="true" />自测单
+      </button>
       <button id="learning-wrong-toggle" type="button" className="icon-btn" ref={toggle}
         aria-label={label} title={label} aria-expanded={open}
         aria-controls={open ? 'learning-wrong-find' : undefined}
@@ -710,6 +722,11 @@ function WrongFind({
       />
       {query && <button type="button" className="page-link" onClick={clear}>清空关键词</button>}
     </div>}
+    {sheetOpen && <LearningPracticeSheet matches={matches} ready={ready} onClose={() => {
+      setSheetOpen(false);
+      sheetButton.current?.focus({ preventScroll: true });
+      sheetButton.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    }} />}
   </>;
 }
 
@@ -1752,7 +1769,8 @@ export function LearningPage({
       >
         {tab === 'wrong' && (!!wrong.length || !!wrongNext || !!wrongQuery) && (
           <WrongFind key={viewKey} query={wrongQuery} setQuery={setWrongQuery}
-            total={wrong.length} matches={exercises.size} pending={pending} resolved={resolved}
+            total={wrong.length} matches={exercises} pending={pending} resolved={resolved}
+            ready={settled.wrong && !listErrors.wrong}
             partial={!!wrongNext || !!listErrors.wrong || !settled.wrong}
             filtered={!!wrongQuery.trim() || !!questionKind} />
         )}
