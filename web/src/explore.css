@@ -1428,6 +1428,13 @@ main:has(> .explore-page) {
   margin-top: 5px;
 }
 
+.explore-page .explore-card-body:has(.explore-reading) {
+  overflow-anchor: none;
+}
+.explore-page .explore-card-body:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--explore-rel-root));
+  outline-offset: -2px;
+}
 .explore-page .explore-reading .explore-source-text {
   line-height: 1.9;
   font-size: 16px;

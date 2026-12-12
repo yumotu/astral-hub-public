@@ -25,6 +25,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { trackReading } from './reading-position-dom';
 import {
   citationLocation,
   MAX_QUESTION_LENGTH,
@@ -41,6 +42,7 @@ type QuoteTarget = { quote: ExploreQuote; origin: Range | HTMLElement };
 type Selection = QuoteTarget & { top: number; left: number };
 
 export type StageProps = {
+  readingScope: string;
   cards: Conversation[];
   active?: Conversation;
   highlights: Highlight[];
@@ -389,6 +391,14 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
   const oversized = Array.from(selection?.quote.text ?? '').length > MAX_SOURCE_LENGTH;
   const count = card.messages.length;
   const lastCount = useRef(count);
+  const reading = useRef<ReturnType<typeof trackReading>>(undefined);
+  const resume = useRef(!props.jump && focusTarget !== 'composer' && !sending);
+  useLayoutEffect(() => {
+    if (!body.current) return;
+    const tracker = trackReading(body.current, props.readingScope, card.id, resume.current);
+    reading.current = tracker;
+    return () => tracker?.close();
+  }, [props.readingScope, card.id]);
   const formError =
     draft.length > MAX_QUESTION_LENGTH
       ? `问题最多 ${MAX_QUESTION_LENGTH.toLocaleString()} 个字符。请缩短后发送。`
@@ -399,8 +409,10 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
     if (focusTarget === 'reading') heading.current?.focus({ preventScroll: true });
   }, [focusTarget]);
   useLayoutEffect(() => {
-    if (body.current && count > lastCount.current)
+    if (body.current && count > lastCount.current) {
       body.current.scrollTop = body.current.scrollHeight;
+      reading.current?.pause();
+    }
     lastCount.current = count;
   }, [count]);
 
@@ -518,7 +530,13 @@ function ActiveCard(props: StageProps & { card: Conversation }) {
         </div>
       </header>
 
-      <div className="explore-card-body" ref={body}>
+      <div
+        className="explore-card-body"
+        ref={body}
+        tabIndex={imported ? 0 : undefined}
+        role={imported ? 'region' : undefined}
+        aria-label={imported ? '原文与对话' : undefined}
+      >
         {card.anchor !== null && (
           <details className="explore-anchor" open>
             <summary>
