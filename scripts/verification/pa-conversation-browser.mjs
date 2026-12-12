@@ -65,6 +65,27 @@ try {
     page.on('pageerror', (error) => errors.push(error.message));
     const memoryId = randomUUID();
     const now = new Date().toISOString();
+    let saved = { id: memoryId, key: '合成记忆', content: '合成内容', kind: 'fact', revision: 1 };
+    const firstSave = Promise.withResolvers();
+    const releaseSave = Promise.withResolvers();
+    const revisions = [];
+    let mailReady = false;
+    const mailCalls = [];
+    const letters = [1, 2].map((uid) => ({
+      uid,
+      subject: '合成来信 ' + uid,
+      from: 'test@example.invalid',
+      date: now,
+      seen: false,
+    }));
+    const receipt = {
+      id: randomUUID(),
+      action: 'move',
+      mailbox: 'INBOX',
+      destination: 'Archive',
+      messages: [letters[0]],
+      expiresAt: new Date(Date.now() + 600000).toISOString(),
+    };
     const memory = {
       id: 'fixture-memory',
       kind: 'memory',
@@ -148,7 +169,20 @@ try {
         }
         return json({ task: delegated });
       }
-      if (pathname === '/api/mail/account') return json({ account: null });
+      if (pathname === '/api/mail/account')
+        return json({
+          account: mailReady ? { address: 'me@example.invalid', updatedAt: now } : null,
+        });
+      if (mailReady && pathname === '/api/mail/messages')
+        return json({ messages: letters, uidValidity: '42' });
+      if (mailReady && pathname === '/api/mail/mailboxes')
+        return json({ mailboxes: [{ path: 'Archive', specialUse: '\\Archive' }] });
+      if (pathname.startsWith('/api/mail/actions/')) {
+        mailCalls.push(method + ' ' + pathname.slice('/api/mail/actions/'.length));
+        if (pathname.endsWith('/prepare')) return json({ ...receipt, state: 'prepared' });
+        if (pathname.endsWith('/confirm')) return json({ error: '合成回执中断' }, 503);
+        return json({ ...receipt, state: 'unknown' });
+      }
       if (pathname === '/api/focus-radar')
         return json({ items: [{ id: 'test-radar', title: '合成雷达更新', readAt: null }] });
       if (pathname === '/api/personal-agent/home') {
@@ -160,10 +194,21 @@ try {
       }
       if (pathname === '/api/personal-agent/timeline')
         return json({ asOf: now, items: [memory], next: null, sources: { memory: 'ok' } });
-      if (pathname === '/api/memory/' + memoryId)
-        return json({
-          memory: { id: memoryId, key: '合成记忆', content: '合成内容', kind: 'fact', revision: 1 },
-        });
+      if (pathname === '/api/memory/' + memoryId) {
+        if (method === 'PATCH') {
+          const body = req.postDataJSON();
+          revisions.push(body.revision);
+          if (revisions.length === 1) {
+            firstSave.resolve();
+            await releaseSave.promise;
+          } else if (revisions.length === 2) {
+            saved = { ...saved, content: '另一端的修改', revision: 3 };
+            return json({ error: '记忆版本已变化' }, 409);
+          }
+          saved = { ...saved, content: body.content, revision: saved.revision + 1 };
+        }
+        return json({ memory: saved });
+      }
       if (pathname === '/api/pi/tasks') return json({ tasks, cursor: tasks.length });
       if (pathname === '/api/pi/tasks/updates') {
         await delay(180);
@@ -242,6 +287,27 @@ try {
       await brief.getByRole('button', { name: '展开今日简报' }).click();
       await brief.getByText('合成雷达更新').waitFor();
       await brief.getByText(/尚未连接邮箱/).waitFor();
+      mailReady = true;
+      const mailButton = (scope, name) => scope.getByRole('button', { name, exact: true });
+      await mailButton(brief, '刷新简报').click();
+      await mailButton(brief, '归档').click();
+      await input.fill('看看未读邮件');
+      await send.click();
+      const peek = stream.locator('[data-query="mail"]');
+      await peek.getByText('合成来信 1').waitFor();
+      assert.equal(await mailButton(peek, '归档').count(), 0);
+      await mailButton(peek, '确认归档').click();
+      await mailButton(brief, '核对回执').waitFor();
+      await mailButton(brief, '下一封未读').click();
+      await brief.getByText('合成来信 2').waitFor();
+      await mailButton(brief, '下一封未读').click();
+      await mailButton(brief, '收起今日简报').click();
+      await mailButton(brief, '展开今日简报').click();
+      await mailButton(brief, '核对回执').click();
+      await brief.getByText(/请到邮箱核对/).waitFor();
+      await brief.locator('button:enabled').filter({ hasText: '核对回执' }).waitFor();
+      await page.screenshot({ path: join(output, 'mail-pending-' + tag + '.png') });
+      assert.equal(await mailButton(brief, '确认归档').count(), 0);
       await brief.getByRole('button', { name: '收起今日简报' }).click();
       await input.fill('回顾最近的记录');
       await send.click();
@@ -326,6 +392,27 @@ try {
       const memoryText = memoryPanel.getByRole('textbox', { name: '记忆内容' });
       await memoryText.waitFor();
       assert.equal(await memoryText.inputValue(), '合成内容');
+      const save = memoryPanel.getByRole('button', { name: '保存修改' });
+      await memoryText.fill('第一次保存');
+      await save.click();
+      await Promise.race([
+        firstSave.promise,
+        delay(3000).then(() => assert.fail('PATCH not received')),
+      ]);
+      await memoryText.fill('保存期间继续输入');
+      releaseSave.resolve();
+      await memoryPanel.locator('button:not(:disabled)').filter({ hasText: '保存修改' }).waitFor();
+      assert.equal(await memoryText.inputValue(), '保存期间继续输入');
+      await save.click();
+      await memoryPanel.getByRole('button', { name: '重新读取' }).click();
+      await memoryPanel.getByText('另一端的修改').waitFor();
+      assert.equal(await memoryText.inputValue(), '保存期间继续输入');
+      await page.screenshot({ path: join(output, 'memory-conflict-' + tag + '.png') });
+      await save.click();
+      await memoryPanel.locator('button:disabled').filter({ hasText: '保存修改' }).waitFor();
+      await memoryPanel.getByText('另一端的修改').waitFor({ state: 'hidden' });
+      assert.equal(saved.content, '保存期间继续输入');
+      assert.deepEqual(revisions, [1, 2, 3]);
       await page.keyboard.press('Escape');
       await memoryPanel.waitFor({ state: 'hidden' });
       await memoryButton.evaluate((el) => {
@@ -379,6 +466,25 @@ try {
       await taskCard.getByRole('button', { name: '停止任务' }).waitFor({ state: 'hidden' });
       assert.deepEqual(decisions, ['授权30分钟', '撤销授权']);
       assert.equal(delegated.status, 'stopped');
+      const nav = page.locator(width < 600 ? '.mobile-bottom-nav' : 'aside.sidebar');
+      await nav.getByRole('button', { name: width < 600 ? /^助手$/ : /^智能助手$/ }).click();
+      await root.waitFor({ state: 'detached' });
+      await nav.getByRole('button', { name: /^星屿(?:，|$)/ }).click();
+      await mailButton(brief, '展开今日简报').click();
+      await mailButton(brief, '核对回执')
+        .click()
+        .catch(async (error) => {
+          console.error(await brief.allTextContents(), mailCalls, errors);
+          await page.screenshot({ path: join(output, 'mail-return-failed-' + tag + '.png') });
+          throw error;
+        });
+      await brief.getByText(/请到邮箱核对/).waitFor();
+      await brief.locator('button:enabled').filter({ hasText: '核对回执' }).waitFor();
+      assert.deepEqual(mailCalls, [
+        'POST prepare',
+        'POST ' + receipt.id + '/confirm',
+        ...Array(3).fill('GET ' + receipt.id),
+      ]);
       assert.deepEqual(errors, []);
       assert.deepEqual(external, []);
       evidence.push({
@@ -388,6 +494,8 @@ try {
         turns: tasks.length,
         uploads,
         decisions,
+        mailCalls,
+        revisions,
         errors,
         external,
       });

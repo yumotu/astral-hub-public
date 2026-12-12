@@ -8,7 +8,6 @@ import {
   PenLine,
   Radar,
 } from 'lucide-react';
-import type { MailActionPreview } from './MailActions';
 import type { PaRequest, PaTimelineItem, PersonalAgentPageProps } from './PersonalAgentPage';
 import { invalidateAPI } from './resource-cache';
 import { serverIdentity } from './session';
@@ -17,6 +16,8 @@ import {
   inbox,
   localDay,
   lookup,
+  mailJournal,
+  mailKey,
   mailReceipt,
   prepareMail,
   priority,
@@ -34,8 +35,8 @@ type HubProps = {
   request: PaRequest;
   settings: Settings;
   owner: string;
-  mailResults: ReadonlyMap<string, string>;
-  recordMail: (id: string, status: string) => void;
+  mailResults: ReturnType<typeof mailJournal.snapshot>;
+  scope: string;
   onNavigate: PersonalAgentPageProps['onNavigate'];
   open: (item: PaTimelineItem, trigger: HTMLButtonElement) => void;
 };
@@ -71,10 +72,6 @@ async function refreshMailCache(
   }
 }
 
-function mailKey(box: Inbox, mail: Mail) {
-  return JSON.stringify([box.account, box.validity, mail.uid, mail.date]);
-}
-
 function MailPeek({
   hub,
   box,
@@ -98,11 +95,9 @@ function MailPeek({
   }, [draft]);
   const [notice, setNotice] = useState('');
   const [copied, setCopied] = useState(false);
-  const [busy, setBusy] = useState('');
-  const [preview, setPreview] = useState<MailActionPreview | null>(null);
-  const [uncertain, setUncertain] = useState(false);
-  const done = hub.mailResults.get(mailKey(box, item));
-  const locked = useRef(false);
+  const key = mailKey(hub.scope, box, item);
+  const entry = hub.mailResults.get(key);
+  const { busy, preview, uncertain, done } = entry ?? {};
   const live = useRef(false);
   useEffect(() => {
     live.current = true;
@@ -110,22 +105,16 @@ function MailPeek({
       live.current = false;
     };
   }, []);
-  async function run(label: string, fn: () => Promise<void>) {
-    if (locked.current) return;
-    locked.current = true;
-    setBusy(label);
+  async function run(label: string, fn: Parameters<typeof mailJournal.run>[3]) {
     setNotice('');
     try {
-      await fn();
+      await mailJournal.run(key, entry, label, fn);
     } catch (e) {
       if (live.current) setNotice(failure(e));
-    } finally {
-      locked.current = false;
-      if (live.current) setBusy('');
     }
   }
   function begin(action: 'draft' | MailChange) {
-    void run(action === 'draft' ? '正在拟回复…' : '正在核对邮件…', async () => {
+    void run(action === 'draft' ? '正在拟回复…' : '正在核对邮件…', async (save) => {
       await verifyInbox(request, box, item);
       if (!live.current) return;
       if (action === 'draft') {
@@ -138,26 +127,27 @@ function MailPeek({
         setCopied(false);
         setDraft(result.draft);
       } else {
-        setPreview(await prepareMail(request, item, action));
+        const { id, mailbox, destination } = await prepareMail(request, item, action);
+        save({ preview: { id, action, mailbox, destination, messages: [{ uid: item.uid }] } });
       }
     });
   }
-  function finish(receipt: MailActionPreview) {
-    void run('正在核对结果…', async () => {
-      setUncertain(true);
-      const result = await mailReceipt(request, receipt, !uncertain);
+  function finish() {
+    if (!preview) return;
+    void run('正在核对结果…', async (save) => {
+      save({ preview, uncertain: true });
+      const result = await mailReceipt(request, preview, !uncertain);
       if (result.state === 'running' || result.state === 'unknown') return;
-      setUncertain(false);
       if (result.state === 'prepared') {
+        save({ preview });
         setNotice('此操作尚未执行，请重新确认。');
         return;
       }
-      setPreview(null);
-      if (result.state !== 'done') throw new Error(result.error || '邮件操作未完成。');
-      hub.recordMail(
-        mailKey(box, item),
-        result.action === 'read' ? '已标记为已读' : '已归档到 ' + result.destination,
-      );
+      if (result.state !== 'done') {
+        save();
+        throw new Error(result.error || '邮件操作未完成。');
+      }
+      save({ done: result.action === 'read' ? '已标记为已读' : '已归档到 ' + result.destination });
       await refreshMailCache(hub, item.uid, result.destination);
     });
   }
@@ -172,25 +162,30 @@ function MailPeek({
         {preview && !done ? (
           <div className="pa-hub-confirm" role="group" aria-label="确认邮件操作">
             {uncertain
-              ? '结果待核对，请勿重复提交。'
+              ? '结果尚未确认，请到邮箱核对，勿重复操作。'
               : preview.action === 'move'
                 ? '将这封邮件移至 ' + preview.destination + '？'
                 : '将这封邮件标记为已读？'}
             <div className="pa-ideas">
-              <button type="button" disabled={!!busy} onClick={() => finish(preview)}>
+              <button type="button" disabled={!!busy} onClick={finish}>
                 {uncertain ? '核对回执' : '确认' + (preview.action === 'read' ? '已读' : '归档')}
               </button>
-              {!uncertain && (
+              {uncertain ? (
+                <button type="button" onClick={() => hub.onNavigate?.('mail')}>
+                  打开邮件
+                </button>
+              ) : (
                 <button
                   type="button"
                   disabled={!!busy}
                   onClick={() =>
-                    void run('正在取消…', async () => {
+                    void run('正在取消…', async (save) => {
+                      save({ preview, uncertain: true });
                       await request(
                         '/mail/actions/' + encodeURIComponent(preview.id) + '/deny',
                         {},
                       );
-                      setPreview(null);
+                      save();
                     })
                   }
                 >
@@ -281,7 +276,13 @@ function MailSummary({ box, hub, refresh }: { box: Inbox; hub: HubProps; refresh
     );
   return (
     <>
-      <MailPeek key={mail.uid} item={mail} box={box} hub={hub} refresh={refresh} />
+      <MailPeek
+        key={mailKey(hub.scope, box, mail)}
+        item={mail}
+        box={box}
+        hub={hub}
+        refresh={refresh}
+      />
       {box.messages.length > 1 && (
         <div className="pa-ideas">
           <button type="button" onClick={() => setIndex((index + 1) % box.messages.length)}>
@@ -322,7 +323,7 @@ export function DailyBrief({ hub }: { hub: HubProps }) {
     };
     setData(undefined);
     load('agenda', todayAgenda(request, ctrl.signal));
-    load('mail', inbox(request, ctrl.signal));
+    load('mail', inbox(request, ctrl.signal, hub.scope));
     load('radar', radarUpdates(request, ctrl.signal));
     const resume = () => {
       if (!document.hidden && localDay() !== day) refresh();
@@ -338,7 +339,9 @@ export function DailyBrief({ hub }: { hub: HubProps }) {
   if (!data) return null;
   const next = data.agenda?.find((a) => a.date);
   const box = data.mail;
-  const first = box?.messages.find((item) => !hub.mailResults.has(mailKey(box, item)));
+  const first = box?.messages.find(
+    (item) => !hub.mailResults.get(mailKey(hub.scope, box, item))?.done,
+  );
   const lead = next
     ? '今天' + (next.time ? ' ' + next.time : '') + ' 有「' + next.title + '」。'
     : data.agenda?.length
@@ -438,7 +441,9 @@ export function HubReply({ kind, hub }: { kind: HubKind; hub: HubProps }) {
     setResult(undefined);
     setError('');
     const read =
-      kind === 'mail' ? inbox(hub.request, ctrl.signal) : lookup(hub.request, kind, ctrl.signal);
+      kind === 'mail'
+        ? inbox(hub.request, ctrl.signal, hub.scope)
+        : lookup(hub.request, kind, ctrl.signal);
     void read.then(
       (value) => {
         if (!ctrl.signal.aborted) setResult(value);

@@ -564,6 +564,7 @@ export function MemoryRecord({
   type Memory = { id: string; key: string; content: string; kind: string; revision: number };
   const [record, setRecord] = useState<Memory | null>(null);
   const [content, setContent] = useState('');
+  const [compare, setCompare] = useState(false);
   const [error, setError] = useState('');
   const [deleted, setDeleted] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -595,7 +596,14 @@ export function MemoryRecord({
       } else {
         if (result.memory?.id !== id) throw new Error('此记忆已不可见。');
         setRecord(result.memory);
-        setContent(result.memory.content);
+        const reloading = action === 'GET' && record?.id === id;
+        setCompare(reloading && record.content !== result.memory.content);
+        // A delayed PATCH only acknowledges the submitted text. During a
+        // conflict refresh, use the old saved text as the clean baseline.
+        setContent((current) => {
+          const baseline = reloading ? record.content : content;
+          return current === baseline ? result.memory.content : current;
+        });
       }
       if (action !== 'GET') onUpdated();
     } catch (error) {
@@ -633,6 +641,15 @@ export function MemoryRecord({
       {!record && busy && <p role="status">正在打开…</p>}
       {record && (
         <>
+          {compare && content !== record.content && (
+            <div className="pa-notice" role="status">
+              已保留你的草稿。请对照最新内容，再决定是否保存。
+              <p>{record.content}</p>
+              <button type="button" disabled={busy} onClick={() => setContent(record.content)}>
+                使用最新内容
+              </button>
+            </div>
+          )}
           <label>
             {record.key}
             <textarea

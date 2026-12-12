@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
   type FormEvent,
   type KeyboardEvent,
@@ -35,7 +36,7 @@ import { executionStatusLabel } from '../../shared/superagent-presentation.mjs';
 import { api } from './data';
 import { loadSession } from './session';
 import { DailyBrief, HubReply } from './PaHub';
-import { hubIntent, type HubKind } from './pa-hub';
+import { hubIntent, mailJournal, type HubKind } from './pa-hub';
 import { useTheme } from './Theme';
 import { useBackLayer } from './back-navigation';
 import { useMessageOutbox } from './message-outbox';
@@ -543,7 +544,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       return '';
     }
   });
-  const [mailResults, setMailResults] = useState<Map<string, string>>(() => new Map());
+  const mailResults = useSyncExternalStore(mailJournal.subscribe, mailJournal.snapshot);
   const [lookups, setLookups] = useState<
     { id: string; after: string; input: string; kind: HubKind }[]
   >([]);
@@ -1411,8 +1412,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     settings,
     owner,
     mailResults,
-    recordMail: (id: string, status: string) =>
-      setMailResults((previous) => new Map(previous).set(id, status)),
+    scope: JSON.stringify([scope, owner]),
     onNavigate: props.onNavigate,
     open: openSource,
   };

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  createMailJournal,
   hubIntent,
   inbox,
   localDay,
   lookup,
+  mailKey,
   mailReceipt,
   prepareMail,
   priority,
@@ -129,6 +131,77 @@ test('mismatched mailbox, validity, sender, move destination and ambiguous archi
   ])
     await assert.rejects(preview(change), /不一致/);
 });
+test('shared mail confirmations outlive cards and only the original receipt can be checked', async () => {
+  const pending = new Map();
+  const storage = () => ({
+    getItem: (key) => pending.get(key),
+    setItem: (key, value) => pending.set(key, value),
+    removeItem: (key) => pending.delete(key),
+  });
+  const journal = createMailJournal(storage);
+  const box = { account: 'first', validity: '42' };
+  const key = mailKey('server/a', box, ordinary);
+  const preview = {
+    id: 'one',
+    action: 'move',
+    mailbox: 'INBOX',
+    destination: 'Archive',
+    messages: [{ uid: ordinary.uid }],
+  };
+  let notifications = 0;
+  const detach = journal.subscribe(() => notifications++);
+  const rejectDuplicate = () => assert.fail('duplicate submission');
+  const preparing = journal.run(key, undefined, 'prepare', async (save) => save({ preview }));
+  await journal.run(key, undefined, 'prepare', rejectDuplicate);
+  await preparing;
+  const seen = journal.snapshot().get(key);
+  assert.equal(seen.preview.id, 'one');
+  assert.equal(pending.size, 0);
+  const gate = Promise.withResolvers();
+  const confirming = journal.run(key, seen, 'confirm', async (save) => {
+    save({ preview, uncertain: true });
+    await gate.promise;
+    throw new DOMException('left PA', 'AbortError');
+  });
+  await journal.run(key, seen, 'confirm', rejectDuplicate);
+  await journal.run(key, journal.snapshot().get(key), 'check', rejectDuplicate);
+  detach();
+  const previous = notifications;
+  gate.resolve();
+  await assert.rejects(confirming, { name: 'AbortError' });
+  assert.equal(notifications, previous);
+  assert.ok(previous > 0);
+  await journal.run(key, seen, 'confirm', rejectDuplicate);
+  assert.deepEqual(journal.snapshot().get(key), { preview, uncertain: true });
+  assert.equal(pending.size, 1);
+  assert.match([...pending.keys()][0], /^astral\.pa\.pending-mail:[0-9a-f]{64}$/);
+  assert.deepEqual(JSON.parse([...pending.values()][0]), {
+    id: 'one',
+    action: 'move',
+    destination: 'Archive',
+  });
+  const afterReload = createMailJournal(storage);
+  for (const other of [
+    mailKey('server/b', box, ordinary),
+    mailKey('server/a', { ...box, account: 'other' }, ordinary),
+    mailKey('server/a', { ...box, validity: '43' }, ordinary),
+    mailKey('server/a', box, urgent),
+  ]) {
+    await afterReload.restore(other, ordinary.uid);
+    assert.equal(afterReload.snapshot().has(other), false);
+  }
+  await afterReload.restore(key, ordinary.uid);
+  const original = afterReload.snapshot().get(key);
+  assert.deepEqual(original, { preview, uncertain: true });
+  await afterReload.run(key, original, 'check', async (save) => save({ done: '已归档' }));
+  assert.equal(pending.size, 0);
+  const blocked = createMailJournal(() => {
+    throw new Error('storage disabled');
+  });
+  await blocked.restore(key, ordinary.uid);
+  await blocked.run(key, undefined, 'confirm', async (save) => save({ preview, uncertain: true }));
+  assert.deepEqual(blocked.snapshot().get(key), original);
+});
 test('a lost write receipt triggers one read and never a second mutation', async () => {
   const preview = {
     id: 'test',
@@ -152,6 +225,11 @@ test('a lost write receipt triggers one read and never a second mutation', async
     ['/mail/actions/test', undefined],
   ]);
   assert.equal(result.state, 'unknown');
+  for (const invalid of [{ state: 'unexpected' }, { messages: null }, { messages: [null] }])
+    await assert.rejects(
+      mailReceipt(async () => ({ ...result, ...invalid }), preview, false),
+      /不匹配/,
+    );
   await assert.rejects(
     mailReceipt(async () => ({ ...preview, id: 'different', state: 'done' }), preview, false),
     /不匹配/,

@@ -15,6 +15,106 @@ export type Mail = {
 export type Inbox = { account: string; validity: string | null; messages: Mail[] };
 export type MailChange = 'read' | 'move';
 
+// Keep only the target of an action in this tab, never the message or draft.
+// A confirmation may outlive its card, the open brief, and even the PA route.
+type Receipt = Pick<MailActionPreview, 'id' | 'action' | 'mailbox' | 'destination'> & {
+  messages: { uid: number }[];
+};
+type MailStatus = { preview?: Receipt; uncertain?: boolean; done?: string };
+type MailEntry = Readonly<MailStatus & { busy?: string }>;
+export function mailKey(scope: string, box: Inbox, mail: Mail) {
+  return JSON.stringify([
+    scope,
+    box.account,
+    box.validity,
+    mail.uid,
+    box.validity ? null : mail.date,
+  ]);
+}
+
+// Avoid storing account identifiers or email addresses in sessionStorage keys.
+async function pendingKey(key: string) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+  return (
+    'astral.pa.pending-mail:' +
+    Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, '0')).join('')
+  );
+}
+
+export function createMailJournal(storage = () => sessionStorage) {
+  let snapshot = new Map<string, MailEntry>();
+  const listeners = new Set<() => void>();
+  function update(key: string, entry?: MailEntry) {
+    snapshot = new Map(snapshot);
+    if (entry) snapshot.set(key, entry);
+    else snapshot.delete(key);
+    for (const notify of listeners) notify();
+  }
+  return {
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => listeners.delete(notify);
+    },
+    snapshot: (): ReadonlyMap<string, MailEntry> => snapshot,
+    async restore(key: string, uid: number) {
+      if (snapshot.has(key)) return;
+      try {
+        const raw = storage().getItem(await pendingKey(key));
+        if (!raw || snapshot.has(key)) return;
+        const { id, action, destination } = JSON.parse(raw);
+        if (
+          typeof id !== 'string' ||
+          !id ||
+          id.length > 128 ||
+          !(
+            (action === 'read' && destination === null) ||
+            (action === 'move' && typeof destination === 'string' && destination)
+          )
+        )
+          return;
+        // Never restore permission to write. First ask for the original receipt.
+        update(key, {
+          uncertain: true,
+          preview: { id, action, destination, mailbox: 'INBOX', messages: [{ uid }] },
+        });
+      } catch {
+        // Storage may be disabled. The in-memory journal still protects route changes.
+      }
+    },
+    async run(
+      key: string,
+      expected: MailEntry | undefined,
+      busy: string,
+      work: (save: (next?: MailStatus) => void) => Promise<void>,
+    ) {
+      // A second card may still hold the previous render's confirm handler.
+      if (expected?.busy || snapshot.get(key) !== expected) return;
+      let status: MailStatus | undefined = expected;
+      update(key, { ...status, busy });
+      try {
+        const slot = await pendingKey(key).catch(() => null);
+        await work((next) => {
+          if (slot) {
+            try {
+              if (next?.uncertain && next.preview) {
+                const { id, action, destination } = next.preview;
+                storage().setItem(slot, JSON.stringify({ id, action, destination }));
+              } else storage().removeItem(slot);
+            } catch {
+              // Blocked storage must not discard the receipt from memory.
+            }
+          }
+          status = next;
+          update(key, { ...next, busy });
+        });
+      } finally {
+        update(key, status);
+      }
+    },
+  };
+}
+export const mailJournal = createMailJournal();
+
 // Only intercept explicit, read-only lookups. Mutations, attachments and ordinary chat
 // continue through the existing conversation / delegation paths.
 const queries: Record<HubKind, RegExp> = {
@@ -55,7 +155,11 @@ async function mailAccount(request: PaRequest, signal?: AbortSignal) {
   );
   return account ? JSON.stringify([account.address, account.updatedAt]) : '';
 }
-export async function inbox(request: PaRequest, signal?: AbortSignal): Promise<Inbox> {
+export async function inbox(
+  request: PaRequest,
+  signal?: AbortSignal,
+  scope?: string,
+): Promise<Inbox> {
   const account = await mailAccount(request, signal);
   if (!account) return { account, validity: null, messages: [] };
   const value = await request<{ messages: Mail[]; uidValidity: string | null }>(
@@ -64,11 +168,16 @@ export async function inbox(request: PaRequest, signal?: AbortSignal): Promise<I
     'GET',
     signal,
   );
-  return {
+  const box = {
     account,
     validity: value.uidValidity,
     messages: value.messages.filter((m) => !m.seen).sort((a, b) => rank(a) - rank(b)),
   };
+  if (scope)
+    await Promise.all(
+      box.messages.map((item) => mailJournal.restore(mailKey(scope, box, item), item.uid)),
+    );
+  return box;
 }
 export async function verifyInbox(request: PaRequest, box: Inbox, message: Mail) {
   const fresh = await inbox(request);
@@ -104,14 +213,17 @@ export async function prepareMail(request: PaRequest, message: Mail, action: Mai
     uids: [message.uid],
     ...(destination ? { destination } : {}),
   });
-  const [target] = preview.messages;
+  const target = preview.messages?.[0];
   if (
+    typeof preview.id !== 'string' ||
     !preview.id ||
     preview.state !== 'prepared' ||
     preview.action !== action ||
     preview.mailbox !== 'INBOX' ||
     (destination && preview.destination !== destination) ||
+    !Array.isArray(preview.messages) ||
     preview.messages.length !== 1 ||
+    !target ||
     target.uid !== message.uid ||
     target.subject !== message.subject.slice(0, 300) ||
     (target.from !== message.from &&
@@ -120,11 +232,7 @@ export async function prepareMail(request: PaRequest, message: Mail, action: Mai
     throw new Error('操作预览与这封邮件不一致，请刷新速览。');
   return preview;
 }
-export async function mailReceipt(
-  request: PaRequest,
-  preview: MailActionPreview,
-  confirm: boolean,
-) {
+export async function mailReceipt(request: PaRequest, preview: Receipt, confirm: boolean) {
   const path = '/mail/actions/' + encodeURIComponent(preview.id);
   let result: MailActionPreview;
   try {
@@ -137,12 +245,15 @@ export async function mailReceipt(
     result = await request<MailActionPreview>(path);
   }
   if (
+    !result ||
     result.id !== preview.id ||
+    !['prepared', 'running', 'done', 'unknown', 'denied', 'error'].includes(result.state) ||
     result.action !== preview.action ||
     result.mailbox !== preview.mailbox ||
     result.destination !== preview.destination ||
+    !Array.isArray(result.messages) ||
     result.messages.length !== 1 ||
-    result.messages[0].uid !== preview.messages[0].uid
+    result.messages[0]?.uid !== preview.messages[0].uid
   )
     throw new Error('邮件回执不匹配。');
   return result;
