@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { createApp } from '../../server/index.mjs';
+import { chromePath } from './offline-app.mjs';
 
 const playwright = await import(process.env.ASTRAL_PLAYWRIGHT_MODULE || 'playwright-core');
 const chromium = playwright.chromium ?? playwright.default.chromium;
@@ -136,7 +137,7 @@ try {
   assert.equal(denied.status, 404);
 
   browser = await chromium.launch({
-    executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    executablePath: chromePath,
     headless: true,
   });
   for (const width of [375, 320])

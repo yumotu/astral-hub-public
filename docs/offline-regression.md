@@ -1,0 +1,29 @@
+# 星屿离线浏览器验收
+
+在仓库根目录使用 Node 24 和已安装的项目依赖。运行前准备 Chrome 或 Chromium 及 Playwright 驱动。若未在当前项目安装 `playwright-core`，请将 `ASTRAL_PLAYWRIGHT_MODULE` 指向已有的 `playwright-core/index.mjs` 绝对路径。按需用 `ASTRAL_CHROME_PATH` 指定浏览器可执行文件，缺省使用 macOS 标准 Chrome 路径。
+
+```sh
+npm run build && npm run verify:offline
+```
+
+默认 `core` 顺序覆盖 PA 对话、Explore、连接隔离 HTTP 与 SQLite 的项目进度和浏览器内的全站演示。全站演示使用普通构建的 `?demo=full`。构建强制演示版仍需单独运行 `npm run build:demo` 和 `node scripts/verification/full-demo-browser.mjs dist-demo <新输出目录> --forced`。
+
+## 选择验收组
+
+```sh
+npm run verify:offline -- --list
+npm run verify:offline -- pa inbox plans
+npm run verify:offline -- explore learning workbench
+```
+
+- 同时选择多组时按首次出现的顺序运行。同名检查只执行一次。`project-progress` 覆盖模拟矩阵，`project-progress-live` 里的 live 表示隔离的本地服务和合成账号。
+- `electron` 组要显式选择，同时设置 `ASTRAL_ELECTRON_PATH` 指向本地 Electron 可执行文件。它验证 1024×640 和 380×620 窗口的深浅主题。
+- 验收沿用各脚本的独立实现。有些直接运行 `dist`，有些在内存中构建真实组件。请在相同检出上先构建，再跑验收。期间不要改动源码或重新打包。命令不会安装依赖、连接生产、启用设备或调用付费模型。
+
+## 判读结果
+
+每次运行会创建独立临时目录并打印路径。可在命令末尾加 `--out /绝对路径/全新目录`，父目录须存在。输出不得放进 `dist`，也不能复用旧的结果目录。
+
+`report.json` 记录启动时的 Git HEAD、工作树是否有未提交改动、Node 版本、构建目录摘要和每项运行状态。摘要用于发现运行期间产物变化，无法单独证明构建来自哪份源码。非 Git 源码包的检出信息为空。每项的输出在同名目录和同名日志中。
+
+单项超时上限为 10 分钟。一旦脚本失败、构建摘要或检出提交发生变化，本次验收以失败退出。后续项目保留为 `pending`。进程意外中断留下的 `running` 也不能计入通过。仅当总状态为 `passed` 且进程退出码为 0 时，所选脚本均已通过。真机、签名、生产部署与全量单测需另行验收。
