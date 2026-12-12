@@ -1,0 +1,455 @@
+// Local synthetic app + built UI. Usage: node scripts/verification/pi-message-find-browser.mjs dist /tmp/pi-message-find
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromePath, loadChromium, signInContext, startOfflineApp } from './offline-app.mjs';
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const distDir = resolve(process.argv[2] || 'dist');
+const output = resolve(process.argv[3] || '/tmp/pi-message-find');
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const conversations = ['材料校对与长篇讨论', '第二个会话', '读取失败的会话'].map((title, i) => ({
+  id: randomUUID(),
+  title,
+  access: 'read',
+  projectId: null,
+  updatedAt: new Date(Date.UTC(2026, 11, 10 - i)).toISOString(),
+}));
+const unified = conversations.map((item) => {
+  const active = {
+    origin: 'server',
+    nativeId: item.id,
+    runtime: {
+      backend: 'pi',
+      location: 'server',
+      deviceId: null,
+      connectionId: null,
+      projectId: null,
+      sessionKey: item.id,
+    },
+  };
+  return { ...item, id: randomUUID(), active, segments: [active] };
+});
+const turns = Array.from({ length: 50 }, (_, i) => ({
+  id: 'row-' + i,
+  seq: 101 + i,
+  createdAt: new Date(Date.UTC(2026, 11, 10, 0, i)).toISOString(),
+  input: '校对第' + i + '份记录',
+  output: '第' + i + '份记录已读。',
+}));
+turns[0].input = '仅早期出现的提问';
+turns[1].output = '只有旧消息出现的回复';
+turns[41].input = turns[43].input = '相同文本';
+turns[41].output = '相同文本';
+turns[42].output = '长段落内容'.repeat(260) + '远处锚点' + '后续内容'.repeat(140);
+Object.assign(turns[45], {
+  input: '按顺序核对',
+  output: '不可命中汇总',
+  thinking: '不可命中思考',
+  attachments: [{ id: randomUUID(), name: '不可命中附件.txt', size: 42 }],
+  supplements: [{ id: randomUUID(), input: '不可命中补充' }],
+  timeline: [
+    { kind: 'text', text: '第一段内容'.repeat(55) },
+    { kind: 'thinking', text: '不可命中推理' },
+    {
+      kind: 'tool',
+      name: 'read',
+      status: 'done',
+      output: '不可命中输出',
+      arguments: '不可命中参数',
+    },
+    { kind: 'text', text: '**第二段正文**' },
+  ],
+});
+const results = [];
+await mkdir(output, { recursive: true });
+const app = await startOfflineApp({ repoRoot, distDir, tag: 'pifind' });
+let browser;
+try {
+  browser = await (await loadChromium()).launch({ executablePath: chromePath });
+  for (const [width, height] of [
+    [320, 568],
+    [390, 844],
+    [1360, 900],
+    [1024, 480],
+  ])
+    await run(width, height);
+  await writeFile(resolve(output, 'results.json'), JSON.stringify(results, null, 2));
+} finally {
+  await browser?.close();
+  await app.close();
+}
+
+async function run(width, height) {
+  const phone = width < 600;
+  const context = await browser.newContext({
+    viewport: { width, height },
+    isMobile: phone,
+    hasTouch: phone,
+    reducedMotion: 'reduce',
+    serviceWorkers: 'block',
+  });
+  await signInContext(context, { ...app, theme: width === 320 ? 'dark' : 'light' });
+  await context.addInitScript(
+    ({ user, target }) => {
+      localStorage.setItem('astral.pi.last::' + user, target);
+      localStorage.setItem(
+        'astral.assistant.unified:' + JSON.stringify([location.origin, user]),
+        JSON.stringify({ origin: 'server', nativeId: target }),
+      );
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (value) => {
+            window.copied = value;
+          },
+        },
+      });
+    },
+    { user: app.owner.user.id, target: conversations[0].id },
+  );
+  const external = [],
+    errors = [],
+    requests = [],
+    history = [],
+    actions = [];
+  let check = false,
+    switched = false;
+  const release = Promise.withResolvers(),
+    delta = Promise.withResolvers();
+  const second = { ...app.owner.user, id: randomUUID(), username: 'second', role: 'user' };
+  const task = {
+    id: 'stream',
+    conversationId: conversations[0].id,
+    status: 'running',
+    revision: 1,
+    access: 'read',
+    createdAt: '2026-12-10T01:00:00Z',
+    startedAt: '2026-12-10T01:00:00Z',
+    input: '本轮追问',
+    output: '正在撰写',
+    timeline: [{ kind: 'text', text: '正在撰写' }],
+    parentId: null,
+    mode: 'queue',
+    attachments: [],
+    phase: '正在回复',
+  };
+  await context.route('**/*', async (route) => {
+    const request = route.request(),
+      url = new URL(request.url());
+    if (url.origin !== app.server) {
+      external.push(url.origin);
+      return route.abort();
+    }
+    const path = url.pathname;
+    if (check && path.startsWith('/api/')) requests.push(request.method() + ' ' + path);
+    if (url.searchParams.has('before')) history.push(path);
+    if (path === '/api/auth/logout') return route.fulfill({ json: { ok: true } });
+    if (path === '/api/auth/login') {
+      switched = request.postDataJSON().username === 'second';
+      return route.fulfill({ json: { ...app.owner, user: second } });
+    }
+    if (path.startsWith('/api/pi/') && request.method() !== 'GET') {
+      actions.push(request.method() + ' ' + path);
+      return route.abort();
+    }
+    if (path === '/api/pi/tasks') return route.fulfill({ json: { tasks: [], cursor: 1 } });
+    if (path === '/api/pi/tasks/updates' && url.searchParams.get('after') === '1' && !switched) {
+      // Keep the request-free check separate from the normal approval polling
+      // that begins when a task starts. Then deliver a live reply during find.
+      await release.promise;
+      return route.fulfill({
+        json: { cursor: 2, events: [{ seq: 2, taskId: task.id, event: { type: 'task', task } }] },
+      });
+    }
+    if (path === '/api/pi/tasks/updates' && url.searchParams.get('after') === '2' && !switched) {
+      await delta.promise;
+      return route.fulfill({
+        json: {
+          cursor: 3,
+          events: [
+            { seq: 3, taskId: task.id, event: { type: 'text_delta', delta: '流式新增内容' } },
+          ],
+        },
+      });
+    }
+    if (path === '/api/assistant/conversations')
+      return route.fulfill({ json: { conversations: unified } });
+    if (path === '/api/pi/conversations') return route.fulfill({ json: { conversations } });
+    if (path === '/api/pi/status')
+      return route.fulfill({ json: { available: true, model: '离线助手', nativeSessions: true } });
+    const item = conversations.find((x) => path === '/api/pi/conversations/' + x.id);
+    if (item === conversations[2])
+      return route.fulfill({ status: 503, json: { error: '合成历史读取失败' } });
+    if (item)
+      return route.fulfill({
+        json: {
+          conversation: item,
+          turns: switched
+            ? [{ ...turns[0], input: '第二账号消息', output: '另一条回复' }]
+            : item === conversations[0]
+              ? turns
+              : [],
+        },
+      });
+    return route.continue();
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5500);
+  page.on('pageerror', (error) => errors.push(error.message));
+  const trigger = button(page, '查找本对话消息');
+  const input = page.getByRole('searchbox', { name: '查找消息正文' });
+  const status = page.locator('.pi-find-info [role=status]');
+  const panel = page.locator('.server-chat-panel');
+  const metrics = {};
+  const screenshot = async (name) => {
+    await page.screenshot({ path: resolve(output, width + '-' + name + '.png') });
+    if (name === 'failure') return;
+    const layout = await panel.evaluate((el) => {
+      const toolbar = el.querySelector('.assistant-toolbar');
+      return {
+        pageOverflow: document.documentElement.scrollWidth - innerWidth,
+        barOverflow: toolbar.scrollWidth - toolbar.clientWidth,
+        messageHeight: el.querySelector('.pi-messages').clientHeight,
+        titleWidth: document.querySelector('.pi-heading-info h1').clientWidth,
+        headingHidden:
+          getComputedStyle(document.querySelector('.assistant-workspace-heading')).display ===
+          'none',
+        toolbarHeight: toolbar.clientHeight,
+      };
+    });
+    metrics[name] = layout;
+    // The existing phone shell hides the entire heading under a short IME.
+    if (name === 'keyboard') assert.ok(layout.headingHidden);
+    else assert.ok(layout.titleWidth > 0);
+    if (name === 'normal') assert.equal(layout.titleWidth, metrics.closed.titleWidth);
+    assert.ok(
+      layout.pageOverflow <= 1 &&
+        layout.barOverflow <= 1 &&
+        layout.messageHeight > 0 &&
+        layout.toolbarHeight > 0,
+      JSON.stringify(layout),
+    );
+  };
+  const focused = (field) => field.evaluate((node) => node === document.activeElement);
+  const hit = async (id, role, selector) => {
+    const target = panel.locator(
+      '[data-message-id="row-' + id + '"][data-find-hit="' + role + '"]',
+    );
+    await target.waitFor();
+    const anchor = target.locator(selector);
+    await anchor.waitFor();
+    assert.ok(
+      await anchor.evaluate((node) => {
+        const box = node.getBoundingClientRect(),
+          view = node.closest('.pi-messages').getBoundingClientRect();
+        return box.top < view.bottom && box.bottom > view.top;
+      }),
+      'offscreen ' + id + ' ' + role,
+    );
+  };
+  const switchTo = async (item) => {
+    const nav = button(page, '打开项目与对话');
+    if (await nav.isVisible()) await nav.click();
+    await page
+      .locator('.unified-conversation-navigation')
+      .getByText(item.title, { exact: true })
+      .click();
+    await page.getByRole('heading', { name: item.title, exact: true }).waitFor();
+    await trigger.waitFor();
+    assert.equal(await input.count(), 0);
+    await trigger.click();
+    assert.equal(await input.inputValue(), '');
+  };
+  const enter = async () => {
+    await page.locator('.workspace').waitFor();
+    if (!(await panel.isVisible())) {
+      if (await page.locator('nav.mobile-bottom-nav').isVisible())
+        await button(page.locator('nav.mobile-bottom-nav'), '助手').click();
+      else
+        await page
+          .locator('aside.sidebar')
+          .getByRole('button', { name: /^智能助手/ })
+          .click();
+    }
+    await trigger.waitFor();
+  };
+  try {
+    await page.goto(app.server);
+    await enter();
+    await panel.locator('[data-message-id="row-49"] .assistant-reply').waitFor();
+    await panel.locator('.background-task-bar').waitFor({ state: 'hidden' });
+    assert.equal(await panel.locator('[data-message-id]').count(), 12);
+    await screenshot('closed');
+    const composer = panel.locator('.assistant-composer textarea');
+    await composer.fill('未发送草稿');
+    check = true;
+    await trigger.press('Enter');
+    assert.ok(await focused(input));
+    await input.fill('不可命中');
+    assert.equal(await status.innerText(), '无匹配');
+    assert.ok(await button(page, '下一条匹配').isDisabled());
+    await screenshot('none');
+    await input.fill('相同文本');
+    assert.match(await status.innerText(), /^3 条/);
+    await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+    assert.equal(await panel.locator('[data-find-hit]').count(), 0);
+    await input.press('Enter');
+    await hit(41, 'user', '.mine > p');
+    await input.press('Enter');
+    await hit(41, 'assistant', '.assistant-reply');
+    await input.press('ArrowDown');
+    await hit(43, 'user', '.mine > p');
+    await input.press('ArrowUp');
+    await hit(41, 'assistant', '.assistant-reply');
+    assert.ok(await focused(input));
+    await screenshot('normal');
+    if (phone) {
+      await page.setViewportSize({ width, height: 320 });
+      await page.locator('html[data-keyboard="open"]').waitFor();
+      await input.press('ArrowDown');
+      await hit(43, 'user', '.mine > p');
+      await screenshot('keyboard');
+      await input.press('ArrowUp');
+      await hit(41, 'assistant', '.assistant-reply');
+      await input.press('Escape');
+      await page.locator('html[data-keyboard="closed"]').waitFor();
+      await page.locator('.pi-find-trigger:focus').waitFor();
+      await page.setViewportSize({ width, height });
+      await trigger.click();
+      await input.fill('相同文本');
+      await input.press('Enter');
+      await input.press('Enter');
+    }
+    await input.press('Shift+Enter');
+    await hit(41, 'user', '.mine > p');
+    await input.fill('第二段正文');
+    await input.press('Enter');
+    await hit(45, 'assistant', '.pi-timeline .assistant-reply:last-child');
+    await input.fill('远处锚点');
+    await input.press('Enter');
+    await hit(42, 'assistant', '.assistant-reply');
+    assert.ok(
+      await panel.locator('[data-find-hit] .pi-markdown p').evaluate((p) => {
+        const range = document.createRange(),
+          start = p.textContent.indexOf('远处锚点');
+        range.setStart(p.firstChild, start);
+        range.setEnd(p.firstChild, start + 4);
+        const line = range.getBoundingClientRect(),
+          view = p.closest('.pi-messages').getBoundingClientRect();
+        return line.top >= view.top && line.bottom <= view.bottom;
+      }),
+    );
+    await input.fill('长中文'.repeat(180));
+    assert.equal(await status.innerText(), '无匹配');
+    await screenshot('long');
+    await input.fill('仅早期');
+    assert.equal(await panel.locator('[data-message-id]').count(), 12);
+    await button(page, '下一条匹配').click();
+    await hit(0, 'user', '.mine > p');
+    await input.fill('只有旧消息');
+    await button(page, '上一条匹配').click();
+    await hit(1, 'assistant', '.assistant-reply');
+    await screenshot('earlier');
+    await input.press('Escape');
+    assert.ok(await focused(trigger));
+    assert.equal(await panel.locator('[data-find-hit]').count(), 0);
+    await button(panel.locator('[data-message-id="row-1"]'), '复制 Agent 回复').click();
+    assert.equal(await page.evaluate(() => window.copied), turns[1].output);
+    await button(panel, '回到最新').click();
+    await page.locator('.pi-jump-latest').waitFor({ state: 'hidden' });
+    assert.equal(await composer.inputValue(), '未发送草稿');
+    await trigger.click();
+    await input.fill('仅早期');
+    await input.press('Enter');
+    await hit(0, 'user', '.mine > p');
+    check = false;
+    release.resolve();
+    await panel.locator('[data-message-id="stream"] .assistant-reply').waitFor();
+    await hit(0, 'user', '.mine > p');
+    await input.fill('流式新增内容');
+    assert.equal(await status.innerText(), '无匹配');
+    delta.resolve();
+    await status.filter({ hasText: '1 条' }).waitFor();
+    assert.ok(await focused(input));
+    assert.equal(await panel.locator('[data-find-hit]').count(), 0);
+    await input.press('Enter');
+    await panel
+      .locator('[data-message-id="stream"][data-find-hit="assistant"] .assistant-reply')
+      .waitFor();
+    await input.press('Escape');
+    assert.ok(await focused(trigger));
+    assert.equal(await composer.inputValue(), '未发送草稿');
+    await trigger.click();
+    await input.fill('未持久化的查找内容');
+    assert.ok(
+      await page.evaluate(
+        () =>
+          ![...Object.values(localStorage), ...Object.values(sessionStorage)].some((s) =>
+            s.includes('未持久化的查找内容'),
+          ),
+      ),
+    );
+    assert.deepEqual(requests, []);
+    await switchTo(conversations[1]);
+    await status.filter({ hasText: '暂无消息' }).waitFor();
+    await screenshot('empty');
+    await switchTo(conversations[2]);
+    await page.getByText('合成历史读取失败', { exact: false }).first().waitFor();
+    await screenshot('error');
+    await button(page, '关闭消息查找').click();
+    assert.ok(await focused(trigger));
+    if (width === 390 || width === 1360) {
+      await switchTo(conversations[0]);
+      await input.fill('仅早期');
+      await input.press('Enter');
+      await hit(0, 'user', '.mine > p');
+      if (phone)
+        await page.locator('nav.mobile-bottom-nav').getByRole('button', { name: /^更多/ }).click();
+      await page.locator('aside.sidebar .profile').click();
+      await button(page, '退出登录').click();
+      await page.locator('#account-server').fill(app.server);
+      await page.locator('#account-username').fill('second');
+      await page.locator('#account-password').fill('Synthetic-Only-2026');
+      await page.locator('#account-password').press('Enter');
+      await enter();
+      if (!(await panel.getByText('第二账号消息').count())) await switchTo(conversations[0]);
+      else await trigger.click();
+      await panel.getByText('第二账号消息').waitFor();
+      assert.equal(await input.inputValue(), '');
+      assert.equal(await panel.locator('[data-find-hit]').count(), 0);
+      await input.fill('仅早期');
+      assert.equal(await status.innerText(), '无匹配');
+      assert.ok(switched);
+      await screenshot('switched');
+    }
+    assert.deepEqual(actions, []);
+    assert.deepEqual(history, []);
+    assert.deepEqual(external, []);
+    assert.deepEqual(errors, []);
+    results.push({
+      width,
+      height,
+      requests,
+      actions,
+      history,
+      external,
+      errors,
+      initial: 12,
+      saved: turns.length,
+      stream: true,
+      switched,
+      metrics,
+    });
+    console.log(width, 'ok');
+  } catch (error) {
+    await screenshot('failure');
+    console.error({ errors, requests, actions, history, external });
+    throw error;
+  } finally {
+    release.resolve();
+    delta.resolve();
+    await context.close();
+  }
+}

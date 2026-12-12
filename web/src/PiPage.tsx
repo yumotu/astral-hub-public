@@ -55,6 +55,7 @@ import type { ServerProject } from './ProjectBrowser';
 import { ProjectSummary } from './ProjectSummary';
 import { ToolLog } from './ToolLog';
 import { PiTimeline } from './PiTimeline';
+import { PiMessageFind, positionPiMessage, type PiMessageTarget } from './PiMessageFind';
 import { FileChanges } from './FileChanges';
 import { RunSummary, RunMetrics, SessionTelemetry } from './ExecutionInfo';
 import { LongGoalCard } from './LongGoalCard';
@@ -631,7 +632,7 @@ function ServerPiPage({
     ),
     [browse, setBrowse] = useState(false),
     [failedTools, setFailedTools] = useState<ToolRun[]>([]);
-  const [visible, setVisible] = useState(12),
+  const [visibleLimit, setVisible] = useState(12),
     [more, setMore] = useState(true),
     [thinkingLevel, setThinkingLevel] = useState<'off' | 'low' | 'high' | 'max'>(() => {
       try {
@@ -1298,6 +1299,31 @@ function ServerPiPage({
       live = false;
     };
   }, [conversation, settledKey, session, settings]);
+  const canFindMessages = !computerTarget && driver === 'pi';
+  const [findHit, setFindHit] = useState<PiMessageTarget | null>(null);
+  useLayoutEffect(() => setFindHit(null), [messageScopeKey, canFindMessages]);
+  // Keep the selected row mounted if a new task arrives at the end of the list.
+  // Retain the expanded local window when the user closes find.
+  const hitIndex = findHit ? entries.findIndex(({ turn }) => turn.id === findHit.id) : -1;
+  const visible = hitIndex < 0 ? visibleLimit : Math.max(visibleLimit, entries.length - hitIndex);
+  useLayoutEffect(() => {
+    if (visible > visibleLimit) setVisible(visible);
+  }, [visible, visibleLimit]);
+  function locateMessage(hit: PiMessageTarget | null) {
+    if (hit) {
+      const index = entries.findIndex((entry) => entry.turn.id === hit.id);
+      if (index < 0) return;
+      followBottom.current = false;
+      prependPosition.current = null;
+      // Reveal an already loaded turn without invoking the history pager.
+      if (index < entries.length - visible) markLoadedHistory();
+    }
+    setFindHit(hit);
+  }
+  useLayoutEffect(() => {
+    if (!findHit || !scroll.current || !messageContent.current) return;
+    positionPiMessage(scroll.current, messageContent.current, findHit);
+  }, [findHit]);
   const jumpToLatest = () => {
     followBottom.current = true;
     setShowLatest(false);
@@ -1724,6 +1750,12 @@ function ServerPiPage({
       if (alive.current) setForking('');
     }
   }
+  function markLoadedHistory() {
+    for (const entry of entries.slice(0, Math.max(0, entries.length - visible))) {
+      animatedAssistantIdsRef.current.delete(entry.turn.id);
+      knownAssistantIdsRef.current?.add(entry.turn.id);
+    }
+  }
   async function older() {
     followBottom.current = false;
     if (scroll.current)
@@ -1732,10 +1764,7 @@ function ServerPiPage({
         top: scroll.current.scrollTop,
       };
     if (visible < entries.length) {
-      for (const entry of entries.slice(0, Math.max(0, entries.length - visible))) {
-        animatedAssistantIdsRef.current.delete(entry.turn.id);
-        knownAssistantIdsRef.current?.add(entry.turn.id);
-      }
+      markLoadedHistory();
       setVisible((n) => n + 12);
       return;
     }
@@ -2333,6 +2362,15 @@ function ServerPiPage({
                 admin={session.user.role === 'owner'}
               />
             </AssistantSettings>
+            {canFindMessages && (
+              <PiMessageFind
+                key={messageScopeKey}
+                entries={entries}
+                loading={loadingHistory}
+                active={findHit}
+                locate={locateMessage}
+              />
+            )}
           </div>
           <div className="pi-message-area" data-conversation-swipe>
             <div
@@ -2404,6 +2442,7 @@ function ServerPiPage({
                     <div
                       key={t.id}
                       data-message-id={t.id}
+                      data-find-hit={findHit?.id === t.id ? findHit.role : undefined}
                       className={`pi-turn${running ? ' streaming-turn' : ''}${unfinished ? ' task-incomplete' : ''}`}
                     >
                       <AssistantUserMessage
@@ -2472,7 +2511,7 @@ function ServerPiPage({
                             projectId={t.projectId}
                           />
                         ) : t.output ? (
-                          <div>
+                          <div className="pi-answer-body">
                             <PiMarkdown text={t.output} />
                             {running && <span className="stream-cursor" />}
                           </div>
