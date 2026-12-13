@@ -5,18 +5,19 @@ export type ChatPosition = { id: string; offset: number };
 export function readChatPosition(container: HTMLElement): ChatPosition | null {
   const view = container.getBoundingClientRect();
   for (const row of container.querySelectorAll<HTMLElement>(
-    '.pi-message-content > [data-message-id]',
+    '.pi-message-content > [data-message-id], .pa-messages > [data-turn]',
   )) {
     const rect = row.getBoundingClientRect();
     if (rect.height && rect.bottom > view.top && rect.top < view.bottom)
-      return { id: row.dataset.messageId!, offset: rect.top - view.top };
+      return { id: row.dataset.messageId ?? row.dataset.turn!, offset: rect.top - view.top };
   }
   return null;
 }
 
 export function restoreChatPosition(container: HTMLElement, position: ChatPosition) {
+  const id = CSS.escape(position.id);
   const row = container.querySelector<HTMLElement>(
-    `.pi-message-content > [data-message-id="${CSS.escape(position.id)}"]`,
+    `.pi-message-content > [data-message-id="${id}"], .pa-messages > [data-turn="${id}"]`,
   );
   if (!row) return;
   const offset = row.getBoundingClientRect().top - container.getBoundingClientRect().top;

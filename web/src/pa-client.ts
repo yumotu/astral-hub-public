@@ -58,6 +58,7 @@ import {
   type PaDrafts,
 } from './pa-unsent-drafts';
 import { useMessageOutbox } from './message-outbox';
+import { usePaConversationHistory } from './pa-conversation-history';
 import { taskLabel, taskPending, usePiTasks, type PiTask } from './pi-tasks';
 import { PiReplyCaptureAction } from './CaptureInbox';
 import PaParticles, { type PaVisualState } from './PaParticles';
@@ -612,9 +613,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     { id: string; after: string; input: string; kind: HubKind }[]
   >([]);
   const [memory, setMemory] = useState<Item | null>(null);
-  const [historySnapshot, setHistorySnapshot] = useState<{ id: string; turns: PiTurn[] } | null>(
-    null,
-  );
   const submitting = useRef(false);
   const preparedFiles = useRef<{ id: string; files: import('./ChatFiles').ChatFile[] } | null>(
     null,
@@ -652,6 +650,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const canSendToConversation =
     choice?.active.origin === 'server' && choice.active.runtime.backend === 'pi';
   const currentNative = canSendToConversation ? choice.active.nativeId : undefined;
+  const records = usePaConversationHistory(
+    available && mode === 'conversation' ? currentNative : undefined, request, scroll, pinned,
+  );
   const sendingRows = rows.filter(
     ({ payload }) => currentNative && payload.conversationId === currentNative,
   );
@@ -669,7 +670,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const turns = (
     currentNative
       ? conversationEntries(
-          historySnapshot?.id === currentNative ? historySnapshot.turns : [],
+          records.turns,
           conversationTasks,
           currentNative,
         )
@@ -884,24 +885,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     if (mode === 'conversation' && restoring && catalogueState === 'ready' && !draft && !files.length && !missing)
       selectConversation('');
   }, [mode, restoring, catalogueState, draft, files.length, missing]);
-
-  useEffect(() => {
-    if (!available || mode !== 'conversation' || !currentNative) return;
-    const controller = new AbortController();
-    void request<{ turns: PiTurn[] }>(
-      '/pi/conversations/' + encodeURIComponent(currentNative),
-      undefined,
-      'GET',
-      controller.signal,
-    )
-      .then(({ turns }) => {
-        if (!controller.signal.aborted) setHistorySnapshot({ id: currentNative, turns });
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted && live()) setError(messageOf(error));
-      });
-    return () => controller.abort();
-  }, [available, mode, currentNative]);
 
   // Use the same read and cancellation scope for both explicit send paths.
   async function work(label: string, run: () => Promise<void>) {
@@ -1498,6 +1481,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const label = mode === 'delegate' ? '发送委派' : '发送到持续对话';
   const sendDisabled =
     !available ||
+    records.firstUnavailable ||
     missing > 0 ||
     !!busy ||
     voice.status !== 'idle' ||
@@ -1653,6 +1637,13 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       : h(
           'div',
           { className: 'pa-messages', 'aria-label': '持续对话记录' },
+          records.hasOlder && actions(
+            button(
+              records.loading ? '读取中…' : records.failed ? '重试加载更早对话' : '加载更早对话',
+              records.load,
+              { disabled: records.loading },
+            ),
+          ),
           inlineResults(''),
           turns.map(({ turn, task: run }) =>
             h(
@@ -1992,6 +1983,10 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         'footer',
         { className: 'pa-dock' },
         view === 'home' && sourceFeedback,
+        records.firstUnavailable &&
+          (records.failed
+            ? notice('对话记录暂时读不到，草稿已保留。', button('重试读取对话', records.load))
+            : notice('正在读取对话记录…')),
         error && notice(error),
         missing > 0 && notice(
           '附件未保留，请重新选择 ' + missing + ' 个文件。',
