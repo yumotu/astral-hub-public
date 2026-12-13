@@ -159,6 +159,8 @@ async function check(width, height, theme) {
     await button('重新规划', panel).click();
     await confirm.waitFor();
     await shot('recovered');
+    await panel.getByText('原始请求', { exact: true }).waitFor();
+    assert.match(await panel.locator('header').innerText(), /20 分钟/);
     assert.equal((await rows()).length, before.length + 1);
     const count = await panel.locator('.pa-plan-rows >button').count();
     assert.ok(count >= 2, 'multi slot');

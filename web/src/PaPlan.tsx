@@ -75,7 +75,7 @@ export function PlanHistory({
           history.runs.map((r) => (
             <button key={r.id} type="button" disabled={engine.busy} onClick={() => select(r.id)}>
               <span>
-                {r.goal}
+                原始请求 · {r.goal}
                 <small>
                   {r.request.date} · {r.request.budget} 分钟 · {label[r.status]}
                 </small>
@@ -151,7 +151,10 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
         </p>
       )}
       {run && !current.error && !run.receipt && !run.comparison && (
-        <p className="pa-plan-goal">{run.goal}</p>
+        <p className="pa-plan-goal">
+          <small>原始请求</small>
+          {run.goal}
+        </p>
       )}
       {!current.error && (
         <div role="status">
@@ -277,7 +280,10 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
             <ChevronDown size={16} aria-hidden />
           </summary>
           {(current.error || run.receipt || run.comparison) && (
-            <p className="pa-plan-goal">{run.goal}</p>
+            <p className="pa-plan-goal">
+              <small>原始请求</small>
+              {run.goal}
+            </p>
           )}
           <p>
             {run.zone} · {wall(run.request.start)}–{wall(run.request.end)} ·{' '}

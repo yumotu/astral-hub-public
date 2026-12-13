@@ -70,6 +70,10 @@
   font-size: 15px;
   color: var(--text);
 }
+.pa-plan .pa-plan-goal small {
+  display: inline;
+  margin-inline-end: 6px;
+}
 .pa-plan [role='status']:not(:empty) {
   margin: 8px 0;
   font-weight: 570;

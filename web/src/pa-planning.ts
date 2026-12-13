@@ -140,10 +140,8 @@ export function usePlanning(
         setState((old) => (old?.room === room && old.id === id ? current : old));
         throw e;
       }
-      const failed = typeof action === 'string' && code === 409;
-      const error = failed
-        ? describe(e) + ' 请先核对最新方案。'
-        : action === 'confirm'
+      const error =
+        action === 'confirm' && code !== 409
           ? '加入结果待核对，请读取回执，勿重复添加。'
           : describe(e);
       setState({ ...pending, error });
