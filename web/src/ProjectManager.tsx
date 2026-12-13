@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Folder, ArrowLeft, X, Plus } from 'lucide-react';
+import { Folder, ArrowLeft, X, Plus, RefreshCw } from 'lucide-react';
 import { api } from './data';
+import { ConversationDialog } from './ConversationMenu';
+import { ChoiceField } from './shell/ChoiceField';
+import { directoryChoices } from './pi-directory';
 import type { Settings } from './types';
 import type { ServerProject } from './ProjectBrowser';
 
@@ -19,33 +22,53 @@ export function NewProject({
     [path, setPath] = useState('.'),
     [name, setName] = useState(''),
     [folder, setFolder] = useState(''),
-    [entries, setEntries] = useState<{ name: string; path: string; type: string }[]>([]),
+    [listing, setListing] = useState<{
+      key: string;
+      entries: { name: string; path: string; type: string }[];
+      error?: string;
+    }>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [revision, setRevision] = useState(0);
   const source = sources.find((p) => p.id === sourceId);
+  // The same relative path can exist under several different roots. A failed
+  // read is not an empty folder and never authorizes creation in that folder.
+  const key = source && JSON.stringify([sourceId, source.serverPath, path, revision]);
+  const current = key && listing?.key === key ? listing : undefined;
+  const ready = !!current && !current.error;
   useEffect(() => {
-    let live = true;
-    setBusy(true);
-    setError('');
-    api<{ entries: typeof entries }>(
+    if (!key) {
+      setListing(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    setListing(undefined);
+    api<{ entries: NonNullable<typeof listing>['entries'] }>(
       settings,
-      `/pi/projects/${sourceId}/list?path=${encodeURIComponent(path)}`,
+      `/pi/projects/${encodeURIComponent(sourceId)}/list?path=${encodeURIComponent(path)}`,
+      undefined,
+      'GET',
+      false,
+      { signal, fresh: true },
     )
-      .then((r) => {
-        if (live) setEntries(r.entries.filter((e) => e.type === 'directory'));
+      .then(({ entries }) => {
+        if (!signal.aborted)
+          setListing({ key, entries: entries.filter((e) => e.type === 'directory') });
       })
       .catch((e) => {
-        if (live) setError(e.message);
-      })
-      .finally(() => {
-        if (live) setBusy(false);
+        if (!signal.aborted)
+          setListing({ key, entries: [], error: e.message || '目录读取失败，请重试。' });
       });
-    return () => {
-      live = false;
-    };
-  }, [sourceId, path, revision, settings]);
+    return () => controller.abort();
+  }, [key, sourceId, path, settings]);
+  function navigate(next: string) {
+    if (busy) return;
+    setPath(next);
+    setError('');
+  }
   async function create() {
+    if (!ready || !source || busy) return;
     setBusy(true);
     setError('');
     try {
@@ -61,128 +84,125 @@ export function NewProject({
     }
   }
   return (
-    <div className="assistant-modal-backdrop">
-      <section
-        className="surface assistant-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="新建项目"
-      >
-        <div className="section-title">
-          <Folder size={20} />
-          <h2>新建项目</h2>
-          <button
-            className="icon-btn push-right"
-            aria-label="关闭新建项目"
-            disabled={busy}
-            onClick={close}
-          >
-            <X size={18} />
-          </button>
-        </div>
-        <p className="field-help">
-          选择服务器上的实际文件夹。项目中的对话默认只访问这个文件夹及其子目录。
-          {source?.userRoot && '普通用户的新项目仅可建立在自己的用户名目录中。'}
-        </p>
-        <label>
-          项目名称
-          <input
-            aria-label="项目名称"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            maxLength={60}
-            placeholder="留空使用文件夹名称"
-          />
-        </label>
-        <label>
-          服务器目录
-          <select
-            aria-label="服务器目录"
-            value={sourceId}
-            disabled={busy}
-            onChange={(e) => {
-              setSourceId(e.target.value);
-              setPath('.');
-            }}
-          >
-            {sources.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} · {p.readOnly ? '只读' : '支持修改'}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="project-path">
-          <button
-            className="icon-btn"
-            aria-label="选择上级文件夹"
-            disabled={busy || path === '.'}
-            onClick={() => setPath(path.split('/').slice(0, -1).join('/') || '.')}
-          >
-            <ArrowLeft size={16} />
-          </button>
-          <code>
-            {source?.serverPath}
-            {path !== '.' ? '/' + path : ''}
-          </code>
-        </div>
-        <div className="folder-picker">
-          {entries.map((e) => (
-            <button key={e.path} disabled={busy} onClick={() => setPath(e.path)}>
-              <Folder size={17} />
-              {e.name}
+    <ConversationDialog
+      title="新建项目"
+      className="pi-new-project"
+      close={() => {
+        if (!busy) close();
+      }}
+    >
+      <p className="field-help">
+        选择服务器上的实际文件夹。项目中的对话默认只访问这个文件夹及其子目录。
+        {source?.userRoot && '普通用户的新项目仅可建立在自己的用户名目录中。'}
+      </p>
+      <label>
+        项目名称
+        <input
+          disabled={busy}
+          aria-label="项目名称"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={60}
+          placeholder="留空使用文件夹名称"
+        />
+      </label>
+      <ChoiceField
+        label="服务器目录"
+        value={sourceId}
+        searchable="服务器文件夹"
+        disabled={busy}
+        unavailable={sources.length ? '原目录已不可用，请重新选择' : '暂无可用目录'}
+        options={directoryChoices(sources, true)}
+        onChoose={(next) => {
+          if (next === sourceId) return;
+          setSourceId(next);
+          navigate('.');
+        }}
+      />
+      <div className="project-path">
+        <button
+          className="icon-btn"
+          aria-label="选择上级文件夹"
+          disabled={busy || path === '.'}
+          onClick={() => navigate(path.split('/').slice(0, -1).join('/') || '.')}
+        >
+          <ArrowLeft size={16} />
+        </button>
+        <code>
+          {source?.serverPath}
+          {path !== '.' ? '/' + path : ''}
+        </code>
+      </div>
+      <div className="folder-picker" aria-busy={!!source && !current}>
+        {source && !current && <p role="status">正在读取文件夹…</p>}
+        {current?.error && (
+          <>
+            <p role="alert" className="error">
+              {current.error}
+            </p>
+            <button onClick={() => setRevision((n) => n + 1)} className="secondary">
+              <RefreshCw size={16} aria-hidden />
+              重新读取目录
             </button>
-          ))}
-          {!entries.length && !busy && (
-            <p className="field-help">此文件夹没有可选择的子目录，可直接选择当前文件夹。</p>
-          )}
-        </div>
-        {!source?.readOnly && (
-          <form
-            className="project-search"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setBusy(true);
-              setError('');
-              void api(settings, `/pi/projects/${sourceId}/mkdir`, {
-                path: (path === '.' ? '' : path + '/') + folder,
+          </>
+        )}
+        {current?.entries.map((e) => (
+          <button key={e.path} disabled={busy} onClick={() => navigate(e.path)}>
+            <Folder size={17} />
+            {e.name}
+          </button>
+        ))}
+        {ready && !current.entries.length && (
+          <p className="field-help">此文件夹没有可选择的子目录，可直接选择当前文件夹。</p>
+        )}
+      </div>
+      {source && !source.readOnly && (
+        <form
+          className="project-search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!ready || busy || !folder.trim()) return;
+            setBusy(true);
+            setError('');
+            void api(settings, `/pi/projects/${sourceId}/mkdir`, {
+              path: (path === '.' ? '' : path + '/') + folder,
+            })
+              .then(() => {
+                setFolder('');
+                setRevision((n) => n + 1);
               })
-                .then(() => {
-                  setFolder('');
-                  setRevision((n) => n + 1);
-                })
-                .catch((e) => setError(e.message))
-                .finally(() => setBusy(false));
-            }}
-          >
-            <input
-              aria-label="新文件夹名称"
-              placeholder="新文件夹名称"
-              value={folder}
-              onChange={(e) => setFolder(e.target.value)}
-              maxLength={100}
-            />
-            <button className="secondary" disabled={busy || !folder.trim()}>
-              <Plus size={15} />
-              新建文件夹
-            </button>
-          </form>
-        )}
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="action-row">
-          <button className="primary" disabled={busy || !source} onClick={() => void create()}>
-            选择此文件夹并创建项目
+              .catch((e) => setError(e.message))
+              .finally(() => setBusy(false));
+          }}
+        >
+          <input
+            disabled={busy}
+            aria-label="新文件夹名称"
+            placeholder="新文件夹名称"
+            value={folder}
+            onChange={(e) => setFolder(e.target.value)}
+            maxLength={100}
+          />
+          <button className="secondary" disabled={busy || !ready || !folder.trim()}>
+            <Plus size={15} />
+            新建文件夹
           </button>
-          <button className="secondary" disabled={busy} onClick={close}>
-            取消
-          </button>
-        </div>
-      </section>
-    </div>
+        </form>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="action-row">
+        <button className="primary" disabled={busy || !ready} onClick={() => void create()}>
+          选择此文件夹并创建项目
+        </button>
+        <button className="secondary" disabled={busy} onClick={close}>
+          取消
+        </button>
+      </div>
+    </ConversationDialog>
   );
 }
 

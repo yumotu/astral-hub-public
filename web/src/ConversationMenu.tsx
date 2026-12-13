@@ -15,6 +15,8 @@ import {
 import type { ReactNode } from 'react';
 import type { ServerProject } from './ProjectBrowser';
 import { useBackLayer } from './back-navigation';
+import { ChoiceField } from './shell/ChoiceField';
+import { directoryChoices } from './pi-directory';
 
 export type Conversation = {
   id: string;
@@ -413,6 +415,7 @@ export function DefaultDirectory({
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const project = projects.find((p) => p.id === id);
+  const missing = !!id && !project;
   return (
     <ConversationDialog
       title="默认工作目录"
@@ -423,6 +426,7 @@ export function DefaultDirectory({
       <form
         onSubmit={(event) => {
           event.preventDefault();
+          if (busy || missing) return;
           setBusy(true);
           setError('');
           void save(id || null)
@@ -434,23 +438,21 @@ export function DefaultDirectory({
         <p className="field-help">
           用于全局「新对话」，在账号下同步。项目内新建对话使用该项目的文件夹。
         </p>
-        <label>
-          新对话的工作目录
-          <select
-            aria-label="默认工作目录"
-            value={id}
-            disabled={busy}
-            onChange={(event) => setId(event.target.value)}
-          >
-            <option value="">独立会话 · 不访问项目文件</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {project && <code className="pi-default-path">{project.serverPath}</code>}
+        <ChoiceField
+          label="默认工作目录"
+          value={id}
+          disabled={busy}
+          searchable="工作目录"
+          unavailable="原目录已不可用，请重新选择"
+          options={[
+            { value: '', label: '独立会话 · 不访问项目文件' },
+            ...directoryChoices(projects),
+          ]}
+          onChoose={(next) => {
+            setId(next);
+            setError('');
+          }}
+        />
         <button
           type="button"
           className="text-link"
@@ -470,7 +472,7 @@ export function DefaultDirectory({
           <button type="button" className="secondary" disabled={busy} onClick={close}>
             取消
           </button>
-          <button className="primary" disabled={busy}>
+          <button className="primary" disabled={busy || missing}>
             {busy ? '保存中…' : '保存设置'}
           </button>
         </div>

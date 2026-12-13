@@ -1805,7 +1805,12 @@ export function UnifiedConversationNavigation({
             </button>
             <div
               onClick={() => {
-                if (more.current) more.current.open = false;
+                const menu = more.current;
+                if (!menu) return;
+                menu.open = false;
+                // The directory trigger is inside the collapsed disclosure.
+                // Give its dialog a visible, stable place to restore focus.
+                menu.querySelector('summary')?.focus({ preventScroll: true });
               }}
             >
               {defaultDirectory}

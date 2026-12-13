@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   Bot,
@@ -101,6 +101,7 @@ const TerminalPanel = lazy(() =>
 );
 import { MailAssistant } from './MailAssistant';
 import { NewProject } from './ProjectManager';
+import { defaultDirectoryLabel } from './pi-directory';
 import { JumpToLatest } from './JumpToLatest';
 import { ChatFiles, uploadChatFile, type ChatFile } from './ChatFiles';
 import { AssistantComposerActions } from './AssistantComposerActions';
@@ -684,6 +685,23 @@ function ServerPiPage({
     return () => window.removeEventListener('keydown', close);
   }, [navigationOpen]);
   const [newProject, setNewProject] = useState(false);
+  const managementProjects = unified?.management.projects;
+  const directories = useMemo(() => {
+    const visible = new Map(
+      managementProjects?.flatMap((row) =>
+        row.target.origin === 'server' ? [[row.target.projectId, row] as const] : [],
+      ),
+    );
+    return projects.flatMap((p) => {
+      const item = visible.get(p.id);
+      if (item?.removedAt) return [];
+      return [item?.name ? { ...p, name: item.name } : p];
+    });
+  }, [projects, managementProjects]);
+  const directoryTitle = useMemo(
+    () => defaultDirectoryLabel(directories, defaultProjectId),
+    [directories, defaultProjectId],
+  );
   useEffect(() => {
     navigationControls({
       newProject: () => {
@@ -700,17 +718,7 @@ function ServerPiPage({
           <FolderOpen size={15} />
           <span>
             <small>默认工作目录</small>
-            <b>
-              {defaultProjectId
-                ? unified?.projectName({
-                    origin: 'server',
-                    projectId: defaultProjectId,
-                    projectName: projects.find((p) => p.id === defaultProjectId)?.name,
-                  }) ||
-                  projects.find((p) => p.id === defaultProjectId)?.name ||
-                  '独立会话'
-                : '独立会话'}
-            </b>
+            <b>{directoryTitle}</b>
           </span>
           <ChevronDown size={13} />
         </button>
@@ -718,11 +726,9 @@ function ServerPiPage({
     });
   }, [
     navigationControls,
-    projects,
-    defaultProjectId,
+    directoryTitle,
     preferencesReady,
     setMobilePanel,
-    unified?.management.projects,
   ]);
   const [staged, setStaged] = useState<ChatFile[]>(() => drafts.current.get(conversation)?.staged ?? []),
     [uploadError, setUploadError] = useState(''),
@@ -1660,6 +1666,8 @@ function ServerPiPage({
       { defaultProjectId: id },
       'PATCH',
     );
+    if (r.preferences?.defaultProjectId !== id)
+      throw new Error('默认目录回执与所选项目不一致，请重新读取设置核对。');
     setDefaultProjectId(r.preferences.defaultProjectId);
     setPreferencesReady(true);
   }
@@ -2037,19 +2045,7 @@ function ServerPiPage({
       )}
       {directorySettings && (
         <DefaultDirectory
-          projects={projects
-            .filter(
-              (p) =>
-                !unified?.management.projects.some(
-                  (m) => m.target.origin === 'server' && m.target.projectId === p.id && m.removedAt,
-                ),
-            )
-            .map((p) => ({
-              ...p,
-              name:
-                unified?.projectName({ origin: 'server', projectId: p.id, projectName: p.name }) ||
-                p.name,
-            }))}
+          projects={directories}
           selected={defaultProjectId}
           close={() => setDirectorySettings(false)}
           save={saveDefaultDirectory}
@@ -2216,7 +2212,7 @@ function ServerPiPage({
                 <FolderOpen size={15} />
                 <span>
                   <small>默认工作目录</small>
-                  <b>{projects.find((p) => p.id === defaultProjectId)?.name || '独立会话'}</b>
+                  <b>{directoryTitle}</b>
                 </span>
                 <ChevronDown size={13} />
               </button>
@@ -2359,7 +2355,7 @@ function ServerPiPage({
                     <FolderOpen size={15} />
                     <span>
                       <small>默认工作目录</small>
-                      <b>{projects.find((p) => p.id === defaultProjectId)?.name || '独立会话'}</b>
+                      <b>{directoryTitle}</b>
                     </span>
                     <ChevronDown size={13} />
                   </button>

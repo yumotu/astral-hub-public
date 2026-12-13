@@ -159,15 +159,43 @@
   background: var(--danger);
   color: white;
 }
-.pi-default-path {
-  display: block;
-  padding: 10px 12px;
-  margin: -4px 0 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font-size: 12px;
+.pi-management-dialog .choice-field > label {
+  margin: 0;
+}
+.pi-management-dialog .choice-field {
+  margin-block: 12px;
+}
+.pi-management-dialog.pi-new-project {
+  width: min(540px, 100%);
+  scroll-padding-block: 16px;
+}
+.pi-new-project :is(.project-path code, .project-search input) {
+  min-width: 0;
+}
+.pi-new-project > label input,
+.pi-new-project .project-search input {
+  padding-inline: 12px;
+  border: 1px solid var(--choice-edge);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--surface-group);
+  min-height: 44px;
+}
+.pi-new-project .action-row {
+  flex-wrap: wrap;
+}
+.pi-new-project .project-search button {
+  flex: none;
+}
+.pi-new-project .folder-picker button {
+  min-height: 44px;
   overflow-wrap: anywhere;
-  background: var(--surface-soft);
+}
+@media (max-width: 768px) {
+  .pi-management-dialog.pi-new-project input {
+    font-size: 16px;
+    min-height: 44px;
+  }
 }
 .assistant-workspace .pi-navigation-footer {
   position: static;
