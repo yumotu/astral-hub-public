@@ -34,6 +34,7 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
     'plans',
     'settings',
     'shell',
+    'pages',
     'electron',
   ]);
   assert.equal(jobs.length, new Set(jobs.map((j) => j.name)).size);
@@ -62,9 +63,37 @@ test('settings and shell use the real output arguments without narrowing the vie
       ['plugin-packages-ui', true],
       ['shell-ui', false],
       ['platform-icons', false],
-      ['pages', false],
     ],
   );
+});
+
+test('the page matrix runs all three fixture sets and rejects incomplete reports even on exit zero', (t) => {
+  const { root, install, out } = fixture(t);
+  const program = `
+    import { mkdirSync, writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    const round = process.env.ASTRAL_PAGES_ROUNDS;
+    const count = { normal: 10, dense: 3, empty: 2 }[round];
+    const results = Array.from({ length: count }, (_, i) => ({
+      combo: round + '-' + i, shell: { pages: ['pa'] },
+    }));
+    mkdirSync(process.argv[3]);
+    writeFileSync(join(process.argv[3], 'results.json'), JSON.stringify({ results, issues: [] }));
+  `;
+  install('pages-browser.mjs', program);
+  const good = run(root, ['pages'], out);
+  assert.equal(good.status, 'passed');
+  assert.deepEqual(
+    good.jobs.map((job) => job.combinations),
+    [10, 3, 2],
+  );
+  install('pages-browser.mjs', program.replace('dense: 3', 'dense: 2'));
+  const missing = run(root, ['pages'], out + '-partial');
+  assert.deepEqual(
+    missing.jobs.map((job) => job.status),
+    ['passed', 'failed', 'pending'],
+  );
+  assert.match(missing.jobs[1].error, /组合不完整/);
 });
 
 test('an explicit build replaces stale output and records a normal build before browser checks', (t) => {

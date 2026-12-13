@@ -19,7 +19,13 @@ import { fileURLToPath } from 'node:url';
 
 const suites = {
   core: ['pa-conversation', 'explore', 'project-progress-live', 'full-demo'],
-  conversations: ['pi-message-find', 'remote-history', 'pi-draft', 'share-entry', 'conversation-ui'],
+  conversations: [
+    'pi-message-find',
+    'remote-history',
+    'pi-draft',
+    'share-entry',
+    'conversation-ui',
+  ],
   pa: [
     'pa-conversation',
     'pa-links',
@@ -76,7 +82,8 @@ const suites = {
     'cycle-receipts',
   ],
   settings: ['settings-groups', 'app-updates', 'plugin-packages-ui'],
-  shell: ['shell-ui', 'platform-icons', 'pages'],
+  shell: ['shell-ui', 'platform-icons'],
+  pages: ['pages-normal', 'pages-dense', 'pages-empty'],
   electron: ['workbench-first-screen-electron'],
 };
 const outputOnly = new Set([
@@ -101,6 +108,15 @@ export function plan(groups) {
     return suites[group];
   });
   return Array.from(new Set(names), (name) => {
+    if (suites.pages.includes(name)) {
+      return {
+        name,
+        script: 'pages-browser.mjs',
+        round: name.slice('pages-'.length),
+        outputOnly: false,
+        flags: [],
+      };
+    }
     const live = name === 'project-progress-live';
     const script =
       name === 'workbench-first-screen-electron'
@@ -251,9 +267,10 @@ export function run(root, groups, output, { build = false } = {}) {
             join(folder, job.name),
             ...job.flags,
           ];
+      const jobEnv = job.round ? { ...env, ASTRAL_PAGES_ROUNDS: job.round } : env;
       const result = spawnSync(building && !npm ? 'npm' : process.execPath, args, {
         cwd: root,
-        env: building ? { ...env, VITE_FORCE_FULL_DEMO: '0' } : env,
+        env: building ? { ...env, VITE_FORCE_FULL_DEMO: '0' } : jobEnv,
         stdio: ['ignore', fd, fd],
         timeout: 600_000,
       });
@@ -261,6 +278,20 @@ export function run(root, groups, output, { build = false } = {}) {
       row.signal = result.signal;
       if (result.error) throw result.error;
       if (result.status !== 0) throw new Error('子进程失败，请查看 ' + row.log);
+      if (job.round) {
+        // A typo in a filter can exit successfully without exercising a single page.
+        const file = join(folder, job.name, 'results.json');
+        const { results, issues } = JSON.parse(readFileSync(file, 'utf8'));
+        const combos = new Set(results.filter((r) => r.shell?.pages?.length).map((r) => r.combo));
+        const expected = { normal: 10, dense: 3, empty: 2 };
+        if (
+          issues.length ||
+          combos.size !== expected[job.round] ||
+          [...combos].some((combo) => !combo.startsWith(job.round + '-'))
+        )
+          throw new Error('页面验收组合不完整，请查看 ' + job.name + '/results.json');
+        row.combinations = combos.size;
+      }
       if (hashPaths(root, sourceFiles) !== sourceSha256)
         throw new Error('验收期间源码发生变化，请重新构建并验收。');
       if (building && previous === entryStamp(dist))
