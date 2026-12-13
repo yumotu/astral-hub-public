@@ -36,7 +36,7 @@ import {
   resolveComputerAuthorization,
 } from '../../shared/computer-authorization.mjs';
 import { attachmentMaxBytes, attachmentSizeMessage } from '../../deploy/pi/attachment-limits.mjs';
-import { conversationEntries } from '../../shared/pi-conversation.mjs';
+import { conversationState, activityState, deliveryState } from './pa-agentcore';
 import { executionStatusLabel } from '../../shared/superagent-presentation.mjs';
 import { api } from './data';
 import { loadSession } from './session';
@@ -54,7 +54,6 @@ import {
   editDraft,
   expectAttachments,
   moveDraft,
-  paDelivery,
   settleSubmissions,
   type PaDrafts,
 } from './pa-unsent-drafts';
@@ -655,32 +654,15 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const records = usePaConversationHistory(
     available && mode === 'conversation' ? currentNative : undefined, request, scroll, pinned,
   );
-  const { observed, pending: sendingRows, blocked } = useMemo(
-    () => paDelivery(rows, currentNative, records.turns, piTasks),
-    [rows, currentNative, records.turns, piTasks],
+  const conversation = useMemo(
+    () => conversationState(currentNative, records.turns, piTasks, rows),
+    [currentNative, records.turns, piTasks, rows],
   );
-  const taskSnapshots = new Map(
-    piTasks
-      .filter((task) => currentNative && task.conversationId === currentNative)
-      .map((task) => [task.id, task]),
+  const { turns, remainingTasks, currentTurn, knownTurns, observed, sendingRows, blocked } = conversation;
+  const activity = useMemo(
+    () => activityState(mode === 'conversation' ? conversation : null, delegation.tasks, delegation.messages),
+    [conversation, mode, delegation.tasks, delegation.messages],
   );
-  for (const { receipt } of sendingRows) {
-    if (receipt?.task && !taskSnapshots.has(receipt.task.id))
-      taskSnapshots.set(receipt.task.id, receipt.task);
-  }
-  const conversationTasks = [...taskSnapshots.values()];
-  const currentTurn = conversationTasks.filter(taskPending).at(-1) ?? conversationTasks.at(-1);
-  const turns = (
-    currentNative
-      ? conversationEntries(
-          records.turns,
-          conversationTasks,
-          currentNative,
-        )
-      : []
-  ) as { turn: PiTurn; task: PiTask | null }[];
-  const represented = new Set(turns.map(({ turn }) => turn.id));
-  const remainingTasks = conversationTasks.filter(({ id }) => !represented.has(id));
   const task = delegation.current;
   const piDelegation =
     task?.runtime === 'Pi'
@@ -770,7 +752,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   );
   const queued =
     mode === 'conversation' &&
-    sendingRows.some((row) => row.status === 'sending' || row.status === 'queued');
+    sendingRows.some((row) => deliveryState(row, blocked).phase === 'working');
   const visual: PaVisualState =
     voice.status === 'listening'
       ? 'listening'
@@ -1468,17 +1450,12 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const taskStatus =
     task?.status === 'unknown' ? '执行结果待核对' : task && executionStatusLabel(task.status);
   const status =
-    visual === 'listening'
-      ? '正在倾听'
-      : visual === 'speaking'
-        ? '正在回复'
-        : visual === 'proactive'
-          ? '有关怀提醒'
-          : (mode === 'delegate' && task?.status === 'queued') || queued
-            ? '排队中'
-            : visual === 'thinking'
-              ? '正在处理'
-              : '空闲';
+    visual === 'listening' ? '正在倾听'
+    : activity.needsAction ? activity.needsAction + ' 项待处理'
+    : visual === 'speaking' ? '正在回复'
+    : visual === 'proactive' ? '有关怀提醒'
+    : activity.primary?.label === '等待回执' ? '正在发送'
+    : activity.primary?.label || (visual === 'thinking' ? '正在处理' : '空闲');
   const isAuthorization = !!parseComputerAuthorization(draft.trim());
   const label = mode === 'delegate' ? '发送委派' : '发送到持续对话';
   const sendDisabled =
@@ -1590,11 +1567,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     onNavigate: props.onNavigate,
     open: openSource,
   };
-  const knownTurns = new Set([
-    ...represented,
-    ...taskSnapshots.keys(),
-    ...sendingRows.map((row) => row.payload.id),
-  ]);
   const inlineResults = (after: string) =>
     available &&
     lookups
@@ -1682,9 +1654,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               inlineResults(item.id),
             ),
           ),
-          sendingRows
-            .filter((row) => !taskSnapshots.has(row.payload.id))
-            .map((row) =>
+          sendingRows.map((row) =>
               h(
                 'article',
                 { key: row.payload.id, className: 'pa-messages' },
@@ -1695,15 +1665,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                   h(
                     'small',
                     { role: 'status' },
-                    row.status === 'unknown'
-                      ? '发送结果待核对'
-                      : row.status === 'held'
-                        ? '已暂停，不会自动发送'
-                      : blocked.has(row.payload.id)
-                        ? '等待前一条消息核对送达'
-                        : row.error || '等待回执',
+                    deliveryState(row, blocked).label,
                   ),
-                  row.status === 'unknown' && row.error && h('small', null, row.error),
+                  (row.status === 'unknown' || row.status === 'rejected') && row.error && h('small', null, row.error),
                   (row.status === 'queued' || row.status === 'held') && !row.retrying && actions(
                     row.payload.attachments?.length || files.length || missing || retryOnly
                       ? button(row.status === 'held' ? '到完整对话取回' : '暂停并到完整对话取回', () => {

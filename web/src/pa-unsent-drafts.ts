@@ -1,7 +1,7 @@
 import { parseComputerAuthorization } from '../../shared/computer-authorization.mjs';
 import type { Runtime } from './pa-client';
 import type { AgendaDrafts } from './agenda-draft';
-import type { OutboxRow } from './message-outbox';
+export { paDelivery } from './pa-agentcore.ts';
 
 // Created by one signed-in Workspace. No persistent storage, files or credentials.
 export type PaDrafts = {
@@ -86,34 +86,4 @@ export function settleSubmissions(
     const row = rows.find((item) => item.payload.id === draft.submission);
     if (!row || row.status === 'accepted') store.entries.delete(draft.key);
   }
-}
-
-// The history endpoint is scoped to one native conversation. The task feed
-// spans all conversations; either source can acknowledge a submitted message.
-export function paDelivery(
-  rows: readonly OutboxRow[],
-  conversationId: string | undefined,
-  history: readonly { id: string }[],
-  tasks: readonly { id: string; conversationId?: string | null }[],
-) {
-  const observed: string[] = [];
-  const pending: OutboxRow[] = [];
-  const blocked = new Set<string>();
-  if (conversationId) {
-    const known = new Set(history.map(turn => turn.id));
-    for (const task of tasks) if (task.conversationId === conversationId) known.add(task.id);
-    let uncertain = false;
-    for (const row of rows) {
-      const { id, conversationId: target } = row.payload;
-      if (target !== conversationId) continue;
-      if (known.has(id)) {
-        observed.push(id);
-        continue;
-      }
-      if (uncertain && row.status === 'queued') blocked.add(id);
-      if (row.status === 'unknown') uncertain = true;
-      pending.push(row);
-    }
-  }
-  return { observed, pending, blocked };
 }
