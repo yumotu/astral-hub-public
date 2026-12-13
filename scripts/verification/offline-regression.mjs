@@ -28,6 +28,7 @@ const suites = {
   ],
   pa: [
     'pa-conversation',
+    'pa-conversation-history',
     'pa-links',
     'pa-recall',
     'pa-recall-sources',
