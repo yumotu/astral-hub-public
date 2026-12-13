@@ -20,7 +20,7 @@
   padding: 0 10px 0 14px;
   min-height: 46px;
   background: var(--surface-group);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   color: var(--muted);
 }
 .pa-find-field:focus-within {
@@ -70,7 +70,7 @@
   gap: 8px;
   padding: 11px 12px;
   min-height: 44px;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: none;
   color: var(--text);
   font-size: 14px;
@@ -94,11 +94,11 @@
 .pa-conversation :is(.pa-find, .pa-stream) mark {
   color: var(--text);
   background: color-mix(in srgb, var(--pa-confirm) 23%, var(--surface-content));
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .pa-find-older {
   color: var(--accent);
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: var(--accent-soft);
   min-height: 44px;
 }

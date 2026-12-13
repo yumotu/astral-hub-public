@@ -59,7 +59,7 @@
   min-width: 0;
   max-width: 38%;
   min-height: 42px;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   padding: 0 8px;
   font-size: 14px;
   color: var(--text-secondary);

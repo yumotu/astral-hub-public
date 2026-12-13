@@ -21,7 +21,7 @@
 }
 .pa-conversation .pa-message[data-role='user'] {
   background: var(--surface-group);
-  border-radius: 21px 21px 5px 21px;
+  border-radius: var(--radius-card) var(--radius-card) var(--radius-xs) var(--radius-card);
   line-height: 1.6;
   padding: 10px 15px;
 }

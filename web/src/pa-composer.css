@@ -2,7 +2,7 @@
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
-  border-radius: 25px;
+  border-radius: var(--radius-panel);
   padding: 7px 8px 6px;
   background: color-mix(in srgb, var(--surface-content) 90%, transparent);
   border: 1px solid color-mix(in srgb, var(--border), var(--muted) 20%);
@@ -66,7 +66,7 @@
   color: var(--muted);
 }
 .pa-write .pa-compose-row .pa-send:enabled {
-  color: var(--on-accent, white);
+  color: var(--on-accent);
   background: var(--accent);
 }
 .pa-write .pa-attachments button {
@@ -115,7 +115,7 @@
 @media (max-height: 500px) {
   .pa-conversation .pa-composer.pa-write {
     padding-block: 2px;
-    border-radius: 19px;
+    border-radius: var(--radius-card);
     gap: 0;
   }
   .pa-conversation .pa-composer.pa-write textarea {
