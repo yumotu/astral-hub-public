@@ -56,6 +56,7 @@ export function useMessageOutbox(
     } catch {}
     const box = createMessageOutbox({
       initial,
+      personal: computer === 'pa',
       persist: (rows: OutboxRow[]) => sessionStorage.setItem(key, JSON.stringify(rows)),
       send: async (payload: OutboxRow['payload'], signal: AbortSignal) => {
         if (computer === 'pa') {

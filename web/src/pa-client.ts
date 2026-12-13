@@ -676,7 +676,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const canSendToConversation = native;
   const currentNative = legacy || native ? choice?.active.nativeId : undefined;
   const roomId = available && mode === 'conversation' ? currentNative : undefined;
-  const records = usePaConversationHistory(roomId,request,scroll,pinned,native?chats:undefined);
+  const records = usePaConversationHistory(roomId,request,scroll,pinned,native?chats:undefined,paBox.manager.snapshot);
   const updates = usePaLive(chats,native ? roomId : undefined,records.tasks,paBox.rows);
   const archive = useArchivedOutbox(serverIdentity(settings), owner, legacy ? roomId : undefined, request);
   const outbox = paBox.manager;
@@ -1758,14 +1758,15 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                   ),
                   (row.status === 'unknown' || row.status === 'rejected') && row.error && h('small', null, row.error),
                   legacy && row.payload.input && h(CopyButton,{text:row.payload.input,label:'复制旧消息'}),
-                  !legacy && (row.status === 'queued' || row.status === 'held') && !row.retrying && actions(
+                  native && (row.status === 'rejected' || ((row.status === 'queued' || row.status === 'held') && !row.retrying)) && actions(
                     button(row.payload.attachments.length ? '取回正文和附件' : '取回到输入框', () => {
                       if (!currentNative || submitting.current) return;
                       // Freeze before awaiting any file read. If the preceding
                       // message is confirmed in the meantime, this one stays held.
                       void work('取回',async()=>{
                         const held = outbox.holdForDraft(row,currentNative);
-                        if(missing || retryOnly || files.length + held.files.length>5)
+                        const ownRejection = held.status === 'rejected' && delivery === held;
+                        if(missing || (retryOnly && !ownRejection) || files.length + held.files.length>5)
                           throw new Error('消息已暂停。请先处理当前草稿和附件，再取回。');
                         const restored:File[]=[];
                         if(held.files.length){
@@ -1777,7 +1778,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                           }
                         }
                         if(!live()||latestDraft.current.key!==draftKey || latestDraft.current.text!==draft)return;
-                        const recovered=outbox.takeDraft(held,currentNative,draft,[]);
+                        // A rejected send can already be visible as the unedited
+                        // original draft. Do not append the same body to itself.
+                        const recovered=outbox.takeDraft(held,currentNative,ownRejection ? '' : draft,[]);
                         setDraft(recovered.input);
                         const next=[...restored,...files];
                         setFiles(next);

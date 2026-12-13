@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { archiveReceipt, archiveRows } from './pa-archive';
+import { samePaSubmission } from '../../shared/message-outbox.mjs';
 import type { PaRequest } from './PersonalAgentPage';
 import type { PiTask } from './pi-tasks';
 import type { UnifiedConversation } from './UnifiedConversations';
@@ -128,28 +129,34 @@ export function usePaLive(
       window.removeEventListener('online', resume);
     };
   }, [id]);
-  const feed = useMemo(
-    () =>
-      id
-        ? mergePaTurns(
-            history,
-            events.filter((t) => t.conversationId === id),
-            id,
-          )
-        : [],
-    [history, events, id],
-  );
-  const watch = new Map<string, number>();
+  const { feed, conflict } = useMemo(() => {
+    if (!id) return { feed: [], conflict: false };
+    try {
+      return {
+        feed: mergePaTurns(
+          history,
+          events.filter((t) => t.conversationId === id),
+          id,
+        ),
+        conflict: false,
+      };
+    } catch {
+      // A delayed stream must not take down the conversation or overwrite a
+      // valid history page. Keep the page readable until an explicit refresh.
+      return { feed: history, conflict: true };
+    }
+  }, [history, events, id]);
+  const watch = new Map<string, { revision: number; source: PaTurn }>();
   for (const entry of rows)
-    if (entry.payload.conversationId === id && entry.status === 'accepted')
-      watch.set(entry.payload.id, 0);
+    if (entry.payload.conversationId === id && entry.status === 'accepted' && entry.receipt?.task)
+      watch.set(entry.payload.id, { revision: 0, source: entry.receipt.task as PaTurn });
   for (const task of feed) {
-    if (pending(task)) watch.set(task.id, task.revision);
+    if (pending(task)) watch.set(task.id, { revision: task.revision, source: task });
     else watch.delete(task.id);
   }
   const targets = JSON.stringify([...watch.keys()].sort());
   useEffect(() => {
-    if (!id || !visible) return;
+    if (!id || !visible || conflict) return;
     const room = id;
     const control = new AbortController();
     const { signal } = control;
@@ -160,14 +167,15 @@ export function usePaLive(
       try {
         const { task } = await client.lookup(key, room, revision, signal);
         if (signal.aborted) return;
-        if (task.revision < revision) throw Error();
-        setEvents((old) =>
-          mergePaTurns(
-            old.filter((t) => t.conversationId === room),
-            [task],
-            room,
-          ),
-        );
+        const source = watch.get(key)?.source;
+        if (
+          !source ||
+          task.revision < Math.max(revision, source.revision) ||
+          task.seq !== source.seq ||
+          !samePaSubmission(source, task)
+        )
+          throw Error();
+        setEvents((old) => replaceEvent(old, task));
         if (failed.delete(key)) setOffline(!!failed.size);
         if (!pending(task)) return;
         later(key, task.revision, task.revision === revision ? 550 : 135);
@@ -188,27 +196,29 @@ export function usePaLive(
       }, delay);
       timers.add(timer);
     }
-    for (const [key, revision] of watch) void poll(key, revision);
+    for (const [key, { revision }] of watch) void poll(key, revision);
     return () => {
       control.abort();
       for (const timer of timers) window.clearTimeout(timer);
     };
-  }, [id, client, targets, retry, visible]);
+  }, [id, client, targets, retry, visible, conflict]);
   return {
     feed,
-    offline,
-    reconnect: () => setRetry((v) => v + 1),
+    offline: offline || conflict,
+    reconnect: () => {
+      if (conflict) setEvents([]);
+      setRetry((v) => v + 1);
+    },
     stop: async (task: PaTurn, signal?: AbortSignal) => {
       if (task.conversationId !== id) return;
       const result = await client.stop(task, signal);
-      if (!signal?.aborted)
-        setEvents((old) =>
-          mergePaTurns(
-            old.filter((t) => t.conversationId === id),
-            [result],
-            id,
-          ),
-        );
+      if (!signal?.aborted) setEvents((old) => replaceEvent(old, result));
     },
   };
+}
+
+function replaceEvent(events: PaTurn[], task: PaTurn) {
+  const previous = events.find((entry) => entry.id === task.id);
+  if (previous && (!pending(previous) || previous.revision > task.revision)) return events;
+  return [...events.filter((entry) => entry.id !== task.id), task];
 }

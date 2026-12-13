@@ -43,29 +43,44 @@ async function verify(browser, width, height, scenario) {
     });
   };
   const nativeId = randomUUID();
-  const entry = {
-    id: randomUUID(),
-    title: '合成验收',
-    active: { nativeId, origin: 'server', runtime: { backend: 'pi', projectId: null } },
-  };
-  const full = scenario.startsWith('pi-');
+  const entry = { id: 'pa:' + nativeId };
   const overlap = scenario.startsWith('overlap-');
-  const handoff = scenario.startsWith('pi-hold-');
-  const reload = scenario === 'pi-hold-reload';
-  let failHistory = scenario === 'pi-hold-retry';
+  const handoff = scenario.startsWith('pa-hold-') || scenario === 'pa-take';
+  const reload = scenario === 'pa-hold-reload';
+  const identity = scenario.startsWith('identity-');
   const delayed = Promise.withResolvers();
   const opened = Promise.withResolvers();
   const conversation = {
     id: nativeId,
-    title: entry.title,
-    projectId: null,
-    access: 'read',
+    title: '合成验收',
+    backend: 'pa',
+    count: 0,
     updatedAt: new Date().toISOString(),
   };
-  let inPi = false;
   const first = '请查看合成记录甲',
     second = '接着查看合成记录乙',
     fresh = '这份新稿不发送';
+  const file = { id: randomUUID(), name: '附件.txt', bytes: 4, source: 'pa' };
+  const base = '/api/personal-agent';
+  const room = base + '/conversations/' + nativeId;
+  const messages = base + '/messages';
+  const confirmed = new Map();
+  const task = (post, output, seq = 1) => ({
+    ...post,
+    backend: 'pa',
+    seq,
+    revision: 2,
+    status: 'done',
+    output,
+    attachmentFiles: post.attachments.map(() => file),
+    timeline: [],
+    tools: [],
+    thinking: '',
+    createdAt: conversation.updatedAt,
+  });
+  let reads = 0,
+    fileReads = 0,
+    uploadCount = 0;
   page.on('pageerror', (e) => errors.push(e.message));
   await context.route('**/*', async (route) => {
     const req = route.request(),
@@ -76,43 +91,56 @@ async function verify(browser, width, height, scenario) {
       return route.abort();
     }
     const json = (json, status = 200) => route.fulfill({ json, status });
-    if (path === '/api/assistant/conversations')
-      return json({
-        conversations: [{ ...entry, updatedAt: conversation.updatedAt, segments: [entry.active] }],
-      });
-    if (full && path === '/api/pi/status')
-      return json({ available: true, model: '合成', nativeSessions: true });
-    if (full && path === '/api/pi/conversations') return json({ conversations: [conversation] });
-    if (full && path === '/api/pi/tasks') return json({ tasks: [], cursor: 1 });
-    if (full && path === '/api/pi/conversations/' + nativeId + '/files')
-      return json({ file: { id: randomUUID(), name: '附件.txt', bytes: 4, mime: 'text/plain' } });
-    if (path === '/api/pi/conversations/' + nativeId) {
-      if (inPi && failHistory) return json({ error: '合成历史故障' }, 503);
-      if (inPi && (scenario === 'pi-late' || scenario === 'pi-hold-delay')) {
+    if (path === '/api/assistant/conversations' && req.method() === 'GET')
+      return json({ conversations: [] });
+    if (path === base + '/conversations' && req.method() === 'GET')
+      return json({ configured: true, conversations: [conversation] });
+    if (path === room + '/files' && req.method() === 'POST') {
+      uploadCount++;
+      assert.equal(req.postDataBuffer().toString(), 'demo');
+      return json({ file }, 201);
+    }
+    if (path === room + '/files/' + file.id && req.method() === 'GET') {
+      fileReads++;
+      if (scenario === 'pa-hold-retry' && fileReads === 1)
+        return json({ error: '合成附件暂不可读' }, 503);
+      if (scenario === 'pa-hold-delay') {
         opened.resolve();
         await delayed.promise;
       }
-      const turns =
-        !overlap &&
-        !['retry', 'take', 'pi-take', 'mismatch'].includes(scenario) &&
-        posts.length &&
-        (!full || (inPi && scenario !== 'pi-errors'))
-          ? [
-              {
-                seq: 15,
-                id: posts[0].id,
-                input: first,
-                output: '回执先到历史甲',
-                createdAt: new Date().toISOString(),
-              },
-            ]
-          : [];
-      return json({ turns, conversation });
+      return route.fulfill({ body: 'demo', contentType: 'text/plain' });
     }
-    if (path === '/api/pi/submissions') {
+    if (path === room && req.method() === 'GET') {
+      const tasks = [];
+      if (
+        posts.length &&
+        (['history', 'alone', 'pa-history', 'pa-late'].includes(scenario) || identity)
+      ) {
+        reads++;
+        if (scenario === 'pa-history' && reads === 1) return json({ error: '延迟历史' }, 503);
+        if (scenario === 'pa-late') {
+          opened.resolve();
+          await delayed.promise;
+        }
+        const a = task(posts[0], '回执先到历史甲');
+        if (identity && reads === 1) {
+          a.output = '不应出现的错配结果';
+          if (scenario === 'identity-text') a.input = '不应出现的错配原文';
+          if (scenario === 'identity-thinking')
+            a.thinkingLevel = a.thinkingLevel === 'high' ? 'off' : 'high';
+          if (scenario === 'identity-files') {
+            a.attachments = [file.id];
+            a.attachmentFiles = [file];
+          }
+        }
+        tasks.push(a);
+      }
+      return json({ conversation: { ...conversation, count: tasks.length }, tasks });
+    }
+    if (path === messages && req.method() === 'POST') {
       const data = req.postDataJSON();
       posts.push(data);
-      if (scenario === 'pi-errors') {
+      if (scenario === 'pa-errors') {
         if (posts.length === 1) {
           opened.resolve();
           await delayed.promise;
@@ -120,57 +148,44 @@ async function verify(browser, width, height, scenario) {
         return json({ error: '合成同一错误' }, 422);
       }
       if (scenario === 'mismatch' && posts.length === 1)
-        return json(
-          { task: { ...data, id: randomUUID(), output: '无关回执正文', status: 'done' } },
-          202,
-        );
+        return json({ task: { ...task(data, '无关回执正文'), id: randomUUID() } }, 202);
       if (posts.length === 1) return json({ error: '合成投递回执中断' }, 503);
-      return json(
-        {
-          task: {
-            ...data,
-            status: 'done',
-            revision: 1,
-            output: data.input === first ? '甲已收到' : '乙已收到',
-            attachmentFiles: [],
-            timeline: [],
-            tools: [],
-            thinking: '',
-            createdAt: new Date().toISOString(),
-          },
-        },
-        202,
+      const answer = task(
+        data,
+        data.input === first ? '甲已收到' : '乙已收到',
+        data.input === first ? 1 : 2,
       );
+      confirmed.set(data.id, answer);
+      return json({ task: answer }, 202);
     }
-    if (
-      path.startsWith('/api/pi/tasks/') &&
-      path !== '/api/pi/tasks/updates' &&
-      (path.endsWith(posts[0]?.id) || (reload && /^\/api\/pi\/tasks\/[a-f0-9-]{36}$/.test(path)))
-    ) {
-      queries.push(path.split('/').at(-1));
-      if (overlap || scenario === 'mismatch') {
+    if (path.startsWith(messages + '/') && req.method() === 'GET') {
+      const id = path.split('/').at(-1);
+      if (url.searchParams.has('after')) {
+        const known = confirmed.get(id);
+        if (!known) {
+          errors.push('polled unconfirmed message');
+          return json({ error: '未确认' }, 404);
+        }
+        return json({ task: known });
+      }
+      queries.push(id);
+      if (overlap || scenario === 'mismatch' || (handoff && (!reload || queries.length > 1))) {
         const index = queries.length;
         if (overlap) {
           await (index === 1 ? opened : delayed).promise;
           if (index === 1) return json({ error: '暂未找到' }, 404);
         }
-        const task = {
-          ...posts[0],
-          status: 'done',
-          output: '已核实甲',
-          revision: 1,
-          attachmentFiles: [],
-          timeline: [],
-          tools: [],
-          thinking: '',
-          createdAt: new Date().toISOString(),
-        };
-        return json({
-          task:
-            index === 1 ? { ...task, conversationId: randomUUID(), output: '无关回执正文' } : task,
-        });
+        const matched = task(posts[0], '已核实甲');
+        if (scenario === 'mismatch' && index === 1)
+          return json({ task: { ...matched, input: '无关回执原文', output: '无关回执正文' } });
+        confirmed.set(matched.id, matched);
+        return json({ task: matched });
       }
       return json({ error: '未检索到回执' }, 404);
+    }
+    if (req.method() !== 'GET' && /^\/api\/(personal-agent|assistant|superagent|pi)\//.test(path)) {
+      errors.push(path);
+      return json({ error: '不允许其他写入' }, 409);
     }
     return route.continue();
   });
@@ -188,170 +203,122 @@ async function verify(browser, width, height, scenario) {
     await openPaSettings(root);
     await root.getByRole('combobox', { name: '目标话题' }).selectOption(entry.id);
     await page.keyboard.press('Escape');
-    if (full) {
-      const panel = page.locator('.server-chat-panel');
-      const delivery = panel.getByRole('region', { name: '消息投递' });
-      const field = panel.locator('.assistant-composer textarea');
-      const existing = scenario === 'pi-hold-existing' ? '完整对话里未发的新稿' : '';
-      if (existing) {
-        await openPaSettings(root);
-        await button('打开完整对话').click();
-        await field.fill(existing);
-        await nav.getByRole('button', { name: /^星屿(?:，|$)/ }).click();
-        await root.waitFor();
-      }
-      const sendPi = async (text) => {
-        await panel.locator('.assistant-composer textarea').fill(text);
-        await panel.getByRole('button', { name: '发送给 Pi' }).click();
-      };
-      if (scenario !== 'pi-errors') {
+    const stream = root.locator('.pa-stream');
+    const pickFile = () =>
+      root.locator('input[type=file]').setInputFiles({
+        name: file.name,
+        mimeType: 'text/plain',
+        buffer: Buffer.from('demo'),
+      });
+    const leave = async () => {
+      await nav.getByRole('button', { name: /^工作台/ }).click();
+      await root.waitFor({ state: 'detached' });
+    };
+    const back = async () => {
+      await nav.getByRole('button', { name: /^星屿(?:，|$)/ }).click();
+      await root.waitFor();
+    };
+    if (handoff || scenario === 'pa-errors' || scenario === 'pa-late') {
+      if (scenario === 'pa-errors') {
+        await pickFile();
         await send(first);
-        await lookup.waitFor();
-        if (scenario === 'pi-late') {
-          await send(second);
-          await root.getByText('等待前一条消息核对送达').waitFor();
-        }
-      }
-      if (handoff) {
-        await root.locator('input[type=file]').setInputFiles({
-          name: '附件.txt',
-          mimeType: 'text/plain',
-          buffer: Buffer.from('demo'),
-        });
+        await stream.getByText('等待回执', { exact: true }).waitFor();
+        await stream.getByText(first, { exact: true }).waitFor();
+        await stream.getByText(file.name).first().waitFor();
         await send(second);
-        await root.getByText('等待前一条消息核对送达').waitFor();
-        if (reload) {
-          await page.reload();
-          await openPaSettings(root);
-          await root.getByRole('combobox', { name: '目标话题' }).selectOption(entry.id);
-          await page.keyboard.press('Escape');
-          await root
-            .getByText(/服务器暂无此请求的确认/)
-            .first()
-            .waitFor();
-          await root.getByText('已暂停，不会自动发送').waitFor();
-          assert.deepEqual(queries, [posts[0].id]);
-        }
-        inPi = true;
-        await button(reload ? '到完整对话取回' : '暂停并到完整对话取回').click();
-      } else {
-        await openPaSettings(root);
-        inPi = true;
-        await button('打开完整对话').click();
-      }
-      await panel.waitFor();
-      if (handoff) {
-        await delivery.getByText('已暂停，不会自动发送').waitFor();
-        if (failHistory) {
-          const retry = panel.getByRole('button', { name: '重试读取历史' });
-          await retry.waitFor();
-          assert.equal(posts.length, 1);
-          failHistory = false;
-          await retry.click();
-        }
-        if (scenario === 'pi-hold-delay') {
-          await delivery.getByText(/消息送达结果待核对/).waitFor();
-          assert.equal(posts.length, 1);
-          delayed.resolve();
-        }
-        await panel.getByText('回执先到历史甲').waitFor();
-        await delivery.getByText(/消息送达结果待核对/).waitFor({ state: 'detached' });
-        await delivery.getByText('已暂停，不会自动发送').waitFor();
-        assert.equal(await field.inputValue(), existing);
-        await page.screenshot({ path: join(output, width + '-' + scenario + '-held.png') });
-        await delivery.getByRole('button', { name: '取回到输入框' }).click();
-        await panel.getByRole('button', { name: '预览 附件.txt' }).waitFor();
-        await delivery.waitFor({ state: 'detached' });
-        if (reload) assert.deepEqual(queries, [posts[0].id]);
-        assert.equal(await field.inputValue(), [second, existing].filter(Boolean).join('\n\n'));
-        assert.deepEqual(
-          posts.map((p) => p.input),
-          [first],
-        );
-      } else if (scenario === 'pi-history') {
-        await panel.getByText('回执先到历史甲').waitFor();
-        await delivery.waitFor({ state: 'detached' });
-        await sendPi(second);
-        await delivery.getByText('已送达，等待任务同步').waitFor();
-        assert.equal(await panel.locator('[data-message-id="' + posts[0].id + '"]').count(), 1);
-        assert.deepEqual(
-          posts.map((p) => p.input),
-          [first, second],
-        );
-      } else if (scenario === 'pi-take') {
-        const field = panel.locator('.assistant-composer textarea');
-        await delivery.getByText(/消息送达结果待核对/).waitFor();
-        const attach = panel.locator('input[type=file][aria-label="选择聊天附件"]');
-        await attach.setInputFiles({
-          name: '附件.txt',
-          mimeType: 'text/plain',
-          buffer: Buffer.from('demo'),
-        });
-        const file = panel.getByRole('button', { name: '预览 附件.txt' });
-        await file.waitFor();
-        await sendPi(second);
-        await file.waitFor({ state: 'detached' });
-        await delivery.getByText('等待前一条消息核对送达').waitFor();
-        await field.fill(fresh);
-        await delivery.getByRole('button', { name: '取回到输入框' }).click();
-        await file.waitFor();
-        assert.equal(await field.inputValue(), second + '\n\n' + fresh);
-        assert.equal(await delivery.getByRole('button', { name: '取回到输入框' }).count(), 0);
+        await stream.getByText('排队中', { exact: true }).waitFor();
         assert.equal(posts.length, 1);
-        assert.deepEqual(queries, []);
-      } else if (scenario === 'pi-late') {
-        await Promise.race([opened.promise, page.waitForTimeout(2500)]);
-        await delivery.getByText('等待前一条消息核对送达').waitFor();
-        await nav.getByRole('button', { name: /^工作台/ }).click();
-        await panel.waitFor({ state: 'detached' });
-        const answered = page.waitForResponse((r) =>
-          r.url().endsWith('/api/pi/conversations/' + nativeId),
-        );
+        assert.deepEqual(posts[0].attachments, [file.id]);
+        await page.screenshot({ path: join(output, width + '-pa-sending.png') });
         delayed.resolve();
-        assert.equal((await answered).status(), 200);
-        await page.waitForTimeout(150);
-        assert.deepEqual(
-          posts.map((p) => p.input),
-          [first],
+        const failed = root.locator('.pa-pending-turn');
+        await failed.nth(1).getByText('合成同一错误').waitFor();
+        assert.equal(await failed.getByText('合成同一错误').count(), 2);
+        assert.ok((await failed.first().innerText()).includes(first));
+        assert.ok((await failed.nth(1).innerText()).includes(second));
+        await failed.nth(1).getByRole('button', { name: '重试发送' }).click();
+        await page.waitForFunction(
+          (count) => document.querySelectorAll('.pa-pending-turn').length === count,
+          2,
         );
-      } else {
-        await panel.locator('input[type=file][aria-label="选择聊天附件"]').setInputFiles({
-          name: '附件.txt',
-          mimeType: 'text/plain',
-          buffer: Buffer.from('demo'),
-        });
-        await panel.getByRole('button', { name: '预览 附件.txt' }).waitFor();
-        await sendPi(first);
-        await delivery.getByText('发送中', { exact: true }).waitFor();
-        await delivery.getByText(/1 个附件.*请查看合成记录甲/).waitFor();
-        assert.equal(await panel.locator('.pi-welcome').count(), 0);
-        await sendPi(second);
-        await delivery.getByText('本地排队').waitFor();
-        assert.equal(posts.length, 1);
-        await page.screenshot({ path: join(output, width + '-pi-sending.png') });
-        delayed.resolve();
-        const failed = delivery.locator('details');
-        await failed.nth(1).waitFor();
-        await failed.first().locator('summary').click();
-        await failed.nth(1).locator('summary').click();
-        assert.equal(await delivery.getByText('合成同一错误', { exact: true }).count(), 2);
-        assert((await failed.first().innerText()).includes(first));
-        assert((await failed.nth(1).innerText()).includes(second));
-        await failed.nth(1).getByRole('button', { name: '原编号重试' }).click();
-        await failed.nth(1).waitFor();
+        await failed.nth(1).getByText('合成同一错误').waitFor();
         assert.deepEqual(
           posts.map((p) => p.input),
           [first, second, second],
         );
         assert.deepEqual(posts[1], posts[2]);
-        await failed.nth(1).locator('summary').click();
-        await failed.nth(1).getByRole('button', { name: '放回输入框' }).click();
-        assert.equal(await panel.locator('.assistant-composer textarea').inputValue(), second);
+        await failed.nth(1).getByRole('button', { name: '取回到输入框' }).click();
+        assert.equal(await input.inputValue(), second);
         assert.equal(await failed.count(), 1);
-        await sendPi(second);
-        await failed.nth(1).waitFor();
+        await button('发送消息').click();
+        await failed.nth(1).getByText('合成同一错误').waitFor();
         assert.equal(posts[3].input, second);
         assert.notEqual(posts[3].id, posts[1].id);
+      } else {
+        await send(first);
+        await lookup.waitFor();
+        if (handoff) await pickFile();
+        await send(second);
+        await stream.getByText('等待前一条消息核对送达').waitFor();
+        if (scenario === 'pa-late') {
+          await leave();
+          await back();
+          await stream.getByText('等待前一条消息核对送达').waitFor();
+          await Promise.race([opened.promise, page.waitForTimeout(2500)]);
+          assert.equal(reads, 1);
+          await leave();
+          delayed.resolve();
+          await page.waitForTimeout(150);
+          assert.deepEqual(queries, []);
+        } else {
+          const take = button('取回正文和附件');
+          const existing = ['pa-take', 'pa-hold-existing'].includes(scenario) ? fresh : '';
+          if (reload) {
+            await page.reload();
+            await root
+              .getByText(/服务器暂无此请求的确认/)
+              .first()
+              .waitFor();
+            await stream.getByText('已暂停，不会自动发送').waitFor();
+            assert.deepEqual(queries, [posts[0].id]);
+          }
+          if (existing) await input.fill(existing);
+          if (scenario === 'pa-hold-existing') {
+            await leave();
+            await back();
+            await stream.getByText('等待前一条消息核对送达').waitFor();
+            assert.equal(await input.inputValue(), fresh);
+          }
+          await take.click();
+          if (scenario === 'pa-hold-delay' || scenario === 'pa-hold-retry') {
+            await stream.getByText('已暂停，不会自动发送').waitFor();
+            if (scenario === 'pa-hold-retry') await root.getByText('合成附件暂不可读').waitFor();
+            else await Promise.race([opened.promise, page.waitForTimeout(2500)]);
+            assert.equal(fileReads, 1);
+            await page.screenshot({ path: join(output, width + '-' + scenario + '-held.png') });
+            await lookup.click();
+            await stream.getByText('已核实甲').waitFor();
+            assert.equal(posts.length, 1);
+            await stream.getByText('已暂停，不会自动发送').waitFor();
+            delayed.resolve();
+            if (scenario === 'pa-hold-retry') await take.click();
+          }
+          await root.locator('.pa-attachments').getByText(file.name).waitFor();
+          await take.waitFor({ state: 'detached' });
+          assert.equal(await input.inputValue(), [second, existing].filter(Boolean).join('\n\n'));
+          assert.equal(uploadCount, 1);
+          assert.equal(fileReads, scenario === 'pa-hold-retry' ? 2 : 1);
+          if (['pa-hold-now', 'pa-hold-existing'].includes(scenario)) {
+            await lookup.click();
+            await stream.getByText('已核实甲').waitFor();
+            assert.equal(await input.inputValue(), [second, existing].filter(Boolean).join('\n\n'));
+          }
+          assert.deepEqual(queries, scenario === 'pa-take' ? [] : [posts[0].id]);
+        }
+        assert.deepEqual(
+          posts.map((p) => p.input),
+          [first],
+        );
       }
       assert(posts.every((p) => p.conversationId === nativeId));
       assert.equal(
@@ -386,7 +353,7 @@ async function verify(browser, width, height, scenario) {
       return;
     }
     if (overlap) {
-      const same = (r) => r.url().endsWith('/api/pi/tasks/' + posts[0].id);
+      const same = (r) => r.url().endsWith(messages + '/' + posts[0].id);
       for (let i = 0; i < 2; i++) {
         const started = page.waitForRequest(same);
         await lookup.click();
@@ -406,8 +373,8 @@ async function verify(browser, width, height, scenario) {
       assert.deepEqual(queries, [posts[0].id, posts[0].id]);
       assert.equal(await root.getByText(/服务器暂无此请求的确认/).count(), 0);
     } else if (scenario === 'mismatch') {
-      await root.getByText(/送达回执与当前消息不匹配/).waitFor();
-      const checked = page.waitForResponse((r) => r.url().endsWith('/api/pi/tasks/' + posts[0].id));
+      await root.getByText(/星屿回执与当前对话不符/).waitFor();
+      const checked = page.waitForResponse((r) => r.url().endsWith(messages + '/' + posts[0].id));
       await lookup.click();
       assert.equal((await checked).status(), 200);
       await page.waitForTimeout(100);
@@ -420,9 +387,7 @@ async function verify(browser, width, height, scenario) {
       assert.deepEqual(queries, [posts[0].id, posts[0].id]);
     } else if (scenario === 'retry') {
       for (let i = 0; i < 2; i++) {
-        const checked = page.waitForResponse((r) =>
-          r.url().endsWith('/api/pi/tasks/' + posts[0].id),
-        );
+        const checked = page.waitForResponse((r) => r.url().endsWith(messages + '/' + posts[0].id));
         await lookup.click();
         assert.equal((await checked).status(), 404);
         await root.getByText(/服务器暂无此请求的确认/).waitFor();
@@ -433,9 +398,18 @@ async function verify(browser, width, height, scenario) {
       await button('原编号重试').click();
       await root.getByText('甲已收到').waitFor();
     } else {
-      await nav.getByRole('button', { name: /^工作台/ }).click();
-      await root.waitFor({ state: 'detached' });
-      await nav.getByRole('button', { name: /^星屿(?:，|$)/ }).click();
+      await leave();
+      await back();
+      if (identity || scenario === 'pa-history') {
+        await button('重试读取对话').waitFor();
+        assert.equal(posts.length, 1);
+        await lookup.waitFor();
+        await stream.getByText('等待前一条消息核对送达').waitFor();
+        assert.doesNotMatch(await root.innerText(), /不应出现/);
+        assert.equal(await input.inputValue(), fresh);
+        await page.screenshot({ path: join(output, width + '-' + scenario + '-protected.png') });
+        await button('重试读取对话').click();
+      }
       await root.getByText('回执先到历史甲').waitFor();
       await lookup.waitFor({ state: 'detached' });
       assert.deepEqual(queries, []);
@@ -467,6 +441,7 @@ async function verify(browser, width, height, scenario) {
     console.log('PASS', width, scenario);
   } catch (e) {
     console.error(width, scenario, posts.length, queries.length, errors);
+    console.error((await root.innerText({ timeout: 500 }).catch(() => '')).slice(-450));
     await page.screenshot({ path: join(output, width + '-failure.png') }).catch(() => {});
     throw e;
   } finally {
@@ -483,19 +458,22 @@ try {
     [1024, 640],
   ])
     for (const mode of [
-      'pi-hold-reload',
+      'identity-text',
+      'identity-thinking',
+      'identity-files',
+      'pa-hold-reload',
       'overlap-missing-first',
       'overlap-success-first',
       'mismatch',
-      'pi-hold-now',
-      'pi-hold-delay',
-      'pi-hold-retry',
-      'pi-hold-existing',
+      'pa-hold-now',
+      'pa-hold-delay',
+      'pa-hold-retry',
+      'pa-hold-existing',
       'take',
-      'pi-take',
-      'pi-history',
-      'pi-errors',
-      'pi-late',
+      'pa-take',
+      'pa-history',
+      'pa-errors',
+      'pa-late',
       'retry',
       'history',
       'alone',

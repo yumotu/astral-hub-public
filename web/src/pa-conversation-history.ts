@@ -5,7 +5,8 @@ import { mergePiHistory, type PiHistory } from './pi-history';
 import { findPinnedPages } from './pa-materials';
 import { readChatPosition, restoreChatPosition, type ChatPosition } from './chat-reading-position';
 
-import type { personalChats, PaTurn } from './pa-chat';
+import { mergePaPage, type personalChats, type PaTurn } from './pa-chat';
+import type { OutboxRow } from './message-outbox';
 type RecordPage = PiHistory & { tasks?: PaTurn[] };
 const emptyTasks: PaTurn[] = [];
 type WindowState = { id: string; page: RecordPage; loading: boolean; failed: boolean };
@@ -18,6 +19,7 @@ export function usePaConversationHistory(
   viewport: RefObject<HTMLDivElement | null>,
   pinned: { current: boolean },
   native?: ReturnType<typeof personalChats>,
+  snapshot?: () => readonly OutboxRow[],
 ) {
   const [state, setState] = useState<WindowState>();
   const active = useRef<AbortController | null>(null);
@@ -43,7 +45,7 @@ export function usePaConversationHistory(
       if (native) {
         const result = await native.page(id, before, controller.signal);
         if (controller.signal.aborted) return;
-        const tasks = [...result.tasks, ...(page.tasks ?? [])];
+        const tasks = mergePaPage(page.tasks ?? [], result.tasks, id, snapshot?.() ?? []);
         next = {
           before: result.before,
           tasks,

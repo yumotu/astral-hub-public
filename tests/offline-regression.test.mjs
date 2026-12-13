@@ -330,19 +330,22 @@ test('delivery requires both orders of concurrent confirmation and exact per-att
   const { root, out, install } = fixture(t);
   const rows = [320, 1024].flatMap((width) =>
     [
-      ['pi-hold-reload', 'A', 1],
+      ['identity-text', 'AB'],
+      ['identity-thinking', 'AB'],
+      ['identity-files', 'AB'],
+      ['pa-hold-reload', 'A', 1],
       ['overlap-missing-first', 'AB', 2],
       ['overlap-success-first', 'AB', 2],
       ['mismatch', 'AB', 2],
-      ['pi-hold-now', 'A'],
-      ['pi-hold-delay', 'A'],
-      ['pi-hold-retry', 'A'],
-      ['pi-hold-existing', 'A'],
+      ['pa-hold-now', 'A', 1],
+      ['pa-hold-delay', 'A', 1],
+      ['pa-hold-retry', 'A', 1],
+      ['pa-hold-existing', 'A', 1],
       ['take', 'AA'],
-      ['pi-take', 'A'],
-      ['pi-history', 'AB'],
-      ['pi-errors', 'ABBC'],
-      ['pi-late', 'A'],
+      ['pa-take', 'A'],
+      ['pa-history', 'AB'],
+      ['pa-errors', 'ABBC'],
+      ['pa-late', 'A'],
       ['retry', 'AAB', 2],
       ['history', 'AB'],
       ['alone', 'A'],
@@ -378,10 +381,10 @@ test('delivery requires both orders of concurrent confirmation and exact per-att
   assert.equal(report.status, 'passed');
   assert.deepEqual(
     report.jobs.map((job) => job.combinations),
-    [32, 2],
+    [38, 2],
   );
   for (const [label, invalid] of [
-    ['extra-send', [{ ...rows[0], sequence: ['A', 'B'] }, ...rows.slice(1)]],
+    ['extra-send', [{ ...rows[0], sequence: [...rows[0].sequence, 'C'] }, ...rows.slice(1)]],
     [
       'missing-order',
       rows.filter((r) => r.width !== 320 || r.scenario !== 'overlap-success-first'),
@@ -393,7 +396,7 @@ test('delivery requires both orders of concurrent confirmation and exact per-att
     ],
     [
       'wrong-id',
-      rows.map((r) => (r.scenario === 'pi-errors' ? { ...r, sequence: [...'ABBB'] } : r)),
+      rows.map((r) => (r.scenario === 'pa-errors' ? { ...r, sequence: [...'ABBB'] } : r)),
     ],
   ]) {
     write('pa-outbox', invalid);

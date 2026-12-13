@@ -1,4 +1,5 @@
 import { api } from './data.ts';
+import { samePaSubmission } from '../../shared/message-outbox.mjs';
 import type { Settings } from './types';
 import type { PiTask } from './pi-tasks';
 import type { OutboxRow } from './message-outbox';
@@ -79,7 +80,7 @@ export function mergePaTurns(
   for (const task of [...current, ...incoming]) {
     verifyTask(task, task.id, conversationId);
     const prior = byId.get(task.id);
-    check(!prior || prior.seq === task.seq);
+    check(!prior || (prior.seq === task.seq && samePaSubmission(prior, task)));
     check(!bySeq.has(task.seq) || bySeq.get(task.seq) === task.id);
     bySeq.set(task.seq, task.id);
     if (
@@ -89,6 +90,27 @@ export function mergePaTurns(
       byId.set(task.id, task);
   }
   return [...byId.values()].sort((a, b) => a.seq - b.seq);
+}
+
+// A page may arrive before the POST response. Verify against the *current*
+// outbox before advancing the cursor or allowing it to unblock another send.
+export function mergePaPage(
+  current: readonly PaTurn[],
+  incoming: readonly PaTurn[],
+  conversationId: string,
+  rows: readonly OutboxRow[],
+) {
+  const queued = new Map(rows.map((row) => [row.payload.id, row]));
+  for (const task of incoming) {
+    const row = queued.get(task.id);
+    if (!row) continue;
+    check(row.status !== 'held' && (row.status !== 'queued' || row.retrying));
+    check(samePaSubmission(row.payload, task));
+    if (row.status === 'accepted') check((row.receipt?.task as PaTurn)?.seq === task.seq);
+  }
+  const next = mergePaTurns(current, incoming, conversationId);
+  check(next.length === current.length + incoming.length);
+  return next;
 }
 
 export function personalChats(settings: Settings) {
@@ -142,12 +164,7 @@ export function personalChats(settings: Settings) {
         thinkingLevel,
       });
       const task = verifyTask(result?.task, id, conversationId);
-      check(
-        task.input === input &&
-          task.thinkingLevel === thinkingLevel &&
-          task.attachments.length === attachments.length &&
-          task.attachments.every((v, i) => v === attachments[i]),
-      );
+      check(samePaSubmission({ id, conversationId, input, attachments, thinkingLevel }, task));
       return { task };
     },
     async lookup(id: string, conversationId?: string, after?: number, signal?: AbortSignal) {
@@ -164,7 +181,10 @@ export function personalChats(settings: Settings) {
       );
       const stopped = verifyTask(result?.task, task.id, task.conversationId);
       check(
-        stopped.seq === task.seq && stopped.status !== 'queued' && stopped.status !== 'running',
+        samePaSubmission(task, stopped) &&
+          stopped.seq === task.seq &&
+          stopped.status !== 'queued' &&
+          stopped.status !== 'running',
       );
       return stopped;
     },

@@ -1,16 +1,25 @@
 // Acknowledgement is separate from task execution. Only fresh user submissions auto-send.
-function deliveryReceipt(payload, receipt) {
+// The id is also visible in history and long-poll responses. A different
+// question, thinking mode or ordered attachment list is not a receipt.
+export function samePaSubmission(payload, task) {
+  return (
+    task?.backend === 'pa' &&
+    task.id === payload.id &&
+    task.conversationId === payload.conversationId &&
+    task.input === payload.input &&
+    task.thinkingLevel === payload.thinkingLevel &&
+    Array.isArray(task.attachments) &&
+    Array.isArray(payload.attachments) &&
+    task.attachments.length === payload.attachments.length &&
+    task.attachments.every((id, index) => id === payload.attachments[index])
+  );
+}
+function deliveryReceipt(payload, receipt, personal) {
   const task = receipt?.task;
   if (
     task?.id === payload.id &&
     task?.conversationId === payload.conversationId &&
-    (task.backend !== 'pa' ||
-      (task.input === payload.input &&
-        task.thinkingLevel === payload.thinkingLevel &&
-        Array.isArray(task.attachments) &&
-        Array.isArray(payload.attachments) &&
-        task.attachments.length === payload.attachments.length &&
-        task.attachments.every((id, index) => id === payload.attachments[index]))) &&
+    ((!personal && task.backend !== 'pa') || samePaSubmission(payload, task)) &&
     (task.deviceId ?? null) === (payload.deviceId ?? null) &&
     (!payload.projectId || task.projectId === payload.projectId) &&
     typeof task.status === 'string' &&
@@ -25,9 +34,10 @@ function deliveryReceipt(payload, receipt) {
   };
 }
 
-/** @param {{initial?:any[],send:(payload:any,signal:AbortSignal)=>Promise<any>,lookup:(id:string)=>Promise<any>,persist?:(rows:any[])=>void,maxConcurrent?:number}} options */
+/** @param {{initial?:any[],send:(payload:any,signal:AbortSignal)=>Promise<any>,lookup:(id:string)=>Promise<any>,persist?:(rows:any[])=>void,maxConcurrent?:number,personal?:boolean}} options */
 export function createMessageOutbox({
   initial = [],
+  personal = false,
   send,
   lookup,
   persist = () => {},
@@ -37,7 +47,7 @@ export function createMessageOutbox({
     rows = initial
       .filter((r) => r?.payload?.id && r?.payload?.conversationId)
       .map((r) => {
-        if (r.status === 'accepted') return { ...r, ...deliveryReceipt(r.payload, r.receipt) };
+        if (r.status === 'accepted') return { ...r, ...deliveryReceipt(r.payload, r.receipt, personal) };
         // "sending" must be persisted before any network call. Only a fresh
         // queue entry with an explicit marker is safe to recover as a draft.
         // Older entries lacked the marker even when retrying an earlier send.
@@ -111,7 +121,7 @@ export function createMessageOutbox({
         .then(
           (result) => {
             if (!closed && active.get(conversation) === id)
-              update(id, deliveryReceipt(row.payload, result));
+              update(id, deliveryReceipt(row.payload, result, personal));
           },
           (e) => {
             if (!closed && active.get(conversation) === id)
@@ -176,7 +186,7 @@ export function createMessageOutbox({
         const receipt = await lookup(id);
         if (!stillPending()) return;
         if (receipt) {
-          update(id, deliveryReceipt(r.payload, receipt));
+          update(id, deliveryReceipt(r.payload, receipt, personal));
           pump();
         } else
           update(id, {

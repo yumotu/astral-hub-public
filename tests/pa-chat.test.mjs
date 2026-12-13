@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { createApp } from '../server/index.mjs';
 import { completion } from '../shared/ai.mjs';
 import { createMessageOutbox } from '../shared/message-outbox.mjs';
-import { personalChats, mergePaTurns } from '../web/src/pa-chat.ts';
+import { personalChats, mergePaPage, mergePaTurns } from '../web/src/pa-chat.ts';
 import { uploadChatFile, fetchChatFile } from '../web/src/chat-file-transport.ts';
 import { relevantTurns } from '../server/pa-chat-context.mjs';
 const admin = 'isolated-pa-chat-fixture-' + id();
@@ -503,8 +503,23 @@ test('Browser PA transport sends an attachment and recovers a lost receipt befor
   );
   assert.equal(latest.before, null);
   const [a, b] = latest.tasks;
-  for (const mismatch of [{ input: '其他内容' }, { thinkingLevel: 'high' }, { attachments: [] }]) {
+  assert.deepEqual(mergePaPage([b], [a], room.id, box.snapshot()), [a,b]);
+  assert.throws(() => mergePaPage([b], [{ ...a, id: b.id }], room.id, []), /不符/);
+  assert.throws(() => mergePaPage([b], [b], room.id, []), /不符/);
+  for(const state of [{ status: 'held' }, { status: 'queued', retrying: false }]) {
+    assert.throws(() => mergePaPage([], [a], room.id, [{payload: first, ...state}]), /不符/);
+  }
+  for (const mismatch of [
+    { input: '其他内容' }, { thinkingLevel: 'high' }, { attachments: [], attachmentFiles: [] },
+    { backend: 'pi' }, { seq: 3 },
+  ]) {
+    assert.throws(() => mergePaPage([], [{...a,...mismatch}], room.id, box.snapshot()), /不符/);
+    assert.throws(() => mergePaTurns([a], [{...a,...mismatch}],room.id), /不符/);
+    if ('seq' in mismatch) continue;
+    assert.throws(() => mergePaPage([], [{...a,...mismatch}], room.id,
+      [{payload: first, status:'unknown'}]), /不符/);
     const restored = createMessageOutbox({
+      personal: true,
       initial: [{ payload: first, status: 'accepted', receipt: { task: { ...a, ...mismatch } } }],
       send: assert.fail,
       lookup: assert.fail,
