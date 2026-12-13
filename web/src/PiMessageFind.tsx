@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, History, Search, X } from 'lucide-react';
 import { useBackLayer } from './back-navigation';
 import {
   findPiMessages,
@@ -15,12 +15,18 @@ export function PiMessageFind({
   entries,
   loading,
   unavailable,
+  canReadOlder,
+  readingOlder,
+  readOlder,
   active,
   locate,
 }: {
   entries: PiMessageEntry[];
   loading: boolean;
   unavailable: boolean;
+  canReadOlder: boolean;
+  readingOlder: boolean;
+  readOlder: () => void;
   active: PiMessageHit | null;
   locate: (hit: PiMessageTarget | null) => void;
 }) {
@@ -152,7 +158,29 @@ export function PiMessageFind({
         </button>
       </div>
       <div className="pi-find-info">
-        <span>仅本对话已加载的问答正文</span>
+        {needle && entries.length ? (
+          <>
+            <span>{canReadOlder ? `已加载 ${entries.length} 轮` : '已查至最早'}</span>
+            {canReadOlder && (
+              <button
+                type="button"
+                className="pi-find-older"
+                aria-label="查找更早一页"
+                aria-busy={readingOlder}
+                disabled={loading || readingOlder}
+                onClick={() => {
+                  input.current?.focus({ preventScroll: true });
+                  readOlder();
+                }}
+              >
+                <History size={14} aria-hidden="true" />
+                {readingOlder ? '读取中…' : '再查一页'}
+              </button>
+            )}
+          </>
+        ) : (
+          <span>仅本对话已加载的问答正文</span>
+        )}
         <span role="status">{status}</span>
       </div>
     </div>

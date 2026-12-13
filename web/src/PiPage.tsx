@@ -1442,6 +1442,9 @@ function ServerPiPage({
       else
         setShowLatest(container.scrollHeight - container.clientHeight - container.scrollTop > 48);
     });
+    // Search controls and the mobile keyboard can resize the viewport even
+    // though the message DOM itself has not changed.
+    observer.observe(container);
     observer.observe(content);
     return () => observer.disconnect();
   }, [conversation, !!session]);
@@ -1876,21 +1879,21 @@ function ServerPiPage({
   }
   // Measure just before inserting the page. The reader may have moved while
   // the request was pending, and the last page removes the load button.
-  function rememberReadingPosition() {
+  function rememberReadingPosition(keepOffset = false) {
     const container = scroll.current;
     prependPosition.current =
-      container && !followBottom.current ? readChatPosition(container) : null;
+      container && (keepOffset || !followBottom.current) ? readChatPosition(container) : null;
   }
-  async function older() {
+  async function older(source: 'scroll' | 'search' = 'scroll') {
     if (historyRequest.current) return;
-    followBottom.current = false;
-    if (visible < entries.length) {
+    if (source === 'scroll') followBottom.current = false;
+    if (source === 'scroll' && visible < entries.length) {
       rememberReadingPosition();
       markLoadedHistory();
       setVisible((n) => n + 12);
       return;
     }
-    if (!turns[0]?.seq) return;
+    if (!more || !turns[0]?.seq) return;
     const controller = new AbortController();
     historyRequest.current = controller;
     setLoadingOlder(true);
@@ -1903,9 +1906,10 @@ function ServerPiPage({
       );
       if (controller.signal.aborted || currentConversation.current !== conversation) return;
       for (const turn of r.turns) knownAssistantIdsRef.current?.add(turn.id);
-      rememberReadingPosition();
+      rememberReadingPosition(source === 'search');
       setTurns((current) => [...r.turns, ...current]);
-      setVisible((n) => n + r.turns.length);
+      // Searching a page does not render its messages until the reader picks a hit.
+      if (source === 'scroll') setVisible((n) => n + r.turns.length);
       setMore(r.turns.length === 50);
     } catch (e) {
       if (!controller.signal.aborted && currentConversation.current === conversation)
@@ -2500,6 +2504,9 @@ function ServerPiPage({
                 entries={entries}
                 loading={loadingHistory}
                 unavailable={historyUnavailable}
+                canReadOlder={more && !!turns[0]?.seq}
+                readingOlder={loadingOlder}
+                readOlder={() => void older('search')}
                 active={findHit}
                 locate={locateMessage}
               />

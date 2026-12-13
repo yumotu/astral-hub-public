@@ -51,6 +51,7 @@
 }
 .pi-find-info {
   justify-content: space-between;
+  min-height: 32px;
   gap: 10px;
   font-size: var(--text-xs);
   color: var(--muted);
@@ -58,6 +59,19 @@
 .pi-find-info [role='status'] {
   color: var(--text);
   font-variant-numeric: tabular-nums;
+}
+.assistant-workspace .assistant-toolbar .pi-find-older {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: auto;
+  height: 32px;
+  padding: 0 7px;
+  color: var(--accent);
+  background: var(--surface-state);
+  border-radius: 16px;
+  white-space: nowrap;
 }
 .server-chat-panel .pi-turn[data-find-hit='user'] > .mine,
 .server-chat-panel .pi-turn[data-find-hit='assistant'] > .assistant {

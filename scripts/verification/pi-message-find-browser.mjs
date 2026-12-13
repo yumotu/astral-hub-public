@@ -78,6 +78,7 @@ try {
     await run(width, height);
   await run(1360, 900, true);
   await run(390, 844, true);
+  await run(320, 568, true);
   await writeFile(resolve(output, 'results.json'), JSON.stringify(results, null, 2));
 } finally {
   await browser?.close();
@@ -189,6 +190,7 @@ async function run(width, height, paging = false) {
     const item = conversations.find((x) => path === '/api/pi/conversations/' + x.id);
     if (paging && item === conversations[0] && url.searchParams.has('before')) {
       const request = held;
+      assert.deepEqual([...url.searchParams.keys()], ['before'], 'search terms stay on device');
       const before = Number(url.searchParams.get('before'));
       request.started.resolve(before);
       const count = await request.reply.promise;
@@ -331,7 +333,13 @@ async function run(width, height, paging = false) {
             ? row.dataset.messageId === target
             : row.getBoundingClientRect().bottom > view.top + 1,
         );
-        return { id: node.dataset.messageId, offset: node.getBoundingClientRect().top - view.top };
+        return {
+          id: node.dataset.messageId,
+          offset: node.getBoundingClientRect().top - view.top,
+          bottom: el.scrollHeight - el.clientHeight - el.scrollTop,
+          height: view.height,
+          top: view.top,
+        };
       }, id);
     }
     const top = async () => {
@@ -342,7 +350,7 @@ async function run(width, height, paging = false) {
     };
     async function preserved(stage, anchor) {
       const after = await measure(anchor.id);
-      positions.push({ stage, ...anchor, after: after.offset });
+      positions.push({ stage, ...anchor, after: after.offset, end: after });
       assert.ok(Math.abs(after.offset - anchor.offset) <= 2, JSON.stringify(positions.at(-1)));
     }
     async function begin(cursor) {
@@ -422,6 +430,73 @@ async function run(width, height, paging = false) {
     await panel.getByText('已到最早消息', { exact: true }).waitFor();
     await preserved('empty-last-page', end);
     assert.equal(await panel.locator('[data-message-id]').count(), 50);
+    // Search fetches only by explicit page request, without jumping to the top,
+    // rendering the entire conversation, or including the query in the request.
+    await switchTo(conversations[1]);
+    await switchTo(conversations[0]);
+    await panel.locator('[data-message-id="row-49"]').waitFor();
+    await settle();
+    const startingReads = history.length;
+    const findOlder = button(panel, '查找更早一页');
+    await input.fill('早期问题37');
+    await status.filter({ hasText: '无匹配' }).waitFor();
+    assert.equal(history.length, startingReads);
+    assert.equal(await panel.locator('[data-message-id]').count(), 12);
+    const findPage = async (cursor, count) => {
+      held = { started: Promise.withResolvers(), reply: Promise.withResolvers() };
+      const wait = page.waitForRequest(
+        (request) => new URL(request.url()).searchParams.get('before') === String(cursor),
+      );
+      await Promise.all([wait, findOlder.click()]);
+      assert.equal(await held.started.promise, cursor);
+      assert.ok(await findOlder.isDisabled());
+      if (count !== undefined) held.reply.resolve(count);
+    };
+    const reading = await measure();
+    await findPage(101, 50);
+    await page.getByText('已加载 100 轮', { exact: true }).waitFor();
+    await preserved('search-expanded', reading);
+    assert.equal(await panel.locator('[data-message-id]').count(), 12);
+    assert.equal(await input.inputValue(), '早期问题37');
+    await screenshot('search-earlier');
+    await findPage(51, -1);
+    await page.getByText('合成翻页失败', { exact: true }).waitFor();
+    assert.equal(await input.inputValue(), '早期问题37');
+    await findPage(51, 20);
+    await status.filter({ hasText: '1 条' }).waitFor();
+    await findOlder.waitFor({ state: 'detached' });
+    assert.equal(history.length - startingReads, 3);
+    assert.ok(await focused(input));
+    await input.press('Enter');
+    const matched = panel.locator('[data-message-id="earlier-37"][data-find-hit="user"] .mine > p');
+    await matched.waitFor();
+    await settle();
+    assert.equal(await matched.innerText(), '早期问题37');
+    assert.ok(
+      await matched.evaluate((p) => {
+        const box = p.getBoundingClientRect(),
+          view = p.closest('.pi-messages').getBoundingClientRect();
+        return box.top >= view.top && box.bottom <= view.bottom;
+      }),
+    );
+    await screenshot('search-found');
+    await input.press('Escape');
+    assert.ok(await focused(trigger));
+    const searchPageReads = history.length - startingReads;
+    await switchTo(conversations[1]);
+    await switchTo(conversations[0]);
+    await input.fill('早期问题37');
+    const cancelledSearch = page.waitForEvent(
+      'requestfailed',
+      (req) => new URL(req.url()).searchParams.get('before') === '101',
+    );
+    await findPage(101);
+    await switchTo(conversations[1]);
+    held.reply.resolve(50);
+    await cancelledSearch;
+    await status.filter({ hasText: '暂无消息' }).waitFor();
+    assert.equal(await input.inputValue(), '');
+    assert.equal(await panel.locator('[data-message-id]').count(), 0);
     assert.deepEqual(errors, []);
     assert.deepEqual(actions, []);
     assert.deepEqual(external, []);
@@ -430,6 +505,8 @@ async function run(width, height, paging = false) {
       height,
       paging: true,
       cancelled: true,
+      searchPageReads,
+      cancelledSearch: true,
       positions,
       errors,
       actions,
