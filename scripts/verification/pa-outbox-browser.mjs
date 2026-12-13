@@ -37,6 +37,7 @@ async function verify(browser, width, height, scenario) {
     active: { nativeId, origin: 'server', runtime: { backend: 'pi', projectId: null } },
   };
   const full = scenario.startsWith('pi-');
+  const overlap = scenario.startsWith('overlap-');
   const handoff = scenario.startsWith('pi-hold-');
   let failHistory = scenario === 'pi-hold-retry';
   const delayed = Promise.withResolvers();
@@ -79,6 +80,7 @@ async function verify(browser, width, height, scenario) {
         await delayed.promise;
       }
       const turns =
+        !overlap &&
         !['retry', 'take', 'pi-take', 'mismatch'].includes(scenario) &&
         posts.length &&
         (!full || (inPi && scenario !== 'pi-errors'))
@@ -133,7 +135,12 @@ async function verify(browser, width, height, scenario) {
       path.endsWith(posts[0]?.id)
     ) {
       queries.push(path.split('/').at(-1));
-      if (scenario === 'mismatch') {
+      if (overlap || scenario === 'mismatch') {
+        const index = queries.length;
+        if (overlap) {
+          await (index === 1 ? opened : delayed).promise;
+          if (index === 1) return json({ error: '暂未找到' }, 404);
+        }
         const task = {
           ...posts[0],
           status: 'done',
@@ -147,9 +154,7 @@ async function verify(browser, width, height, scenario) {
         };
         return json({
           task:
-            queries.length === 1
-              ? { ...task, conversationId: randomUUID(), output: '无关回执正文' }
-              : task,
+            index === 1 ? { ...task, conversationId: randomUUID(), output: '无关回执正文' } : task,
         });
       }
       return json({ error: '未检索到回执' }, 404);
@@ -359,7 +364,27 @@ async function verify(browser, width, height, scenario) {
       console.log('PASS', width, scenario);
       return;
     }
-    if (scenario === 'mismatch') {
+    if (overlap) {
+      const same = (r) => r.url().endsWith('/api/pi/tasks/' + posts[0].id);
+      for (let i = 0; i < 2; i++) {
+        const started = page.waitForRequest(same);
+        await lookup.click();
+        await started;
+      }
+      const missing = page.waitForResponse((r) => same(r) && r.status() === 404);
+      if (scenario === 'overlap-missing-first') {
+        opened.resolve();
+        await root.getByText(/服务器暂无此请求的确认/).waitFor();
+        assert.equal(posts.length, 1);
+      }
+      delayed.resolve();
+      await root.getByText('已核实甲').waitFor();
+      await root.getByText('乙已收到').waitFor();
+      opened.resolve();
+      await missing;
+      assert.deepEqual(queries, [posts[0].id, posts[0].id]);
+      assert.equal(await root.getByText(/服务器暂无此请求的确认/).count(), 0);
+    } else if (scenario === 'mismatch') {
       await root.getByText(/送达回执与当前消息不匹配/).waitFor();
       const checked = page.waitForResponse((r) => r.url().endsWith('/api/pi/tasks/' + posts[0].id));
       await lookup.click();
@@ -430,6 +455,7 @@ async function verify(browser, width, height, scenario) {
     await page.screenshot({ path: join(output, width + '-failure.png') }).catch(() => {});
     throw e;
   } finally {
+    opened.resolve();
     delayed.resolve();
     await context.close();
   }
@@ -442,6 +468,8 @@ try {
     [1024, 640],
   ])
     for (const mode of [
+      'overlap-missing-first',
+      'overlap-success-first',
       'mismatch',
       'pi-hold-now',
       'pi-hold-delay',

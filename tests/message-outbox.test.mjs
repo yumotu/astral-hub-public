@@ -300,3 +300,84 @@ test('restored accepted receipts must still match and late lookup errors cannot 
   assert.equal(box.snapshot()[1].error, '');
   box.close();
 });
+
+test('concurrent lookups accept a matching receipt in either order and release the next message once', async () => {
+  for (const first of [true, false]) {
+    for (const outcome of ['missing', 'offline', 'mismatch', 'success']) {
+      const pending = [],
+        sent = [];
+      const box = createMessageOutbox({
+        initial: [{ payload: payload('A'), status: 'unknown' }],
+        send: async (p) => {
+          sent.push(p.id);
+          return { task: { ...p, status: 'done' } };
+        },
+        lookup: () => {
+          const request = Promise.withResolvers();
+          pending.push(request);
+          return request.promise;
+        },
+      });
+      // Session restoration can race with a manual check of the same ID.
+      const auto = box.reconcile('A');
+      box.add(payload('B'));
+      const manual = box.reconcile('A');
+      const ok = { task: { ...payload('A'), status: 'done' } };
+      const settleOther = () => {
+        if (outcome === 'offline') pending[0].reject(Error('offline'));
+        else
+          pending[0].resolve(
+            outcome === 'missing'
+              ? null
+              : outcome === 'success'
+                ? ok
+                : { task: { ...ok.task, conversationId: 'other' } },
+          );
+        return auto;
+      };
+      if (!first) {
+        await settleOther();
+        if (outcome !== 'success') assert.deepEqual(sent, []);
+      }
+      pending[1].resolve(ok);
+      await manual;
+      if (first) await settleOther();
+      await tick();
+      assert.deepEqual(sent, ['B'], outcome);
+      assert.deepEqual(
+        box.snapshot().map((r) => [r.status, r.error]),
+        [
+          ['accepted', ''],
+          ['accepted', ''],
+        ],
+      );
+      box.close();
+    }
+  }
+});
+
+test('an old lookup cannot confirm a subsequent attempt or a removed and re-added message', async () => {
+  for (const retry of [true, false]) {
+    const late = Promise.withResolvers();
+    const box = createMessageOutbox({
+      send: async () => {
+        throw Object.assign(Error('declined'), { status: 422 });
+      },
+      lookup: () => late.promise,
+    });
+    box.add(payload('A'));
+    await tick();
+    const check = box.reconcile('A');
+    if (retry) box.retry('A');
+    else {
+      box.takeDraft(box.snapshot()[0], 'one', '', []);
+      box.add(payload('A'));
+    }
+    await tick();
+    late.resolve({ task: { ...payload('A'), status: 'done' } });
+    await check;
+    assert.equal(box.snapshot()[0].status, 'rejected');
+    assert.equal(box.snapshot()[0].error, 'declined');
+    box.close();
+  }
+});

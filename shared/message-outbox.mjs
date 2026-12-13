@@ -147,15 +147,23 @@ export function createMessageOutbox({
       if (!r || !['unknown', 'rejected'].includes(r.status)) return;
       // A retried request can already exist on the server even if it is now
       // waiting for a free slot. Never convert it into a fresh editable send.
-      update(id, { status: 'queued', error: '', retrying: true });
+      // The payload object identifies this attempt in memory. A retry keeps
+      // the wire ID and data, but must not inherit its predecessor's lookups.
+      update(id, { payload: { ...r.payload }, status: 'queued', error: '', retrying: true });
       pump();
     },
     async reconcile(id) {
-      const r = rows.find((r) => r.payload.id === id);
-      if (!r || closed || !['unknown', 'rejected'].includes(r.status)) return;
+      const pending = (row) =>
+        row.payload.id === id && ['unknown', 'rejected'].includes(row.status);
+      const r = rows.find(pending);
+      if (!r || closed) return;
+      // A concurrent 404 or network error replaces the row but leaves its
+      // attempt pending. Once accepted or removed, no later result applies.
+      const stillPending = () =>
+        !closed && rows.some((row) => row.payload === r.payload && pending(row));
       try {
         const receipt = await lookup(id);
-        if (closed || !rows.includes(r)) return;
+        if (!stillPending()) return;
         if (receipt) {
           update(id, deliveryReceipt(r.payload, receipt));
           pump();
@@ -164,7 +172,7 @@ export function createMessageOutbox({
             error: '服务器暂无此请求的确认。可继续查询，或用原编号重试；不会自动生成新编号。',
           });
       } catch (e) {
-        if (!closed && rows.includes(r)) update(id, { error: e.message });
+        if (stillPending()) update(id, { error: e.message });
       }
     },
     edit(id, input) {
