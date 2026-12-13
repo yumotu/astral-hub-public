@@ -57,7 +57,12 @@ async function verify(width, height, theme) {
   const file = { id: randomUUID(), name: '观测记录.md', bytes: 18, source: 'server' };
   turns[1].attachments = [file];
   turns[2].artifacts = [file];
-  turns[3].output = '前情回顾。下一步是画出河岸路线图。细节仍要实测。';
+  turns[3].output =
+    '前情回顾。下一步是画出河岸路线图。' +
+    '沿河岸慢慢走到北边的木桥。'.repeat(36) +
+    '在河堤旁的 Ｃａｆｅ́ 门前集合。' +
+    '走过小桥后跟着路标继续往东。'.repeat(36);
+  turns[6].output = '结论另存。Ｃａｆｅ́ 附近还有一座山。';
   const other = {
     ...choice,
     id: randomUUID(),
@@ -208,12 +213,112 @@ async function verify(width, height, theme) {
     await shot('agenda');
     await summary('日程').click();
     await summary('对话纪要').click();
+    const search = drawer.getByRole('searchbox', { name: '查找已加载的纪要' });
+    await search.fill('４   次观察 café');
+    const found = button('定位原文 第 4 次观察', drawer);
+    await found.locator('mark').waitFor();
+    const wholeWord = async (mark) => {
+      assert.equal(await mark.textContent(), 'Ｃａｆｅ́');
+      const bounds = await mark.evaluate((el) => {
+        const style = getComputedStyle(el);
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.font = style.fontSize + ' ' + style.fontFamily;
+        const word = ctx.measureText(el.textContent);
+        return {
+          ink: word.actualBoundingBoxRight,
+          width: word.width,
+          pad: parseFloat(style.paddingInlineEnd),
+        };
+      });
+      assert.ok(bounds.ink <= bounds.width + bounds.pad, JSON.stringify(bounds));
+      assert.equal(
+        await mark.evaluate((el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size;
+        }),
+        1,
+        'short word stays on one line',
+      );
+    };
+    await wholeWord(found.locator('mark'));
+    assert.match(await found.innerText(), /河堤旁/);
+    assert.equal(await drawer.locator('.pa-minute:visible').count(), 1);
+    assert.equal(older, 0);
+    if (width === 320) await page.setViewportSize({ width, height: 390 });
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+    );
+    assert.ok(
+      await found.evaluate((el) => {
+        const drawer = el.closest('dialog');
+        const input = drawer.querySelector('.pa-material-find').getBoundingClientRect();
+        return (
+          input.top >= drawer.querySelector('header').getBoundingClientRect().bottom &&
+          el.getBoundingClientRect().bottom <= drawer.getBoundingClientRect().bottom
+        );
+      }),
+      'field and first result clear the sticky header and keyboard',
+    );
+    await shot('full-match');
+    if (width === 320) await page.setViewportSize({ width, height });
+    await found.click();
+    await drawer.waitFor({ state: 'detached' });
+    const marked = stream.locator('[data-turn="' + turns[3].id + '"] mark[data-pa-hit]');
+    const inView = async () => {
+      await marked.waitFor();
+      await wholeWord(marked);
+      assert.ok(
+        await marked.evaluate((el) => {
+          const box = el.closest('.pa-stream').getBoundingClientRect();
+          const rect = el.getBoundingClientRect();
+          return rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1;
+        }),
+      );
+    };
+    await inView();
+    await shot('full-source');
+    await button('回到查找结果').click();
+    await marked.waitFor({ state: 'detached' });
+    await found.waitFor();
+    assert.equal(await search.inputValue(), '４   次观察 café');
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute('aria-label') === '定位原文 第 4 次观察',
+    );
+    await shot('full-return');
+    const long = '沿河岸慢慢走到北边的木桥。'.repeat(8);
+    await search.fill(long);
+    assert.equal(await found.locator('mark').textContent(), long);
+    assert.ok(await found.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    await shot('long-match');
+    // With text in a native search box, Escape clears it before closing the dialog.
+    await page.keyboard.press('Escape');
+    assert.equal(await search.inputValue(), '');
+    assert.ok(await drawer.isVisible());
+    await home();
+    await open();
+    await summary('对话纪要').click();
+    assert.equal(await search.inputValue(), '');
     await button('记为重点备忘 第 4 次观察', drawer).click();
     await drawer.getByText('下一步是画出河岸路线图。').first().waitFor();
+    const others = [8, 9, 10, 11, 12, 13, 14];
+    for (const n of others) await button('记为重点备忘 第 ' + n + ' 次观察', drawer).click();
     await summary('对话纪要').click();
     await summary('重点备忘').click();
     await button('移出重点备忘 第 4 次观察', drawer).waitFor();
     await shot('pinned');
+    const markedSearch = drawer.getByRole('searchbox', { name: '查找已加载的备忘' });
+    await markedSearch.fill('café');
+    assert.equal(await drawer.locator('.pa-minute:visible').count(), 1);
+    await wholeWord(found.locator('mark'));
+    await shot('pinned-match');
+    await found.click();
+    await inView();
+    await page.keyboard.press('Escape');
+    await found.waitFor();
+    assert.equal(await markedSearch.inputValue(), 'café');
+    await button('清空查找', drawer).click();
+    for (const n of others) await button('移出重点备忘 第 ' + n + ' 次观察', drawer).click();
     await button('加载更早的资料', drawer).click();
     await button('重新读取资料', drawer).waitFor();
     await button('移出重点备忘 第 4 次观察', drawer).waitFor();
@@ -222,7 +327,6 @@ async function verify(width, height, theme) {
     assert.equal(older, 2);
     assert.match(await summary('对话纪要').innerText(), /51/);
     await summary('对话纪要').click();
-    const search = drawer.getByRole('searchbox', { name: '查找已加载的纪要' });
     await search.fill('１.２.３');
     assert.deepEqual(
       await search.evaluate((input) => [
@@ -333,6 +437,7 @@ async function verify(width, height, theme) {
       height,
       theme,
       method: phone ? 'touch' : 'button',
+      exactPassage: true,
       calendar,
       older,
       emptyReads,

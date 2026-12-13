@@ -5,6 +5,7 @@ import {
   materialIndex,
   readPins,
   filterMinutes,
+  searchMaterialText,
   findPinnedPages,
   removeUnavailablePins,
 } from '../web/src/pa-materials.ts';
@@ -95,6 +96,63 @@ test('Minute search matches only the displayed question and quote, across spacin
   assert.deepEqual(filterMinutes(minutes, '省略段落'), []);
   assert.equal(filterMinutes(minutes, ' '), minutes);
 });
+
+test('The drawer can locate an omitted sentence in a long reply without changing its minute', () => {
+  const turns = [
+    {
+      id: 'a',
+      input: '   ＰＡ 行程',
+      output: '确认北门集合。' + '沿着河岸走。'.repeat(230) + '到㍿前面的Ｃａｆｅ́。',
+    },
+    { id: 'b', input: '同一行程', output: '确认南门集合。' },
+  ];
+  const { minutes } = materialIndex(turns);
+  const [row] = searchMaterialText(minutes, turns, ' pa   café ');
+  assert.equal(row.minute.id, 'a');
+  assert.equal(row.minute.excerpt, '确认北门集合。');
+  assert.equal(row.hit.role, 'assistant');
+  assert.equal(row.hit.match, 'Ｃａｆｅ́');
+  assert.equal(turns[0].output.slice(row.hit.start, row.hit.end), row.hit.match);
+  assert.ok(row.hit.before.startsWith('…'));
+  assert.equal(searchMaterialText(minutes, turns, '南门 pa').length, 0);
+  assert.deepEqual(
+    searchMaterialText(minutes, turns, '行程').map((r) => r.minute.id),
+    ['b', 'a'],
+  );
+  const question = searchMaterialText(minutes, turns, 'pa')[0].hit;
+  assert.equal(question.role, 'user');
+  assert.equal(question.start, 3);
+  assert.equal(question.match, 'ＰＡ');
+  assert.deepEqual(
+    searchMaterialText(minutes, turns, ' ').map((r) => r.minute),
+    minutes,
+  );
+});
+
+test('Full text lookup stays in the selected rows and visible messages, without a 30-hit cutoff', () => {
+  const turns = Array.from({ length: 55 }, (_, i) => ({
+    id: String(i),
+    input: '哪天出发',
+    output: '河岸。周日出发。',
+    thinking: '推演过程',
+    tools: [{ output: '工具描述' }],
+    attachments: [{ id: 'doc', name: '内部文件名' }],
+    supplements: [{ input: '追加记录' }],
+  }));
+  const { minutes } = materialIndex(turns);
+  assert.equal(searchMaterialText(minutes, turns, '出发').length, 55);
+  const marked = [minutes[52], minutes[1]];
+  assert.deepEqual(
+    searchMaterialText(marked, turns, '周日').map((r) => r.hit.id),
+    ['2', '53'],
+  );
+  for (const query of ['内部文件名', '推演过程', '工具描述', '追加记录'])
+    assert.equal(searchMaterialText(minutes, turns, query).length, 0);
+  assert.deepEqual(
+    searchMaterialText(marked, turns.slice(5), '周日').map((r) => r.hit.id),
+    ['53'],
+  );
+});
 test('A single lookup walks at most five pages, resumes on the next explicit request, and never guesses a cursor', async () => {
   let at = { before: 73, turns: [] };
   const calls = [];
@@ -105,11 +163,14 @@ test('A single lookup walks at most five pages, resumes on the next explicit req
   const ids = ['64', '28'];
   const ctrl = new AbortController();
   const progress = [];
-  assert.equal(await findPinnedPages(at, ids, ctrl.signal, read, n => progress.push(n)), 'limit');
-  assert.deepEqual(progress, [1,2,3,4,5]);
+  assert.equal(await findPinnedPages(at, ids, ctrl.signal, read, (n) => progress.push(n)), 'limit');
+  assert.deepEqual(progress, [1, 2, 3, 4, 5]);
   assert.deepEqual(calls, [73, 64, 55, 46, 37]);
-  assert.equal(await findPinnedPages(at, ['28'], ctrl.signal, read, n => progress.push(n)), 'found');
-  assert.equal(progress.at(-1),1);
+  assert.equal(
+    await findPinnedPages(at, ['28'], ctrl.signal, read, (n) => progress.push(n)),
+    'found',
+  );
+  assert.equal(progress.at(-1), 1);
   assert.equal(calls.length, 6);
   assert.equal(await findPinnedPages(at, ['missing'], ctrl.signal, async (p) => p), 'failed');
   assert.equal(

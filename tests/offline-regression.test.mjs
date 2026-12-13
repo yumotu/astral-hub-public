@@ -418,8 +418,8 @@ test('native PA coverage requires four distinct screens, exact send counts and o
   for (const job of plan(['pa'])) install(job.script, '');
   const rows = [[320, 640, 'light'], [390, 844, 'dark'], [1024, 640, 'light'], [1360, 850, 'dark']]
     .map(([width,height,theme]) => ({
-      width,height,theme,models:4,errors:[],
-      posts:['/api/personal-agent/conversations', ...Array(5).fill('/api/personal-agent/messages')],
+      width,height,theme,models:7,lookup:true,errors:[],
+      posts:['/api/personal-agent/conversations', ...Array(8).fill('/api/personal-agent/messages')],
     }));
   function reportFor(name, label, report) {
     install(name + '-browser.mjs', `
@@ -434,6 +434,9 @@ test('native PA coverage requires four distinct screens, exact send counts and o
   assert.equal(runChat('valid', rows).combinations, 4);
   for (const [label, data] of [
     ['missing',rows.slice(1)], ['duplicate',[...rows,rows[0]]],
+    ['missing-lookup',[{ ...rows[0], lookup:false },...rows.slice(1)]],
+    ['extra-model',[{ ...rows[0], models:8 },...rows.slice(1)]],
+    ['short-history',[{ ...rows[0], posts:rows[0].posts.slice(0,-1) },...rows.slice(1)]],
     ['legacy',[{ ...rows[0], posts:[...rows[0].posts,'/api/pi/submissions'] },...rows.slice(1)]],
     ['extra-send',[{ ...rows[0], posts:[...rows[0].posts,'/api/personal-agent/messages'] },...rows.slice(1)]],
   ]) assert.match(runChat(label, data).error,/组合不完整/);

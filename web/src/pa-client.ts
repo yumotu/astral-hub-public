@@ -34,6 +34,8 @@ import { executionStatusLabel } from '../../shared/superagent-presentation.mjs';
 import { api } from './data';
 import { loadSession, serverIdentity } from './session';
 import { usePaReading } from './pa-reading';
+import type { MaterialSearch } from './pa-materials';
+import type { FindHit } from './pa-transcript';
 import { usePaFollow } from './pa-follow';
 import { PaHeader, PaTools, PaQuickSettings, type PaSheet } from './PaHeader';
 import { sendSettings, saveSendSettings, type SendChoice } from './pa-send-settings';
@@ -613,6 +615,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const [thinking, setThinking] = useState(prefs.thinking);
   const [sheet, setSheet] = useState<PaSheet>();
   const resourceBack = useRef<null | (()=>void)>(null);
+  const [resumeSearch, setResumeSearch] = useState<{room: string; search: MaterialSearch}>();
   const [briefRoom, setBriefRoom] = useState<string>();
   const briefNode = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<{ key: string; text: string }>();
@@ -697,6 +700,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   );
   const task = delegation.current;
   const readingScope = JSON.stringify([mode, selected, currentNative]);
+  useLayoutEffect(() => { setResumeSearch(undefined); }, [readingScope]);
   const [planRequests] = useState(() => drafts.planning ??= new Map());
   const [focusDrafts] = useState(() => drafts.focusDrafts ??= new Map());
   const engine = usePlanning(request, JSON.stringify([prefScope, readingScope]),
@@ -1246,6 +1250,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
 
   function openSheet(next: PaSheet) {
     cancelSource();
+    setResumeSearch(undefined);
     if (next === 'brief') {
       setSheet(undefined);
       setBriefRoom(readingScope);
@@ -2172,8 +2177,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       }),
       sheet === 'resources' && h(PaDialog, {
         title: '对话资料', sheet: true, resources: true, backStep: resourceBack,
-        onClose: () => setSheet(undefined),
+        onClose: () => { setResumeSearch(undefined); setSheet(undefined); },
         children: h(PaResources, {
+          resume: resumeSearch?.room === readingScope ? resumeSearch.search : undefined,
           key: readingScope, ownerKey: native ? 'pa:'+prefScope : prefScope,
           conversation: mode === 'conversation' ? currentNative : undefined,
           turns: mode === 'conversation' ? turns.map(({turn, task}) => task && task.status !== 'done' ? {...turn,output:''} : turn) : [],
@@ -2190,9 +2196,16 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             setSheet(undefined);
             follow.toEnd(false);
           },
-          onJump: (id: string) => {
+          onJump: (id: string, hit?: FindHit, search?: MaterialSearch) => {
             setSheet(undefined);
-            reading.locate({ target: 'turn', id });
+            setResumeSearch(undefined);
+            reading.locate({ target: 'turn', id }, hit, search && {
+              label: '回到查找结果',
+              open: () => {
+                setResumeSearch({ room: readingScope, search });
+                setSheet('resources');
+              },
+            });
           },
           onAgenda: showAgenda,
         }),

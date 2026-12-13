@@ -194,14 +194,16 @@ function checkCoverage(job, output) {
     return { combinations: data.length };
   }
   if (job.name === 'pa-chat') {
+    // Four model turns and one local summary, then three more model turns
+    // to reach the eight-turn material search. Searching adds no requests.
     const expected = new Set(['320x640/light','390x844/dark','1024x640/light','1360x850/dark']);
     if (!Array.isArray(data)) bad();
     for (const row of data) {
       if (!expected.delete(row.width + 'x' + row.height + '/' + row.theme) ||
-        !Array.isArray(row.errors) || row.errors.length || row.models !== 4 ||
+        !Array.isArray(row.errors) || row.errors.length || row.models !== 7 || row.lookup !== true ||
         !Array.isArray(row.posts) ||
         row.posts.filter(path => path === '/api/personal-agent/conversations').length !== 1 ||
-        row.posts.filter(path => path === '/api/personal-agent/messages').length !== 5 ||
+        row.posts.filter(path => path === '/api/personal-agent/messages').length !== 8 ||
         row.posts.some(path => typeof path !== 'string' || !path.startsWith('/api/personal-agent/'))) bad();
     }
     if (expected.size) bad();

@@ -18,8 +18,10 @@ import {
   markPin,
   readPins,
   removeUnavailablePins,
-  filterMinutes,
+  searchMaterialText,
+  type MaterialSearch,
 } from './pa-materials';
+import type { FindHit } from './pa-transcript';
 import type { usePaConversationHistory } from './pa-conversation-history';
 import './pa-resources.css';
 type Row = {
@@ -35,13 +37,43 @@ function LocalFind({
   query,
   onChange,
   count,
+  more,
+  onOlder,
+  complete,
 }: {
   label: string;
   query: string;
   onChange: (s: string) => void;
   count: number;
+  more: boolean;
+  complete: boolean;
+  onOlder?: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const el = input.current;
+    const drawer = el?.closest('dialog');
+    const header = drawer?.querySelector('.pa-source-header');
+    if (!el || !drawer || !header) return;
+    const fit = () => {
+      if (document.activeElement !== el) return;
+      const top = header.getBoundingClientRect().bottom + 8;
+      const bottom = drawer.getBoundingClientRect().bottom - 8;
+      const field = el.getBoundingClientRect();
+      const result = el.closest('details')?.querySelector('.pa-minute')?.getBoundingClientRect();
+      const last =
+        result && result.bottom - field.top < bottom - top ? result.bottom : field.bottom;
+      if (field.top < top) drawer.scrollTop += field.top - top;
+      else if (last > bottom) drawer.scrollTop += last - bottom;
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(drawer);
+    el.addEventListener('focus', fit);
+    return () => {
+      observer.disconnect();
+      el.removeEventListener('focus', fit);
+    };
+  }, []);
   return (
     <>
       <div className="pa-material-find">
@@ -49,6 +81,7 @@ function LocalFind({
         <input
           ref={input}
           type="search"
+          enterKeyHint="search"
           aria-label={label}
           placeholder={label}
           value={query}
@@ -69,10 +102,15 @@ function LocalFind({
           </button>
         )}
       </div>
-      {query.trim() && (
-        <p role="status">
-          {count ? '已加载内容中找到 ' + count + ' 条' : '已加载的内容中没有匹配。'}
-        </p>
+      {query.trim() && !count && (
+        <>
+          <p role="status">{complete ? '已查至最早，没有匹配。' : '已加载的问答中没有匹配。'}</p>
+          {more && onOlder && (
+            <button type="button" className="pa-resource-link" onClick={onOlder}>
+              加载更早的资料
+            </button>
+          )}
+        </>
       )}
     </>
   );
@@ -91,7 +129,8 @@ type Props = FocusProps & {
   request: PaRequest;
   available: boolean;
   scheduledIds: string[];
-  onJump: (turnId: string) => void;
+  resume?: MaterialSearch;
+  onJump: (turnId: string, hit?: FindHit, search?: MaterialSearch) => void;
   onAgenda: (id?: string) => void;
 };
 function Agenda({
@@ -172,6 +211,19 @@ function Agenda({
     </div>
   );
 }
+function Passage({ hit }: { hit: FindHit }) {
+  const before = Array.from(hit.before);
+  const after = Array.from(hit.after);
+  return (
+    <>
+      {before.length > 13 ? '…' : ''}
+      {before.slice(-13).join('')}
+      <mark data-short={hit.match.length <= 10 ? '' : undefined}>{hit.match}</mark>
+      {after.slice(0, 17).join('')}
+      {after.length > 17 ? '…' : ''}
+    </>
+  );
+}
 export default function PaResources(props: Props) {
   const { conversation, turns, ownerKey, settings, onJump } = props;
   const { files, minutes } = useMemo(() => materialIndex(turns), [turns]);
@@ -189,14 +241,29 @@ export default function PaResources(props: Props) {
   >();
   const inFlight = useRef<AbortController | null>(null);
   const [pendingRemoval, selectUnavailable] = useState<string>();
-  const [query, setQuery] = useState('');
-  const [pinQuery, setPinQuery] = useState('');
+  const [query, setQuery] = useState(props.resume?.group === 'notes' ? props.resume.query : '');
+  const [pinQuery, setPinQuery] = useState(
+    props.resume?.group === 'pins' ? props.resume.query : '',
+  );
+  const resumeGroup = useRef<HTMLDetailsElement>(null);
+  const resumeItem = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const group = resumeGroup.current;
+    if (!group) return;
+    group.open = true;
+    const item = resumeItem.current ?? group.querySelector('summary');
+    item?.focus({ preventScroll: true });
+    item?.scrollIntoView({ block: 'nearest' });
+  }, []);
   const pinned = useMemo(() => {
     const byId = new Map(minutes.map((m) => [m.id, m]));
     return pins.flatMap((id) => byId.get(id) ?? []);
   }, [pins, minutes]);
-  const shown = filterMinutes(minutes, query);
-  const shownPins = filterMinutes(pinned, pinQuery);
+  const shown = useMemo(() => searchMaterialText(minutes, turns, query), [minutes, turns, query]);
+  const shownPins = useMemo(
+    () => searchMaterialText(pinned, turns, pinQuery),
+    [pinned, turns, pinQuery],
+  );
   const visible = new Set(pinned.map((m) => m.id));
   const missing = pins.filter((id) => !visible.has(id));
   const allRead =
@@ -255,6 +322,15 @@ export default function PaResources(props: Props) {
     return () => window.removeEventListener('storage', refresh);
   }, [key]);
   const [showCalendar, show] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const inlineOlder =
+    notesOpen &&
+    !!query.trim() &&
+    !shown.length &&
+    props.available &&
+    props.more &&
+    !props.failed &&
+    !props.loading;
   const [selectFrom, setSelectFrom] = useState<'notes' | 'pins'>();
   const origin = useRef<HTMLButtonElement>(null);
   const amount = props.focusDrafts.get(key)?.items.length ?? 0;
@@ -275,13 +351,29 @@ export default function PaResources(props: Props) {
   useEffect(() => {
     if (!selectFrom) origin.current?.focus();
   }, [selectFrom]);
-  function entry(m: (typeof minutes)[number]) {
+  function entry({ minute: m, hit }: (typeof shown)[number], group: MaterialSearch['group']) {
     const added = pins.includes(m.id);
+    const lookup = hit
+      ? { group, query: group === 'pins' ? pinQuery : query, id: m.id }
+      : undefined;
     return (
       <div key={m.id} className="pa-minute">
-        <button type="button" onClick={() => onJump(m.id)} aria-label={'定位原文 ' + m.question}>
-          <strong>{m.question}</strong>
-          {m.excerpt && <span>{m.excerpt}</span>}
+        <button
+          type="button"
+          onClick={() => onJump(m.id, hit, lookup)}
+          aria-label={'定位原文 ' + m.question}
+          ref={props.resume?.group === group && props.resume.id === m.id ? resumeItem : undefined}
+          aria-description={hit && (hit.role === 'user' ? '提问' : '回答') + '中匹配 ' + hit.match}
+        >
+          <strong>{hit?.role === 'user' ? <Passage hit={hit} /> : m.question}</strong>
+          {hit?.role === 'assistant' ? (
+            <span>
+              <Passage hit={hit} />
+            </span>
+          ) : (
+            !hit && m.excerpt && <span>{m.excerpt}</span>
+          )}
+          {hit && <small>{hit.role === 'user' ? '提问' : '回答'} · 定位原句</small>}
         </button>
         <button
           type="button"
@@ -342,7 +434,10 @@ export default function PaResources(props: Props) {
         </summary>
         {showCalendar && <Agenda {...props} />}
       </details>
-      <details>
+      <details
+        ref={props.resume?.group === 'notes' ? resumeGroup : undefined}
+        onToggle={(e) => setNotesOpen(e.currentTarget.open)}
+      >
         <summary>
           <NotebookText />
           对话纪要<small>{minutes.length}</small>
@@ -357,19 +452,27 @@ export default function PaResources(props: Props) {
                 query={query}
                 onChange={setQuery}
                 count={shown.length}
+                complete={allRead}
+                more={inlineOlder}
+                onOlder={props.onOlder}
               />
             )}
-            <div className="pa-material-line">
-              <small>点按定位原文</small>
-              {arrange('notes')}
-            </div>
-            {shown.map(entry)}
+            {(!query.trim() || shown.length > 0 || amount > 0) && (
+              <div className="pa-material-line">
+                <small role="status">
+                  {query.trim() ? '匹配 ' + shown.length + ' 条问答' : '点按定位原文'}
+                </small>
+                {arrange('notes')}
+              </div>
+            )}
+            {shown.map((row) => entry(row, 'notes'))}
           </>
         ) : (
           !props.failed && !props.loading && <p>还没有可整理的对话。</p>
         )}
       </details>
       <details
+        ref={props.resume?.group === 'pins' ? resumeGroup : undefined}
         onToggle={(e) => {
           if (!e.currentTarget.open) {
             if (inFlight.current) stop();
@@ -454,6 +557,8 @@ export default function PaResources(props: Props) {
             query={pinQuery}
             onChange={setPinQuery}
             count={shownPins.length}
+            more={false}
+            complete={allRead && !missing.length}
           />
         )}
         {!missing.length && !!pins.length && progress === 'found' && (
@@ -462,13 +567,15 @@ export default function PaResources(props: Props) {
         {!pinned.length && amount > 0 && !!pins.length && arrange('pins')}
         {!!pinned.length && (
           <div className="pa-material-line">
-            <small>点按定位原文</small>
+            <small role="status">
+              {pinQuery.trim() ? '匹配 ' + shownPins.length + ' 条备忘' : '点按定位原文'}
+            </small>
             {arrange('pins')}
           </div>
         )}
-        {shownPins.map(entry)}
+        {shownPins.map((row) => entry(row, 'pins'))}
       </details>
-      {props.more && !props.failed && (
+      {props.more && !props.failed && !inlineOlder && (
         <button
           className="pa-resource-link"
           type="button"

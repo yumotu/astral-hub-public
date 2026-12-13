@@ -8,6 +8,7 @@ import type { FindHit } from './pa-transcript';
 type Pointer = Pick<PaActivity, 'id' | 'target'>;
 type Place = { top: number; position: ChatPosition | null; atEnd: boolean };
 type Jump = Pointer & { hit?: FindHit };
+type BackTarget = { label: string; open: () => void };
 
 // A visit is one detour, even if the reader follows several links. Keep no
 // previous transcript or search history when leaving this conversation.
@@ -22,6 +23,7 @@ export function usePaReading(
   const [place, setPlace] = useState<Place>();
   const [problem, setProblem] = useState('');
   const returnPending = useRef<Place | null>(null);
+  const backTarget = useRef<BackTarget | undefined>(undefined);
 
   function forget() {
     setHit(undefined);
@@ -29,12 +31,14 @@ export function usePaReading(
     setProblem('');
     setJump(undefined);
     returnPending.current = null;
+    backTarget.current = undefined;
   }
   useLayoutEffect(forget, [scope]);
 
-  function locate(pointer: Pointer, match?: FindHit) {
+  function locate(pointer: Pointer, match?: FindHit, origin?: BackTarget) {
     const box = viewport.current;
     if (!box) return;
+    backTarget.current = origin;
     if (!place)
       setPlace({
         top: box.scrollTop,
@@ -52,6 +56,9 @@ export function usePaReading(
     setHit(undefined);
     setPlace(undefined);
     setProblem('');
+    const back = backTarget.current;
+    backTarget.current = undefined;
+    back?.open();
   }
   useBackLayer(!!place, restore, 72);
   useLayoutEffect(() => {
@@ -93,7 +100,9 @@ export function usePaReading(
     return (
       <>
         {text.slice(0, hit.start)}
-        <mark data-pa-hit="">{hit.match}</mark>
+        <mark data-pa-hit="" data-short={hit.match.length <= 10 ? '' : undefined}>
+          {hit.match}
+        </mark>
         {text.slice(hit.end)}
       </>
     );
@@ -104,7 +113,7 @@ export function usePaReading(
       {problem && <span role="status">{problem}</span>}
       <button type="button" onClick={restore}>
         <Undo2 size={16} strokeWidth={1.75} aria-hidden />
-        回到刚才
+        {backTarget.current?.label ?? '回到刚才'}
       </button>
     </div>
   );

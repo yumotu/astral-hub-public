@@ -1,16 +1,50 @@
 import type { PiTurn } from './types.ts';
 import type { ChatFile } from './chat-file-transport.ts';
 import type { PiHistory } from './pi-history.ts';
+import { findTranscript, type FindHit } from './pa-transcript.ts';
 
 type Minute = ReturnType<typeof materialIndex>['minutes'][number];
+export type MaterialSearch = { group: 'notes' | 'pins'; query: string; id: string };
+const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 export function filterMinutes(rows: Minute[], search: string) {
-  const fold = (s: string) => s.normalize('NFKC').toLowerCase();
   const tokens = fold(search).trim().split(/\s+/u).filter(Boolean);
   if (!tokens.length) return rows;
   return rows.filter((m) => {
     const haystack = fold(m.question + '\n' + m.excerpt);
     return tokens.every((s) => haystack.includes(s));
   });
+}
+
+// Only the drawer can jump to an exact passage. Keep scheduling, bookmarks
+// and stored drafts based on the original minute, never the search snippet.
+export function searchMaterialText(
+  rows: readonly Minute[],
+  turns: readonly PiTurn[],
+  search: string,
+): { minute: Minute; hit?: FindHit }[] {
+  const words = fold(search).split(/\s+/u).filter(Boolean);
+  if (!words.length) return rows.map((minute) => ({ minute }));
+  const sources = new Map(turns.map((turn) => [turn.id, turn]));
+  const results: { minute: Minute; hit?: FindHit }[] = [];
+  for (const minute of rows) {
+    const source = sources.get(minute.id);
+    if (!source) continue;
+    const question = fold(source.input ?? '');
+    const inAnswer = words.filter((word) => !question.includes(word));
+    const role = inAnswer.length ? 'assistant' : 'user';
+    const text = (inAnswer.length ? source.output : source.input) ?? '';
+    if (inAnswer.length) {
+      const answer = fold(text);
+      if (!inAnswer.every((word) => answer.includes(word))) continue;
+    }
+    const { hits } = findTranscript(
+      [{ id: minute.id, role, text, createdAt: minute.createdAt }],
+      inAnswer[0] ?? words[0],
+      1,
+    );
+    if (hits[0]) results.push({ minute, hit: hits[0] });
+  }
+  return results;
 }
 
 // Follow only the server's cursor. A task snapshot can already include a

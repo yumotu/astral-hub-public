@@ -83,6 +83,7 @@ async function check(width, height, theme) {
     makeTurn(main, i + 1, [original, map][i] ?? (i === 51 ? kit : '观察 ' + i)),
   );
   const twin = makeTurn(other, 1, original);
+  turns[0].output = '建议沿河走。集合点旁有旧码头。';
   const switchTo = async (room) => {
     await button('星屿，查看活动', root).click();
     await button('切换会话', root).click();
@@ -164,7 +165,26 @@ async function check(width, height, theme) {
     await page.goto(app.server);
     await switchTo(main);
     await open();
+    const find = drawer.getByRole('searchbox', { name: '查找已加载的纪要' });
+    await find.fill('旧码头');
+    await drawer.getByText('已加载的问答中没有匹配。').waitFor();
+    assert.equal(await drawer.getByRole('button', { name: /更早的资料/ }).count(), 1);
+    assert.equal(older, 0);
+    await shot('search-empty');
     await button('加载更早的资料').click();
+    const hit = button('定位原文 ' + original);
+    await hit.locator('mark').waitFor();
+    assert.equal(await find.inputValue(), '旧码头');
+    assert.equal(older, 1);
+    await shot('search-older');
+    await hit.click();
+    const phrase = root.locator('.pa-stream [data-turn="' + turns[0].id + '"] mark[data-pa-hit]');
+    await phrase.waitFor();
+    assert.equal(await phrase.innerText(), '旧码头');
+    await button('回到查找结果', root).click();
+    await hit.waitFor();
+    assert.equal(await find.inputValue(), '旧码头');
+    await button('清空查找').click();
     await button('记为重点备忘 ' + original).click();
     await button('安排时间').click();
     await pick(original).check();

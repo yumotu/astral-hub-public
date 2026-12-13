@@ -40,6 +40,7 @@ async function exercise(width, height, theme) {
             delta('河岸记录');
             const timer = setTimeout(
               () => {
+                if (question === '西岸的桥在哪里') delta('。建议沿河慢走。拐弯处有一座鱼尾桥。');
                 delta(' · 已整理第 ' + inputs.length + ' 次提问', 'stop');
                 c.enqueue(encoder.encode('data: [DONE]\n\n'));
                 c.close();
@@ -254,6 +255,37 @@ async function exercise(width, height, theme) {
       .waitFor();
     assert.equal(inputs.length, 4);
     await shot('minutes');
+    for (const prompt of ['西岸的桥在哪里', '沿岸的风景怎么样', '从哪里返程']) {
+      const next = inputs.length + 1;
+      await say(prompt);
+      await stream
+        .getByText(new RegExp('已整理第 ' + next + ' 次提问'))
+        .first()
+        .waitFor();
+    }
+    await page.reload();
+    await stream
+      .getByText(/已整理第 7 次提问/)
+      .first()
+      .waitFor();
+    const sent = posts.length;
+    await field.fill('这段话还没写完');
+    await button('打开对话资料').click();
+    await materials.locator('summary').filter({ hasText: '对话纪要' }).click();
+    const search = materials.getByRole('searchbox', { name: '查找已加载的纪要' });
+    await search.fill('鱼尾桥');
+    await button('定位原文 西岸的桥在哪里', materials).click();
+    await stream.locator('mark[data-pa-hit]').filter({ hasText: '鱼尾桥' }).waitFor();
+    await button('回到查找结果').click();
+    await search.waitFor();
+    assert.equal(await search.inputValue(), '鱼尾桥');
+    await shot('lookup');
+    await page.keyboard.press('Escape');
+    await materials.waitFor({ state: 'hidden' });
+    assert.equal(await field.inputValue(), '这段话还没写完');
+    await field.fill('');
+    assert.equal(inputs.length, 7);
+    assert.equal(posts.length, sent);
     await openPaTool(pa, '切换会话');
     await button(/^新建对话/, pa.getByRole('dialog', { name: '会话', exact: true })).click();
     await field.waitFor();
@@ -265,7 +297,7 @@ async function exercise(width, height, theme) {
       [],
     );
     assert.deepEqual(errors, []);
-    results.push({ width, height, theme, posts, models: inputs.length, errors });
+    results.push({ width, height, theme, posts, models: inputs.length, lookup: true, errors });
   } catch (error) {
     await page.screenshot({ path: join(out, width + '-failed.png') });
     console.error({

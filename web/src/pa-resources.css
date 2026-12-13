@@ -1,4 +1,5 @@
 .pa-page .pa-sheet.pa-resources-panel {
+  scroll-padding-block: calc(74px + env(safe-area-inset-top)) 8px;
   position: fixed;
   inset: 0 0 0 auto;
   margin: 0;
@@ -134,6 +135,34 @@
 .pa-minute strong {
   font-weight: 550;
 }
+.pa-minute :is(strong, span):has(mark) {
+  display: block;
+  overflow: visible;
+}
+.pa-minute mark,
+.pa-conversation .pa-stream mark[data-pa-hit] {
+  /* Some fallback fonts paint combining accents past the last advance. */
+  padding-inline: 0.15em 0.45em;
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  color: var(--text);
+  background: color-mix(in srgb, var(--pa-confirm) 32%, var(--surface-content));
+  border-radius: var(--radius-xs);
+}
+.pa-minute mark[data-short],
+.pa-conversation .pa-stream mark[data-pa-hit][data-short] {
+  display: inline-block;
+  max-width: 100%;
+  box-sizing: border-box;
+  line-height: 1.35;
+}
+.pa-minute button > small {
+  display: block;
+  color: var(--accent);
+  margin: 4px 0 0;
+  font-size: 12px;
+}
 .pa-minute span {
   color: var(--text-secondary);
   margin-top: 4px;
@@ -176,11 +205,12 @@
 .pa-material-find:has(input:focus) input:focus {
   outline: none;
 }
-.pa-material-find input[type='search'] {
+.pa-resources .pa-material-find input[type='search'] {
   font-size: 16px;
   flex: 1;
   min-width: 0;
   min-height: 44px;
+  appearance: none;
   background: transparent;
   padding: 0;
   border: none;
