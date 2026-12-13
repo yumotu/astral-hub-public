@@ -19,8 +19,9 @@ async function performCompletion(config, messages, json = false, limits = {}) {
         max_tokens: limits.maxTokens
           ? Math.min(16384, Math.max(32, limits.maxTokens))
           : Math.min(3000, Math.max(32, config.maxTokens || 3000)),
-        thinking: { type: 'disabled' },
-        stream: false,
+        thinking: { type: limits.thinkingLevel === 'high' ? 'enabled' : 'disabled' },
+        stream: !!limits.onDelta,
+        ...(limits.onDelta ? { stream_options: { include_usage: true } } : {}),
         ...(json ? { response_format: { type: 'json_object' } } : {}),
       }),
       signal: limits.signal
@@ -51,6 +52,12 @@ async function performCompletion(config, messages, json = false, limits = {}) {
         429: 'DeepSeek 请求繁忙，请稍后重试。',
       }[response.status] || 'DeepSeek 服务暂时不可用，请稍后重试。';
     throw Object.assign(new Error(msg), { status: 502 });
+  }
+  // Some compatible endpoints always return one JSON object. Keep that path
+  // and its finish_reason / usage checks even when streaming was requested.
+  if (limits.onDelta && /^text\/event-stream\b/i.test(response.headers?.get?.('content-type') || '')) {
+    const { readCompletionStream } = await import('./completion-stream.mjs');
+    return readCompletionStream(response.body, limits);
   }
   let result;
   try {

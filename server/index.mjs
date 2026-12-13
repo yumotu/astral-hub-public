@@ -14,6 +14,7 @@ import { createStore } from './store.mjs';
 import { createUsage } from './usage.mjs';
 import { createExplore, isExplorePath } from './explore.mjs';
 import { createPaEngine } from './pa-engine.mjs';
+import { createPaChat } from './pa-chat.mjs';
 import { createUnifiedConversations, conversationCreateSchema } from './unified-conversations.mjs';
 import { unifiedAdapters } from './unified-adapters.mjs';
 import { createProjectManagement } from './project-management.mjs';
@@ -597,6 +598,13 @@ export async function createApp(options = {}) {
       activeAI--;
     }
   }
+  const paChat = createPaChat(store.db, {
+    now: options.now,
+    files: community.chatFiles,
+    complete: config.apiKey
+      ? (messages, limits) => runAI(() => completion(config, messages, false, limits), limits)
+      : null,
+  });
   const paEngine = createPaEngine(store.db, {
     now: options.now,
     agenda: personalAgenda,
@@ -832,6 +840,7 @@ export async function createApp(options = {}) {
             owner: actor?.id || owner,
             source: url.pathname.replace(/^\/api\//, ''),
           });
+          if (await paChat.handle(req, url, res, json, actor, body)) return;
           if (await paEngine.handle(req, url, json, actor, body)) return;
           if (await unifiedHandle(req, url, json, actor)) return;
           if (await dshRemote.handle(req, url, json, actor, res)) return;
@@ -1035,6 +1044,7 @@ export async function createApp(options = {}) {
     }),
   );
   server.on('close', () => {
+    paChat.close();
     paEngine.close();
     superagentComputer.close();
     superagentDph.close();
