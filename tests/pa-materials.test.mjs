@@ -5,6 +5,8 @@ import {
   materialIndex,
   readPins,
   filterMinutes,
+  filterMaterialFiles,
+  fileTextHit,
   searchMaterialText,
   findPinnedPages,
   removeUnavailablePins,
@@ -14,6 +16,50 @@ function inventory() {
   const entries = new Map();
   return { getItem: (k) => entries.get(k) ?? null, setItem: (k, v) => entries.set(k, v) };
 }
+test('资料查找限定同一份文件的名称和关联提问，保留原始来源与同名编号', () => {
+  const a = { id: 'first', name: '观测记录.pdf', text: '不读正文' };
+  const b = { id: 'second', name: '观测记录.ＰＤＦ' };
+  const { files } = materialIndex([
+    { id: 'old', input: '清晨 Ｃａｆｅ́ 集合', attachments: [a] },
+    {
+      id: 'new',
+      input: '河边'.repeat(60) + '水鸟',
+      output: '不搜索答复',
+      artifacts: [b],
+      supplements: [{ input: '夜间补充', attachments: [{ id: 'note', name: '备注.txt' }] }],
+    },
+  ]);
+  const find = (q, src = 'all') => filterMaterialFiles(files, q, src);
+  assert.deepEqual(find('  '), files);
+  assert.deepEqual(find('观测　PDF'), [files[0], files[2]]);
+  assert.deepEqual(find('pdf 水鸟', 'reply'), [files[0]]);
+  assert.deepEqual(find('夜间 备', 'supplement'), [files[1]]);
+  const [item] = find('café .pdf', 'upload');
+  assert.equal(item, files[2]);
+  assert.equal(item.duplicate, 2);
+  assert.equal(item.turn, 'old');
+  assert.equal(fileTextHit(item, 'pdf café', 'topic').match, 'Ｃａｆｅ́');
+  assert.equal(fileTextHit(files[0], 'PDF 水鸟', 'name').match, 'ＰＤＦ');
+  assert.equal(fileTextHit(files[0], 'PDF 水鸟', 'topic').match, '水鸟');
+  assert.equal(fileTextHit(files[0], 'PDF', 'topic'), undefined);
+  for (const q of ['水鸟 清晨', '备注 河边', '不读正文', '不搜索答复', 'first', 'server'])
+    assert.deepEqual(find(q), []);
+  assert.deepEqual(find('水鸟', 'upload'), []);
+  assert.deepEqual(find('', 'obsolete'), []);
+});
+
+test('文件筛选没有命中时不能回退其他来源，加载更早资料后只增加匹配项', () => {
+  const page = { id: 'live', artifacts: [{ id: 'r', name: '报告.txt' }] };
+  const first = materialIndex([page]).files;
+  const second = materialIndex([
+    { id: 'prior', attachments: [{ id: 'u', name: '报告.txt' }] },
+    page,
+  ]).files;
+  assert.deepEqual(filterMaterialFiles(first, '报告', 'upload'), []);
+  assert.deepEqual(filterMaterialFiles(second, '报告', 'upload'), [second[1]]);
+  assert.equal(filterMaterialFiles(second, '', 'reply')[0].duplicate, 1);
+  assert.deepEqual(filterMaterialFiles([], '', 'reply'), []);
+});
 test('Files are deduplicated per transport, and minutes keep their exact source', () => {
   const file = { id: '1', name: '文献.pdf' };
   const turns = [

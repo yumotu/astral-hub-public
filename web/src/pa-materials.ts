@@ -6,7 +6,14 @@ import { findTranscript, type FindHit } from './pa-transcript.ts';
 type Minute = ReturnType<typeof materialIndex>['minutes'][number];
 export type MaterialSearch =
   | { group: 'notes' | 'pins'; query: string; id: string }
-  | { group: 'files'; id: string; turn: string; kind: MaterialFile['kind']; offset: number };
+  | {
+      group: 'files';
+      id: string;
+      turn: string;
+      kind: MaterialFile['kind'];
+      offset: number;
+      filter?: { query: string; source: FileSource };
+    };
 const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 export function filterMinutes(rows: Minute[], search: string) {
   const tokens = fold(search).trim().split(/\s+/u).filter(Boolean);
@@ -84,6 +91,42 @@ type MaterialFile = {
   position?: number;
   duplicate?: number;
 };
+export type FileSource = 'all' | MaterialFile['kind'];
+
+// Keep the identity, attachment position and duplicate number assigned to the
+// whole conversation. A match never needs to open, fetch or parse a file.
+export function filterMaterialFiles(
+  rows: readonly MaterialFile[],
+  query: string,
+  source: FileSource,
+) {
+  const tokens = fold(query).split(/\s+/u).filter(Boolean);
+  if (!tokens.length && source === 'all') return rows;
+  return rows.filter((row) => {
+    if (source !== 'all' && row.kind !== source) return false;
+    if (!tokens.length) return true;
+    const label = fold(row.file.name + '\n' + row.topic);
+    return tokens.every((token) => label.includes(token));
+  });
+}
+
+// A result can depend on a word well beyond the one-line origin preview.
+// Show that word in its original spelling, also for NFKC-equivalent queries.
+export function fileTextHit(row: MaterialFile, query: string, field: 'name' | 'topic') {
+  const original = field === 'name' ? row.file.name : row.topic;
+  if (!original || !query.trim()) return;
+  const text = fold(original);
+  const token = fold(query)
+    .split(/\s+/u)
+    .find((word) => word && text.includes(word));
+  if (!token) return;
+  return findTranscript(
+    [{ id: row.turn, role: 'user', text: original, createdAt: row.createdAt }],
+    token,
+    1,
+  ).hits[0];
+}
+
 export function materialIndex(turns: readonly PiTurn[]) {
   const attachments = new Map<string, MaterialFile>();
   // Newest messages first. Within each message keep the on-screen attachment

@@ -58,11 +58,15 @@ async function verify(width, height, theme) {
   turns[1].attachments = [file];
   turns[2].artifacts = [file];
   const otherFile = { ...file, id: randomUUID() };
-  const longName = { ...file, id: randomUUID(), name: '附加文件'.repeat(18) + '.md' };
+  const longName = { ...file, id: randomUUID(), name: '附加文件'.repeat(18) + '北岸终稿.md' };
   const twin = { ...file, id: randomUUID() };
   turns[3].attachments = [otherFile, twin];
   turns[4].supplements = [
-    { id: randomUUID(), input: '补充的现场照片说明', attachments: [longName] },
+    {
+      id: randomUUID(),
+      input: '补充的现场照片说明' + '沿着河岸走。'.repeat(14) + '第二处浅滩',
+      attachments: [longName],
+    },
   ];
   const reads = [];
   turns[3].output =
@@ -87,6 +91,7 @@ async function verify(width, height, theme) {
     seq: 1,
     input: '最早的一次观察',
     output: '建议用 v1.2.3。',
+    attachments: [{ ...file, id: randomUUID(), name: '旧版封面.png' }],
     createdAt: now,
   };
   const root = page.locator('.pa-conversation');
@@ -259,6 +264,105 @@ async function verify(width, height, theme) {
     );
     assert.deepEqual(reads, []);
     await shot('file-sources');
+    const fileQuery = drawer.getByRole('searchbox', { name: '查找文件名或关联提问' });
+    const source = drawer.getByRole('combobox', { name: '文件来源' });
+    const startFind = button('查找文件', drawer);
+    await startFind.click();
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute('aria-label') === '查找文件名或关联提问',
+    );
+    assert.deepEqual(await source.locator('option').allTextContents(), [
+      '全部来源',
+      '我上传的',
+      '星屿回复',
+      '我的补充',
+    ]);
+    await fileQuery.fill('观测　.MD');
+    await source.selectOption('supplement');
+    await drawer.getByText('已加载的文件中没有匹配。').waitFor();
+    assert.equal(await sources.count(), 0);
+    assert.equal(await source.inputValue(), 'supplement');
+    await shot('file-empty');
+    await fileQuery.fill('照片　.md');
+    assert.equal(await sources.count(), 1);
+    assert.match(await sources.innerText(), /现场照片说明/);
+    await fileQuery.fill('北岸 浅滩');
+    const nameLine = drawer.locator('.chat-file-name');
+    assert.equal(await nameLine.locator('mark').textContent(), '北岸');
+    assert.ok(
+      await nameLine.evaluate(
+        (el) =>
+          el.textContent.endsWith('.md') &&
+          el.scrollWidth <= el.clientWidth + 1 &&
+          el.clientHeight <= 66,
+      ),
+    );
+    assert.equal(await sources.locator('mark').textContent(), '浅滩');
+    assert.ok(
+      await sources.locator('mark').evaluate((el) => {
+        const r = el.getBoundingClientRect(),
+          b = el.closest('span').getBoundingClientRect();
+        return r.right <= b.right + 1 && r.bottom <= b.bottom + 1;
+      }),
+    );
+    await shot('file-deep-match');
+    await button('重置筛选', drawer).click();
+    assert.equal(await source.inputValue(), 'all');
+    assert.equal(await fileQuery.inputValue(), '');
+    assert.equal(await sources.count(), 4);
+    await source.selectOption('upload');
+    await fileQuery.fill('４   观测');
+    assert.equal(await sources.count(), 2);
+    assert.deepEqual(await drawer.locator('.chat-file-copy').allTextContents(), [
+      '同名 1',
+      '同名 2',
+    ]);
+    if (width === 320) await page.setViewportSize({ width, height: 390 });
+    await page.waitForFunction(() => {
+      const field = document.querySelector('.pa-file-filters input');
+      const dialog = field.closest('dialog');
+      return (
+        field.getBoundingClientRect().top >=
+          dialog.querySelector('header').getBoundingClientRect().bottom - 1 &&
+        dialog.querySelector('.pa-file-source').getBoundingClientRect().bottom <=
+          dialog.getBoundingClientRect().bottom + 1
+      );
+    });
+    assert.ok(
+      await source.evaluate((el) => {
+        const style = getComputedStyle(el);
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.font = style.fontSize + ' ' + style.fontFamily;
+        const available =
+          el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return (
+          parseFloat(style.fontSize) >= 16 &&
+          el.clientHeight >= 42 &&
+          Array.from(el.options).every((o) => ctx.measureText(o.textContent).width <= available)
+        );
+      }),
+    );
+    await shot('file-filtered');
+    if (width === 320) await page.setViewportSize({ width, height });
+    await sources.nth(1).click();
+    await stream
+      .locator('[data-chat-file="server:' + twin.id + '"] .chat-file-preview:focus')
+      .waitFor();
+    await button('回到文件').click();
+    await sources.nth(1).waitFor();
+    assert.equal(await source.inputValue(), 'upload');
+    assert.equal(await fileQuery.inputValue(), '４   观测');
+    assert.ok(await sources.nth(1).evaluate((el) => el === document.activeElement));
+    await shot('file-return');
+    await fileQuery.focus();
+    await page.keyboard.press('Escape');
+    assert.equal(await fileQuery.inputValue(), '');
+    assert.equal(await source.inputValue(), 'upload');
+    await page.keyboard.press('Escape');
+    assert.ok(await startFind.evaluate((el) => el === document.activeElement));
+    assert.equal(await sources.count(), 4);
+    assert.deepEqual(reads, []);
+    assert.equal(older, 0);
     await originals.last().click();
     const preview = drawer.getByRole('dialog', { name: '观测记录.md' });
     await preview.getByText('暂时未能读取附件').waitFor();
@@ -429,6 +533,15 @@ async function verify(width, height, theme) {
     await drawer.getByText('建议用 v1.2.3。').waitFor({ state: 'attached' });
     assert.equal(older, 2);
     assert.match(await summary('对话纪要').innerText(), /51/);
+    await summary('文件').click();
+    await startFind.click();
+    await fileQuery.fill('封面');
+    assert.equal(await sources.count(), 1);
+    await drawer.locator('.pa-file-item .kind-image').waitFor();
+    assert.equal(await drawer.locator('.pa-file-item .chat-file-thumbnail').count(), 0);
+    await fileQuery.fill('仅在更早页查找的不存在文件');
+    await drawer.getByText('已查至最早，没有匹配的文件。').waitFor();
+    await summary('文件').click();
     await summary('对话纪要').click();
     await search.fill('１.２.３');
     assert.deepEqual(
@@ -542,6 +655,7 @@ async function verify(width, height, theme) {
       method: phone ? 'touch' : 'button',
       exactPassage: true,
       fileSources: true,
+      fileLookup: true,
       calendar,
       older,
       emptyReads,

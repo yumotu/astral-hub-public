@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   History,
   Bookmark,
@@ -7,6 +7,7 @@ import {
   MessageSquare,
   NotebookText,
   ChevronRight,
+  ChevronDown,
   Search,
   X,
 } from 'lucide-react';
@@ -17,12 +18,15 @@ import { ChatFiles } from './ChatFiles';
 import { PaMaterialAgenda } from './PaMaterialAgenda';
 import { PaMaterialFocus, type FocusProps } from './PaMaterialFocus';
 import {
+  filterMaterialFiles,
+  fileTextHit,
   materialIndex,
   markPin,
   readPins,
   removeUnavailablePins,
   searchMaterialText,
   type MaterialSearch,
+  type FileSource,
 } from './pa-materials';
 import type { FindHit } from './pa-transcript';
 import type { ExcerptSelection } from './pa-excerpts';
@@ -37,24 +41,21 @@ const fileTime = new Intl.DateTimeFormat('zh-CN', {
   hourCycle: 'h23',
 });
 const fileKinds = { upload: '我上传的', reply: '星屿回复', supplement: '我的补充' };
-function LocalFind({
-  label,
-  query,
-  onChange,
-  count,
-  more,
-  onOlder,
-  complete,
-}: {
+type SearchProps = {
   label: string;
   query: string;
   onChange: (s: string) => void;
-  count: number;
-  more: boolean;
-  complete: boolean;
-  onOlder?: () => void;
+};
+function SearchInput({
+  label,
+  query,
+  onChange,
+  fileField,
+}: SearchProps & {
+  fileField?: RefObject<HTMLInputElement | null>;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const own = useRef<HTMLInputElement>(null);
+  const input = fileField ?? own;
   useEffect(() => {
     const el = input.current;
     const drawer = el?.closest('dialog');
@@ -65,7 +66,10 @@ function LocalFind({
       const top = header.getBoundingClientRect().bottom + 8;
       const bottom = drawer.getBoundingClientRect().bottom - 8;
       const field = el.getBoundingClientRect();
-      const result = el.closest('details')?.querySelector('.pa-minute')?.getBoundingClientRect();
+      const result = el
+        .closest('details')
+        ?.querySelector(fileField ? '.pa-file-item' : '.pa-minute')
+        ?.getBoundingClientRect();
       const last =
         result && result.bottom - field.top < bottom - top ? result.bottom : field.bottom;
       if (field.top < top) drawer.scrollTop += field.top - top;
@@ -80,33 +84,61 @@ function LocalFind({
     };
   }, []);
   return (
+    <div className="pa-material-find">
+      <Search size={16} aria-hidden />
+      <input
+        ref={input}
+        type="search"
+        enterKeyHint="search"
+        aria-label={label}
+        placeholder={fileField ? '文件名或提问' : label}
+        value={query}
+        autoComplete="off"
+        maxLength={120}
+        onKeyDown={
+          fileField
+            ? (e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                }
+              }
+            : undefined
+        }
+        onChange={(e) => onChange(e.currentTarget.value)}
+      />
+      {query && (
+        <button
+          type="button"
+          aria-label={fileField ? '清空文件关键词' : '清空查找'}
+          onClick={() => {
+            onChange('');
+            input.current?.focus();
+          }}
+        >
+          <X size={16} aria-hidden />
+        </button>
+      )}
+    </div>
+  );
+}
+function LocalFind({
+  label,
+  query,
+  onChange,
+  count,
+  more,
+  onOlder,
+  complete,
+}: SearchProps & {
+  count: number;
+  more: boolean;
+  complete: boolean;
+  onOlder?: () => void;
+}) {
+  return (
     <>
-      <div className="pa-material-find">
-        <Search size={16} aria-hidden />
-        <input
-          ref={input}
-          type="search"
-          enterKeyHint="search"
-          aria-label={label}
-          placeholder={label}
-          value={query}
-          autoComplete="off"
-          maxLength={120}
-          onChange={(e) => onChange(e.currentTarget.value)}
-        />
-        {query && (
-          <button
-            type="button"
-            aria-label="清空查找"
-            onClick={() => {
-              onChange('');
-              input.current?.focus();
-            }}
-          >
-            <X size={16} aria-hidden />
-          </button>
-        )}
-      </div>
+      <SearchInput label={label} query={query} onChange={onChange} />
       {query.trim() && !count && (
         <>
           <p role="status">{complete ? '已查至最早，没有匹配。' : '已加载的问答中没有匹配。'}</p>
@@ -166,6 +198,25 @@ export default function PaResources(props: Props) {
     }
   });
   const [warning, setWarning] = useState('');
+  const [filter, setFilter] = useState<{ query: string; source: FileSource } | undefined>(
+    props.resume?.group === 'files' ? props.resume.filter : undefined,
+  );
+  const fileField = useRef<HTMLInputElement>(null);
+  const findFiles = useRef<HTMLButtonElement>(null);
+  const fileControls = useId();
+  const filtered = useMemo(
+    () => (filter ? filterMaterialFiles(files, filter.query, filter.source) : files),
+    [files, filter],
+  );
+  function resetFiles(close = false) {
+    if (close) {
+      setFilter(undefined);
+      findFiles.current?.focus();
+    } else {
+      setFilter({ query: '', source: 'all' });
+      fileField.current?.focus();
+    }
+  }
   const [progress, setProgress] = useState<
     'reading' | 'failed' | 'limit' | 'stopped' | 'end' | 'found'
   >();
@@ -361,66 +412,171 @@ export default function PaResources(props: Props) {
       )}
       {props.loading && progress !== 'reading' && <p role="status">正在读取对话资料…</p>}
       {warning && <p role="status">{warning}</p>}
-      <details ref={props.resume?.group === 'files' ? resumeGroup : undefined}>
+      <details
+        className="pa-file-section"
+        ref={props.resume?.group === 'files' ? resumeGroup : undefined}
+        onToggle={(e) => {
+          if (!e.currentTarget.open) setFilter(undefined);
+        }}
+        onKeyDown={(e) => {
+          if (
+            !filter ||
+            e.key !== 'Escape' ||
+            e.nativeEvent.isComposing ||
+            (e.target as Element).closest('dialog') !== e.currentTarget.closest('dialog')
+          )
+            return;
+          e.preventDefault();
+          if (filter.query) {
+            setFilter({ ...filter, query: '' });
+            fileField.current?.focus();
+          } else resetFiles(true);
+        }}
+      >
         <summary>
           <Files />
           文件<small>{files.length}</small>
           <ChevronRight />
         </summary>
-        {files.length && conversation
-          ? files.map(({ id, turn, file, kind, topic, createdAt, duplicate, position }) => {
-              const date = Number.isFinite(Date.parse(createdAt))
-                ? fileTime.format(new Date(createdAt))
-                : '';
-              const meta = [date, duplicate && '同名 ' + duplicate].filter(Boolean).join(' · ');
-              const excerpt =
-                topic.length > 48
-                  ? topic.slice(0, 48).replace(/[\ud800-\udbff]$/u, '') + '…'
-                  : topic;
-              const source = [fileKinds[kind], position && '附件 ' + position, excerpt]
-                .filter(Boolean)
-                .join(' · ');
-              const label = [source, meta].filter(Boolean).join('，');
-              const returning =
-                props.resume?.group === 'files' &&
-                props.resume.id === id &&
-                props.resume.turn === turn &&
-                props.resume.kind === kind;
-              return (
-                <div className="pa-file-item" key={id}>
-                  <ChatFiles
-                    settings={settings}
-                    conversation={conversation}
-                    files={[file]}
-                    context={{ label, meta: date || '点击预览', duplicate }}
-                  />
-                  {turn ? (
-                    <button
-                      type="button"
-                      className="pa-file-source"
-                      ref={returning ? resumeItem : undefined}
-                      aria-label={'定位原消息，' + file.name + '，' + label}
-                      onClick={(e) =>
-                        onJump(turn, undefined, {
-                          group: 'files',
-                          id,
-                          turn,
-                          kind,
-                          offset: e.currentTarget.closest('dialog')?.scrollTop ?? 0,
-                        })
-                      }
-                    >
-                      <MessageSquare size={15} aria-hidden />
-                      <span>{source}</span>
-                      <ChevronRight size={15} aria-hidden />
-                    </button>
-                  ) : (
-                    <p>来源不完整，无法定位。</p>
-                  )}
+        {conversation && (!!files.length || !!filter) && (
+          <button
+            type="button"
+            ref={findFiles}
+            aria-label={filter ? '收起并重置文件查找' : '查找文件'}
+            aria-expanded={!!filter}
+            aria-controls={fileControls}
+            className="pa-file-toggle"
+            onClick={() => {
+              if (filter) return resetFiles(true);
+              resetFiles();
+              requestAnimationFrame(() => fileField.current?.focus());
+            }}
+          >
+            {filter ? <X size={18} aria-hidden /> : <Search size={18} aria-hidden />}
+          </button>
+        )}
+        <div id={fileControls} hidden={!filter}>
+          {filter && (
+            <>
+              <div className="pa-file-filters">
+                <SearchInput
+                  label="查找文件名或关联提问"
+                  query={filter.query}
+                  fileField={fileField}
+                  onChange={(query) => setFilter({ ...filter, query })}
+                />
+                <div className="pa-file-selection">
+                  <select
+                    aria-label="文件来源"
+                    value={filter.source}
+                    onChange={(e) =>
+                      setFilter({ ...filter, source: e.currentTarget.value as FileSource })
+                    }
+                  >
+                    <option value="all">全部来源</option>
+                    {Object.entries(fileKinds).map(([value, name]) => (
+                      <option key={value} value={value}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown aria-hidden size={16} />
                 </div>
-              );
-            })
-          : !props.failed && !props.loading && <p>已加载的消息中没有文件。</p>}
+              </div>
+              <div className="pa-file-matches">
+                <small role="status">
+                  匹配 {filtered.length} / {files.length} 份文件
+                </small>
+                {(filter.query || filter.source !== 'all') && (
+                  <button className="pa-resource-link" type="button" onClick={() => resetFiles()}>
+                    重置筛选
+                  </button>
+                )}
+              </div>
+              {!filtered.length && (
+                <p>{allRead ? '已查至最早，没有匹配的文件。' : '已加载的文件中没有匹配。'}</p>
+              )}
+            </>
+          )}
+        </div>
+        {conversation &&
+          filtered.map((row) => {
+            const { id, turn, file, kind, topic, createdAt, duplicate, position } = row;
+            const date = Number.isFinite(Date.parse(createdAt))
+              ? fileTime.format(new Date(createdAt))
+              : '';
+            const meta = [date, duplicate && '同名 ' + duplicate].filter(Boolean).join(' · ');
+            const excerpt =
+              topic.length > 48 ? topic.slice(0, 48).replace(/[\ud800-\udbff]$/u, '') + '…' : topic;
+            const hit = filter && fileTextHit(row, filter.query, 'topic');
+            const nameHit = filter && fileTextHit(row, filter.query, 'name');
+            const origin = [fileKinds[kind], position && '附件 ' + position]
+              .filter(Boolean)
+              .join(' · ');
+            const source = [origin, excerpt].filter(Boolean).join(' · ');
+            const label = [source, meta].filter(Boolean).join('，');
+            const returning =
+              props.resume?.group === 'files' &&
+              props.resume.id === id &&
+              props.resume.turn === turn &&
+              props.resume.kind === kind;
+            return (
+              <div className="pa-file-item" key={id}>
+                <ChatFiles
+                  thumbnails={false}
+                  settings={settings}
+                  conversation={conversation}
+                  files={[file]}
+                  context={{ label, meta: date || '点击预览', duplicate, nameHit }}
+                />
+                {turn ? (
+                  <button
+                    type="button"
+                    className="pa-file-source"
+                    ref={returning ? resumeItem : undefined}
+                    aria-label={'定位原消息，' + file.name + '，' + label}
+                    onClick={(e) =>
+                      onJump(turn, undefined, {
+                        group: 'files',
+                        filter,
+                        id,
+                        turn,
+                        kind,
+                        offset: e.currentTarget.closest('dialog')?.scrollTop ?? 0,
+                      })
+                    }
+                  >
+                    <MessageSquare size={15} aria-hidden />
+                    <span>
+                      {hit ? (
+                        <>
+                          {origin} · <Passage hit={hit} />
+                        </>
+                      ) : (
+                        source
+                      )}
+                    </span>
+                    <ChevronRight size={15} aria-hidden />
+                  </button>
+                ) : (
+                  <p>来源不完整，无法定位。</p>
+                )}
+              </div>
+            );
+          })}
+        {!filter && !files.length && !props.failed && !props.loading && (
+          <p>已加载的消息中没有文件。</p>
+        )}
+        {filter && props.more && !props.failed && props.available && (
+          <button
+            className="pa-resource-link"
+            type="button"
+            disabled={props.loading}
+            onClick={props.onOlder}
+          >
+            {props.loading ? '正在读取…' : '加载更早的文件记录'}
+          </button>
+        )}
       </details>
       <details onToggle={(e) => show(e.currentTarget.open)}>
         <summary>
@@ -574,7 +730,7 @@ export default function PaResources(props: Props) {
         )}
         {shownPins.map((row) => entry(row, 'pins'))}
       </details>
-      {props.more && !props.failed && !inlineOlder && (
+      {props.more && !props.failed && !inlineOlder && !filter && (
         <button
           className="pa-resource-link"
           type="button"

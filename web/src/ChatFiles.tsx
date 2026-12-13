@@ -56,12 +56,15 @@ function AttachmentVisual({
   file,
   settings,
   conversation,
+  thumbnails,
 }: {
   file: ChatFile;
   settings: Settings;
   conversation: string;
+  thumbnails: boolean;
 }) {
   const kind = attachmentKind(file.name);
+  const previewImage = thumbnails && kind === 'image';
   const target = useMemo(
     () => ({}),
     [settings.url, settings.sessionToken, settings.token, conversation, file.id, file.sha256],
@@ -72,7 +75,7 @@ function AttachmentVisual({
     null,
   );
   useEffect(() => {
-    if (kind !== 'image') return;
+    if (!previewImage) return;
     if (typeof IntersectionObserver === 'undefined') {
       setVisible(true);
       return;
@@ -88,9 +91,9 @@ function AttachmentVisual({
     );
     if (element.current) observer.observe(element.current);
     return () => observer.disconnect();
-  }, [kind, target]);
+  }, [previewImage, target]);
   useEffect(() => {
-    if (kind !== 'image' || !visible) return;
+    if (!previewImage || !visible) return;
     const controller = new AbortController();
     let src = '';
     void fetchChatFile(settings, conversation, file, controller.signal)
@@ -109,8 +112,8 @@ function AttachmentVisual({
       controller.abort();
       if (src) URL.revokeObjectURL(src);
     };
-  }, [target, kind, visible]);
-  if (kind === 'image') {
+  }, [target, previewImage, visible]);
+  if (previewImage) {
     const current = image?.target === target ? image : null;
     return (
       <span ref={element} className="chat-file-visual chat-file-thumbnail">
@@ -136,6 +139,7 @@ function AttachmentVisual({
     (
       {
         pdf: FileType,
+        image: ImageIcon,
         document: FileText,
         spreadsheet: FileSpreadsheet,
         presentation: Presentation,
@@ -153,11 +157,31 @@ function AttachmentVisual({
     </span>
   );
 }
-function FileName({ name, duplicate }: { name: string; duplicate?: number }) {
+type NameHit = { start: number; end: number };
+function FileName({ name, duplicate, hit }: { name: string; duplicate?: number; hit?: NameHit }) {
   const suffix = /\.[\da-z]{1,10}$/i.exec(name)?.[0] ?? '';
+  const stem = suffix && name !== suffix ? name.slice(0, -suffix.length) : name;
+  let caption: ReactNode = stem;
+  if (hit && hit.start < stem.length) {
+    const before = Array.from(stem.slice(0, hit.start));
+    const after = Array.from(stem.slice(hit.end));
+    const word = Array.from(stem.slice(hit.start, hit.end));
+    caption = (
+      <>
+        {before.length > 3 ? '…' : ''}
+        {before.slice(-3).join('')}
+        <mark>
+          {word.slice(0, 10).join('')}
+          {word.length > 10 ? '…' : ''}
+        </mark>
+        {after.slice(0, 4).join('')}
+        {after.length > 4 ? '…' : ''}
+      </>
+    );
+  }
   return (
     <span className="chat-file-name">
-      <span>{suffix && name !== suffix ? name.slice(0, -suffix.length) : name}</span>
+      <span>{caption}</span>
       {name !== suffix && suffix}
       {duplicate && <span className="chat-file-copy">同名 {duplicate}</span>}
     </span>
@@ -169,12 +193,14 @@ export function ChatFiles({
   conversation,
   remove,
   context,
+  thumbnails = true,
 }: {
   files: ChatFile[];
   settings: Settings;
   conversation: string;
   remove?: (id: string) => void;
-  context?: { label: string; meta: string; duplicate?: number };
+  context?: { label: string; meta: string; duplicate?: number; nameHit?: NameHit };
+  thumbnails?: boolean;
 }) {
   const [error, setError] = useState(''),
     [busy, setBusy] = useState('');
@@ -210,9 +236,18 @@ export function ChatFiles({
             aria-label={`预览 ${file.name}` + (context ? '，' + context.label : '')}
             onClick={() => setPreview(file)}
           >
-            <AttachmentVisual file={file} settings={settings} conversation={conversation} />
+            <AttachmentVisual
+              file={file}
+              settings={settings}
+              conversation={conversation}
+              thumbnails={thumbnails}
+            />
             <span className="chat-file-label" title={file.name}>
-              {context ? <FileName name={file.name} duplicate={context.duplicate} /> : file.name}
+              {context ? (
+                <FileName name={file.name} duplicate={context.duplicate} hit={context.nameHit} />
+              ) : (
+                file.name
+              )}
               <small>
                 {Math.max(1, Math.ceil(file.bytes / 1024))} KiB ·{' '}
                 {context?.meta ?? (attachmentKind(file.name) === 'image' ? '点击放大' : '点击预览')}
