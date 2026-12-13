@@ -86,6 +86,8 @@ const suites = {
   settings: ['settings-groups', 'app-updates', 'plugin-packages-ui'],
   shell: ['shell-ui', 'platform-icons'],
   pages: ['pages-normal', 'pages-dense', 'pages-empty'],
+  delivery: ['pa-outbox', 'computer-outbox'],
+  mobile: ['phone-layers', 'phone-section-accessibility', 'phone-sections', 'phone-sections-empty'],
   electron: ['workbench-first-screen-electron'],
 };
 const outputOnly = new Set([
@@ -120,17 +122,79 @@ export function plan(groups) {
       };
     }
     const live = name === 'project-progress-live';
+    const sections = name === 'phone-sections' || name === 'phone-sections-empty';
     const script =
       name === 'workbench-first-screen-electron'
         ? name + '.mjs'
-        : (live ? 'project-progress' : name) + '-browser.mjs';
+        : (live ? 'project-progress' : sections ? 'phone-sections' : name) + '-browser.mjs';
     return {
       name,
       script,
+      ...(sections ? { empty: name === 'phone-sections-empty' } : {}),
       outputOnly: outputOnly.has(name),
       flags: live || name === 'project-finder' ? ['--live'] : [],
     };
   });
+}
+
+// A successful child exit is insufficient if a short debugging matrix ran.
+function checkCoverage(job, output) {
+  const data = JSON.parse(readFileSync(join(output, job.name, 'results.json'), 'utf8'));
+  const bad = () => {
+    throw new Error('验收组合不完整，请查看 ' + job.name + '/results.json');
+  };
+  if (suites.delivery.includes(job.name)) {
+    const expected =
+      job.name === 'computer-outbox'
+        ? ['390', '1360']
+        : [320, 1024].flatMap((width) =>
+            [
+              'mismatch',
+              'pi-hold-now',
+              'pi-hold-delay',
+              'pi-hold-retry',
+              'pi-hold-existing',
+              'take',
+              'pi-take',
+              'pi-history',
+              'pi-errors',
+              'pi-late',
+              'retry',
+              'history',
+              'alone',
+            ].map((mode) => width + '/' + mode),
+          );
+    if (!Array.isArray(data) || data.some((row) => row.errors?.length !== 0)) bad();
+    const keys = new Set(
+      data.map((row) =>
+        job.name === 'computer-outbox' ? String(row.width) : row.width + '/' + row.scenario,
+      ),
+    );
+    if (expected.some((key) => !keys.has(key))) bad();
+    return { combinations: keys.size };
+  }
+  const checks = Array.isArray(data) ? data : data.checks;
+  if (!Array.isArray(checks) || checks.some((row) => row.ok !== true)) bad();
+  const tags = new Set(checks.map((row) => row.tag));
+  const expected =
+    job.name === 'phone-layers'
+      ? ['320x568-light', '375x812-light', '375x812-dark', '600x900-light']
+      : job.name === 'phone-section-accessibility'
+        ? ['320x568', '375x812'].flatMap((size) => [
+            size + '-light-no-preference',
+            size + '-dark-reduce',
+          ])
+        : ['320x568', '375x812', '1360x900'].flatMap((size) => [size + '-light', size + '-dark']);
+  if (expected.some((tag) => !tags.has(tag))) bad();
+  if (
+    job.empty !== undefined &&
+    (!Array.isArray(data.unseededPages) ||
+      (job.empty
+        ? !['social', 'learning', 'tarot'].every((page) => data.unseededPages.includes(page))
+        : data.unseededPages.length))
+  )
+    bad();
+  return { combinations: tags.size, checks: checks.length };
 }
 
 function hashPaths(root, paths) {
@@ -216,6 +280,8 @@ export function run(root, groups, output, { build = false } = {}) {
     'ASTRAL_SHELL_SEED',
     'ASTRAL_PAGES_ROUNDS',
     'ASTRAL_PAGES_RUNS',
+    'ASTRAL_SECTIONS_EMPTY',
+    'ASTRAL_LAYERS_MATRIX',
   ].filter((key) => Object.hasOwn(env, key));
   for (const key of ignoredOverrides) delete env[key];
   if (ignoredOverrides.length) console.log('已忽略单项调试参数', ignoredOverrides.join(', '));
@@ -269,7 +335,11 @@ export function run(root, groups, output, { build = false } = {}) {
             join(folder, job.name),
             ...job.flags,
           ];
-      const jobEnv = job.round ? { ...env, ASTRAL_PAGES_ROUNDS: job.round } : env;
+      const jobEnv = job.round
+        ? { ...env, ASTRAL_PAGES_ROUNDS: job.round }
+        : job.empty !== undefined
+          ? { ...env, ASTRAL_SECTIONS_EMPTY: job.empty ? '1' : '0' }
+          : env;
       const result = spawnSync(building && !npm ? 'npm' : process.execPath, args, {
         cwd: root,
         env: building ? { ...env, VITE_FORCE_FULL_DEMO: '0' } : jobEnv,
@@ -294,6 +364,8 @@ export function run(root, groups, output, { build = false } = {}) {
           throw new Error('页面验收组合不完整，请查看 ' + job.name + '/results.json');
         row.combinations = combos.size;
       }
+      if (suites.mobile.includes(job.name) || suites.delivery.includes(job.name))
+        Object.assign(row, checkCoverage(job, folder));
       if (hashPaths(root, sourceFiles) !== sourceSha256)
         throw new Error('验收期间源码发生变化，请重新构建并验收。');
       if (building && previous === entryStamp(dist))
