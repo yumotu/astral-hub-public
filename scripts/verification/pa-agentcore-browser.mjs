@@ -125,6 +125,16 @@ async function verify(width, height, theme) {
     assert.ok(metrics.overflow <= 1, name + ' ' + JSON.stringify(metrics));
     assert.ok(metrics.input <= height + 1 && metrics.chat > 150, JSON.stringify(metrics));
     assert.equal(metrics.outsideCards, 0);
+    if (!phone) {
+      const drawer = await root
+        .locator('.pa-sheet[open]')
+        .evaluateAll((els) => els[0]?.getBoundingClientRect().toJSON());
+      if (drawer)
+        assert.ok(
+          Math.abs(drawer.y) < 1 && Math.abs(drawer.y + drawer.height - height) < 1,
+          'Desktop drawer must meet the viewport edges cleanly',
+        );
+    }
     const orb = await root.locator('.pa-identity .pa-field').boundingBox();
     assert.ok(orb && Math.abs(orb.width - orb.height) <= 1, 'orb must stay round');
     assert.ok(metrics.inside, 'all header actions and close fit');
@@ -178,10 +188,50 @@ async function verify(width, height, theme) {
     await dialog.waitFor({ state: 'detached' });
     assert.ok(await trigger.evaluate((el) => el === document.activeElement));
     await button('偏好设置').click();
+    const options = root.locator('.pa-preferences');
+    await options.waitFor();
+    const menu = await options.boundingBox();
+    const form = await root.locator('.pa-composer').boundingBox();
+    assert.ok(
+      menu.y >= 0 &&
+        menu.x >= 0 &&
+        menu.x + menu.width <= width + 1 &&
+        menu.y + menu.height <= form.y,
+      'Preferences must stay above the composer',
+    );
+    await shot('preferences');
     await root.getByRole('combobox', { name: '持续对话' }).selectOption(choice.id);
     await page.keyboard.press('Escape');
     await root.getByText(turns.at(-1).input).waitFor();
+    const last = root.locator('[data-turn="' + turns.at(-1).id + '"]');
+    const stamp = last.locator('.pa-author time');
+    assert.equal(await stamp.getAttribute('datetime'), now);
+    assert.match(await stamp.getAttribute('aria-label'), /^提问时间/);
+    assert.equal(await button('偏好设置').innerText(), '持续对话');
     await shot('conversation');
+    await editor.fill('观察记录草稿'.repeat(38) + '\n别漏掉河岸的声音');
+    const layout = await root.locator('.pa-composer').evaluate((form) => {
+      const text = form.querySelector('textarea');
+      const bounds = text.getBoundingClientRect();
+      return {
+        readable: parseFloat(getComputedStyle(text).fontSize) >= 16,
+        controls: [...form.querySelectorAll('button')].every((button) => {
+          const rect = button.getBoundingClientRect();
+          return (
+            rect.top >= bounds.bottom - 1 &&
+            rect.left >= 0 &&
+            rect.right <= innerWidth + 1 &&
+            rect.bottom <= innerHeight + 1 &&
+            button.contains(
+              document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2),
+            )
+          );
+        }),
+      };
+    });
+    assert.deepEqual(layout, { readable: true, controls: true });
+    await shot('writing');
+    assert.equal(writes.length, 0);
     const roomButton = button('切换会话');
     const rooms = root.getByRole('dialog', { name: '会话', exact: true });
     await editor.fill('不应出现在目录里的草稿正文');
@@ -192,6 +242,14 @@ async function verify(width, height, theme) {
     assert.match(await same.first().innerText(), new RegExp(choice.id.slice(-12)));
     assert.match(await same.last().innerText(), new RegExp(other.id.slice(-12)));
     assert.equal(await rooms.getByText(/不应出现在目录/).count(), 0);
+    assert.ok(
+      await rooms.getByRole('button', { name: /新建对话/ }).evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return el.contains(
+          document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2),
+        );
+      }),
+    );
     await shot('catalogue');
     await button('有草稿', rooms).click();
     assert.equal(await same.count(), 1);
@@ -249,6 +307,19 @@ async function verify(width, height, theme) {
       return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
     });
     assert.ok(unobstructed, 'Reading controls must not cover the approval button');
+    const decisions = await card.evaluate((el) => {
+      const stop = el.querySelector('.pa-task-stop');
+      const allow = el.querySelector('.pa-task-approve');
+      const a = stop.getBoundingClientRect(),
+        b = allow.getBoundingClientRect();
+      return (
+        a.height >= 43 &&
+        b.height >= 43 &&
+        (b.left - a.right >= 8 || b.top - a.bottom >= 8) &&
+        getComputedStyle(stop).backgroundColor !== getComputedStyle(allow).backgroundColor
+      );
+    });
+    assert.ok(decisions, 'Stop and approve must be separated and visually distinct');
     await button('回到刚才').click();
     assert.deepEqual(writes, []);
     await editor.fill('请暂存这份观察记录');
@@ -265,6 +336,19 @@ async function verify(width, height, theme) {
     assert.equal(await editor.inputValue(), '新草稿不发送');
     const selected = await page.evaluate(() => document.activeElement?.getAttribute('data-turn'));
     assert.equal(selected, writes[0]);
+    const pending = root.locator('.pa-pending-turn').first();
+    assert.ok(
+      await pending.evaluate((el) => {
+        const status = el.querySelector('[role="status"]');
+        const reason = status.nextElementSibling;
+        return (
+          reason.tagName === 'SMALL' &&
+          reason.getBoundingClientRect().top >= status.getBoundingClientRect().bottom
+        );
+      }),
+      'Status and reason require separate lines',
+    );
+    await shot('delivery-closed');
     await roomButton.click();
     await rooms.getByText(/消息待处理/).waitFor();
     await rooms.getByRole('button', { name: /新建对话/ }).click();

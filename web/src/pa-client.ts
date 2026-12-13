@@ -17,14 +17,9 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import {
-  ArrowUp,
-  Mic,
-  Paperclip,
-  Search,
-  SlidersHorizontal,
-  X,
-} from 'lucide-react';
+import { CircleStop, Search, ShieldCheck, X } from 'lucide-react';
+import { PaComposer } from './PaComposer';
+import { PaMessage } from './PaMessage';
 import {
   computerAccess,
   computerAuthorizationActive,
@@ -644,7 +639,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const stream = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
-  const picker = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const projection = useProjection(request, view, kind, available, recallQuery !== null);
   const delegation = useDelegation(scope, request, live, available);
@@ -1503,7 +1497,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     : activity.primary?.label === '等待回执' ? '正在发送'
     : activity.primary?.label || (visual === 'thinking' ? '正在处理' : '空闲');
   const isAuthorization = !!parseComputerAuthorization(draft.trim());
-  const label = mode === 'delegate' ? '发送委派' : '发送到持续对话';
   const sendDisabled =
     !available ||
     records.firstUnavailable ||
@@ -1527,12 +1520,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       delegation.selectedId === task.id);
 
   const message = (role: 'user' | 'assistant', text: ReactNode, ...children: ReactNode[]) =>
-    h(
-      'div',
-      { className: 'pa-message', 'data-role': role },
-      text && h('p', null, text),
-      ...children,
-    );
+    h(PaMessage, { role, text }, ...children);
   const contextCard = (item: Item) =>
     h(
       'button',
@@ -1583,10 +1571,16 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         openCurrent && button('打开执行记录', () => openTask(task)),
         active(task) &&
           !!task.revision &&
-          button('停止任务', () => stopTask(task), { disabled: !!busy }),
+          h('button', {
+            className: 'pa-task-stop', type: 'button', disabled: !!busy,
+            onClick: () => stopTask(task),
+          }, h(CircleStop, { size: 16, 'aria-hidden': true }), '停止任务'),
         task.authorizationRequest &&
           !task.authorizationRequest.backgroundPlanId &&
-          button('授权 30 分钟', () => void authorize(task, '授权30分钟'), { disabled: !!busy }),
+          h('button', {
+            className: 'pa-task-approve', type: 'button', disabled: !!busy,
+            onClick: () => void authorize(task, '授权30分钟'),
+          }, h(ShieldCheck, { size: 16, 'aria-hidden': true }), '授权 30 分钟'),
         !!task.revision &&
           computerAuthorizationActive(task, Date.now()) &&
           !task.authorization?.backgroundPlanId &&
@@ -1634,9 +1628,11 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             h(
               'div',
               { key: item.id, className: 'pa-messages', 'data-receipt': item.id, tabIndex: -1 },
-              message(
-                item.role,
-                reading.highlight(item.id, item.role, item.text),
+              h(PaMessage, {
+                role: item.role,
+                text: reading.highlight(item.id, item.role, item.text),
+                completed: item.createdAt,
+              },
                 item.attachments?.length ? h('small', null, item.attachments.join('、')) : null,
                 item.state === 'unknown' &&
                   actions(button('核对原回执', () => checkReceipt(item), { disabled: !!busy })),
@@ -1670,9 +1666,12 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               'article',
               { key: turn.id, className: 'pa-messages', 'data-turn': turn.id, tabIndex: -1 },
               message('user', reading.highlight(turn.id, 'user', turn.input), attachments(turn.attachments)),
-              message(
-                'assistant',
-                reading.highlight(turn.id, 'assistant', turn.output),
+              h(PaMessage, {
+                role: 'assistant',
+                text: reading.highlight(turn.id, 'assistant', turn.output),
+                completed: run?.finishedAt,
+                asked: turn.createdAt,
+              },
                 attachments(turn.artifacts),
                 !!turn.output?.trim() && (!run || run.status === 'done') && h(CopyButton, {
                   text: turn.output,
@@ -1703,7 +1702,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           sendingRows.map((row) =>
               h(
                 'article',
-                { key: row.payload.id, className: 'pa-messages', 'data-turn': row.payload.id, tabIndex: -1 },
+                { key: row.payload.id, className: 'pa-messages pa-pending-turn', 'data-turn': row.payload.id, tabIndex: -1 },
                 message('user', reading.highlight(row.payload.id, 'user', row.payload.input), attachments(row.files)),
                 message(
                   'assistant',
@@ -1756,25 +1755,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     if (choice && props.onOpenTask) props.onOpenTask(choice.active.nativeId, choice.active.origin);
     else props.onAssistant();
   };
-
-  const iconButton = (
-    Icon: typeof Mic,
-    label: string,
-    onClick: () => void,
-    extra: Record<string, unknown> = {},
-  ) =>
-    h(
-      'button',
-      {
-        type: 'button',
-        className: 'pa-theme',
-        'aria-label': label,
-        title: label,
-        onClick,
-        ...extra,
-      },
-      h(Icon, { size: 17, 'aria-hidden': true }),
-    );
 
   const sourceFeedback = sourceState && (sourceState.error
     ? notice(sourceState.error, button('重新打开原记录', () => void readSource(sourceState.item)))
@@ -2025,7 +2005,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         voice.status === 'starting' && notice('等待语音服务。识别文字会加入草稿。'),
         voice.status === 'stopping' && notice('正在等待识别结果。'),
         busy && notice('正在' + busy + '…'),
-        reading.back || h(
+        reading.back || (!draft && !files.length && !missing && !busy && !turns.length && h(
           'div',
           { className: 'pa-ideas', 'aria-label': '快捷句' },
           ['梳理今天的安排', '未读邮件', '最近回忆'].map((sample) =>
@@ -2038,7 +2018,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               { key: sample, disabled: !!busy || !!draft.trim() },
             ),
           ),
-        ),
+        )),
         preferencesOpen &&
           h(
             Suspense,
@@ -2068,87 +2048,29 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               onLegacy: props.onLegacy,
             }),
           ),
-        h(
-          'form',
-          { className: 'pa-composer', onSubmit: send },
-          h('input', {
-            ref: picker,
-            type: 'file',
-            multiple: true,
-            hidden: true,
-            onChange: selectFiles,
-          }),
-          !!files.length &&
-            h(
-              'div',
-              { className: 'pa-attachments' },
-              files.map((file, index) =>
-                button(
-                  file.name + ' ×',
-                  () => {
-                    const next = files.filter((_, i) => index !== i);
-                    expectAttachments(drafts, draftKey, next.length + missing);
-                    setFiles(next);
-                  },
-                  {
-                    key: index,
-                    disabled: !!busy,
-                    'aria-label': '移除 ' + file.name,
-                    title: file.name,
-                  },
-                ),
-              ),
-            ),
-          h(
-            'div',
-            { className: 'pa-compose-row' },
-            iconButton(Paperclip, '添加附件', () => picker.current?.click(), {
-              disabled: !available || !canAttach || !!busy || files.length >= 5,
-            }),
-            h('textarea', {
-              ref: composer,
-              rows: 1,
-              maxLength: 8000,
-              autoComplete: 'off',
-              value: draft,
-              readOnly: !!busy,
-              'aria-label': '给 Personal Agent 写消息',
-              placeholder: '和星屿说点什么…',
-              onChange: (event: ChangeEvent<HTMLTextAreaElement>) => setDraft(event.target.value),
-              onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => {
-                if (
-                  event.key === 'Enter' &&
-                  !event.shiftKey &&
-                  !event.nativeEvent.isComposing &&
-                  event.nativeEvent.keyCode !== 229
-                ) {
-                  event.preventDefault();
-                  if (!sendDisabled) event.currentTarget.form?.requestSubmit();
-                }
-              },
-            }),
-            iconButton(SlidersHorizontal, '偏好设置', () => setPreferencesOpen(!preferencesOpen), {
-              ref: prefsTrigger,
-              'aria-controls': 'pa-preferences',
-              'aria-expanded': preferencesOpen,
-            }),
-            iconButton(Mic, voice.status === 'idle' ? '语音输入' : '停止语音输入', voice.activate, {
-              disabled: !available || !!busy,
-              'aria-pressed': voice.status === 'listening',
-            }),
-            h(
-              'button',
-              {
-                type: 'submit',
-                className: 'pa-send',
-                disabled: sendDisabled,
-                'aria-label': '发送消息',
-                title: label,
-              },
-              h(ArrowUp, { size: 18, 'aria-hidden': true }),
-            ),
-          ),
-        ),
+        h(PaComposer, {
+          editor: composer,
+          trigger: prefsTrigger,
+          mode,
+          open: preferencesOpen,
+          draft,
+          files,
+          readOnly: !!busy,
+          allowPicker: available && canAttach && !busy && files.length < 5,
+          allowMic: available && !busy,
+          voice: voice.status,
+          disabled: sendDisabled,
+          onSubmit: send,
+          onChange: setDraft,
+          onSelect: selectFiles,
+          onRemove: (index: number) => {
+            const next = files.filter((_, i) => index !== i);
+            expectAttachments(drafts, draftKey, next.length + missing);
+            setFiles(next);
+          },
+          onPreferences: () => setPreferencesOpen(!preferencesOpen),
+          onVoice: voice.activate,
+        }),
       ),
       sheet === 'conversations' && h(PaDialog, {
         title: '会话',

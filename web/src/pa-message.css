@@ -1,0 +1,106 @@
+.pa-conversation :is(.pa-stream-content, .pa-dock) {
+  width: min(100%, 808px);
+  padding-inline: clamp(16px, 3vw, 24px);
+}
+.pa-conversation .pa-stream-content {
+  padding-block: 20px 14px;
+}
+.pa-conversation .pa-messages[data-turn] {
+  gap: 16px;
+}
+.pa-conversation .pa-messages[data-turn] + [data-turn] {
+  margin-top: 6px;
+}
+.pa-conversation .pa-message {
+  font-size: clamp(15px, 0.85rem + 0.2vw, 16px);
+  line-height: 1.72;
+  min-width: 0;
+}
+.pa-conversation .pa-message[data-role='assistant'] {
+  max-width: min(100%, 695px);
+}
+.pa-conversation .pa-message[data-role='user'] {
+  background: var(--surface-group);
+  border-radius: 21px 21px 5px 21px;
+  line-height: 1.6;
+  padding: 10px 15px;
+}
+.pa-author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.pa-author svg {
+  color: var(--accent);
+  stroke-width: 1.75;
+}
+.pa-author strong {
+  font-weight: 600;
+}
+.pa-conversation .pa-message > small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.pa-conversation .pa-message > small + small {
+  margin-top: 3px;
+}
+.pa-conversation .pa-pending-turn[data-turn] {
+  gap: 5px;
+}
+.pa-pending-turn > .pa-message[data-role='assistant'] {
+  justify-self: end;
+  text-align: end;
+}
+.pa-pending-turn > .pa-message .pa-ideas {
+  justify-content: end;
+}
+.pa-pending-turn .pa-message > small[role='status'] {
+  color: var(--text);
+  font-weight: 550;
+}
+#pa-current-task .pa-ideas {
+  gap: 10px;
+}
+#pa-current-task .pa-ideas button {
+  min-height: 44px;
+  padding: 0 10px;
+}
+#pa-current-task .pa-task-stop {
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border-strong);
+}
+#pa-current-task .pa-task-stop svg {
+  color: var(--danger);
+}
+#pa-current-task .pa-task-approve {
+  color: var(--text);
+  border: 1px solid var(--pa-confirm);
+  background: color-mix(in srgb, var(--pa-confirm) 13%, var(--surface-content));
+}
+#pa-current-task .pa-task-approve svg {
+  color: var(--pa-confirm);
+}
+#pa-current-task .pa-ideas button:enabled:hover {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.pa-author time {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.pa-conversation .pa-author ~ .message-action {
+  margin-block-start: 5px;
+  margin-inline-start: -7px;
+}
+@media (min-width: 900px) {
+  .pa-conversation .pa-message[data-role='assistant']:has(> .pa-author) {
+    margin-inline-start: 32px;
+    max-width: min(calc(100% - 32px), 695px);
+  }
+  .pa-author svg {
+    margin-inline: -31px 6px;
+  }
+}

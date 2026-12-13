@@ -30,12 +30,17 @@
   margin-left: auto;
 }
 .pa-conversation .pa-panel.pa-sheet {
-  inset: 12px 12px 12px auto;
-  height: calc(var(--app-viewport-height, 100dvh) - 24px);
-  max-height: calc(100dvh - 24px);
+  inset: 0 0 0 auto;
+  height: var(--app-viewport-height, 100dvh);
+  max-height: 100dvh;
   width: min(390px, 95vw);
-  border-radius: 24px;
+  border-radius: 0;
+  border-block: none;
+  border-right: none;
   padding: 0;
+}
+.pa-conversation .pa-sheet::backdrop {
+  backdrop-filter: blur(4px);
 }
 .pa-sheet .pa-source-header {
   padding: 12px 12px 10px 22px;
