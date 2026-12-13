@@ -29,6 +29,7 @@ import {
 } from '../../shared/capture-inbox.mjs';
 import { useBackLayer } from './back-navigation';
 import { projectLabels } from './project-finder';
+import { ChoiceField } from './shell/ChoiceField';
 import { isAgendaCapacityError, maxActiveItems } from '../../shared/agenda-capacity.mjs';
 import {
   captureFilters,
@@ -714,7 +715,7 @@ export function CaptureInbox({
                             className="capture-inbox-form"
                             onChange={(event) => {
                               const field = event.target;
-                              if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement)
+                              if (field instanceof HTMLInputElement && field.name)
                                 drafts.current.set(draftKey, { ...drafts.current.get(draftKey), [field.name]: field.value });
                             }}
                             onSubmit={(event) => confirm(event, item, editing)}
@@ -724,27 +725,24 @@ export function CaptureInbox({
                                 {loading ? (
                                   <p role="status">正在读取项目…</p>
                                 ) : projects?.length ? (
-                                  <label>
-                                    目标项目
-                                    <select
-                                      name="projectId"
-                                      required
-                                      value={selectedProject?.id ?? ''}
-                                      onChange={(event) => {
-                                        setForm({ id: item.id, kind: 'project', projectId: event.target.value });
-                                        setError('');
-                                      }}
-                                    >
-                                      <option value="" disabled>
-                                        请选择项目
-                                      </option>
-                                      {projects.map((project) => (
-                                        <option key={project.id} value={project.id}>
-                                          {labels.get(project.id)}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </label>
+                                  <ChoiceField
+                                    label="目标项目"
+                                    name="projectId"
+                                    required
+                                    disabled={busy}
+                                    searchable="项目"
+                                    value={selectedProject?.id ?? ''}
+                                    confirmation={selectedProject && '将写入「' + labels.get(selectedProject.id) + '」'}
+                                    options={[
+                                      { value: '', label: '请选择项目', disabled: true },
+                                      ...projects.map(({ id, name }) => ({ value: id, label: labels.get(id) || name })),
+                                    ]}
+                                    onChoose={(projectId) => {
+                                      drafts.current.set(draftKey, { ...drafts.current.get(draftKey), projectId });
+                                      setForm({ id: item.id, kind: 'project', projectId });
+                                      setError('');
+                                    }}
+                                  />
                                 ) : (
                                   <div>
                                     <p>
@@ -758,8 +756,6 @@ export function CaptureInbox({
                                 {projects && form?.projectId && !selectedProject && (
                                   <p role="status">原项目已不可用，请选择其他项目后再确认。</p>
                                 )}
-                                {selectedProject && labels.get(selectedProject.id) !== selectedProject.name &&
-                                  <p role="status">将写入「{labels.get(selectedProject.id)}」</p>}
                               </>
                             )}
                             <label>

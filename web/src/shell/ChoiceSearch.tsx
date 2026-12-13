@@ -152,6 +152,7 @@ export function ChoiceSearch({ label, value, options, disabled, onChoose }: Prop
           onKeyDown={keydown}
           onCancel={(event) => {
             event.preventDefault();
+            event.stopPropagation();
             back();
           }}
           onClick={(event) => {

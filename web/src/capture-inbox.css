@@ -172,8 +172,8 @@
   inline-size: 100%;
   min-inline-size: 0;
 }
-.capture-inbox button,
-.capture-inbox input,
+.capture-inbox button:not(:where(.choice-search *)),
+.capture-inbox input:not(:where(.choice-search *)),
 .capture-inbox textarea,
 .capture-inbox select {
   min-block-size: 36px;
@@ -190,7 +190,7 @@
   font-size: max(16px, var(--text-sm));
   max-block-size: 35dvh;
 }
-:root[data-theme='dark'] .capture-inbox :is(input:not([type='checkbox'], [type='radio']), select) {
+:root[data-theme='dark'] .capture-inbox :is(input:not([type='checkbox'], [type='radio'], [type='search']), select) {
   background-color: var(--surface-content);
 }
 .capture-inbox button {

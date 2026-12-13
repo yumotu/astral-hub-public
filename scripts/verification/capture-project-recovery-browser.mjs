@@ -144,7 +144,39 @@ async function check(width) {
     assert.equal(await box.getByLabel('标题').inputValue(), '本人编辑的标题');
     const a = name + ' · 编号 1111abcdef00';
     const b = name + ' · 编号 2222abcdef00';
+    const searchButton = button(box, '查找项目');
+    const finder = box.getByRole('dialog', { name: '查找项目' });
+    const query = finder.getByRole('searchbox');
+    await searchButton.click();
+    await query.fill(name);
+    assert.equal(await finder.locator('.choice-list button').count(), 2);
+    await query.press('Enter');
+    assert.equal(await choose.inputValue(), '');
+    assert.equal(writes.length, 1, 'a lookup is not a delivery');
+    await page.screenshot({
+      path: join(output, 'lookup-' + width + '.png'),
+      animations: 'disabled',
+    });
+    await page.keyboard.press('Escape');
+    assert.equal(await query.inputValue(), '');
+    // A native cancel event on an inner dialog must never close the inbox.
+    await finder.evaluate((el) => el.dispatchEvent(new Event('cancel', { cancelable: true })));
+    await finder.waitFor({ state: 'hidden' });
+    assert.ok(await box.isVisible());
+    assert.ok(await searchButton.evaluate((el) => document.activeElement === el));
+    assert.equal(await box.getByLabel('标题').inputValue(), '本人编辑的标题');
+    await searchButton.click();
+    await query.fill('2222abcdef00');
+    await query.press('Enter');
+    assert.equal(await choose.inputValue(), second);
+    await box.getByText('将写入「' + b + '」').waitFor();
+    assert.equal(writes.length, 1);
     await choose.selectOption({ label: a });
+    await searchButton.click();
+    await query.fill('1111abcdef00');
+    await query.press('Enter');
+    assert.equal(await choose.evaluate((el) => new FormData(el.form).get('projectId')), first);
+    assert.equal(writes.length, 1);
     await button(box, '关闭待整理').click();
     reverse = true;
     await open(page);

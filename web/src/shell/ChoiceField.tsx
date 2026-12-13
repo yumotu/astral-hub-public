@@ -6,11 +6,14 @@ import './choice-field.css';
 
 type Props = {
   label: string;
+  name?: string;
+  required?: boolean;
+  confirmation?: string;
   options: readonly Choice[];
   value: string;
   disabled?: boolean;
   unavailable?: string;
-  searchable?: boolean;
+  searchable?: boolean | string;
   onChoose: (value: string) => void;
 };
 
@@ -18,6 +21,9 @@ type Props = {
 // so the DOM can never display a different target from the one in state.
 export function ChoiceField({
   label,
+  name,
+  required,
+  confirmation,
   options,
   value,
   disabled,
@@ -40,13 +46,15 @@ export function ChoiceField({
     chosen.current = null;
   }, [value]);
   const selected = options.find((item) => item.value === value);
-  const invalid = !selected || selected.disabled;
+  const invalid = !selected || (selected.disabled && !!value);
   const locked = disabled || !options.some((item) => !item.disabled);
   const details = !selected
     ? unavailable
-    : searchable && (selected.label.length > 10 || selected.label.includes('编号 '))
-      ? selected.label
-      : undefined;
+    : confirmation && value
+      ? confirmation
+      : searchable && (selected.label.length > 10 || selected.label.includes('编号 '))
+        ? selected.label
+        : undefined;
   return (
     <div className="choice-field" ref={field}>
       <label htmlFor={id}>{label}</label>
@@ -54,6 +62,8 @@ export function ChoiceField({
         <span className="choice-native">
           <select
             id={id}
+            name={name}
+            required={required}
             value={value}
             disabled={locked}
             aria-invalid={invalid || undefined}
@@ -78,7 +88,7 @@ export function ChoiceField({
         </span>
         {searchable && (
           <ChoiceSearch
-            label={label}
+            label={typeof searchable === 'string' ? searchable : label}
             value={value}
             options={options.filter((item) => item.value !== '')}
             onChoose={choose}
@@ -86,7 +96,11 @@ export function ChoiceField({
           />
         )}
       </div>
-      {details && <small id={id + '-text'}>{details}</small>}
+      {details && (
+        <small id={id + '-text'} role={confirmation ? 'status' : undefined}>
+          {details}
+        </small>
+      )}
     </div>
   );
 }
