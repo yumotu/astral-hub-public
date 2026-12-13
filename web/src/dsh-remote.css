@@ -170,18 +170,11 @@
   margin-bottom: 6px;
 }
 .dsh-chat-settings {
-  border-bottom: 1px solid var(--border);
-  padding: 10px 14px;
+  padding: 4px;
   flex-shrink: 0;
   min-width: 0;
 }
-.dsh-chat-settings summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
-.dsh-chat-settings label {
+.dsh-chat-settings label:not(.dph-effort) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -195,9 +188,29 @@
   overflow-wrap: anywhere;
   margin-bottom: 0;
 }
-.dsh-chat-settings[open] {
-  max-height: min(400px, 45dvh);
-  overflow-y: auto;
+.dsh-chat-settings .dph-effort {
+  padding-inline: 0;
+}
+.dsh-permission-controls {
+  padding: 8px 0;
+  border: 0;
+  margin: 8px 0;
+  min-inline-size: 0;
+}
+.dsh-permission-controls legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+.dsh-chat-settings .dsh-workbench-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.dsh-chat-settings .dsh-workbench-actions button {
+  background: var(--surface-group);
+  justify-content: center;
+}
+.dsh-chat-settings .dsh-workbench-actions button:first-child {
+  grid-column: 1 / -1;
 }
 .dsh-permission-controls > div,
 .dsh-workbench-actions {
@@ -307,8 +320,4 @@
   .dsh-skills-dialog > p {
     display: none;
   }
-}
-
-.dsh-find {
-  padding: 6px 12px 0;
 }

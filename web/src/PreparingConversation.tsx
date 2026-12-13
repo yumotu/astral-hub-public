@@ -18,12 +18,14 @@ export function usePreparedConversation({
   origin,
   nativeId,
   ready,
+  draftOnly = false,
   restoreDraft,
   send,
 }: {
   origin: 'server' | 'computer' | 'remote';
   nativeId: string;
   ready: boolean;
+  draftOnly?: boolean;
   // The notice, when present, belongs to text brought in from outside.
   restoreDraft: (text: string, notice?: ComposerNoticeState) => void;
   send: (message: PreparedMessage, saved: () => void) => unknown;
@@ -94,17 +96,33 @@ export function usePreparedConversation({
     }
     if (!value) return;
     const saved = () => {
-      current.restoreDraft(value.draft, value.notice);
+      // A verified room can still lack a valid host setting. Bring both
+      // texts into the editor without silently executing either of them.
+      const text =
+        draftOnly && value.message
+          ? [value.message.text, value.draft].filter(Boolean).join('\n\n')
+          : value.draft;
+      current.restoreDraft(text, value.notice);
       current.model!.finishPreparation(value.id);
     };
-    if (value.message) {
+    if (value.message && !draftOnly) {
       try {
         void Promise.resolve(current.send(value.message, saved)).catch(() => {});
       } catch {
         /* Durable intent remains recoverable. */
       }
     } else saved();
-  }, [ready, origin, nativeId, prep?.id, prep?.state, prep?.resumeRequired, verified, identity]);
+  }, [
+    ready,
+    draftOnly,
+    origin,
+    nativeId,
+    prep?.id,
+    prep?.state,
+    prep?.resumeRequired,
+    verified,
+    identity,
+  ]);
 }
 
 export function PreparingConversation({

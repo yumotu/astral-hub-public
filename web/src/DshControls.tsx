@@ -78,6 +78,10 @@ export function useDshControls(settings: Settings, id: string, connected: boolea
         setControls(r.controls);
         if (!['accepted', 'observed'].includes(r.operation.state))
           setError('设置结果待主机确认，请刷新核对；不会自动重试。');
+        else if (kind === 'thinking' && r.controls.model?.reasoningEffort !== value)
+          setError('主机回报的思考档位与选择不一致，请刷新核对。');
+        else if (kind === 'permission' && r.controls.permissions?.currentValue !== value)
+          setError('主机回报的权限与选择不一致，请刷新核对。');
       }
     } catch (e) {
       if (generation === life.current) setError((e as Error).message + '；请刷新核对实际设置。');

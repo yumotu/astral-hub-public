@@ -32,6 +32,14 @@ async function verify(width, height, theme, transfer = false) {
   const faults = [];
   const legacyWrites = [];
   const modelWrites = [];
+  const settingsWrites = [];
+  let releaseCreate;
+  const creationGate = new Promise((resolve) => {
+    releaseCreate = resolve;
+  });
+  let hostEffort = 'retired';
+  let busyFixture = '';
+  const stops = [];
   const now = new Date().toISOString();
   const ids = {
     legacy: randomUUID(),
@@ -124,6 +132,22 @@ async function verify(width, height, theme, transfer = false) {
   const nativeState = (id = ids.native) => ({
     ...conversation,
     id,
+    ...(id === ids.fresh && busyFixture
+      ? {
+          status: 'running',
+          runState: { state: 'executing', busy: true, label: '处理中' },
+          messages: [
+            {
+              id: busyFixture,
+              role: 'user',
+              text: '合成任务',
+              rpcId: busyFixture,
+              time: Date.now(),
+              thinking: '',
+            },
+          ],
+        }
+      : {}),
     connection: remoteRevoked ? 'reconnecting' : 'connected',
     ...(unknownPrompt
       ? { actions: [{ id: unknownPrompt, kind: 'prompt', state: 'unknown' }] }
@@ -202,6 +226,7 @@ async function verify(width, height, theme, transfer = false) {
         connectionId: ids.remote,
         projectId: ids.workspace,
       });
+      await creationGate;
       freshDisplay = { ...saved, id, title: '新 DPH 对话', active: fresh, segments: [fresh] };
       return json({ conversation: freshDisplay }, 201);
     }
@@ -261,17 +286,60 @@ async function verify(width, height, theme, transfer = false) {
       });
     for (const id of [ids.native, ids.fresh]) {
       if (path === remoteBase + '/' + id) return json({ conversation: nativeState(id) });
-      if (path === remoteBase + '/' + id + '/controls')
+      if (path === remoteBase + '/' + id + '/extensions/requests')
+        return json({ pending: [], operations: [] });
+      if (path === remoteBase + '/' + id + '/stop') {
+        stops.push(req.postDataJSON());
+        busyFixture = '';
+        return json({ conversation: nativeState(id), operation: { state: 'done' } });
+      }
+      if (path === remoteBase + '/' + id + '/controls') {
+        const active = id === ids.fresh;
+        if (req.method() === 'POST') {
+          const payload = req.postDataJSON();
+          settingsWrites.push(payload);
+          assert.equal(payload.kind, 'thinking');
+          // A completed write can still return the previous observed setting.
+          if (settingsWrites.length !== 2) hostEffort = payload.value;
+          if (settingsWrites.length === 1) return json({ error: '设置回执暂不可用' }, 503);
+        }
         return json({
+          operation: { state: 'observed' },
           controls: {
-            model: null,
-            models: null,
+            model: active
+              ? { provider: 'demo', model: 'synth', reasoningEffort: hostEffort }
+              : null,
+            models: active
+              ? {
+                  groups: [
+                    {
+                      id: 'demo',
+                      models: [
+                        {
+                          id: 'synth',
+                          reasoning: {
+                            efforts: [
+                              { id: 'high', name: 'High' },
+                              { id: 'other', name: '深入' },
+                              { id: 'long', name: '超长中文主机档位'.repeat(15) },
+                            ],
+                            defaultEffort: 'high',
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                }
+              : null,
             permissions: null,
             permissionOptions: null,
-            skills: null,
-            terminal: null,
+            skills: active
+              ? [{ name: 'sample', description: '合成技能', modelInvocable: true }]
+              : null,
+            terminal: active ? { maxCols: 120, maxRows: 50, maxInputBytes: 500 } : null,
           },
         });
+      }
       if (path === remoteBase + '/' + id + '/files' && req.method() === 'POST') {
         assert.equal(id, ids.native);
         return json(
@@ -306,7 +374,10 @@ async function verify(width, height, theme, transfer = false) {
       content: document.documentElement.scrollWidth,
     }));
     assert.ok(size.content <= size.width + 1, name + ' ' + JSON.stringify(size));
-    await page.screenshot({ path: join(output, `${width}-${theme}-${name}.png`) });
+    await page.screenshot({
+      path: join(output, `${width}-${theme}-${name}.png`),
+      animations: 'disabled',
+    });
   };
 
   try {
@@ -405,8 +476,114 @@ async function verify(width, height, theme, transfer = false) {
     const primaryBox = await primary.boundingBox();
     assert.ok(cancelBox.x < primaryBox.x);
     await primary.click();
-    await page.locator('.assistant-composer textarea:visible').waitFor();
+    const preparing = page.locator('.preparing-workspace .assistant-composer textarea');
+    await preparing.fill('原本希望发送的内容');
+    await page.getByRole('button', { name: '提交新对话消息' }).click();
+    await preparing.fill('继续编辑的草稿');
+    releaseCreate();
+    await page.getByRole('textbox', { name: '发送给DSH的消息', exact: true }).waitFor();
     assert.ok(freshDisplay?.id);
+    assert.equal(modelWrites.length, 0);
+
+    const field = page.getByRole('textbox', { name: '发送给DSH的消息', exact: true });
+    assert.equal(await field.inputValue(), '原本希望发送的内容\n\n继续编辑的草稿');
+    const currentTitle = page.getByRole('button', { name: /^对话信息与更多操作/ });
+    await currentTitle.click();
+    await page
+      .getByRole('region', { name: '对话信息' })
+      .getByText('主机 · ' + host.name, { exact: true })
+      .waitFor();
+    await checkFit('identity');
+    await page.keyboard.press('Escape');
+    assert.ok(await currentTitle.evaluate((el) => el === document.activeElement));
+    await page.keyboard.press('Control+f');
+    const finder = page.getByRole('searchbox', { name: '查找消息正文' });
+    await finder.fill('查找');
+    await checkFit('search');
+    await finder.press('Escape');
+    await finder.waitFor({ state: 'detached' });
+    await page
+      .getByText(/原思考选项已失效/)
+      .first()
+      .waitFor();
+    await field.fill('切换档位期间不能丢失');
+    await field.press('Enter');
+    const sendNew = page.getByRole('button', { name: '发送给DSH', exact: true });
+    assert.equal(await sendNew.getAttribute('aria-disabled'), 'true');
+    const add = page.getByRole('button', { name: '添加与工具', exact: true });
+    await add.click();
+    const menu = page.getByRole('dialog', { name: '添加与工具', exact: true });
+    const efforts = menu.getByRole('combobox', { name: '思考强度' });
+    await menu.getByRole('button', { name: '技能', exact: true }).waitFor();
+    await menu.getByRole('button', { name: '终端', exact: true }).waitFor();
+    assert.equal(await efforts.inputValue(), '');
+    assert.deepEqual((await efforts.locator('option').allTextContents()).slice(0, 3), [
+      '原选项不可用',
+      '深入 · high',
+      '深入 · other',
+    ]);
+    assert.ok(await menu.evaluate((d) => d.scrollWidth <= d.clientWidth + 1));
+    await checkFit('efforts');
+    await efforts.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    assert.ok(await add.evaluate((el) => el === document.activeElement));
+    assert.equal(settingsWrites.length, 0);
+    await add.click();
+    await efforts.selectOption('other');
+    await menu
+      .getByRole('alert')
+      .filter({ hasText: /刷新核对/ })
+      .waitFor();
+    assert.equal(await sendNew.getAttribute('aria-disabled'), 'true');
+    await menu.getByRole('button', { name: '刷新核对' }).click();
+    await page.waitForFunction(
+      () => document.querySelector('dialog .dph-effort select:enabled')?.value === 'other',
+    );
+    await efforts.selectOption('high');
+    await menu
+      .getByRole('alert')
+      .filter({ hasText: /档位与选择不一致/ })
+      .waitFor();
+    assert.equal(await sendNew.getAttribute('aria-disabled'), 'true');
+    assert.equal(await field.inputValue(), '切换档位期间不能丢失');
+    await menu.getByRole('button', { name: '刷新核对' }).click();
+    await page.waitForFunction(
+      () => document.querySelector('dialog .dph-effort select:enabled')?.value === 'other',
+    );
+    await efforts.selectOption('high');
+    await page.waitForFunction(
+      () => document.querySelector('dialog .dph-effort select:enabled')?.value === 'high',
+    );
+    await page.keyboard.press('Escape');
+    assert.deepEqual(
+      settingsWrites.map((x) => x.value),
+      ['other', 'high', 'high'],
+    );
+    assert.equal(await field.inputValue(), '切换档位期间不能丢失');
+    assert.equal(modelWrites.length, 0);
+    await field.fill('');
+    const prefs = page.getByRole('button', { name: '对话设置', exact: true });
+    await prefs.click();
+    const panel = page.getByRole('dialog', { name: '对话设置' });
+    await panel.locator('.dph-effort select:enabled').waitFor();
+    assert.equal(await panel.getByRole('combobox', { name: '思考强度' }).inputValue(), 'high');
+    await checkFit('settings');
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'detached' });
+    assert.ok(await prefs.evaluate((el) => el === document.activeElement));
+    busyFixture = randomUUID();
+    const stop = page.getByRole('button', { name: '停止当前任务', exact: true });
+    await stop.click();
+    const confirmStop = page.getByRole('dialog', { name: '停止当前任务' });
+    await confirmStop.getByRole('button', { name: '确认停止' }).waitFor();
+    busyFixture = randomUUID();
+    await confirmStop.getByText(/任务状态已变化/).waitFor();
+    assert.equal(stops.length, 0);
+    await page.keyboard.press('Escape');
+    await stop.click();
+    await confirmStop.getByRole('button', { name: '确认停止' }).click();
+    await stop.waitFor({ state: 'detached' });
+    assert.equal(stops.length, 1);
     assert.equal(modelWrites.length, 0);
 
     await page.keyboard.press('Control+k');
@@ -466,6 +643,18 @@ async function verify(width, height, theme, transfer = false) {
     assert.equal(await stagedAttachment.count(), 1);
     assert.equal(modelWrites.length, 0);
     await checkFit('disconnected');
+    assert.ok(
+      await input.evaluate((el) => {
+        const form = el.closest('.assistant-composer');
+        return (
+          document.activeElement === el &&
+          getComputedStyle(el).outlineStyle === 'none' &&
+          (getComputedStyle(form).outlineStyle === 'solid' ||
+            getComputedStyle(form).boxShadow !== 'none')
+        );
+      }),
+      '断联编辑草稿时仅由整个输入框提供焦点反馈',
+    );
     remoteRevoked = false;
     await page.waitForFunction(
       () =>
@@ -489,6 +678,17 @@ async function verify(width, height, theme, transfer = false) {
     console.log(
       `${width}×${height} ${theme}: empty, failure, keyboard, fresh DPH, paginated search, read-only receipts, handoff, attachment preservation, unknown DPH receipt`,
     );
+  } catch (error) {
+    await page.screenshot({ path: join(output, width + '-failure.png') }).catch(() => {});
+    console.error('browser faults', faults);
+    console.error(
+      await page
+        .locator('body')
+        .innerText()
+        .then((s) => s.slice(0, 400))
+        .catch(() => ''),
+    );
+    throw error;
   } finally {
     await context.close();
   }

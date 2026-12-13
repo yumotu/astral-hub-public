@@ -8,7 +8,9 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Menu, PanelRight, Plus, RefreshCw, Settings2, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { DphHeader } from './DphHeader';
+import { Plus, RefreshCw, Settings2, X } from 'lucide-react';
 import { api, dateLabel } from './data';
 import { peekAPI, setAPICache, invalidateAPI, warmResourceCache } from './resource-cache';
 import {
@@ -22,8 +24,8 @@ import { parseDshPrompt, dshPromptFailure } from '../../shared/dsh-prompt.mjs';
 import type { Settings } from './types';
 import { AssistantComposer } from './AssistantComposer';
 import { usePreparedConversation, type PreparedMessage } from './PreparingConversation';
-import { AssistantComposerActions } from './AssistantComposerActions';
-import { ThinkingControl } from './ThinkingControl';
+import { DphComposerActions, DphEffortPicker, DphSheet } from './DphComposer';
+import { dphEffort } from './dph-effort';
 import { DshPermissions, DshSkills, useDshControls } from './DshControls';
 import { DshExtensions, type DshExtensionTab } from './DshExtensions';
 import { DshExtensionRequests } from './DshExtensionRequests';
@@ -695,16 +697,25 @@ export function DshRemoteWorkspace({
       clearTimeout(timer);
     };
   }, [selected, settings]);
+  const [header, setHeader] = useState<HTMLDivElement | null>(null);
+  const destination = unified?.targets.find(
+    (target) =>
+      target.origin === 'remote' &&
+      target.connectionId === conversation?.connectionId &&
+      target.projectId === conversation?.projectId,
+  );
   const current = connections.find((v) => v.id === conversation?.connectionId),
     catalogue = current ? catalogues[current.id] : undefined,
     projectName =
       conversation &&
-      (unified?.projectName({
-        origin: 'remote',
-        connectionId: conversation.connectionId,
-        projectId: conversation.projectId,
-        projectName: catalogue?.workspaces.find((p) => p.id === conversation.projectId)?.name,
-      }) ||
+      (unified?.projectName(
+        destination ?? {
+          origin: 'remote',
+          connectionId: conversation.connectionId,
+          projectId: conversation.projectId,
+          projectName: catalogue?.workspaces.find((p) => p.id === conversation.projectId)?.name,
+        },
+      ) ||
         names[conversation.connectionId + ':' + conversation.projectId] ||
         catalogue?.workspaces.find((p) => p.id === conversation.projectId)?.name ||
         'DSH项目');
@@ -718,43 +729,49 @@ export function DshRemoteWorkspace({
     setConversations((old) => old.map((c) => (c.id === id ? r.conversation : c)));
     if (selectedRef.current === id) setConversation(r.conversation);
   }
+  const activeChat =
+    conversation?.id === selected && (unified?.selected?.nativeId ?? selected) === selected
+      ? conversation
+      : null;
   return (
     <>
-      <header className="assistant-workspace-heading chat-heading">
-        <button className="mobile-menu icon-btn" aria-label="打开导航" onClick={openNavigation}>
-          <Menu size={19} />
-        </button>
-        <div className="pi-heading-info">
-          <h1>
-            {unified?.conversations.find((c) =>
-              c.segments.some((s) => s.origin === 'remote' && s.nativeId === selected),
-            )?.title ||
-              conversation?.title ||
-              '智能助手'}
-          </h1>
-          <small className="pi-model-status">
-            DPH · {current?.host?.name || '选择工作区'}
-            {projectName ? ` · ${projectName}` : ''}
-          </small>
-          {syncError ? (
-            <small role="alert">DPH 会话同步失败。请核对连接与工作区授权。
-              <button type="button" className="text-link" onClick={manage}>管理连接</button>
-            </small>
-          ) : conversation?.connection === 'reconnecting' && (
-            <small role="status">DPH 主机连接中断。草稿会保留，恢复连接后可以继续。
-              <button type="button" className="text-link" onClick={manage}>管理连接</button>
-            </small>
-          )}
-        </div>
-        {actions}
-        <button
-          className="mobile-project-navigation icon-btn"
-          aria-label="项目与对话"
-          onClick={() => setPanel(navigationOpen ? null : 'conversations')}
-        >
-          <PanelRight size={17} />
-        </button>
-      </header>
+      <DphHeader
+        key={selected}
+        slot={setHeader}
+        title={
+          unified?.conversations.find((entry) =>
+            entry.segments.some(
+              (segment) => segment.origin === 'remote' && segment.nativeId === selected,
+            ),
+          )?.title ||
+          activeChat?.title ||
+          '智能助手'
+        }
+        host={activeChat ? destination?.locationName || current?.host?.name : undefined}
+        project={activeChat ? (projectName ?? undefined) : undefined}
+        online={!syncError && activeChat?.connection === 'connected'}
+        actions={actions}
+        navigationOpen={navigationOpen}
+        toggleDirectory={() => setPanel(navigationOpen ? null : 'conversations')}
+        openNavigation={openNavigation}
+      />
+      {syncError ? (
+        <p className="error" role="alert">
+          DPH 会话同步失败。请核对连接与工作区授权。
+          <button type="button" className="text-link" onClick={manage}>
+            管理连接
+          </button>
+        </p>
+      ) : (
+        activeChat?.connection === 'reconnecting' && (
+          <p className="error" role="status">
+            DPH 主机连接中断。草稿会保留，恢复连接后可以继续。
+            <button type="button" className="text-link" onClick={manage}>
+              管理连接
+            </button>
+          </p>
+        )
+      )}
       {error && (
         <p className="error" role="alert">
           {error}
@@ -912,12 +929,13 @@ export function DshRemoteWorkspace({
             </aside>
           </>
         )}
-        {conversation?.id === selected && (unified?.selected?.nativeId ?? selected) === selected ? (
+        {activeChat ? (
           <DshChat
+            header={header}
             key={selected}
             settings={settings}
             owner={owner}
-            conversation={conversation}
+            conversation={activeChat}
             manage={manage}
             update={(c) => {
               if (selectedRef.current === c.id) {
@@ -1010,6 +1028,7 @@ class RemoteMessages extends Component<RemoteMessagesProps, object, ChatPosition
 }
 
 function DshChat({
+  header,
   settings,
   owner,
   conversation: c,
@@ -1018,6 +1037,7 @@ function DshChat({
 }: {
   settings: Settings;
   owner: string;
+  header: HTMLDivElement | null;
   conversation: DshConversation;
   manage: () => void;
   update: (c: DshConversation) => void;
@@ -1111,6 +1131,7 @@ function DshChat({
   }
   const { messageMode, showThinking } = useAssistantPreferences();
   const control = useDshControls(settings, c.id, c.connection === 'connected');
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false),
     [skillsOpen, setSkillsOpen] = useState(false),
     [extensionsOpen, setExtensionsOpen] = useState(false),
@@ -1121,20 +1142,20 @@ function DshChat({
     setExtensionTab(tab);
     setExtensionsOpen(true);
   }
-  const nativeModel = control.controls?.model;
-  const nativeReasoning = control.controls?.models?.groups
-    .find((g) => g.id === nativeModel?.provider)
-    ?.models.find((m) => m.id === nativeModel?.model)?.reasoning;
-  const effort = nativeModel?.reasoningEffort || nativeReasoning?.defaultEffort || '';
-  const thinkingStatus = c.connection !== 'connected'
-    ? { label: '未连接', reason: '请恢复主机连接。' }
-    : control.loading
-      ? { label: '读取中', reason: '正在核对主机设置…' }
-      : control.error
-        ? { label: '待核对', reason: control.error }
-        : !nativeReasoning?.efforts.length
-          ? { label: '不可用', reason: '主机未提供可用思考档位；请在设置中刷新主机状态。' }
+  const effort = dphEffort(control.controls);
+  const unavailable = removedComputer
+    ? '请先重新关联电脑。'
+    : removedProject
+      ? '请先恢复已移除的项目。'
+      : c.connection !== 'connected'
+        ? '请等待主机重新连接。'
+        : c.state === 'cached'
+          ? '正在同步主机状态…'
           : undefined;
+  const thinkingStatus =
+    unavailable || (control.loading || !control.controls ? '正在核对主机设置…' : control.error);
+  const settingsBlocked = unavailable || control.error || thinkingStatus || effort.problem;
+  const selectEffort = (id: string) => void control.select('thinking', id);
   useEffect(() => {
     void control.reload();
   }, [c.model?.provider, c.model?.model, c.model?.reasoningEffort, c.permissions?.currentValue]);
@@ -1262,8 +1283,7 @@ function DshChat({
       lock.current ||
       uploadLock.current ||
       (!sendingInput.trim() && !attachments.length) ||
-      !control.controls || control.loading || control.error ||
-      c.connection !== 'connected'
+      settingsBlocked
     )
       return;
     lock.current = true;
@@ -1331,9 +1351,9 @@ function DshChat({
       !removedProject &&
       !uploading &&
       !busy &&
-      !!control.controls &&
-      !control.loading &&
-      !control.error,
+      (!!control.controls || !!control.error) &&
+      !control.loading,
+    draftOnly: !!settingsBlocked,
     restoreDraft: (text, source) => {
       setInput(text);
       setNotice(source);
@@ -1364,114 +1384,165 @@ function DshChat({
     ...c.messages.map((v) => v.rpcId),
     ...c.queue.map((v) => v.rpcId),
   ]);
+  let runKey = c.actions.at(-1)?.id || c.id;
+  if (c.runState.busy) {
+    for (let i = c.messages.length - 1; i >= 0; i--) {
+      const turn = c.messages[i];
+      if (turn.role === 'user') {
+        runKey = turn.rpcId || turn.id;
+        break;
+      }
+    }
+  }
   const unresolvedPending = pending.filter((v) => !displayedRequestIds.has(v.id));
   return (
     <div className="surface chat-panel">
-        {(removedComputer || removedProject) && (
-          <p className="pi-archived-banner" role="status">
-            {removedComputer
-              ? '电脑连接已撤销，历史和草稿仍保留；重新关联后可继续执行。'
-              : '项目已移除，历史和草稿仍保留。请在“更多 → 已移除”恢复项目后继续发送。'}
-          </p>
-        )}
-        <div className="dsh-find">
-          <PiMessageFind
-            entries={c.messages.filter((message) => message.role === 'user' || message.role === 'assistant')
-              .map((message) => ({ turn: { id: message.id,
-                input: message.role === 'user' ? message.text : '',
-                output: message.role === 'assistant' ? message.text : '',
-              } }))}
-            loading={c.state === 'cached'}
-            unavailable={c.connection !== 'connected'}
-            historyBefore={c.hasMore ? 1 : null}
-            readingOlder={busy}
-            readOlder={() => void loadEarlier()}
-            active={findHit}
-            locate={setFindHit}
-          />
-        </div>
-        <details
-          className="dsh-chat-settings"
-          onToggle={(e) => {
-            if (e.currentTarget.open) void control.reload();
-          }}
-        >
-          <summary>
-            <Settings2 size={16} />
-            设置
-          </summary>
-          <p className="field-help">执行内核 · DPH</p>
-          <DshPermissions
-            controls={control.controls}
-            disabled={control.loading || c.connection !== 'connected'}
-            select={(v) => void control.select('permission', v)}
-          />
-          <div className="dsh-workbench-actions">
-            <button
-              type="button"
-              className="secondary"
-              disabled={control.loading || c.connection !== 'connected'}
-              onClick={() => void control.reload()}
-            >
-              <RefreshCw size={14} />
-              刷新主机设置
-            </button>
-            <button type="button" className="secondary" onClick={() => setSkillsOpen(true)}>
-              技能
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              disabled={c.connection !== 'connected'}
-              onClick={() => openExtensions()}
-            >
-              扩展管理
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              disabled={c.connection !== 'connected'}
-              onClick={() => openExtensions(undefined, 'mcps')}
-            >
-              配置 MCP
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              disabled={!control.controls?.terminal || c.connection !== 'connected'}
-              onClick={() => setTerminalOpen(true)}
-            >
-              终端
-            </button>
-          </div>
-          {control.error && (
-            <p className="error" role="alert">
-              {control.error}
-            </p>
-          )}
-          <label>
-            <input
-              type="checkbox"
-              checked={c.appTools.enabled}
-              disabled={busy || !c.appTools.available || c.connection !== 'connected'}
-              onChange={(e) => {
-                setBusy(true);
-                setError('');
-                void perform('tools', { enabled: e.target.checked })
-                  .catch((e) => setError(e.message))
-                  .finally(() => {
-                    if (alive.current) setBusy(false);
-                  });
-              }}
+      {(removedComputer || removedProject) && (
+        <p className="pi-archived-banner" role="status">
+          {removedComputer
+            ? '电脑连接已撤销，历史和草稿仍保留；重新关联后可继续执行。'
+            : '项目已移除，历史和草稿仍保留。请在“更多 → 已移除”恢复项目后继续发送。'}
+        </p>
+      )}
+      {header &&
+        createPortal(
+          <>
+            <PiMessageFind
+              entries={c.messages
+                .filter((message) => message.role === 'user' || message.role === 'assistant')
+                .map((message) => ({
+                  turn: {
+                    id: message.id,
+                    input: message.role === 'user' ? message.text : '',
+                    output: message.role === 'assistant' ? message.text : '',
+                  },
+                }))}
+              loading={c.state === 'cached'}
+              unavailable={c.connection !== 'connected'}
+              historyBefore={c.hasMore ? 1 : null}
+              readingOlder={busy}
+              readOlder={() => void loadEarlier()}
+              active={findHit}
+              locate={setFindHit}
             />
-            在此对话使用星屿软件功能
-          </label>
-          <p className="field-help">
-            {c.appTools.available
-              ? '新对话默认开启，并记住此项目的选择。新消息可使用附件、文件交付，以及当前账号的邮件、联系人、学习和记忆。指定主机需安装星屿工具插件；发送邮件或消息时在这里确认。关闭后撤销正在使用的工具授权。'
-              : '服务器尚未配置软件工具入口。'}
-          </p>
-        </details>
+            <button
+              type="button"
+              aria-label="对话设置"
+              aria-haspopup="dialog"
+              aria-expanded={settingsOpen}
+              onClick={() => {
+                setSettingsOpen(true);
+                void control.reload();
+              }}
+            >
+              <Settings2 size={17} />
+              <span>设置</span>
+            </button>
+          </>,
+          header,
+        )}
+      {settingsOpen && (
+        <DphSheet title="对话设置" close={() => setSettingsOpen(false)}>
+          <div className="dsh-chat-settings">
+            <p className="field-help">执行内核 · DPH</p>
+            <DphEffortPicker effort={effort} status={thinkingStatus} setEffort={selectEffort} />
+            {control.controls?.permissions || control.controls?.permissionOptions?.length ? (
+              <DshPermissions
+                controls={control.controls}
+                disabled={!!thinkingStatus || c.connection !== 'connected'}
+                select={(v) => void control.select('permission', v)}
+              />
+            ) : (
+              control.controls && <p className="field-help">主机未提供可调整的权限。</p>
+            )}
+            <div className="dsh-workbench-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={control.loading || c.connection !== 'connected'}
+                onClick={() => void control.reload()}
+              >
+                <RefreshCw size={14} />
+                刷新主机设置
+              </button>
+              {!!control.controls?.skills?.length && (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setSkillsOpen(true);
+                  }}
+                >
+                  技能
+                </button>
+              )}
+              <button
+                type="button"
+                className="secondary"
+                disabled={c.connection !== 'connected'}
+                onClick={() => {
+                  setSettingsOpen(false);
+                  openExtensions();
+                }}
+              >
+                扩展管理
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={c.connection !== 'connected'}
+                onClick={() => {
+                  setSettingsOpen(false);
+                  openExtensions(undefined, 'mcps');
+                }}
+              >
+                配置 MCP
+              </button>
+              {control.controls?.terminal && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={c.connection !== 'connected'}
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setTerminalOpen(true);
+                  }}
+                >
+                  终端
+                </button>
+              )}
+            </div>
+            {control.error && (
+              <p className="error" role="alert">
+                {control.error}
+              </p>
+            )}
+            <label>
+              <input
+                type="checkbox"
+                checked={c.appTools.enabled}
+                disabled={busy || !c.appTools.available || c.connection !== 'connected'}
+                onChange={(e) => {
+                  setBusy(true);
+                  setError('');
+                  void perform('tools', { enabled: e.target.checked })
+                    .catch((e) => setError(e.message))
+                    .finally(() => {
+                      if (alive.current) setBusy(false);
+                    });
+                }}
+              />
+              在此对话使用星屿软件功能
+            </label>
+            <p className="field-help">
+              {c.appTools.available
+                ? '新对话默认开启，并记住此项目的选择。新消息可使用附件、文件交付，以及当前账号的邮件、联系人、学习和记忆。指定主机需安装星屿工具插件；发送邮件或消息时在这里确认。关闭后撤销正在使用的工具授权。'
+                : '服务器尚未配置软件工具入口。'}
+            </p>
+          </div>
+        </DphSheet>
+      )}
         <div className="pi-message-area" data-conversation-swipe>
           <div
             className="message-scroll pi-messages"
@@ -1702,7 +1773,8 @@ function DshChat({
           upload={upload}
           attributes={{
             'aria-label': '发送给DSH的消息',
-            placeholder: '发送消息… 执行中也可继续补充',
+            rows: 1,
+            placeholder: c.runState.busy ? '继续补充…' : '发送消息…',
             // Preserve pasted text; report an over-limit draft before sending
             // instead of silently truncating it through the shared 8000 limit.
             maxLength: undefined,
@@ -1729,84 +1801,33 @@ function DshChat({
             />
           }
         >
-          <AssistantComposerActions
-            scope={c.id}
-            thinkingLevel="off"
-            thinkingControl={
-              <ThinkingControl
-                value={effort}
-                options={(nativeReasoning?.efforts || []).map((e) => ({
-                  value: e.id,
-                  label:
-                    (
-                      { off: '关闭', low: '轻量', high: '深入', max: '充分' } as Record<
-                        string,
-                        string
-                      >
-                    )[e.id] || e.name,
-                  description: e.description,
-                }))}
-                disabled={!!thinkingStatus}
-                statusLabel={thinkingStatus?.label}
-                disabledReason={thinkingStatus?.reason}
-                onUnavailable={() => thinkingStatus && setError(thinkingStatus.reason)}
-                onChange={(v) => void control.select('thinking', v)}
-              />
-            }
-            changeThinking={() => {}}
-            insertVoice={(v) => setInput((old) => old + v)}
-            terminal={() => setTerminalOpen(true)}
-            terminalDisabled={
-              removedComputer || !control.controls?.terminal || c.connection !== 'connected'
-            }
-            terminalDisabledReason="主机未提供终端，请在DSH主机的Remote设置中开启远程终端并刷新。"
-            attach={() => attachmentInput.current?.click()}
-            attachmentDisabled={
-              removedComputer ||
-              removedProject ||
-              busy ||
-              uploading ||
-              !c.appTools.available ||
-              c.connection !== 'connected'
-            }
-            attachmentDisabledReason={
-              removedComputer
-                ? '请先重新关联电脑。'
-                : removedProject
-                  ? '请先恢复已移除的项目。'
-                  : !c.appTools.available
-                    ? '此服务器尚未提供DSH附件入口。'
-                    : undefined
-            }
-            attachmentTitle="单文件50 MiB；传输原件至DSH主机最多20 MiB，较大文档可分页读取"
-            commands={() => setSkillsOpen(true)}
-            commandsAria="打开DSH技能"
-            working={c.runState.busy}
-            hasContent={!!input.trim() || !!attachments.length}
-            stop={() => void stop()}
-            sendDisabled={
-              removedComputer ||
-              removedProject ||
-              busy ||
-              uploading ||
-              !control.controls || control.loading || !!control.error ||
-              (!input.trim() && !attachments.length) ||
-              c.connection !== 'connected'
-            }
-            sendDisabledReason={
-              removedComputer
-                ? '请先重新关联电脑。'
-                : removedProject
-                  ? '请先恢复已移除的项目。'
-                  : c.connection !== 'connected'
-                    ? '请等待主机重新连接。'
-                    : !control.controls || control.loading || control.error
-                      ? '正在核对 DPH 主机的设置与授权，请检查连接后重试。'
-                      : undefined
-            }
-            sendLabel={c.runState.busy ? (messageMode === 'steer' ? '补充' : '排队') : '发送'}
-            sendAria="发送给DSH"
-          />
+        <DphComposerActions
+          scope={c.id}
+          effort={effort}
+          status={thinkingStatus}
+          error={control.error}
+          refresh={!unavailable && !control.loading ? () => void control.reload() : undefined}
+          setEffort={selectEffort}
+          insertVoice={(v) => setInput((old) => old + v)}
+          terminal={
+            !unavailable && control.controls?.terminal ? () => setTerminalOpen(true) : undefined
+          }
+          attach={
+            !unavailable && !busy && !uploading && c.appTools.available
+              ? () => attachmentInput.current?.click()
+              : undefined
+          }
+          skills={
+            !unavailable && control.controls?.skills?.length ? () => setSkillsOpen(true) : undefined
+          }
+          working={c.runState.busy}
+          hasContent={!!input.trim() || !!attachments.length}
+          stop={() => void stop()}
+          stopPending={busy || c.stopPending || !!unavailable}
+          runKey={runKey}
+          blocked={settingsBlocked || (busy || uploading ? '正在处理，请稍候。' : undefined)}
+          sendLabel={messageMode === 'steer' ? '补充' : '排队'}
+        />
         </AssistantComposer>
         {skillsOpen && (
           <DshSkills
