@@ -166,6 +166,14 @@ async function verify(width, scenario) {
       await target.locator('option', { hasText: '项目二' }).waitFor({ state: 'attached' });
       await prompt.fill('本机修改');
       if (scenario === 'missing') {
+        const retry = button(form, '重新读取选项');
+        await retry.scrollIntoViewIfNeeded();
+        assert.ok(await retry.evaluate(el => {
+          const field = el.closest('[role="status"]')?.previousElementSibling;
+          return field?.querySelector('select[aria-invalid="true"]') && el.querySelector('svg') &&
+            el.clientHeight >= 42 && getComputedStyle(el).borderTopStyle === 'solid' &&
+            getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)';
+        }), 'recovery must sit by the invalid choice with a visible action');
         await shot('missing');
         assert.equal(await target.inputValue(), 'server:P1');
         assert.match(await target.locator('option:checked').innerText(), /P1/);

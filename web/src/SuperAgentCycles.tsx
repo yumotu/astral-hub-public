@@ -9,6 +9,7 @@ import {
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   ShieldCheck,
   Trash2,
   X,
@@ -589,6 +590,22 @@ export function SuperAgentCycles({
     return (target.runtime === 'DPH' ? 'DPH' : 'Pi') + ' / ' + (target.projectId || '未固定项目');
   };
   const page = history ?? snapshot;
+  const catalogRecovery = (missingTarget || missingGoal) && (
+    <div className="sa-cycle-review" role="status">
+      <span>{readingOptions ? '正在核对原选项…' : '草稿已保留。请重新读取或选择其他目标。'}</span>
+      {!demo && (
+        <button
+          type="button"
+          className="sa-cycle-reload"
+          disabled={readingOptions}
+          onClick={() => setCatalogVersion(value => value + 1)}
+        >
+          <RefreshCw size={16} strokeWidth={1.75} aria-hidden />
+          重新读取选项
+        </button>
+      )}
+    </div>
+  );
   const waiting = [...snapshot.runs.filter(run => run.status === 'waiting_user'), ...(snapshot.olderWaiting ?? [])];
   const waitingCount = snapshot.waitingCount ?? waiting.length;
   const displayedRuns = showWaiting ? waiting : showAllRuns
@@ -823,7 +840,8 @@ export function SuperAgentCycles({
               if (option) updateDraft({ ...draft, target: option.target });
             }}
           />
-          {draft.target.kind === 'server' &&
+          {missingTarget && catalogRecovery}
+          {!missingTarget && draft.target.kind === 'server' &&
             draft.target.runtime === 'DPH' &&
             !demo &&
             !dph?.available && (
@@ -863,11 +881,7 @@ export function SuperAgentCycles({
             unavailable={'原目标 ' + draft.goalId + (readingOptions ? ' · 核对中' : ' · 暂不可用')}
             onChoose={(value) => updateDraft({ ...draft, goalId: value || null })}
           />
-          {(missingTarget || missingGoal) && <div className="sa-cycle-review" role="status">
-            <span>{readingOptions ? '正在核对原选项…' : '原选项暂不可用。请重新读取或明确选择其他目标，草稿会保留。'}</span>
-            {!demo && <button type="button" className="sa-personal-action" disabled={readingOptions}
-              onClick={() => setCatalogVersion(value => value + 1)}>重新读取选项</button>}
-          </div>}
+          {!missingTarget && missingGoal && catalogRecovery}
           <label>
             关联原对话 ID（选填）
             <input
