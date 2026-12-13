@@ -665,6 +665,52 @@ async function walk(page, result, mobile) {
   result.stage = 'complete';
 }
 
+async function previewMaterials(page, result) {
+  result.stage = 'materials';
+  await page.goto(origin + '/?demo=full&preview=materials');
+  const home = page.locator('.pa-conversation');
+  await visible(home.getByText('我们从哪儿出发？',{ exact:true }));
+  if (result.device === 'mobile') {
+    const card = home.locator('button.pa-inline[data-kind="memory"]').first();
+    await card.scrollIntoViewIfNeeded();
+    const rect = await card.boundingBox();
+    const cdp = await page.context().newCDPSession(page);
+    for (let i=0; i<=6; i++) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: i === 0 ? 'touchStart' : 'touchMove',
+        touchPoints: [{ x: rect.x+rect.width-20-i*22, y: rect.y+rect.height/2, id:1 }],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await cdp.detach();
+  } else await button(home,'打开对话资料').click();
+  const dialog = home.getByRole('dialog', {name:'对话资料'});
+  const group = (name) => dialog.locator('summary').filter({hasText:name});
+  await visible(group('对话纪要'));
+  assert.match(await group('文件').innerText(),/1/);
+  assert.match(await group('重点备忘录').innerText(),/1/);
+  assert.match(await group('对话纪要').innerText(),/8/);
+  await page.screenshot({path:resolve(output, result.device + '-materials.png'),animations:'disabled'});
+  await group('文件').click();
+  await button(dialog,'预览 河岸观察笔记.md').click();
+  await visible(dialog.getByRole('dialog',{name:'河岸观察笔记.md'}).getByText(/如遇雨/));
+  await page.keyboard.press('Escape');
+  await group('文件').click();
+  await group('日程').click();
+  await visible(dialog.getByText('账号近期安排'));
+  await group('日程').click();
+  await group('对话纪要').click();
+  await dialog.getByRole('searchbox').fill('下雨');
+  await visible(dialog.getByText('如果下雨呢？'));
+  await group('对话纪要').click();
+  await group('重点备忘录').click();
+  await button(dialog,/定位原文 我怕错过集合/).click();
+  await dialog.waitFor({state:'detached'});
+  assert.equal(await page.evaluate(() => Object.keys(window.fullDemoNativeLocal).filter(k=>k.startsWith('astral.pa.')).length),0);
+  result.materials = true;
+  await page.evaluate(() => window.saveDemoRequests(window.fullDemoRequests));
+}
+
 try {
   browser = await chromium.launch({ executablePath: chromePath, headless: true });
   for (const [device, width, height] of [['desktop', 1280, 800], ['mobile', 390, 844]]) {
@@ -706,6 +752,7 @@ try {
     });
     await page.exposeFunction('saveDemoRequests', (requests) => result.api.push(...requests));
     try {
+      await previewMaterials(page,result);
       await walk(page, result, device === 'mobile');
       result.delivery = {};
       for (const mode of ['interrupted', 'lost-receipt']) {

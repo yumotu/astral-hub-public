@@ -2,7 +2,7 @@ import { createCaptureInbox } from '../../shared/capture-inbox.mjs';
 import { captureDemoEntry } from './capture-inbox-fixture.ts';
 import { createDemoExplore } from './full-demo-explore.ts';
 import { createDemoModules } from './full-demo-modules.ts';
-import { createDemoPi } from './full-demo-pi.ts';
+import { createDemoPi, type DemoMaterials } from './full-demo-pi.ts';
 import { createDemoPersonal, demoBriefingId } from './full-demo-personal.ts';
 
 export type DemoBody = Record<string, unknown>;
@@ -58,12 +58,12 @@ function delay(ms: number, signal?: AbortSignal | null): Promise<void> {
   });
 }
 
-export function createFullDemoRouter(origin = 'http://localhost', demoDelivery?: string | null) {
+export function createFullDemoRouter(origin = 'http://localhost', demoDelivery?: string | null, materials?: DemoMaterials) {
   // A single synthetic interruption per document. Never modify normal app
   // requests, background task reads, mail drafts or later retries.
   let firstDelivery = demoDelivery;
   const explore = createDemoExplore();
-  const pi = createDemoPi();
+  const pi = createDemoPi(materials);
   const modules = createDemoModules(DEMO_USER, pi.draftMail);
   const personal = createDemoPersonal(modules);
   const notices = [{
@@ -176,7 +176,16 @@ export async function installFullDemoRuntime(): Promise<void> {
   });
   sessionStorage.setItem('astral.account', JSON.stringify(demoSession(location.origin)));
   await createCaptureInbox(localStorage, location.origin, DEMO_USER.id).save(captureDemoEntry);
-  const route = createFullDemoRouter(location.origin, new URLSearchParams(location.search).get('demoDelivery'));
+  const params = new URLSearchParams(location.search);
+  const materials = params.get('preview') === 'materials'
+    ? {room:crypto.randomUUID(), bookmark:crypto.randomUUID()} : undefined;
+  if (materials) {
+    const scope = encodeURIComponent(location.origin) + ':' + DEMO_USER.id;
+    const owner = JSON.stringify([scope, DEMO_USER.id]);
+    localStorage.setItem('astral.pa.conversation:' + scope, materials.room);
+    localStorage.setItem('astral.pa.pins.v1:' + JSON.stringify([owner, materials.room]), JSON.stringify([materials.bookmark]));
+  }
+  const route = createFullDemoRouter(location.origin, params.get('demoDelivery'), materials);
   const fetchAsset = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const request = new Request(typeof input === 'string' ? new URL(input, location.href) : input, init);

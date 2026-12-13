@@ -28,7 +28,8 @@ function wait(ms: number, signal?: AbortSignal) {
   });
 }
 
-export function createDemoPi() {
+export type DemoMaterials = { room: string; bookmark: string };
+export function createDemoPi(materials?: DemoMaterials) {
   const conversations = new Map<string, UnifiedConversation>();
   const histories = new Map<string, PiTurn[]>();
   const closed = new Set<string>();
@@ -75,6 +76,29 @@ export function createDemoPi() {
     projectId: workspace.id,
     attachments: [], artifacts: [], tools: [], timeline: [],
   });
+
+  // Optional reading sample inside the real PA. All files live in this
+  // router, never in the visitor's storage or the server's file area.
+  const fieldNote = '河岸观察笔记 · 合成样例\n\n06:40 木桥集合，沿北岸步行至芦苇滩。\n07:20 在观景台汇合，核对观察记录。\n如遇雨，改在桥边长廊写生。';
+  const note = { id: crypto.randomUUID(), name: '河岸观察笔记.md', bytes: lines.encode(fieldNote).length };
+  if (materials) {
+    const room = createConversation({id: materials.room, title: '周末的河岸观察'});
+    const pairs = [
+      ['周末想慢慢走一段，去哪儿好？','可以沿北岸去芦苇滩，清晨水面很安静。'],
+      ['我们从哪儿出发？','建议在木桥集合，过桥后沿北岸往东走。'],
+      ['我带上什么？','带上望远镜、记录本和水，留一只手拿相机。'],
+      ['两人一组怎么分工？','一人观察，一人记录，到下一站交换。'],
+      ['在哪里碰头？','07:20 在观景台汇合，先核对观察记录。'],
+      ['如果下雨呢？','改去木桥边的长廊，在那里能看见整片水面。'],
+      ['把路线和集合时间放在一起吧。','路线和时间整理在《河岸观察笔记》里了。'],
+      ['我怕错过集合，把最要紧的一句留给我。','06:40 木桥集合，沿北岸走到芦苇滩。'],
+    ];
+    histories.set(room.id, pairs.map(([input,output],i)=>({
+      id: i===pairs.length-1 ? materials.bookmark : crypto.randomUUID(),
+      seq: i+1, input, output, createdAt: new Date(Date.now()-(pairs.length-i)*60000).toISOString(),
+      artifacts: i===6 ? [note] : [],
+    })));
+  }
 
   function publish(task: PiTask) {
     tasks.set(task.id, task);
@@ -207,6 +231,10 @@ export function createDemoPi() {
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
   const route = (path: string, method: string, body: DemoBody, url: URL, signal?: AbortSignal): Response | Promise<Response> | undefined => {
+    if (materials && path === '/api/pi/conversations/'+materials.room+'/files/'+note.id && method === 'GET') {
+      if (!conversations.has(materials.room)) return missing();
+      return new Response(fieldNote,{headers:{'Content-Type':'text/markdown; charset=utf-8','Cache-Control':'no-store'}});
+    }
     if (path === '/api/pi/status') return json({ available: true, model: 'astral-demo', nativeSessions: true, streaming: true, attachments: false });
     if (path === '/api/pi/projects') return json({ projects: [workspace] });
     if (path === '/api/pi/skills') return json({ skills: [] });

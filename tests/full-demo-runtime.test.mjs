@@ -582,3 +582,20 @@ test('PA plans in the full demo use the shared calendar, reject stale batches an
   assert.equal((await ask(path+'/'+run.id)).data.run.status,'confirmed');
   assert.deepEqual((await session()(path)).data.runs,[]);
 });
+
+test('Materials preview and its file belong only to the selected synthetic session', async () => {
+  const base = 'https://demo.astral.invalid';
+  const room = crypto.randomUUID(), bookmark = crypto.randomUUID();
+  const router = createFullDemoRouter(base, null, {room, bookmark});
+  const req = (path) => new Request(base + '/api/pi/conversations/' + path);
+  const { turns } = await (await router(req(room))).json();
+  assert.equal(turns.length,8);
+  assert.equal(turns.at(-1).id,bookmark);
+  const [note] = turns.flatMap(t=>t.artifacts);
+  const uri = room + '/files/' + note.id;
+  const file = await router(req(uri));
+  assert.equal((await file.clone().arrayBuffer()).byteLength,note.bytes);
+  assert.match(await file.text(), /木桥集合/);
+  assert.equal((await createFullDemoRouter(base)(req(uri))).ok,false);
+  assert.equal((await router(req(crypto.randomUUID() + '/files/' + note.id))).ok,false);
+});
