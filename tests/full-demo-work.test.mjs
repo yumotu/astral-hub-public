@@ -33,7 +33,8 @@ async function session() {
   } = await get(assistant);
   const create = async () =>
     remote + (await get(assistant, { id: id(), target }, 201)).conversation.active.nativeId;
-  return { get, send, create, target, conversations };
+  const remove = (path) => route(new Request(origin + '/api' + path, { method: 'DELETE' }));
+  return { get, send, remove, create, target, conversations };
 }
 test('全站演示工作模式仅支持 DPH，旧对话可读，切换不自动发消息', async () => {
   const { get, target, conversations } = await session();
@@ -94,6 +95,29 @@ test('DPH 仿真附件按会话隔离，重试仅一轮回复，重置不留记�
   await fresh.get(a, undefined, 404);
   await fresh.get(a + filePath, undefined, 404);
   assert.ok(!fresh.conversations.some((c) => remote + c.active.nativeId === a));
+});
+test('DPH 演示可移除本会话未提交的文件，已发送或其他会话的文件不受影响', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { create, get, remove } = await session();
+  const a = await create(),
+    b = await create();
+  const data = new Blob(['sample']);
+  await get(a + '/files', data, 400);
+  const upload = () => get(a + '/files?name=sample.txt', data, 201);
+  const { file: old } = await upload();
+  const { file } = await upload();
+  assert.equal((await remove(b + '/files/' + old.id)).status, 404);
+  assert.deepEqual((await get(a + '/files')).files, [old, file]);
+  assert.deepEqual((await get(b + '/files')).files, []);
+  assert.equal((await remove(a + '/files/' + old.id)).status, 200);
+  await get(a + '/files/' + old.id, undefined, 404);
+  const message = { id: id(), text: '核对材料', attachments: [old.id] };
+  await get(a + '/prompt', message, 404);
+  await get(a + '/prompt', { ...message, attachments: [file.id] }, 202);
+  assert.equal((await remove(a + '/files/' + file.id)).status, 409);
+  t.mock.timers.tick(521);
+  assert.equal((await remove(a + '/files/' + file.id)).status, 409);
+  assert.deepEqual((await get(a + '/files')).files, [file]);
 });
 test('DPH 仿真停止后迟到的回复不覆盖已停止记录', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

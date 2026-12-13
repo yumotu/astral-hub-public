@@ -348,7 +348,15 @@ async function walk(page, result, mobile) {
   await page.keyboard.press('Escape');
   await commands.waitFor({ state: 'hidden' });
   assert.equal(await composer.inputValue(), '请保留我的输入');
-  await page.locator('input[aria-label="选择DSH附件"]').setInputFiles({
+  const fileInput = page.locator('input[aria-label="选择DSH附件"]');
+  await fileInput.setInputFiles({
+    name: '不要发送.txt', mimeType: 'text/plain', buffer: Buffer.from('待移除的合成内容'),
+  });
+  const removeAttachment = page.getByRole('button', { name: '移除 不要发送.txt' });
+  await removeAttachment.click();
+  await removeAttachment.waitFor({ state: 'detached' });
+  assert.equal(await composer.inputValue(), '请保留我的输入');
+  await fileInput.setInputFiles({
     name: '合成附件.txt', mimeType: 'text/plain', buffer: Buffer.from('仅供离线演示'),
   });
   await visible(page.getByRole('button', { name: '预览 合成附件.txt' }));
@@ -356,6 +364,10 @@ async function walk(page, result, mobile) {
   await button(page, '发送给DSH').click();
   await visible(page.getByText(/如果需要深入比较/));
   await visible(page.getByText(/已附上 1 份材料/));
+  assert.equal(await page.getByText(/不要发送\.txt/).count(), 0);
+  assert.equal(await page.evaluate(() => window.fullDemoRequests.filter(
+    r => r.method === 'DELETE' && r.path.includes('/files/') && r.status === 200,
+  ).length), 1);
   await visible(page.locator('.dsh-workspace .run-summary').filter({hasText:'DPH · 已完成'}));
   await page.waitForFunction(() => [...document.fonts].some(font => font.family.includes('KaTeX_')));
   result.mathFonts = await page.evaluate(async () => {

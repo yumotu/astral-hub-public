@@ -273,22 +273,35 @@ export function createDemoWork(legacy: (archived?: boolean) => UnifiedConversati
       return json({ conversation: snapshot(r), operation: { state: 'done' } });
     }
     if (kind === 'files') {
+      if (!fileId && method === 'GET')
+        return json({ files: [...files.values()].filter((f) => f.room === r).map((f) => f.file) });
+      if (fileId && method === 'DELETE') {
+        const stored = files.get(fileId);
+        if (stored?.room !== r) return missing();
+        if (Object.values(r.inputs).some((batch) => batch.some((f) => f.id === fileId)))
+          return json({ error: '已提交附件随 DPH 历史保留。' }, 409);
+        files.delete(fileId);
+        return json({ ok: true });
+      }
       if (fileId && method === 'GET') {
         const stored = files.get(fileId);
         return stored?.room === r ? new Response(stored.blob) : missing();
       }
-      if (!fileId && method === 'POST')
+      if (!fileId && method === 'POST') {
+        const name = url.searchParams.get('name');
+        if (!name || name.length > 160) return json({ error: '请检查文件名。' }, 400);
         return req.blob().then((blob) => {
           if (active(id) !== r) return missing();
           const file: ChatFile = {
             source: 'dsh',
-            name: url.searchParams.get('name') || '附件',
+            name,
             id: uuid(),
             bytes: blob.size,
           };
           files.set(file.id, { room: r, file, blob });
           return json({ file }, 201);
         });
+      }
     }
     return missing();
   };
