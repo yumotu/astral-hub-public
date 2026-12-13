@@ -2,7 +2,7 @@ import { ChevronDown } from 'lucide-react';
 import { DeliveryFields } from './PaSendSettings';
 import type { SendChoice } from './pa-send-settings';
 import type { Computer, Runtime } from './pa-client';
-import type { UnifiedConversation } from './UnifiedConversations';
+import type { ChatEntry } from './pa-chat-session';
 import { findProjects } from './project-finder';
 import { ChoiceField } from './shell/ChoiceField';
 import './pa-preferences.css';
@@ -13,7 +13,7 @@ type Props = {
   mode: Mode;
   thinking: Thinking;
   selected: string;
-  catalogue: UnifiedConversation[];
+  catalogue: ChatEntry[];
   catalogueState: 'loading' | 'ready' | 'error';
   executor?: Runtime;
   runtimes: Runtime[];

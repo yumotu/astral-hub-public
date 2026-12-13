@@ -57,6 +57,18 @@ test('Pi capture keeps only the chosen excerpt and deduplicates a reply within i
   await assert.rejects(prepare('local-turn', '字'.repeat(8001)));
   assert.equal((await prepare('local-turn', '字'.repeat(8000))).text.length, 8000);
 });
+test('native PA and archived Pi receipts with identical IDs stay separate across reload', async () => {
+  const storage = memoryStorage();
+  const open = () => createCaptureInbox(storage, 'server', 'alpha');
+  const capture = source => piReplyCapture('same-room', 'same-message', '同一段文字', source);
+  const archive = await open().save(await capture());
+  const native = await open().save(await capture('pa'));
+  assert.notEqual(archive.piReply, native.piReply);
+  assert.equal((await open().save(await capture('pi'))).id, archive.id);
+  assert.equal((await open().save(await capture('pa'))).id, native.id);
+  assert.deepEqual(open().read().map(row => row.replySource), ['pa', undefined]);
+  assert.doesNotMatch(storage.getItem(open().key), /same-room|same-message/);
+});
 const agenda = { kind: 'agenda', date: '2099-12-09', time: '17:00', title: '提醒' };
 
 test('only a confirmed project non-write restores the local text and edited title for a new choice', async () => {

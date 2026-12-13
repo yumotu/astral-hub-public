@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { Check, Laptop, MessageCircle, Search, SquarePen, X } from 'lucide-react';
 import { findProjects } from './project-finder';
 import { conversationKey, type PaDrafts } from './pa-unsent-drafts';
-import type { UnifiedConversation } from './UnifiedConversations';
+import type { ChatEntry } from './pa-chat-session';
 import type { OutboxRow } from './message-outbox';
 import './pa-conversations.css';
 
 type Props = {
-  conversations: UnifiedConversation[];
+  conversations: ChatEntry[];
+  legacyOffline?: boolean;
   state: 'loading' | 'ready' | 'error';
   drafts: PaDrafts;
   rows: readonly OutboxRow[];
@@ -20,6 +21,7 @@ const normalize = (text: string) => text.normalize('NFKC').toLowerCase();
 export default function PaConversations({
   conversations,
   state,
+  legacyOffline,
   drafts,
   rows,
   selected,
@@ -60,9 +62,9 @@ export default function PaConversations({
   return (
     <div className="pa-rooms">
       {blocked && <p role="status">{blocked}</p>}
-      {state === 'error' && (
+      {(state === 'error' || legacyOffline) && (
         <div className="pa-notice">
-          会话列表暂时无法更新
+          {legacyOffline?'旧会话暂时无法读取':'会话列表暂时无法更新'}
           <button type="button" onClick={refresh}>
             重试读取会话
           </button>
@@ -109,12 +111,13 @@ export default function PaConversations({
         <p role="status">{needle || onlyDrafts ? '没有符合条件的会话' : '还没有对话记录'}</p>
       )}
       {kept.map((item) => {
-        const local = item.active.origin === 'server' && item.active.runtime.backend === 'pi';
-        const Icon = local ? MessageCircle : Laptop;
+        const local = item.active.runtime.backend === 'pa';
+        const legacy = item.active.origin === 'server' && item.active.runtime.backend === 'pi';
+        const Icon = local || legacy ? MessageCircle : Laptop;
         const info = [
           notes(item.id),
           local && receiptIds.has(item.active.nativeId) ? '消息待处理' : '',
-          local ? '持续对话' : '需打开完整对话',
+          local ? '星屿对话' : legacy ? '旧对话 · 只读' : '需打开完整对话',
           suffix.get(item.id) ? '编号 ' + suffix.get(item.id) : '',
         ]
           .filter(Boolean)

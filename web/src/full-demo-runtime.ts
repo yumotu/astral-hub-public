@@ -1,3 +1,4 @@
+import { createDemoPaChat } from './full-demo-pa-chat.ts';
 import { createCaptureInbox } from '../../shared/capture-inbox.mjs';
 import { captureDemoEntry } from './capture-inbox-fixture.ts';
 import { createDemoExplore } from './full-demo-explore.ts';
@@ -64,6 +65,7 @@ export function createFullDemoRouter(origin = 'http://localhost', demoDelivery?:
   let firstDelivery = demoDelivery;
   const explore = createDemoExplore();
   const pi = createDemoPi(materials);
+  const paChat = createDemoPaChat(demoDelivery);
   const modules = createDemoModules(DEMO_USER, pi.draftMail);
   const personal = createDemoPersonal(modules);
   const notices = [{
@@ -153,7 +155,8 @@ export function createFullDemoRouter(origin = 'http://localhost', demoDelivery?:
       if (receipt && receipt.status !== 202) return receipt;
       return json({ error: '演示模拟了回执丢失。请等待对话同步。' }, 503);
     }
-    const response = explore(path, method, body, url, request.headers.get('Idempotency-Key'))
+    const response = paChat(request, url, body)
+      ?? explore(path, method, body, url, request.headers.get('Idempotency-Key'))
       ?? personal(path, method, body, url)
       ?? pi(path, method, body, url, signal)
       ?? modules(path, method, body, url);

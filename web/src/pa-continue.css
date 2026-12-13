@@ -1,0 +1,91 @@
+.pa-continue,
+.pa-quote-list,
+.pa-continue-bar,
+.pa-quote-actions {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+.pa-continue {
+  padding: 6px clamp(16px, 5vw, 24px) calc(12px + env(safe-area-inset-bottom, 0px));
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.65;
+}
+.pa-continue p {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.pa-conversation .pa-continue-bar,
+.pa-quote-actions {
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+}
+.pa-continue-bar small,
+.pa-continue small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+.pa-continue-bar small {
+  padding-inline: 8px;
+}
+.pa-continue button,
+.pa-continue-bar button {
+  min-height: 44px;
+  border: none;
+  border-radius: 18px;
+  font: inherit;
+  font-weight: 550;
+  background: transparent;
+  color: var(--accent);
+  padding: 8px 12px;
+}
+.pa-continue button.pa-continue-main,
+.pa-continue-bar button.pa-continue-main {
+  background: var(--text);
+  color: var(--surface-content);
+}
+.pa-continue button:disabled {
+  opacity: 0.55;
+}
+.pa-old-draft,
+.pa-quote-list label {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--surface-group);
+}
+.pa-quote-list label {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  cursor: pointer;
+}
+.pa-quote-list label:has(:checked) {
+  background: var(--surface-state);
+}
+.pa-quote-list input[type='checkbox'] {
+  width: 19px;
+  height: 19px;
+  accent-color: var(--accent);
+  margin-top: 3px;
+}
+.pa-quote-actions {
+  position: sticky;
+  bottom: 0;
+  padding-block: 8px;
+  background: var(--surface-content);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .pa-continue :is(button, label) {
+    transition:
+      background-color 0.15s,
+      transform 0.15s;
+  }
+  :root:not([data-motion='reduced']) .pa-continue button:active {
+    transform: scale(0.985);
+  }
+}

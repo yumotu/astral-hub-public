@@ -599,3 +599,24 @@ test('Materials preview and its file belong only to the selected synthetic sessi
   assert.equal((await createFullDemoRouter(base)(req(uri))).ok,false);
   assert.equal((await router(req(crypto.randomUUID() + '/files/' + note.id))).ok,false);
 });
+
+test('独立星屿演示队列不写助手历史，重试仅核对原号，可停止和恢复',async()=>{
+  const ask=session('lost-receipt'),rooms='/personal-agent/conversations',messages='/personal-agent/messages';
+  const room=crypto.randomUUID();
+  const previous=await ask('/pi/conversations');
+  assert.equal((await ask(rooms,'POST',{id:room})).status,201);
+  const first={id:crypto.randomUUID(),conversationId:room,input:'第一条',thinkingLevel:'high'};
+  assert.equal((await ask(messages,'POST',first)).status,503);
+  assert.equal((await ask(messages,'POST',first)).status,200);
+  assert.equal((await ask(messages,'POST',{...first,input:'其他'})).status,409);
+  const next={...first,id:crypto.randomUUID(),input:'第二条'};
+  assert.equal((await ask(messages,'POST',next)).data.task.status,'queued');
+  assert.equal((await ask(messages+'/'+next.id,'DELETE')).data.task.status,'cancelled');
+  await new Promise(resolve=>setTimeout(resolve,510));
+  const history=(await ask(rooms+'/'+room)).data.tasks;
+  assert.deepEqual(history.map(t=>t.status),['done','cancelled']);
+  assert.equal((await ask(rooms+'/'+room+'?before=2')).data.tasks.length,1);
+  assert.deepEqual(await ask('/pi/conversations'),previous);
+  assert.equal((await session('unconfigured')(rooms)).data.configured,false);
+  assert.equal((await session('unavailable')(rooms)).status,503);
+});

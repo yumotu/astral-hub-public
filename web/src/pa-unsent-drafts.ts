@@ -33,9 +33,9 @@ export function expectAttachments(store: PaDrafts, key: string, count: number) {
   else store.attachmentCounts?.delete(key);
 }
 
-export function bindConversation(store: PaDrafts, id: string, draft?: Draft) {
+export function bindConversation(store: PaDrafts, id: string, draft?: Draft, roomKey = id) {
   const source = conversationKey('');
-  const target = conversationKey(id);
+  const target = conversationKey(roomKey);
   if (
     !id || store.pendingConversation !== id || store.entries.get(source) !== draft ||
     store.entries.has(target) || store.attachmentCounts?.has(target)

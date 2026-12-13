@@ -11,7 +11,13 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const distDir = resolve(process.argv[2] || join(repoRoot, 'dist'));
 const output = resolve(process.argv[3] || '/tmp/astral-pa-conversation-browser');
 await mkdir(output, { recursive: true });
-const app = await startOfflineApp({ repoRoot, distDir, tag: 'pa-companion' });
+const reply = '已按你的问题梳理出两项。\n\n这条是合成回复。';
+const app = await startOfflineApp({
+  repoRoot, distDir, tag: 'pa-companion',
+  syntheticCompletion: () => Response.json({
+    choices: [{ finish_reason: 'stop', message: { content: reply } }],
+  }),
+});
 const chromium = await loadChromium();
 const evidence = [];
 let browser;
@@ -44,7 +50,7 @@ try {
     const errors = [];
     const requests = [];
     const tasks = [];
-    const turns = [];
+    let interrupted;
     const received = [];
     const uploads = [];
     const external = [];
@@ -60,7 +66,6 @@ try {
       projectName: '合成项目',
       online: true,
     };
-    const reply = '已按你的问题梳理出两项。\n\n这条是合成回复。';
     const page = await context.newPage();
     page.setDefaultTimeout(9000);
     page.on('pageerror', (error) => errors.push(error.message));
@@ -114,12 +119,16 @@ try {
       const { pathname } = url;
       const json = (body, status = 200) => route.fulfill({ json: body, status });
       const method = req.method();
-      if (pathname === '/api/assistant/conversations' && method === 'POST') {
+      if (method === 'POST' && (pathname.startsWith('/api/pi/') || pathname === '/api/assistant/conversations')) {
+        errors.push('Unexpected legacy write ' + pathname);
+        return route.abort();
+      }
+      if (pathname === '/api/personal-agent/conversations' && method === 'POST') {
         requests.push(req.postDataJSON());
         return route.continue();
       }
       if (
-        pathname === '/api/assistant/conversations' &&
+        pathname === '/api/personal-agent/conversations' &&
         method === 'GET' &&
         interruptedList &&
         requests.length > 0
@@ -226,52 +235,30 @@ try {
         }
         return json({ memory: saved });
       }
-      if (pathname === '/api/pi/tasks') return json({ tasks, cursor: tasks.length });
-      if (pathname === '/api/pi/tasks/updates') {
-        await delay(180);
-        const after = Number(url.searchParams.get('after'));
-        return json({
-          cursor: tasks.length,
-          events: tasks.slice(after).map((task, index) => ({
-            seq: after + index + 1,
-            taskId: task.id,
-            event: { type: 'task', task },
-          })),
-        });
+      if (interrupted && method === 'GET' &&
+          pathname === '/api/personal-agent/conversations/' + interrupted.conversationId) {
+        const response = await route.fetch();
+        const result = await response.json();
+        assert.equal(result.conversation.count, 2);
+        result.conversation.count++;
+        result.tasks.push(interrupted);
+        return json(result);
       }
-      if (/^\/api\/pi\/conversations\/[^/]+$/.test(pathname))
-        return json({
-          turns: turns.filter((turn) => turn.conversationId === pathname.split('/').at(-1)),
-        });
-      if (pathname.endsWith('/files') && pathname.startsWith('/api/pi/conversations/')) {
+      if (pathname.endsWith('/files') && pathname.startsWith('/api/personal-agent/conversations/')) {
         const name = url.searchParams.get('name');
         uploads.push(name);
         if (name === 'second.txt' && rejectSecondUpload) {
           rejectSecondUpload = false;
           return json({ error: '合成上传故障' }, 503);
         }
-        const file = { id: randomUUID(), name, bytes: req.postDataBuffer().length };
-        received.push(file);
-        return json({ file });
+        const response = await route.fetch();
+        received.push((await response.json()).file);
+        return route.fulfill({ response });
       }
-      if (pathname === '/api/pi/submissions') {
-        const data = req.postDataJSON();
-        const task = {
-          ...data,
-          status: 'done',
-          revision: 1,
-          createdAt: new Date().toISOString(),
-          attachmentFiles: data.attachments.map((id) => received.find((file) => file.id === id)),
-          thinking: '',
-          output: reply,
-          tools: [],
-          timeline: [],
-          phase: '',
-          compacting: false,
-        };
-        tasks.push(task);
-        turns.push({ ...task, attachments: task.attachmentFiles });
-        return json({ task }, 202);
+      if (pathname === '/api/personal-agent/messages' && method === 'POST') {
+        const response = await route.fetch();
+        tasks.push((await response.json()).task);
+        return route.fulfill({ response });
       }
       return route.continue();
     });
@@ -375,13 +362,14 @@ try {
       await input.press('Enter');
       await stream.getByText('这条是合成回复。', { exact: false }).waitFor();
       assert.equal(requests.length, 1);
-      assert.deepEqual(requests[0].target, { origin: 'server', projectId: null });
+      assert.equal(requests[0].id, tasks[0].conversationId);
+      assert.equal(tasks[0].backend, 'pa');
       assert.equal(tasks[0].thinkingLevel, 'high');
       assert.equal(tasks[0].mode, 'queue');
       const native = tasks[0].conversationId;
       const saveReply = stream.getByRole('button', { name: '将回复保存到待整理' });
       const inbox = page.getByRole('dialog', { name: '待整理' });
-      const editor = inbox.getByRole('textbox', { name: 'Pi 回复摘录' });
+      const editor = inbox.getByRole('textbox', { name: '星屿回复摘录' });
       const savedReplies = () => page.evaluate(() =>
         Object.keys(localStorage).filter(key => key.startsWith('astral.capture-inbox:'))
           .flatMap(key => JSON.parse(localStorage.getItem(key)).items).filter(item => item.piReply),
@@ -425,7 +413,7 @@ try {
       assert.ok(await saveReply.evaluate(el => document.activeElement === el));
       await saveReply.click();
       await inbox.getByRole('button', { name: '保存到待整理' }).click();
-      await inbox.getByText('Pi 回复 · 本机已保存', { exact: true }).waitFor();
+      await inbox.getByText('星屿回复 · 本机已保存', { exact: true }).waitFor();
       await page.keyboard.press('Escape');
       await inbox.waitFor({ state: 'hidden' });
       assert.equal(await input.inputValue(), '保留尚未发送的内容');
@@ -435,10 +423,10 @@ try {
       await input.fill('');
 
       await page.reload();
-      await stream.getByText('暂时无法读取会话列表。').waitFor();
+      await root.getByText(/星屿暂时不可用/).first().waitFor();
       await input.fill('恢复时保留草稿');
       assert.equal(await send.isDisabled(), true);
-      await stream.getByRole('button', { name: '重试', exact: true }).click();
+      await root.getByRole('button', { name: '重新检查', exact: true }).click();
       await stream.getByText('第一句合成消息', { exact: true }).waitFor();
       assert.equal(await input.inputValue(), '恢复时保留草稿');
       await root.locator('input[type=file]').setInputFiles([
@@ -451,7 +439,7 @@ try {
       assert.equal(await root.getByRole('button', { name: '移除 first.txt' }).count(), 1);
       await page.screenshot({ path: join(output, 'retry-' + tag + '.png') });
       await send.click();
-      await stream.locator('[data-turn]').nth(1).waitFor();
+      await stream.locator('[data-turn]').nth(1).getByRole('button', { name: '将回复保存到待整理' }).waitFor();
       assert.deepEqual(uploads, ['first.txt', 'second.txt', 'second.txt']);
       assert.equal(tasks[1].conversationId, native);
       assert.deepEqual(
@@ -590,27 +578,28 @@ try {
       await mailButton(brief, '标记已读').waitFor();
       assert.equal(await brief.getByText(/已标记为已读/).count(), 0);
       assert.deepEqual(readCalls, ['prepare', 'confirm']);
-      // Reach the same native turn through Pi. Re-saving a reply should reuse
-      // the PA receipt, without starting a submission or writing to the server.
+      // Native PA never opens Pi. Reload the real persisted history and append
+      // an interrupted fixture to check the same reply and partial-reply rules.
       await openPaSettings(root);
       await modes.selectOption('conversation');
-      const interrupted = {
+      await page.keyboard.press('Escape');
+      interrupted = {
         ...tasks[0],
         id: randomUUID(),
         status: 'interrupted',
+        seq: 3,
         createdAt: new Date().toISOString(),
         input: '这是合成的中断任务',
         output: '尚未确认完成的回复片段',
       };
-      tasks.push(interrupted);
+      await page.reload();
       const incomplete = stream.locator(`[data-turn="${interrupted.id}"]`);
       await incomplete.getByText(interrupted.output, { exact: true }).waitFor();
       assert.equal(await incomplete.getByRole('button', { name: '将回复保存到待整理' }).count(), 0);
       assert.equal(await incomplete.getByRole('button', { name: '复制星屿回复' }).count(), 0);
-      await root.getByRole('button', { name: '打开完整对话', exact: true }).click();
-      const origin = page.locator(`.server-chat-panel [data-message-id="${tasks[0].id}"]`);
+      assert.equal(await root.getByRole('button', { name: '打开完整对话', exact: true }).count(), 0);
+      const origin = stream.locator(`[data-turn="${tasks[0].id}"]`);
       const resave = origin.getByRole('button', { name: '将回复保存到待整理' });
-      await page.locator(`.server-chat-panel [data-assistance-source="server:${native}"]`).waitFor();
       await resave.waitFor();
       page.on('request', watch);
       await resave.click();
@@ -629,7 +618,7 @@ try {
         savedReplies: (await savedReplies()).length,
         replyWrites: writes,
         conversationsCreated: requests.length,
-        turns: turns.length,
+        turns: tasks.length,
         blockedInterruptedReply: true,
         clipboardAttempts: clipboard.length,
         uploads,

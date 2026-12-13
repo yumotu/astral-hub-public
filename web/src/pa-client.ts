@@ -1,3 +1,4 @@
+import './pa-continue.css';
 import { AgendaDrafts } from './agenda-draft';
 import { submitComputerDecision } from './computer-decision';
 import {
@@ -58,6 +59,8 @@ import {
   type PaDrafts,
 } from './pa-unsent-drafts';
 import { useMessageOutbox } from './message-outbox';
+import { personalChats, type PaTurn } from './pa-chat';
+import { personalEntry, usePaLive, type ChatEntry } from './pa-chat-session';
 import { usePaConversationHistory } from './pa-conversation-history';
 import { taskLabel, taskPending, usePiTasks, type PiTask } from './pi-tasks';
 import { PiReplyCaptureAction } from './CaptureInbox';
@@ -76,6 +79,7 @@ import type { UnifiedConversation } from './UnifiedConversations';
 import type { FocusRadarSnapshot } from './FocusRadarPage';
 import type { PiTurn, Settings } from './types';
 
+const PaContinue = lazy(() => import('./PaContinue'));
 const PaConversations = lazy(() => import('./PaConversations'));
 const PaFind = lazy(() => import('./PaFind'));
 const PaResources = lazy(() => import('./PaResources'));
@@ -615,7 +619,11 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const [reply, setReply] = useState<{ id: string; text: string } | null>(null);
   const [proactive, setProactive] = useState(false);
   const [detail, setDetail] = useState<{ title: string; body: ReactNode } | null>(null);
-  const [catalogue, setCatalogue] = useState<UnifiedConversation[]>([]);
+  const chats = useMemo(() => personalChats(settings), [settings.url, settings.sessionToken, settings.token, settings.model]);
+  const [catalogue, setCatalogue] = useState<ChatEntry[]>([]);
+  const [service,setService] = useState<'loading'|'ready'|'offline'|'unconfigured'>('loading');
+  const [legacyOffline,setLegacyOffline] = useState(false);
+  const [continuing, setContinuing] = useState(false);
   const [catalogueState, setCatalogueState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [catalogueRefresh, refreshCatalogue] = useState(0);
   const selectionKey = 'astral.pa.conversation:' + scope;
@@ -643,7 +651,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     target: string;
   } | null>(null);
   const approval = useRef<Approval | null>(null);
-  const addedConversations = useRef<UnifiedConversation[]>([]);
+  const addedConversations = useRef<ChatEntry[]>([]);
   const priorCards = useRef(new Set<string>());
   const sourceTrigger = useRef<HTMLButtonElement | null>(null);
   const sourceRead = useRef<AbortController | null>(null);
@@ -660,17 +668,21 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const projection = useProjection(request, view, kind, available, recallQuery !== null);
   const delegation = useDelegation(scope, request, live, available);
   const { tasks: piTasks } = usePiTasks(settings, available);
-  const { manager: outbox, rows } = useMessageOutbox(settings, owner || 'guest');
+  const archiveBox = useMessageOutbox(settings, owner || 'guest');
+  const paBox = useMessageOutbox(settings, owner || 'guest', 'pa');
   const choice = catalogue.find((item) => item.id === selected);
-  const canSendToConversation =
-    choice?.active.origin === 'server' && choice.active.runtime.backend === 'pi';
-  const currentNative = canSendToConversation ? choice.active.nativeId : undefined;
-  const records = usePaConversationHistory(
-    available && mode === 'conversation' ? currentNative : undefined, request, scroll, pinned,
-  );
+  const legacy = choice?.active.origin === 'server' && choice.active.runtime.backend === 'pi';
+  const native = choice?.active.runtime.backend === 'pa';
+  const canSendToConversation = native;
+  const currentNative = legacy || native ? choice?.active.nativeId : undefined;
+  const roomId = available && mode === 'conversation' ? currentNative : undefined;
+  const records = usePaConversationHistory(roomId,request,scroll,pinned,native?chats:undefined);
+  const updates = usePaLive(chats,native ? roomId : undefined,records.tasks,paBox.rows);
+  const {manager:outbox,rows} = legacy ? archiveBox : paBox;
   const conversation = useMemo(
-    () => conversationState(currentNative, records.turns, piTasks, rows),
-    [currentNative, records.turns, piTasks, rows],
+    () => native ? conversationState(currentNative, [], updates.feed, rows)
+      : conversationState(currentNative, records.turns, piTasks, rows),
+    [native,currentNative,records.turns,piTasks,updates.feed,rows],
   );
   const { turns, remainingTasks, currentTurn, knownTurns, observed, sendingRows, blocked } = conversation;
   const activity = useMemo(
@@ -699,7 +711,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
 
   const snapshot = delegation.snapshot;
   const runtimes = (snapshot?.runtimes ?? []).filter(
-    (value) => value !== 'DPH' || snapshot?.runtimeAvailability?.DPH?.available !== false,
+    (value) => value !== 'Pi' && (value !== 'DPH' || snapshot?.runtimeAvailability?.DPH?.available !== false),
   );
   // Only the first unassigned draft may inherit a default. A later poll must
   // never redirect a chosen destination (or its files) to another executor.
@@ -752,7 +764,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       : undefined;
   }, [draftKey, draft, editor, mode, saved, expected, executor, runtime, computer, drafts]);
 
-  useEffect(() => settleSubmissions(drafts, rows), [drafts, rows]);
+  useEffect(() => settleSubmissions(drafts, [...archiveBox.rows,...paBox.rows]), [drafts, archiveBox.rows,paBox.rows]);
 
   // Recognition can finish after a later keystroke. Append only to its original editor.
   const voice = useVoice(available && view === 'home', (text) => {
@@ -875,35 +887,37 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     if (!available) return;
     const controller = new AbortController();
     setCatalogueState('loading');
-    void request<{ conversations: UnifiedConversation[] }>(
-      '/assistant/conversations?targets=deferred',
-      undefined,
-      'GET',
-      controller.signal,
-    )
-      .then(({ conversations }) => {
-        if (controller.signal.aborted) return;
-        const existing = conversations.filter((item) => !item.archivedAt);
-        const loaded = new Set(existing.map(({ id }) => id));
-        const next = [
-          ...addedConversations.current.filter(({ id }) => !loaded.has(id)),
-          ...existing,
-        ];
-        setCatalogue(next);
-        setCatalogueState('ready');
-        addedConversations.current = [];
-      })
-      .catch(() => {
-        if (!controller.signal.aborted && live()) setCatalogueState('error');
-      });
-    return () => controller.abort();
-  }, [available, catalogueRefresh]);
+    const signal = controller.signal;
+    const archive = request<{conversations:UnifiedConversation[]}>('/assistant/conversations?targets=deferred',undefined,'GET',signal);
+    const current = () => !signal.aborted && live();
+    const update = (personal:boolean,entries:ChatEntry[]) => {
+      setCatalogue(old=>[...entries,...old.filter(item=>(item.active.runtime.backend==='pa')!==personal)]
+        .sort((a,b)=>Number(b.active.runtime.backend==='pa')-Number(a.active.runtime.backend==='pa')));
+    };
+    const loadPersonal=chats.list(signal).then(result=>{
+      if(!current())return;
+      const items = result.conversations.map(personalEntry);
+      const loaded = new Set(items.map(item=>item.id));
+      update(true,[...addedConversations.current.filter(item=>!loaded.has(item.id)),...items]);
+      addedConversations.current=[];
+      setService(result.configured?'ready':'unconfigured');
+    }).catch(()=>{if(current()) setService('offline');});
+    const loadArchive=archive.then(result=>{
+      if(!current())return;
+      update(false,result.conversations.filter(item=>!item.archivedAt && item.active));
+      setLegacyOffline(false);
+    }).catch(()=>{if(current()) setLegacyOffline(true);});
+    void Promise.all([loadPersonal,loadArchive]).then(()=>{if(current())setCatalogueState('ready');});
+    return ()=>controller.abort();
+  },[available,catalogueRefresh,chats]);
 
-  useEffect(() => {
-    // Never silently redirect typed text or attachments to a new conversation.
-    if (mode === 'conversation' && restoring && catalogueState === 'ready' && !draft && !files.length && !missing)
+  const retryCatalogue = ()=>refreshCatalogue(value=>value+1);
+  // A failed catalogue fetch must not discard a saved destination or its draft.
+  useEffect(()=>{
+    if (mode === 'conversation' && restoring && catalogueState === 'ready' && !draft && !files.length && !missing &&
+      (selected.startsWith('pa:') ? service==='ready'||service==='unconfigured' : !legacyOffline))
       selectConversation('');
-  }, [mode, restoring, catalogueState, draft, files.length, missing]);
+  },[mode,restoring,catalogueState,draft,files.length,missing,selected,service,legacyOffline]);
 
   // Use the same read and cancellation scope for both explicit send paths.
   async function work(label: string, run: () => Promise<void>) {
@@ -947,6 +961,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       if (!live()) return staged;
       staged.push(
         await uploadChatFile(settings, conversationId, file, {
+          source:'pa',
           signal: scopeSignal.current?.signal,
         }),
       );
@@ -1083,6 +1098,10 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           },
           attached,
         );
+        if(!conversation.title || conversation.title==='新对话') {
+          const title = input.replace(/\s+/g,' ').slice(0,70);
+          setCatalogue(old=>old.map(item=>item.id===conversation.id?{...item,title}:item));
+        }
         if (saved) saved.submission = attempt.id;
         resetComposer(conversationKey(conversation.id));
       });
@@ -1200,15 +1219,12 @@ export default function ConnectedPersonalAgent(props: PaProps) {
 
   async function ensureConversation() {
     const id = (drafts.pendingConversation ??= crypto.randomUUID());
-    const { conversation } = await request<{ conversation: UnifiedConversation }>(
-      '/assistant/conversations',
-      { id, target: { origin: 'server', projectId: null } },
-    );
-    if (!live()) return conversation;
-    if (conversation.id !== id || conversation.active.origin !== 'server' || conversation.active.runtime.backend !== 'pi')
-      throw new Error('新建对话未返回可用的服务器 Pi 会话。');
-    if (!bindConversation(drafts, id, saved))
-      throw new Error('目标对话已有草稿，请先在偏好设置中切换到该对话核对。');
+    const room = await chats.create(id,scopeSignal.current?.signal);
+    const conversation=personalEntry(room);
+    if(!live())return conversation;
+    // Keep the durable request UUID separate from the namespaced draft key.
+    if(!bindConversation(drafts,id,saved,conversation.id))
+      throw new Error('目标对话已有草稿，请在会话列表核对。');
     addedConversations.current.unshift(conversation);
     setCatalogue((old) => [conversation, ...old.filter((item) => item.id !== conversation.id)]);
     selectConversation(conversation.id, true);
@@ -1503,8 +1519,12 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     : activity.primary?.label === '等待回执' ? '正在发送'
     : activity.primary?.label || (visual === 'thinking' ? '正在处理' : '空闲');
   const isAuthorization = !!parseComputerAuthorization(draft.trim());
+  const readOnly = mode==='conversation' && legacy;
+  const needsModel = mode==='conversation' && !readOnly && sendChoice!=='planning' && !isAuthorization &&
+    (!!files.length || !hubIntent(draft) && !planIntent(draft,engine.run?.status==='ready',false));
+  const serviceBlocked = service!=='ready' && needsModel;
   const sendDisabled =
-    !available ||
+    readOnly || serviceBlocked || !available ||
     engine.busy ||
     records.firstUnavailable ||
     (sendChoice === 'planning' && !!files.length) ||
@@ -1687,6 +1707,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                   assistant: true,
                 }),
                 currentNative && (!run || run.status === 'done') && h(PiReplyCaptureAction, {
+                  source: native ? 'pa' : 'pi',
                   className: 'pa-save-reply',
                   conversation: currentNative,
                   turn: turn.id,
@@ -1721,37 +1742,43 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                     deliveryState(row, blocked).label,
                   ),
                   (row.status === 'unknown' || row.status === 'rejected') && row.error && h('small', null, row.error),
-                  (row.status === 'queued' || row.status === 'held') && !row.retrying && actions(
-                    row.payload.attachments?.length || files.length || missing || retryOnly
-                      ? button(row.status === 'held' ? '到完整对话取回' : '暂停并到完整对话取回', () => {
-                          if (!currentNative) return;
-                          try {
-                            outbox.holdForDraft(row, currentNative);
-                            openComplete();
-                          } catch (e) {
-                            setError(messageOf(e));
+                  legacy && row.payload.input && h(CopyButton,{text:row.payload.input,label:'复制旧消息'}),
+                  !legacy && (row.status === 'queued' || row.status === 'held') && !row.retrying && actions(
+                    button(row.payload.attachments.length ? '取回正文和附件' : '取回到输入框', () => {
+                      if (!currentNative || submitting.current) return;
+                      // Freeze before awaiting any file read. If the preceding
+                      // message is confirmed in the meantime, this one stays held.
+                      void work('取回',async()=>{
+                        const held = outbox.holdForDraft(row,currentNative);
+                        if(missing || retryOnly || files.length + held.files.length>5)
+                          throw new Error('消息已暂停。请先处理当前草稿和附件，再取回。');
+                        const restored:File[]=[];
+                        if(held.files.length){
+                          const {fetchChatFile}=await import('./chat-file-transport');
+                          for(const meta of held.files){
+                            if(meta.source!=='pa')throw new Error('附件来自其他会话，已暂停取回。');
+                            const blob=await fetchChatFile(settings,currentNative,meta,scopeSignal.current?.signal);
+                            restored.push(new File([blob],meta.name,{type:blob.type}));
                           }
-                        })
-                      : button('取回到输入框', () => {
-                          if (!currentNative || submitting.current) return;
-                          try {
-                            const recovered = outbox.takeDraft(row, currentNative, draft, []);
-                            setDraft(recovered.input);
-                            pending.current = null;
-                            preparedFiles.current = null;
-                            setError('');
-                            composer.current?.focus();
-                          } catch (e) {
-                            setError(messageOf(e));
-                          }
-                        }, { disabled: !!busy }),
+                        }
+                        if(!live()||latestDraft.current.key!==draftKey || latestDraft.current.text!==draft)return;
+                        const recovered=outbox.takeDraft(held,currentNative,draft,[]);
+                        setDraft(recovered.input);
+                        const next=[...restored,...files];
+                        setFiles(next);
+                        expectAttachments(drafts,draftKey,next.length);
+                        pending.current=null;
+                        preparedFiles.current=null;
+                        requestAnimationFrame(()=>composer.current?.focus());
+                      });
+                    },{disabled:!!busy}),
                   ),
                   row.status === 'unknown' &&
                     actions(
                       button('核对发送结果', () => void outbox.reconcile(row.payload.id)),
-                      button('原编号重试', () => outbox.retry(row.payload.id)),
+                      !legacy && button('原编号重试', () => outbox.retry(row.payload.id)),
                     ),
-                  row.status === 'rejected' &&
+                  !legacy && row.status === 'rejected' &&
                     actions(button('重试发送', () => void outbox.retry(row.payload.id))),
                 ),
                 inlineResults(row.payload.id),
@@ -1935,7 +1962,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                   button('重试', () => refreshCatalogue((value) => value + 1)),
                 )) ||
               (choice &&
-                !canSendToConversation &&
+                !legacy && !canSendToConversation &&
                 notice('此会话使用其他执行器。', button('打开完整对话', openComplete)))),
           history,
           engine.current && h(Suspense,{fallback:fallback()},h(PaPlan,{
@@ -1981,7 +2008,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               ),
             ),
 
-          mode === 'conversation' &&
+          mode === 'conversation' && native &&
             currentTurn &&
             taskPending(currentTurn) &&
             actions(
@@ -1989,11 +2016,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                 '停止对话任务',
                 () =>
                   void work('停止', async () => {
-                    await request(
-                      '/pi/tasks/' + encodeURIComponent(currentTurn.id),
-                      undefined,
-                      'DELETE',
-                    );
+                    await updates.stop(currentTurn as PaTurn,scopeSignal.current?.signal);
                   }),
                 { disabled: !!busy || currentTurn.status === 'stopping' },
               ),
@@ -2009,8 +2032,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             ? notice('对话记录暂时读不到，草稿已保留。', button('重试读取对话', records.load))
             : notice('正在读取对话记录…')),
         error && notice(error),
-        targetWarning && notice(targetWarning + '，请在偏好设置中核对。'),
-        missing > 0 && notice(
+        mode==='delegate' && targetWarning && notice(targetWarning + '，请在偏好设置中核对。'),
+        !readOnly && missing > 0 && notice(
           '附件未保留，请重新选择 ' + missing + ' 个文件。',
           button(files.length ? '只用已选附件' : draft.trim() ? '仅保留正文' : '放弃附件', () => {
             expectAttachments(drafts, draftKey, files.length);
@@ -2031,8 +2054,15 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         voice.status === 'starting' && notice('等待语音服务。识别文字会加入草稿。'),
         voice.status === 'stopping' && notice('正在等待识别结果。'),
         busy && notice('正在' + busy + '…'),
+        native && updates.offline && notice('回复暂未同步。',button('重新核对回复',updates.reconnect)),
+        mode==='conversation' && !readOnly && (service==='offline'||service==='unconfigured') &&
+          notice(service==='offline'?'星屿暂时不可用。草稿会保留。':'尚未配置模型，仍可查看已有对话和资料。',
+            actions(button('重新检查',retryCatalogue),button('查看已有对话',()=>openSheet('conversations')))),
         reading.back || follow.controls,
-        h(PaComposer, {
+        readOnly? h('div',{className:'pa-continue-bar'},
+          h('small',null,saved || missing?'旧草稿已保留':'旧对话 · 只读'),
+          button('在星屿继续',()=>setContinuing(true),{className:'pa-continue-main',disabled:!!switchBlocked}),
+        ):h(PaComposer, {
           editor: composer,
           mode: sendChoice,
           draft,
@@ -2053,12 +2083,27 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           onVoice: voice.activate,
         }),
       ),
+      continuing && readOnly && h(PaDialog,{
+        title:'在星屿继续',sheet:true,onClose:()=>setContinuing(false),
+        children:h(PaContinue,{
+          turns:turns.filter(row=>!row.task||row.task.status==='done').map(row=>row.turn),
+          draft,missing,reserved:!!drafts.pendingConversation||drafts.entries.has(conversationKey(''))||!!drafts.attachmentCounts?.has(conversationKey('')),
+          start:(text:string)=>{
+            const key=conversationKey('');
+            if(text && (drafts.entries.has(key)||drafts.pendingConversation||drafts.attachmentCounts?.has(key)))return;
+            setContinuing(false);
+            chooseRoom('');
+            if(text){editDraft(drafts,key,text);setEditor({key,text});}
+            requestAnimationFrame(()=>composer.current?.focus());
+          },
+        }),
+      }),
       sheet === 'conversations' && h(PaDialog, {
         title: '会话',
         sheet: true,
         onClose: () => setSheet(undefined),
         children: h(PaConversations, {
-          conversations: catalogue, state: catalogueState, drafts, rows,
+          conversations: catalogue, state: catalogueState, drafts, rows:paBox.rows, legacyOffline,
           selected: mode === 'conversation' ? selected : undefined,
           blocked: switchBlocked,
           choose: chooseRoom,
@@ -2092,7 +2137,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             onThinking: (value: typeof thinking) => updateDelivery(sendChoice, value),
             onConversation: selectConversation,
             onExecutor: setRuntime, onComputer: setComputer,
-            onComplete: choice && openComplete, onLegacy: props.onLegacy,
+            onComplete: choice && !native ? openComplete : undefined, onLegacy: props.onLegacy,
           }),
           h(PaQuickSettings, { connect: () => props.onOpenConnection?.() })),
       }),
@@ -2100,7 +2145,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         title: '对话资料', sheet: true, resources: true,
         onClose: () => setSheet(undefined),
         children: h(PaResources, {
-          key: readingScope, ownerKey: prefScope,
+          key: readingScope, ownerKey: native ? 'pa:'+prefScope : prefScope,
           conversation: mode === 'conversation' ? currentNative : undefined,
           turns: mode === 'conversation' ? turns.map(({turn, task}) => task && task.status !== 'done' ? {...turn,output:''} : turn) : [],
           more: records.hasOlder, loading: records.loading, failed: records.failed, onOlder: records.load,

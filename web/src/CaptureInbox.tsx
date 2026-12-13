@@ -57,7 +57,7 @@ type Props = {
   onOpenProject?: (target: Extract<CaptureDestination, { kind: 'project' }>) => void;
   children?: ReactNode;
 };
-type PiReply = { conversation: string; turn: string; text: string };
+type PiReply = { conversation: string; turn: string; text: string; source?: 'pa' | 'pi' };
 const InboxControls = createContext<{
   open: boolean; hasNew: boolean; show: () => void; preview: (reply: PiReply) => void;
 } | null>(
@@ -70,7 +70,7 @@ export function usePiReplyPreview() {
 
 // Both conversation surfaces must use native IDs for the same local receipt.
 export function PiReplyCaptureAction({
-  conversation, turn, text, className = 'message-action',
+  conversation, turn, text, source, className = 'message-action',
 }: PiReply & { className?: string }) {
   const preview = usePiReplyPreview();
   if (!preview || !text?.trim()) return null;
@@ -80,7 +80,7 @@ export function PiReplyCaptureAction({
       className={className}
       aria-label="将回复保存到待整理"
       aria-haspopup="dialog"
-      onClick={() => preview({ conversation, turn, text: assistantCopyText(text) })}
+      onClick={() => preview({ conversation, turn, source, text: assistantCopyText(text) })}
     >
       <Inbox size={14} aria-hidden="true" />
       <span>待整理</span>
@@ -244,7 +244,7 @@ export function CaptureInbox({
     setSavingReply(true);
     setReplyError('');
     try {
-      const entry = await piReplyCapture(reply.conversation, reply.turn, reply.text);
+      const entry = await piReplyCapture(reply.conversation, reply.turn, reply.text, reply.source);
       if (!alive.current) return;
       const saved = await store.save(entry);
       if (!alive.current) return;
@@ -478,7 +478,7 @@ export function CaptureInbox({
               {reply && (
                 <section className="capture-inbox-form">
                   <label>
-                    Pi 回复摘录
+                    {reply.source === 'pa' ? '星屿回复摘录' : 'Pi 回复摘录'}
                     <textarea
                       value={reply.text}
                       readOnly={savingReply}
@@ -619,7 +619,7 @@ export function CaptureInbox({
                     data-state={complete ? 'complete' : staged ? 'pending' : undefined}
                   >
                     <h3>
-                      {item.piReply ? 'Pi 回复' : sourceLabel[item.source]} ·{' '}
+                      {item.replySource === 'pa' ? '星屿回复' : item.piReply ? 'Pi 回复' : sourceLabel[item.source]} ·{' '}
                       {complete ? '已完成' : staged && capacityIds.has(item.id) ? '日程已满'
                         : staged ? '待确认提交结果' : '本机已保存'}
                     </h3>

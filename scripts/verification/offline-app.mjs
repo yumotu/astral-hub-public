@@ -53,6 +53,7 @@ export async function startOfflineApp({
   displayName = '界面验收',
   tag = 'ui',
   pages = false,
+  syntheticCompletion,
   seed,
 }) {
   const { createApp } = await import(pathToFileURL(resolve(repoRoot, 'server', 'index.mjs')).href);
@@ -82,6 +83,12 @@ export async function startOfflineApp({
       startInvestmentScheduler: false,
       notifications: { start: false },
       ...fixture.workbenchAppOptions({ dense: false }),
+      ...(syntheticCompletion && {
+        aiConfig: {
+          apiKey: 'local-synthetic-only', model: 'fixture-chat',
+          fetch: (_url, init) => syntheticCompletion(JSON.parse(init.body), init.signal),
+        },
+      }),
     });
     await new Promise((done) => app.server.listen(0, '127.0.0.1', done));
     const appPort = app.server.address().port;

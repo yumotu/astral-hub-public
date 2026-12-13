@@ -25,6 +25,7 @@ const entrySchema = z.object({
   source: z.enum(['share', 'selection', 'link']),
   // Optional so older journals and clients can read these entries as plain shares.
   piReply: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  replySource: z.literal('pa').optional(),
   text: z
     .string()
     .min(1)
@@ -98,12 +99,17 @@ export function captureDelivery(id, source, text, truncated) {
   return result.success ? result.data : null;
 }
 
-/** @param {string} conversation @param {string} turn @param {string} text */
-export async function piReplyCapture(conversation, turn, text) {
-  const bytes = new TextEncoder().encode(JSON.stringify([conversation, turn]));
+/** @param {string} conversation @param {string} turn @param {string} text @param {'pa'|'pi'} [source] */
+export async function piReplyCapture(conversation, turn, text, source = 'pi') {
+  // Preserve receipts created before native PA conversations existed.
+  const identity = source === 'pa' ? ['pa', conversation, turn] : [conversation, turn];
+  const bytes = new TextEncoder().encode(JSON.stringify(identity));
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   const piReply = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-  return entrySchema.parse({ id: crypto.randomUUID(), source: 'share', piReply, text, truncated: false });
+  return entrySchema.parse({
+    id: crypto.randomUUID(), source: 'share', piReply, text, truncated: false,
+    ...(source === 'pa' && { replySource: 'pa' }),
+  });
 }
 
 /** @param {CaptureItem} item */
