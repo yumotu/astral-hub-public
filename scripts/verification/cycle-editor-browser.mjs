@@ -32,6 +32,15 @@ async function verify(width, scenario) {
   let piDown = scenario === 'missing', reads = 0;
   const hold = Promise.withResolvers();
   try {
+    const reduced = scenario === 'picker' && width === 390;
+    if (reduced) await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => {
+      window.panelAnimations = [];
+      document.addEventListener('animationstart', event => {
+        if (event.animationName === 'pa-panel-reveal')
+          window.panelAnimations.push(event.target.getAttribute('aria-label'));
+      }, true);
+    });
     const server = async (method, body) => {
       const response = await fetch(app.server + endpoint + (method === 'PATCH' ? '/' + id : ''), {
         headers: { Authorization: 'Bearer ' + app.owner.token, 'Content-Type': 'application/json' },
@@ -133,6 +142,12 @@ async function verify(width, scenario) {
       assert.equal(await target.inputValue(), 'server:B01234567');
       assert.equal(await prompt.inputValue(), '核对目标时请保留的计划文字');
       assert.equal(requests.length, 0);
+      const close = button(page.getByRole('dialog', { name: '周期计划', exact: true }), '关闭详情');
+      assert.ok(await close.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return r.top >= 0 && el.contains(document.elementFromPoint(r.x + 6, r.y + 12));
+      }), 'after picking a target, the close control stays accessible');
+      assert.deepEqual(await page.evaluate(() => window.panelAnimations), reduced ? [] : ['周期计划']);
       await shot('picked');
     } else if (scenario === 'switch') {
       await button(panel, '新建计划').click();

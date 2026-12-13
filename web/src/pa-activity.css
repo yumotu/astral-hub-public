@@ -29,6 +29,32 @@
 .pa-conversation .pa-header .pa-tabs {
   margin-left: auto;
 }
+.pa-conversation .pa-panel {
+  scroll-padding-block: 72px 12px;
+}
+.pa-conversation .pa-panel:not(.pa-sheet) {
+  --panel-gutter: 22px;
+  padding: 0 var(--panel-gutter) var(--panel-gutter);
+}
+.pa-conversation .pa-panel:not(.pa-sheet) > .pa-source-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 calc(-1 * var(--panel-gutter)) 8px;
+  padding: 10px var(--panel-gutter) 8px;
+  background: var(--surface-content);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .pa-conversation dialog.pa-panel[open] {
+    animation: pa-panel-reveal var(--dur-drawer) var(--ease-out-expo);
+  }
+}
+@keyframes pa-panel-reveal {
+  from {
+    opacity: 0;
+    transform: translate(var(--panel-x, 12px), var(--panel-y, 0px));
+  }
+}
 .pa-conversation .pa-panel.pa-sheet {
   inset: 0 0 0 auto;
   height: var(--app-viewport-height, 100dvh);
@@ -136,6 +162,13 @@
   border-radius: var(--radius-lg);
 }
 @media (max-width: 768px) {
+  .pa-conversation .pa-panel:not(.pa-sheet) {
+    --panel-gutter: 12px;
+  }
+  .pa-conversation .pa-panel {
+    --panel-x: 0px;
+    --panel-y: 14px;
+  }
   .pa-conversation .pa-panel.pa-sheet {
     inset: auto 0 0;
     width: 100%;
@@ -145,7 +178,7 @@
     max-height: min(85dvh, calc(var(--app-viewport-height, 100dvh) - 18px));
     padding-bottom: env(safe-area-inset-bottom);
   }
-  .pa-sheet .pa-source-close {
+  .pa-conversation .pa-panel .pa-source-close {
     width: 44px;
     height: 44px;
   }
