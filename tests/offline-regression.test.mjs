@@ -50,6 +50,7 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
   assert.equal(plan(['pa']).find((j) => j.name === 'pa-conversation-history').outputOnly, false);
   assert.equal(plan(['pa']).find((j) => j.name === 'pa-outbox').outputOnly, false);
   assert.equal(plan(['pa']).find((j) => j.name === 'pa-agentcore').outputOnly, false);
+  assert.equal(plan(['pa']).find((j) => j.name === 'pa-chat').outputOnly, false);
   assert.equal(plan(['pa']).find((j) => j.name === 'choice-search').outputOnly, false);
   assert.equal(jobs.find((j) => j.name === 'explore-memory-link').outputOnly, false);
   assert.equal(plan(['plans']).find((j) => j.name === 'agenda-calendar-export').outputOnly, false);
@@ -401,4 +402,29 @@ test('delivery requires both orders of concurrent confirmation and exact per-att
   write('pa-outbox', rows);
   write('computer-outbox', [computer[0], { ...computer[1], recoveryPosts: 2 }]);
   assert.match(run(root, ['delivery'], out + '-pc').jobs[1].error, /组合不完整/);
+});
+
+test('native PA coverage requires four distinct screens, exact send counts and only PA writes', t => {
+  const { root, install, out } = fixture(t);
+  for (const job of plan(['pa'])) install(job.script, '');
+  const rows = [[320, 640, 'light'], [390, 844, 'dark'], [1024, 640, 'light'], [1360, 850, 'dark']]
+    .map(([width,height,theme]) => ({
+      width,height,theme,models:4,errors:[],
+      posts:['/api/personal-agent/conversations', ...Array(5).fill('/api/personal-agent/messages')],
+    }));
+  function runChat(label, report) {
+    install('pa-chat-browser.mjs', `
+      import { mkdirSync, writeFileSync } from 'node:fs';
+      import { join } from 'node:path';
+      mkdirSync(process.argv[3]);
+      writeFileSync(join(process.argv[3], 'results.json'), ${JSON.stringify(JSON.stringify(report))});
+    `);
+    return run(root, ['pa'], out+'-'+label).jobs.find(job=>job.name==='pa-chat');
+  }
+  assert.equal(runChat('valid', rows).combinations, 4);
+  for (const [label, data] of [
+    ['missing',rows.slice(1)], ['duplicate',[...rows,rows[0]]],
+    ['legacy',[{ ...rows[0], posts:[...rows[0].posts,'/api/pi/submissions'] },...rows.slice(1)]],
+    ['extra-send',[{ ...rows[0], posts:[...rows[0].posts,'/api/personal-agent/messages'] },...rows.slice(1)]],
+  ]) assert.match(runChat(label, data).error,/组合不完整/);
 });

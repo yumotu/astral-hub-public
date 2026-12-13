@@ -5,6 +5,12 @@ import { mergePaTurns, type PaRoom, type PaTurn, type personalChats } from './pa
 
 type Client = ReturnType<typeof personalChats>;
 export type ChatEntry = UnifiedConversation | ReturnType<typeof personalEntry>;
+export function roomAccess(item: ChatEntry) {
+  if (item.active.runtime.backend === 'pa') return '星屿对话';
+  return item.active.origin === 'server' && item.active.runtime.backend === 'pi'
+    ? '旧对话 · 只读'
+    : '需打开完整对话';
+}
 // Prefix local selection and draft keys only. Wire ids are scoped to a
 // transport, so the same UUID in an old workspace is not the same room.
 export const personalKey = (id: string) => 'pa:' + id;

@@ -13,7 +13,12 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const distDir = resolve(process.argv[2] || join(repoRoot, 'dist'));
 const output = resolve(process.argv[3] || join(tmpdir(), 'astral-pa-unsent'));
 await mkdir(output, { recursive: true });
-const app = await startOfflineApp({ repoRoot, distDir, tag: 'padrafts' });
+const app = await startOfflineApp({
+  repoRoot, distDir, tag: 'padrafts',
+  syntheticCompletion: () => Response.json({
+    choices: [{ finish_reason: 'stop', message: { content: '已收到合成内容' } }],
+  }),
+});
 const results = [];
 
 function recognitionFixture() {
@@ -45,8 +50,9 @@ async function run(browser, width, height) {
   const checks = [];
   const conversations = ['甲会话', '乙会话'].map((title) => ({
     id: randomUUID(), title,
-    active: { nativeId: randomUUID(), origin: 'server', runtime: { backend: 'pi', projectId: null } },
+    backend: 'pa', count: 0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
   }));
+  const delivered = [];
   const computers = ['甲电脑', '乙电脑'].map((deviceName) => ({
     deviceName, projectName: '合成项目', deviceId: randomUUID(), projectId: randomUUID(), online: true,
   }));
@@ -75,7 +81,10 @@ async function run(browser, width, height) {
     };
     const json = (json, status = 200) => route.fulfill({ json, status, headers });
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    if (pathname === '/api/auth/logout') return json({ ok: true });
+    if (pathname === '/api/auth/logout') {
+      delivered.length = 0;
+      return json({ ok: true });
+    }
     if (pathname === '/api/personal-agent/timeline') {
       const now = new Date().toISOString();
       const item = {
@@ -92,7 +101,13 @@ async function run(browser, width, height) {
       const username = req.postDataJSON().username;
       return json({ ...app.owner, user: username === 'second' ? other : app.owner.user });
     }
-    if (pathname === '/api/assistant/conversations') {
+    if (req.method() !== 'GET' &&
+        (pathname.startsWith('/api/pi/') || pathname === '/api/assistant/conversations')) {
+      errors.push('unexpected legacy write ' + pathname);
+      return route.abort();
+    }
+    const collection = '/api/personal-agent/conversations';
+    if (pathname === collection) {
       if (req.method() === 'POST') {
         posts.push('create');
         if (replayCreate) {
@@ -108,28 +123,39 @@ async function run(browser, width, height) {
       }
       if (replayCreate) return route.continue();
       if (listGate) await listGate.promise;
-      return json({ conversations: archived ? conversations.slice(1) : conversations });
+      return json({ configured:true, conversations: archived ? conversations.slice(1) : conversations });
     }
-    if (/^\/api\/pi\/conversations\/[^/]+$/.test(pathname)) return json({ turns: [] });
-    if (replayCreate && /^\/api\/pi\/conversations\/[^/]+\/files$/.test(pathname)) {
+    if (pathname.startsWith(collection + '/') && req.method()==='GET' && !replayCreate) {
+      const room = conversations.find(item => pathname === collection + '/' + item.id);
+      if (!room) return json({error:'未找到该会话'},404);
+      const tasks = delivered.filter(item => item.conversationId === room.id);
+      return json({conversation:{...room,count:tasks.length},tasks});
+    }
+    if (replayCreate && pathname.startsWith(collection + '/') && pathname.endsWith('/files')) {
       if (uploaded.length === 1) {
         uploaded.push(null);
         return json({ error: '第二个附件未传完' }, 503);
       }
-      const file = { id: randomUUID(), name: new URL(req.url()).searchParams.get('name'), bytes: req.postDataBuffer().length };
-      uploaded.push(file.id);
-      return json({ file });
+      const response = await route.fetch();
+      assert.equal(response.status(),201);
+      uploaded.push((await response.json()).file.id);
+      return route.fulfill({response});
     }
-    if (pathname === '/api/pi/submissions') {
+    if (pathname === '/api/personal-agent/messages' && req.method()==='POST') {
       const payload = req.postDataJSON();
-      if (replayCreate) attachments.push(payload.attachments);
+      if (replayCreate) {
+        attachments.push(payload.attachments);
+        return route.continue();
+      }
       posts.push(payload.id);
       if (sendGate) await sendGate.promise;
       if (reject) return json({ error: '合成发送失败' }, 422);
-      return json({ task: {
-        ...payload, status: 'done', revision: 1, output: '已收到合成内容',
+      const task = {
+        ...payload,backend:'pa', seq:delivered.length+1, status: 'done', revision: 1, output: '已收到合成内容',
         attachmentFiles: [], thinking: '', timeline: [], tools: [], createdAt: new Date().toISOString(),
-      } }, 202);
+      };
+      delivered.push(task);
+      return json({task},202);
     }
     if (pathname === '/api/superagent/tasks' && req.method() === 'GET') {
       await firstExecutors.promise;
@@ -137,6 +163,7 @@ async function run(browser, width, height) {
     }
     if (pathname === '/api/superagent/tasks' && req.method() === 'POST') {
       delegate = req.postDataJSON();
+      assert.equal(delegate.runtime, 'DPH');
       posts.push(delegate.id);
       if (wrongReceipt)
         return json({ task: { ...delegate, id: randomUUID(), status: 'queued', revision: 1 } }, 201);
@@ -225,7 +252,7 @@ async function run(browser, width, height) {
     await page.keyboard.press('Escape');
     await timeline.waitFor({ state: 'hidden' });
   }
-  const conversation = (index) => preferences('目标话题', index === null ? '' : conversations[index].id);
+  const conversation = (index) => preferences('目标话题', index === null ? '' : 'pa:' + conversations[index].id);
   const mode = (value) => preferences('发送方式', value);
   const runtime = (value) => preferences('执行器', value);
   const computer = (index) => preferences('电脑项目', computers[index].deviceId + ':' + computers[index].projectId);
@@ -257,7 +284,10 @@ async function run(browser, width, height) {
       await (await read).finished();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     };
-    await runtime('DPH');
+    await openPaSettings(root);
+    assert.equal(await select('执行器').inputValue(),'DPH');
+    assert.equal(await select('执行器').locator('option[value="Pi"]').count(),0);
+    await page.keyboard.press('Escape');
     await input.fill('只委派给 DPH 的草稿');
     runtimes = ['Pi', 'Remote'];
     await refreshTargets();
@@ -270,15 +300,19 @@ async function run(browser, width, height) {
     await page.keyboard.press('Escape');
     await input.press('Enter');
     assert.equal(posts.length, 0);
-    await runtime('Pi');
-    await expectText('执行器读取中输入');
+    await runtime('Remote');
+    await expectText('');
+    await input.fill('尚未选择电脑的草稿');
     runtimes = ['Remote', 'DPH', 'Pi'];
     await refreshTargets();
-    await expectText('执行器读取中输入');
+    await expectText('尚未选择电脑的草稿');
     await runtime('DPH');
     await expectText('只委派给 DPH 的草稿');
     await input.fill('');
-    await runtime('Pi');
+    await runtime('Remote');
+    await expectText('尚未选择电脑的草稿');
+    await input.fill('');
+    await runtime('DPH');
     runtimes = ['Pi', 'DPH', 'Remote'];
     checks.push('unavailable executor stays visible and blocked until reselected');
     await input.fill('');
@@ -334,7 +368,7 @@ async function run(browser, width, height) {
     await root.getByText(/原对话不可用/).waitFor();
     assert(await send.isDisabled());
     await openPaSettings(root);
-    assert.equal(await select('目标话题').inputValue(), conversations[0].id);
+    assert.equal(await select('目标话题').inputValue(), 'pa:' + conversations[0].id);
     assert.match(await select('目标话题').locator('option:checked').innerText(), /不可用/);
     await page.keyboard.press('Escape');
     archived = false;
@@ -343,9 +377,8 @@ async function run(browser, width, height) {
     await mode('delegate');
     await expectText('');
     await input.fill('独立委派草稿');
-    await runtime('DPH');
-    await expectText('');
     await runtime('Remote');
+    await expectText('');
     await computer(0);
     await input.fill('甲电脑未发');
     await computer(1);
@@ -368,7 +401,7 @@ async function run(browser, width, height) {
     await refreshTargets();
     await root.locator('.pa-send:enabled').waitFor();
     await expectText('甲电脑未发');
-    await runtime('Pi');
+    await runtime('DPH');
     await expectText('独立委派草稿');
     await mode('conversation');
     await expectText('列表等待期间补充');
@@ -421,12 +454,19 @@ async function run(browser, width, height) {
     await send.click();
     await root.getByText('等待回执').waitFor();
     await input.fill('相同文本');
+    await root.locator('input[type=file]').setInputFiles({
+      name: 'fresh.txt', mimeType: 'text/plain', buffer: Buffer.from('合成文件'),
+    });
+    await button(root, '移除 fresh.txt').waitFor();
     await leave();
     sendGate.resolve();
     sendGate = null;
     await back();
     await root.getByText('已收到合成内容').nth(1).waitFor();
     await expectText('相同文本');
+    await root.getByText(/请重新选择.*1/).waitFor();
+    assert.ok(await send.isDisabled());
+    await button(root, '仅保留正文').click();
     assert.equal(posts.length, 4);
     await input.fill('');
     await roundTrip('');
@@ -444,19 +484,16 @@ async function run(browser, width, height) {
     await button(root, '核对原回执').first().waitFor({ state: 'detached' });
     await expectText('回执稍后到达');
     assert.equal(posts.length, 5);
-    await input.fill('核对期间添加另一份文件');
+    await input.fill('等待 DPH 任务回执');
     await send.click();
     await root.getByText(/提交结果待核对/).waitFor();
-    await root.locator('input[type=file]').setInputFiles({
-      name: 'fresh.txt', mimeType: 'text/plain', buffer: Buffer.from('合成文件'),
-    });
-    await button(root, '移除 fresh.txt').waitFor();
+    assert.ok(await button(root, '添加附件').isDisabled());
+    await input.fill('新正文 · DPH 不借用旧附件通道');
     await button(root, '核对原回执').first().click();
     await button(root, '核对原回执').first().waitFor({ state: 'detached' });
-    await expectText('');
-    await button(root, '移除 fresh.txt').click();
+    await expectText('新正文 · DPH 不借用旧附件通道');
     assert.equal(posts.length, 6);
-    checks.push('receipt clears only the sent text and keeps newly added files');
+    checks.push('DPH receipt preserves new input and cannot reuse the legacy file channel');
     wrongReceipt = true;
     await input.fill('本次委派仍需核对');
     await send.click();
@@ -519,7 +556,7 @@ async function run(browser, width, height) {
     await conversation(null);
     replayCreate = true;
     async function serverConversations() {
-      const result = await fetch(app.server + '/api/assistant/conversations?targets=deferred', {
+      const result = await fetch(app.server + '/api/personal-agent/conversations', {
         headers: { Authorization: 'Bearer ' + app.owner.token },
       });
       assert(result.ok);

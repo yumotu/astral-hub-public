@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, Laptop, MessageCircle, Search, SquarePen, X } from 'lucide-react';
 import { findProjects } from './project-finder';
 import { conversationKey, type PaDrafts } from './pa-unsent-drafts';
-import type { ChatEntry } from './pa-chat-session';
+import { roomAccess, type ChatEntry } from './pa-chat-session';
 import type { OutboxRow } from './message-outbox';
 import './pa-conversations.css';
 
@@ -117,7 +117,7 @@ export default function PaConversations({
         const info = [
           notes(item.id),
           local && receiptIds.has(item.active.nativeId) ? '消息待处理' : '',
-          local ? '星屿对话' : legacy ? '旧对话 · 只读' : '需打开完整对话',
+          roomAccess(item),
           suffix.get(item.id) ? '编号 ' + suffix.get(item.id) : '',
         ]
           .filter(Boolean)

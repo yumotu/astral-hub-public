@@ -1524,6 +1524,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const needsModel = mode==='conversation' && !readOnly && sendChoice!=='planning' && !isAuthorization &&
     (!!files.length || !hubIntent(draft) && !planIntent(draft,engine.run?.status==='ready',false));
   const serviceBlocked = service!=='ready' && needsModel;
+  // A deterministic plan works without a model. Keep its confirmation and
+  // recovery actions visible until a draft actually requires a completion.
+  const explainModel = needsModel && (!engine.current || !!draft.trim() || !!files.length);
   const sendDisabled =
     readOnly || serviceBlocked || !available ||
     engine.busy ||
@@ -2066,7 +2069,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         voice.status === 'stopping' && notice('正在等待识别结果。'),
         busy && notice('正在' + busy + '…'),
         native && updates.offline && notice('回复暂未同步。',button('重新核对回复',updates.reconnect)),
-        mode==='conversation' && !readOnly && (service==='offline'||service==='unconfigured') &&
+        explainModel && (service==='offline'||service==='unconfigured') &&
           notice(service==='offline'?'星屿暂时不可用。草稿会保留。':'尚未配置模型，仍可查看已有对话和资料。',
             actions(button('重新检查',retryCatalogue,{className:'pa-check-service'}),
               button('查看已有对话',()=>openSheet('conversations')),

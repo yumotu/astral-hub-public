@@ -31,16 +31,13 @@ async function verify(browser, width, height) {
   const [a, b] = ['长对话', '空对话'].map((title) => ({
     id: randomUUID(),
     title,
-    active: {
-      origin: 'server',
-      nativeId: randomUUID(),
-      runtime: { backend: 'pi', projectId: null },
-    },
+    backend: 'pa', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
   }));
   const history = Array.from({ length: 111 }, (_, index) => ({
     id: randomUUID(),
-    conversationId: a.active.nativeId,
-    seq: 5 + index * 3,
+    conversationId: a.id,
+    seq: index + 1,
+    status: 'done', backend: 'pa', revision: 2, attachments: [], attachmentFiles: [],
     input: '历史问题 ' + (index + 1),
     output: '合成回答 ' + (index + 1),
     createdAt: new Date(Date.UTC(2026, 1, 1, 0, index)).toISOString(),
@@ -63,20 +60,23 @@ async function verify(browser, width, height) {
       errors.push('external');
       return route.abort();
     }
-    if (request.method() === 'POST' && /^\/api\/(pi|assistant|superagent)\//.test(url.pathname)) {
+    if (request.method() === 'POST' && /^\/api\/(pi|assistant|superagent|personal-agent)\//.test(url.pathname)) {
       writes.push(url.pathname);
       return route.abort();
     }
     const json = (json, status = 200) => route.fulfill({ json, status });
-    if (url.pathname === '/api/assistant/conversations') return json({ conversations: [a, b] });
-    if (url.pathname === '/api/pi/conversations/' + b.active.nativeId) {
+    const path = '/api/personal-agent/conversations';
+    const first = { ...a, count: history.length + added.length };
+    const second = { ...b, count: 0 };
+    if (url.pathname === path) return json({ configured: true, conversations: [first, second] });
+    if (url.pathname === path + '/' + b.id) {
       if (mismatched === 1)
-        return json({ conversation: { id: a.active.nativeId }, turns: [history[0]] });
+        return json({ conversation: { ...first, count: 1 }, tasks: [history[0]] });
       if (mismatched === 2)
-        return json({ conversation: { id: b.active.nativeId }, turns: [history[1]] });
-      return json({ conversation: null, turns: [] });
+        return json({ conversation: { ...second, count: 1 }, tasks: [history[0]] });
+      return json({ conversation: second, tasks: [] });
     }
-    if (url.pathname !== '/api/pi/conversations/' + a.active.nativeId) return route.continue();
+    if (url.pathname !== path + '/' + a.id) return route.continue();
     const before = Number(url.searchParams.get('before')) || null;
     reads.push(before);
     if ([1, 3].includes(reads.length)) return json({ error: '合成读取中断' }, 503);
@@ -89,7 +89,8 @@ async function verify(browser, width, height) {
     if (late) await away.promise;
     try {
       await json({
-        turns: [...history, ...added].filter((t) => !before || t.seq < before).slice(-50),
+        conversation: first,
+        tasks: [...history, ...added].filter((t) => !before || t.seq < before).slice(-50),
       });
     } finally {
       if (late) released.resolve();
@@ -102,15 +103,15 @@ async function verify(browser, width, height) {
   const earlier = button('加载更早对话');
   const waitForOlder = () =>
     page.waitForRequest((req) =>
-      req.url().includes('/pi/conversations/' + a.active.nativeId + '?before='),
+      req.url().includes('/personal-agent/conversations/' + a.id + '?before='),
     );
   const choose = async (item) => {
     await openPaSettings(root);
-    await root.getByRole('combobox', { name: '目标话题' }).selectOption(item.id);
+    await root.getByRole('combobox', { name: '目标话题' }).selectOption('pa:' + item.id);
     await page.keyboard.press('Escape');
   };
   const waitForResponse = () =>
-    page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(b.active.nativeId));
+    page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(b.id));
   const offset = (i) =>
     turns
       .nth(i)
@@ -291,7 +292,7 @@ async function verify(browser, width, height) {
       {
         ...history.at(-1),
         id: randomUUID(),
-        seq: history.at(-1).seq + 3,
+        seq: history.at(-1).seq + 1,
         input: '追加问题',
         output: '这是一条新回复。',
         createdAt: '2026-02-02T00:00:00Z',

@@ -171,12 +171,14 @@ async function run(width, height, theme, reduce) {
     if (
       pathname.startsWith('/api/') &&
       req.method() !== 'GET' &&
-      /\/(superagent|assistant|pi)\//.test(pathname)
+      /\/(superagent|assistant|pi|personal-agent)\//.test(pathname)
     ) {
       writes.push(pathname);
       return route.fulfill({ status: 409, json: { error: '本次不写入' } });
     }
-    if (pathname === '/api/assistant/conversations') return json({ conversations: rooms });
+    if (pathname === '/api/assistant/conversations') return json({ conversations: rooms.slice(1) });
+    if (pathname === '/api/personal-agent/conversations')
+      return json({configured:true, conversations:[{id: rooms[0].id,title:same,backend:'pa',count:0}]});
     if (pathname.startsWith('/api/pi/conversations/')) return json({ turns: [] });
     if (pathname === '/api/superagent/tasks')
       return json({ tasks: [], runtimes: ['Pi', 'Remote'], computers });
@@ -219,6 +221,8 @@ async function run(width, height, theme, reduce) {
     assert.equal(await search.inputValue(), '');
     await search.fill('鸟类');
     assert.equal(await items.count(), 2);
+    assert.match(await items.first().innerText(), /星屿对话/);
+    assert.match(await items.last().innerText(), /旧对话 · 只读/);
     await search.press('Enter');
     await focused(items.first());
     await page.keyboard.press('End');
@@ -253,6 +257,7 @@ async function run(width, height, theme, reduce) {
     await finder.waitFor({ state: 'detached' });
     await focused(lookup);
     assert.equal(await select('目标话题').inputValue(), rooms[1].id);
+    assert.match(await select('目标话题').locator('option:checked').innerText(), /^旧对话 · 只读/);
     const selected = await check('selected', panel);
     const heading = await panel.locator('h2').boundingBox();
     assert.ok(heading.y >= selected.y-1 && heading.y+heading.height<=height, 'Settings heading visible');

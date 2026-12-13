@@ -31,30 +31,13 @@ async function verify(width, height, theme) {
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
   const now = new Date().toISOString();
-  const conversationId = randomUUID();
-  const active = {
-    nativeId: conversationId,
-    origin: 'server',
-    runtime: { backend: 'pi', projectId: null },
-  };
   const choice = {
     id: '11111111-1111-4111-a111-abcd12345678',
     title: '城市与自然的观察笔记',
-    active,
-    segments: [active],
-    updatedAt: now,
+    backend: 'pa', count: 16, createdAt: now, updatedAt: now,
   };
-  const other = {
-    ...choice,
-    id: '44444444-4444-4444-a444-1234' + choice.id.slice(-8),
-    active: { ...active, nativeId: randomUUID() },
-  };
-  const third = {
-    ...choice,
-    id: randomUUID(),
-    title: '沿岸风声与远方的船',
-    active: { ...active, nativeId: randomUUID() },
-  };
+  const other = { ...choice, id: '44444444-4444-4444-a444-1234' + choice.id.slice(-8), count: 0 };
+  const third = { ...choice, id: randomUUID(), title: '沿岸风声与远方的船', count: 0 };
   const task = {
     id: randomUUID(),
     status: 'waiting_user',
@@ -76,6 +59,8 @@ async function verify(width, height, theme) {
   const turns = Array.from({ length: 16 }, (_, i) => ({
     id: randomUUID(),
     seq: i + 1,
+    backend: 'pa', conversationId: choice.id, revision: 2, status: 'done',
+    attachmentFiles: [], attachments: [],
     input: '第 ' + (i + 1) + ' 次观察',
     output: '观察记录已经放在这里。',
     createdAt: now,
@@ -151,20 +136,23 @@ async function verify(width, height, theme) {
       return route.abort();
     }
     const json = (json, status = 200) => route.fulfill({ json, status });
-    if (path === '/api/assistant/conversations')
-      return json({ conversations: [choice, other, third] });
-    if (path === '/api/pi/conversations/' + other.active.nativeId) return json({ turns: [] });
-    if (path === '/api/pi/conversations/' + conversationId) return json({ turns });
+    const collection = '/api/personal-agent/conversations';
+    if (path === collection && req.method() === 'GET')
+      return json({ configured: true, conversations: [choice, other, third] });
+    const room = [choice, other, third].find(row => path === collection + '/' + row.id);
+    if (room && req.method() === 'GET')
+      return json({ conversation: room, tasks: room === choice ? turns : [] });
     if (path === '/api/superagent/tasks' && req.method() === 'GET')
       return failDelegation
         ? json({ error: '进度暂不可用' }, 503)
-        : json({ tasks, runtimes: ['Pi'] });
+        : json({ tasks, runtimes: ['DPH'] });
     if (path === '/api/personal-agent/home') return json({ cards: [], sources: {}, asOf: now });
-    if (path === '/api/pi/submissions') {
+    if (path === '/api/personal-agent/messages' && req.method()==='POST') {
+      assert.equal(req.postDataJSON().conversationId,choice.id);
       writes.push(req.postDataJSON().id);
       return json({ error: '合成投递延迟' }, 503);
     }
-    if (req.method() !== 'GET' && /^\/api\/(pi|superagent)\//.test(path)) {
+    if (req.method() !== 'GET' && /^\/api\/(pi|superagent|personal-agent|assistant)\//.test(path)) {
       writes.push(path);
       return json({ error: '本场景不应写入' }, 409);
     }
@@ -192,7 +180,7 @@ async function verify(width, height, theme) {
     assert.equal(await root.getByRole('combobox',{name:'发送方式'}).inputValue(),'conversation');
     assert.equal(await page.locator('.global-theme-toggle:visible').count(), 1);
     await shot('preferences');
-    await root.getByRole('combobox', { name: '目标话题' }).selectOption(choice.id);
+    await root.getByRole('combobox', { name: '目标话题' }).selectOption('pa:' + choice.id);
     await page.keyboard.press('Escape');
     await root.getByText(turns.at(-1).input).waitFor();
     const last = root.locator('[data-turn="' + turns.at(-1).id + '"]');

@@ -2,7 +2,7 @@ import { ChevronDown } from 'lucide-react';
 import { DeliveryFields } from './PaSendSettings';
 import type { SendChoice } from './pa-send-settings';
 import type { Computer, Runtime } from './pa-client';
-import type { ChatEntry } from './pa-chat-session';
+import { roomAccess, type ChatEntry } from './pa-chat-session';
 import { findProjects } from './project-finder';
 import { ChoiceField } from './shell/ChoiceField';
 import './pa-preferences.css';
@@ -51,14 +51,12 @@ export default function PaPreferences({
   onLegacy,
 }: Props) {
   const rooms = findProjects(
-    catalogue.map(({ id, title }) => ({ id, name: title || '未命名对话' })),
+    catalogue.map(item => ({ id: item.id, name: item.title || '未命名对话', access: roomAccess(item) })),
     '',
-  ).map(({ project: { id: value, name: title }, suffix }) => ({
-    value,
-    title,
-    label: suffix ? title + ' · 编号 ' + suffix : title,
-    detail: suffix ? '编号 ' + suffix : '',
-  }));
+  ).map(({ project: { id: value, name: title, access }, suffix }) => {
+    const detail = suffix ? access + ' · 编号 ' + suffix : access;
+    return { value, title, label: detail + ' · ' + title, detail };
+  });
   const projects = findProjects(
     computers.map((item) => ({
       id: item.deviceId + ':' + item.projectId,

@@ -110,7 +110,7 @@ async function check(width, height, theme) {
         }
       } else if (
         req.method() !== 'GET' &&
-        /^\/api\/(pi|assistant\/conversations|superagent\/tasks)/.test(pathname)
+        /^\/api\/(pi|assistant\/conversations|superagent\/tasks|personal-agent\/(messages|conversations))/.test(pathname)
       ) {
         errors.push(pathname);
         return route.abort();
@@ -134,6 +134,14 @@ async function check(width, height, theme) {
     await shot('plan');
     await onScreen('heading', panel.locator('header'));
     await onScreen('batch', confirm);
+    const modelNote = pa.getByText(/尚未配置模型/);
+    assert.equal(await modelNote.count(), 0);
+    await editor.fill('谈谈河岸的四季变化');
+    await modelNote.waitFor();
+    assert.ok(await button('发送消息').isDisabled());
+    await editor.fill('');
+    await modelNote.waitFor({state: 'hidden'});
+    await onScreen('returnToPlan', confirm);
     await send('改成20分钟');
     await panel.getByText('从 40 分钟调整到 20 分钟').waitFor();
     assert.equal(writes[1].parentId, writes[0].id);
