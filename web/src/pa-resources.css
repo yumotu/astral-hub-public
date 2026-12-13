@@ -264,12 +264,22 @@
   padding: 6px 3px;
   grid-template-columns: minmax(0, 1fr) 24px;
 }
-.pa-material-agenda .pa-resource-target strong {
-  font-weight: 500;
+.pa-material-agenda time {
+  display: inline-block;
 }
 .pa-material-agenda .pa-resource-target span {
-  line-clamp: 3;
-  -webkit-line-clamp: 3;
+  display: block;
+}
+.pa-material-agenda .pa-resource-target strong {
+  font-weight: 500;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.pa-material-agenda .pa-agenda-archive small {
+  display: block;
 }
 .pa-material-agenda .pa-agenda-next small,
 .pa-material-agenda .pa-agenda-lead {

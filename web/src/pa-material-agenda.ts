@@ -4,7 +4,7 @@ import { localDay } from './pa-hub.ts';
 export type MaterialAgendaItem = Pick<
   AgendaItem,
   'id' | 'date' | 'time' | 'kind' | 'title' | 'done'
->;
+> & { revision?: number };
 
 // Do not let a malformed row masquerade as a missing receipt or an empty day.
 export function readAgendaItems(items: unknown): MaterialAgendaItem[] {
@@ -32,7 +32,17 @@ export function readAgendaItems(items: unknown): MaterialAgendaItem[] {
       throw Error('日程内容不完整');
     seen.add(item.id);
     const { id, title, kind, date, time, done } = item;
-    return { id, title, kind, date, time, done };
+    return {
+      id,
+      title,
+      kind,
+      date,
+      time,
+      done,
+      ...(Number.isSafeInteger(item.revision) && item.revision > 0
+        ? { revision: item.revision }
+        : {}),
+    };
   });
 }
 

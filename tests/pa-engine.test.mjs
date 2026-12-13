@@ -529,6 +529,72 @@ test('All planned items are committed together, deferred ones never join. Replay
   assert.equal((await api(agenda)).items.length, 6);
 });
 
+test('A confirmed run compares live agenda items against the original starts by ID, without retaining observed text', async (t) => {
+  const f = await fixture(t);
+  const { api, add, startRun } = f;
+  await add(todo('桥边检查 10分钟'), todo('桥边检查 10分钟'), todo('拍摄河面 8分钟'));
+  const run = await startRun(proposal());
+  const route = path + '/' + run.id;
+  const confirm = () => api(route + '/confirm', { revision: run.revision, count: 3 });
+  const first = (await confirm()).run.receipt;
+  const originals = run.plan.slots.map((slot) => ({ date: day, time: slot.start }));
+  assert.deepEqual(
+    first.items.map((i) => i.original),
+    originals,
+  );
+  const [one, two, three] = first.ids;
+  assert.equal(
+    (
+      await api(
+        agenda + '/' + one,
+        {
+          revision: 1,
+          title: '改在西门',
+          date: '2030-01-04',
+          time: '09:45',
+          notes: '不留在回执',
+        },
+        undefined,
+        'PATCH',
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await api(agenda + '/' + two, { revision: 1, time: null }, undefined, 'PATCH')).status,
+    200,
+  );
+  assert.equal((await api(agenda + '/' + three, { revision: 1 }, undefined, 'DELETE')).status, 200);
+  await f.restart();
+  const latest = (await api(route)).run.receipt;
+  assert.deepEqual(latest.ids, first.ids);
+  assert.deepEqual(
+    latest.items.map((i) => i.original),
+    originals,
+  );
+  assert.equal(latest.items[0].title, '改在西门');
+  assert.equal(latest.items[0].time, '09:45');
+  assert.equal(latest.items[1].time, null);
+  assert.deepEqual(latest.items[2], { id: three, archived: true, original: originals[2] });
+  assert.doesNotMatch(JSON.stringify(latest), /不留在回执|拍摄河面/);
+  assert.deepEqual((await confirm()).run.receipt, latest);
+  assert.equal((await api(agenda)).items.filter((i) => i.kind === 'event').length, 2);
+  const record = f.db.prepare('SELECT data FROM private_records WHERE id=?').get(run.id).data;
+  assert.doesNotMatch(record, /桥边检查|拍摄河面|改在西门|不留在回执/);
+  // Simulate a pre-upgrade receipt with no stored starts. No guess or backfill.
+  const old = JSON.parse(record);
+  delete old.receipt.starts;
+  f.db.prepare('UPDATE private_records SET data=? WHERE id=?').run(JSON.stringify(old), run.id);
+  const legacy = (await api(route)).run.receipt;
+  assert.equal(legacy.items[0].time, '09:45');
+  assert.ok(legacy.items.every((i) => !i.original));
+  assert.deepEqual((await confirm()).run.receipt, legacy);
+  assert.equal(
+    f.db.prepare('SELECT data FROM private_records WHERE id=?').get(run.id).data,
+    JSON.stringify(old),
+  );
+});
+
 test('A conflict on the last proposed slot, failure on insert three or no valid slot all leave zero events', async (t) => {
   const { api, add, startRun, db } = await fixture(t);
   const empty = await startRun(proposal());

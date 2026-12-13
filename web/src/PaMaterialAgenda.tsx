@@ -2,11 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { PaRequest } from './PersonalAgentPage';
 import { agendaWindow, readAgendaItems, type MaterialAgendaItem } from './pa-material-agenda';
+import { PaBookingNote } from './PaBookingNote';
+import { needsReceiptCheck, type PlanReceipt } from './pa-booking';
 
 type Props = {
   request: PaRequest;
   available: boolean;
-  scheduledIds: string[];
+  receipt?: PlanReceipt;
+  onCheckReceipt: () => void;
   agendaCovered?: boolean;
   onAgenda: (id?: string) => void;
 };
@@ -14,7 +17,8 @@ type Props = {
 export function PaMaterialAgenda({
   request,
   available,
-  scheduledIds,
+  receipt,
+  onCheckReceipt,
   agendaCovered,
   onAgenda,
 }: Props) {
@@ -27,6 +31,9 @@ export function PaMaterialAgenda({
   const origin = useRef<string | undefined>(undefined);
   const load = useRef(request);
   load.current = request;
+  const check = useRef({ receipt, onCheckReceipt });
+  check.current = { receipt, onCheckReceipt };
+  const scheduledIds = receipt?.ids ?? [];
 
   // Open only while the user is reading this section. The minute tick is
   // purely local. Returning from an editor or another app refreshes the data.
@@ -67,7 +74,12 @@ export function PaMaterialAgenda({
       )
       .then(({ items }) => {
         if (control.signal.aborted) return;
-        setItems(readAgendaItems(items));
+        const list = readAgendaItems(items);
+        setItems(list);
+        // A remote edit can arrive while the chat is still open. Refresh the
+        // run once per new list read, not once per render or minute tick.
+        const latest = check.current;
+        if (latest.receipt && needsReceiptCheck(latest.receipt, list)) latest.onCheckReceipt();
       })
       .catch(() => {
         if (!control.signal.aborted) setFailed(true);
@@ -99,8 +111,12 @@ export function PaMaterialAgenda({
   const view = agendaWindow(items ?? [], scheduledIds, now);
   const { next, own, missing, day, minute } = view;
   const pinned = next && scheduledIds.includes(next.id);
+  const archived =
+    receipt?.items.filter((i) => i.archived && !own.some((item) => item.id === i.id)) ?? [];
+  const unknown = missing - archived.length;
   const render = (item: MaterialAgendaItem) => {
     const lead = item === next;
+    const booking = receipt?.items.find((i) => i.id === item.id);
     const when = item.date === day ? '今天' : item.date;
     const text = [
       when,
@@ -125,23 +141,39 @@ export function PaMaterialAgenda({
         <span>
           <small>{text}</small>
           <strong>{item.title}</strong>
+          {booking && <PaBookingNote booking={booking} current={item} />}
         </span>
         <ChevronRight size={16} aria-hidden />
       </button>
     );
   };
-  const group = (title: string, rows: MaterialAgendaItem[], expanded = false, receipt = false) => {
-    if (!rows.length && !receipt) return null;
+  const group = (
+    title: string,
+    rows: MaterialAgendaItem[],
+    expanded = false,
+    isReceipt = false,
+  ) => {
+    if (!rows.length && !isReceipt) return null;
     return (
-      <details className="pa-agenda-group" open={expanded && (receipt || rows.length <= 3)}>
+      <details className="pa-agenda-group" open={expanded && (isReceipt || rows.length <= 3)}>
         <summary>
           <span>{title}</span>
-          <small>{receipt ? rows.length + missing : rows.length}</small>
+          <small>{isReceipt ? rows.length + missing : rows.length}</small>
           <ChevronRight aria-hidden />
         </summary>
-        {receipt && pinned && <p>下一项已在上方显示。</p>}
-        {receipt && missing > 0 && <p>{missing} 项已不在当前日程中，请核对。</p>}
+        {isReceipt && pinned && <p>下一项已在上方显示。</p>}
+        {isReceipt && unknown > 0 && <p>{unknown} 项已不在当前日程中，请核对。</p>}
         {rows.filter((row) => row !== next).map(render)}
+        {isReceipt &&
+          archived.map((item) => {
+            const index = scheduledIds.indexOf(item.id);
+            return (
+              <p key={item.id} className="pa-agenda-archive">
+                第 {receipt?.positions?.[index] ?? index + 1} 项 · 已归档
+                <PaBookingNote booking={item} />
+              </p>
+            );
+          })}
       </details>
     );
   };

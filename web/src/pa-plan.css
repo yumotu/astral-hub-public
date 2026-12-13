@@ -64,6 +64,10 @@
   font-weight: 600;
   font-size: 15px;
 }
+.pa-plan header strong span,
+.pa-plan time {
+  display: inline-block;
+}
 .pa-plan header button {
   margin-inline-start: auto;
 }
@@ -225,6 +229,7 @@
   text-wrap: pretty;
 }
 .pa-conversation .pa-plan .pa-plan-selected,
+.pa-conversation .pa-plan .pa-plan-archive,
 .pa-conversation .pa-plan .pa-plan-rows button,
 .pa-conversation .pa-plan-history > button {
   display: grid;
@@ -275,6 +280,9 @@
 }
 .pa-plan-rows small {
   margin: 0;
+}
+.pa-plan-archive {
+  color: var(--text-secondary);
 }
 @media (max-width: 359px) {
   .pa-conversation .pa-plan .pa-plan-rows button {

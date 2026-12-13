@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Clock3,
   Check,
+  Archive,
   CalendarDays,
   RefreshCw,
   ListChecks,
@@ -15,6 +16,7 @@ import type { PaTimelineItem } from './PersonalAgentPage';
 import { remainingMaterials, sourceLabels } from '../../shared/pa-execution.mjs';
 import { wallTime } from '../../shared/pa-day-planner.mjs';
 import { budgetChoices, budgetMinutes } from './pa-plan-budget';
+import { PaBookingNote } from './PaBookingNote';
 import './pa-plan.css';
 
 const label = {
@@ -115,6 +117,14 @@ function planStatus(run: Run | undefined, busy?: string) {
     case 'partial':
       return '部分来源不可用，补齐后才可加入日程。';
     case 'confirmed':
+      if (run.receipt?.items.some((item) => item.archived))
+        return (
+          '确认时加入 ' +
+          run.receipt.ids.length +
+          ' 项 · 已归档 ' +
+          run.receipt.items.filter((item) => item.archived).length +
+          ' 项'
+        );
       return '已加入日程 · ' + run.receipt?.ids.length + ' 项';
     case 'cancelled':
       return '已停止，没有添加日程。';
@@ -482,8 +492,14 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onAdjust, onH
       <header>
         <Clock3 size={17} aria-hidden />
         <strong>
-          {run?.request.date ?? '时间方案'}
-          {run && !adjustable ? ' · ' + (run.bookedMinutes ?? run.request.budget) + ' 分钟' : ''}
+          {run?.receipt && '原方案 · '}
+          {run ? <time>{run.request.date}</time> : '时间方案'}
+          {run && !adjustable && (
+            <>
+              {' '}
+              · <span>{run.bookedMinutes ?? run.request.budget} 分钟</span>
+            </>
+          )}
         </strong>
         {adjustable && (
           <label className="pa-budget-select">
@@ -542,19 +558,39 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onAdjust, onH
       )}
       {run?.receipt && (
         <div className="pa-plan-rows">
-          {run.receipt.items.map((i, index) => (
-            <button type="button" key={i.id} onClick={() => onAgenda(i.id)} disabled={i.archived}>
-              <Check size={16} aria-hidden />
-              <span>
-                {i.archived ? '已归档' : i.title}
-                <small>
-                  {run.receipt?.positions && '第 ' + run.receipt.positions[index] + ' 项 · '}
-                  {i.date} {i.time}
-                </small>
-              </span>
-              {!i.archived && <ChevronRight size={16} aria-hidden />}
-            </button>
-          ))}
+          {current.error && <p>以下为上次读取的回执，当前日程待核对。</p>}
+          {run.receipt.items.map((i, index) => {
+            const position = run.receipt?.positions?.[index];
+            if (i.archived)
+              return (
+                <div key={i.id} className="pa-plan-archive">
+                  <Archive size={16} aria-hidden />
+                  <span>
+                    第 {position ?? index + 1} 项 · 已归档
+                    <PaBookingNote booking={i} />
+                  </span>
+                </div>
+              );
+            return (
+              <button
+                type="button"
+                key={i.id}
+                disabled={busy || !!current.error}
+                onClick={() => onAgenda(i.id)}
+              >
+                <Check size={16} aria-hidden />
+                <span>
+                  {i.title}
+                  <small>
+                    {position && '第 ' + position + ' 项 · '}
+                    {i.date} {i.time ?? '未定时'}
+                  </small>
+                  <PaBookingNote booking={i} />
+                </span>
+                <ChevronRight size={16} aria-hidden />
+              </button>
+            );
+          })}
         </div>
       )}
       {run?.receipt && !current.error && (
@@ -765,6 +801,12 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onAdjust, onH
           {canCancel && (
             <button type="button" disabled={busy} onClick={() => void engine.change('cancel')}>
               {run.status === 'running' ? '停止规划' : '放弃方案'}
+            </button>
+          )}
+          {run.receipt && (
+            <button type="button" disabled={busy} onClick={() => void engine.refresh()}>
+              <RefreshCw size={16} aria-hidden />
+              核对日程
             </button>
           )}
           {run.receipt && (

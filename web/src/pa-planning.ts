@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PaRequest, PaTimelineItem } from './PersonalAgentPage';
+import { validReceipt, type PlanReceipt } from './pa-booking';
 type Source = Exclude<PaTimelineItem['sourceRef']['type'], 'mail' | 'explore' | 'learning'>;
 type Candidate = {
   id: string;
@@ -55,12 +56,7 @@ export type Run = RequestBody & {
     kept: Candidate[];
     budget: number;
   };
-  receipt?: {
-    positions?: number[];
-    continuedBy?: string;
-    ids: string[];
-    items: { id: string; title?: string; date?: string; time?: string; archived?: boolean }[];
-  };
+  receipt?: PlanReceipt;
 };
 const base = '/personal-agent/runs';
 const storageKey = (room: string) => 'astral.pa.plan.v1:' + room;
@@ -129,15 +125,18 @@ export function usePlanning(
         !next ||
         next.id !== id ||
         !Number.isSafeInteger(next.revision) ||
+        (next.status === 'confirmed'
+          ? !validReceipt(next.receipt, next.request.date)
+          : !!next.receipt) ||
+        (previous?.receipt &&
+          JSON.stringify(next.receipt?.ids) !== JSON.stringify(previous.receipt.ids)) ||
         (previous && next.revision < previous.revision) ||
         (create &&
           action.parentId &&
           (next.parentId !== action.parentId || next.request.budget !== action.budget)) ||
         (action === 'confirm' &&
           (next.status !== 'confirmed' ||
-            !next.receipt ||
-            next.receipt.ids.length !== previous?.plan?.slots.length ||
-            new Set(next.receipt.ids).size !== next.receipt.ids.length))
+            next.receipt?.ids.length !== previous?.plan?.slots.length))
       )
         throw new Error('回执与当前方案不符，请重新读取。');
       if (attempts.get(room)?.id === id) attempts.delete(room);
@@ -217,19 +216,21 @@ export function usePlanning(
     };
   }, [current, available]);
   useEffect(() => {
+    if (!available || !run) return;
     if (
-      !available ||
-      current?.busy ||
-      current?.error ||
-      !run ||
-      (!['ready', 'stale', 'partial'].includes(run.status) && !run.receipt?.positions)
+      !run.receipt &&
+      (current?.busy || current?.error || !['ready', 'stale', 'partial'].includes(run.status))
     )
       return;
     const refresh = () => {
       if (!document.hidden) void fetchRun(run.id, run);
     };
     document.addEventListener('visibilitychange', refresh);
-    return () => document.removeEventListener('visibilitychange', refresh);
+    if (run.receipt) window.addEventListener('astral:agenda-changed', refresh);
+    return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('astral:agenda-changed', refresh);
+    };
   }, [current, available]);
   async function begin(
     text: string,

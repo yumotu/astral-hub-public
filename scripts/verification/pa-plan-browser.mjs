@@ -26,9 +26,9 @@ async function check(width, height, theme) {
   const errors = [],
     writes = [],
     reads = [];
-  const api = async (path, body) => {
+  const api = async (path, body, method = body ? 'POST' : 'GET') => {
     const r = await fetch(app.server + '/api/' + path, {
-      method: body ? 'POST' : 'GET',
+      method,
       headers: { Authorization: 'Bearer ' + app.owner.token, 'Content-Type': 'application/json' },
       body: body && JSON.stringify(body),
     });
@@ -82,6 +82,7 @@ async function check(width, height, theme) {
   };
   let lose = false;
   let receiptView = 'live';
+  let checkFault;
   try {
     for (const title of [
       '核对集合点变更 8 分钟',
@@ -111,8 +112,19 @@ async function check(width, height, theme) {
         });
       }
       if (pathname.startsWith('/api/personal-agent/runs')) {
-        if (req.method() === 'GET') reads.push(pathname);
-        else {
+        if (req.method() === 'GET') {
+          reads.push(pathname);
+          if (checkFault && pathname.endsWith('/' + writes[3].id)) {
+            const fault = checkFault;
+            checkFault = undefined;
+            if (fault === 'offline')
+              return route.fulfill({ status: 503, json: { error: '暂时无法核对日程' } });
+            const response = await route.fetch();
+            const data = await response.json();
+            data.run.receipt.items.reverse();
+            return route.fulfill({ response, json: data });
+          }
+        } else {
           writes.push({ pathname, ...req.postDataJSON() });
           if (pathname.endsWith('/confirm') && lose) {
             lose = false;
@@ -123,7 +135,7 @@ async function check(width, height, theme) {
         }
       } else if (
         req.method() !== 'GET' &&
-        /^\/api\/(pi|assistant\/conversations|superagent\/tasks|personal-agent\/(messages|conversations))/.test(
+        /^\/api\/(pi|assistant\/conversations|superagent\/(tasks|agenda)|personal-agent\/(messages|conversations))/.test(
           pathname,
         )
       ) {
@@ -249,6 +261,74 @@ async function check(width, height, theme) {
     await pa.locator('.pa-plan-history button').filter({ hasText: '已加入日程' }).first().click();
     await panel.getByText('已加入日程 · ' + count + ' 项').waitFor();
     assert.equal(writes.length, 5);
+    assert.equal((await rows()).length, before.length + 1 + count);
+    // Independent local HTTP client edits real rows without emitting any browser event.
+    const runPath = 'personal-agent/runs/' + writes[3].id;
+    const { receipt } = (await api(runPath)).run;
+    assert.equal(receipt.ids.length, 3);
+    const [moved, floating, removed] = receipt.items;
+    const initialSlot = (i) => '原定 ' + i.date + ' ' + i.time;
+    const change = (item, patch) =>
+      api(
+        'superagent/agenda/' + item.id,
+        { revision: item.revision, ...patch },
+        patch ? 'PATCH' : 'DELETE',
+      );
+    const later = new Date(Date.parse(moved.date) + 86400000).toISOString().slice(0, 10);
+    const title = '改在桥西集合';
+    await change(moved, { date: later, time: '09:45', title });
+    await change(floating, { time: null });
+    await change(removed);
+    await button('打开对话资料').click();
+    await drawer.locator('summary').filter({ hasText: '日程' }).click();
+    const active = drawer.locator('[data-agenda-id="' + moved.id + '"]');
+    await active.getByText('已改期 · ' + initialSlot(moved)).waitFor();
+    assert.match(await active.innerText(), /09:45/);
+    await drawer
+      .locator('[data-agenda-id="' + floating.id + '"]')
+      .getByText('已撤去定时 · ' + initialSlot(floating))
+      .waitFor();
+    await drawer.locator('.pa-agenda-archive').getByText(initialSlot(removed)).waitFor();
+    assert.equal(await drawer.locator('[data-agenda-id="' + removed.id + '"]').count(), 0);
+    assert.equal(await drawer.getByText(removed.title, { exact: true }).count(), 0);
+    await drawer.locator('.pa-agenda-archive').scrollIntoViewIfNeeded();
+    await shot('drawer-changed');
+    await page.keyboard.press('Escape');
+    await panel.getByText('确认时加入 3 项 · 已归档 1 项').waitFor();
+    const linked = panel.locator('.pa-plan-rows button').filter({ hasText: title });
+    assert.ok((await linked.innerText()).includes(later + ' 09:45'));
+    await linked.getByText('已改期 · ' + initialSlot(moved)).waitFor();
+    await panel.getByText('已撤去定时 · ' + initialSlot(floating)).waitFor();
+    await panel.locator('.pa-plan-archive').getByText(initialSlot(removed)).waitFor();
+    assert.equal(await panel.locator('.pa-plan-rows button').count(), 2);
+    assert.ok(!(await panel.innerText()).includes(removed.title));
+    await shot('changed');
+    for (const fault of ['offline', 'wrong-order']) {
+      checkFault = fault;
+      await button('核对日程', panel).click();
+      await panel.getByRole('alert').waitFor();
+      await panel.getByText(/以下为上次读取/).waitFor();
+      assert.ok(await linked.isDisabled());
+      assert.equal(await confirm.count(), 0);
+      if (fault === 'offline') await shot('check-failed');
+      await button('重新读取', panel).click();
+      await panel.getByText('确认时加入 3 项 · 已归档 1 项').waitFor();
+      assert.ok(await linked.isEnabled());
+    }
+    // Local agenda notifications also refresh ordinary (non-focus) confirmations.
+    await change(
+      { ...moved, revision: 2 },
+      { date: moved.date, time: moved.time, title: '已恢复原时刻' },
+    );
+    await refreshAgenda();
+    await panel.getByText('已编辑 · 时间未变').waitFor();
+    assert.equal(
+      (await panel.locator('.pa-plan-rows button').first().innerText()).split('\n')[0],
+      '已恢复原时刻',
+    );
+    assert.equal(await panel.getByText(/已改期/).count(), 0);
+    assert.equal(writes.length, 5);
+    assert.equal((await rows()).length, before.length + count);
     await openPaSettings(pa);
     await pa.getByRole('combobox', { name: '发送方式' }).selectOption('planning');
     await page.keyboard.press('Escape');
@@ -256,7 +336,7 @@ async function check(width, height, theme) {
     await panel.getByText('明天傍晚的准备清单').waitFor();
     await button('放弃方案').click();
     await panel.getByText(/已停止，没有添加日程/).waitFor();
-    assert.equal((await rows()).length, before.length + 1 + count);
+    assert.equal((await rows()).length, before.length + count);
     assert.deepEqual(errors, []);
     results.push({
       width,
@@ -267,6 +347,7 @@ async function check(width, height, theme) {
       motion,
       bounds,
       count,
+      changes: ['rescheduled', 'untimed', 'archived', 'unavailable', 'wrong-order', 'restored'],
       reads: reads.length,
       writes: writes.map((r) => r.pathname),
       errors,

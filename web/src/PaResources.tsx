@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { PaRequest } from './PersonalAgentPage';
+import type { PlanReceipt } from './pa-booking';
 import type { PiTurn, Settings } from './types';
 import { ChatFiles } from './ChatFiles';
 import { PaMaterialAgenda } from './PaMaterialAgenda';
@@ -130,7 +131,8 @@ type Props = FocusProps & {
   settings: Settings;
   request: PaRequest;
   available: boolean;
-  scheduledIds: string[];
+  receipt?: PlanReceipt;
+  onCheckReceipt: () => void;
   agendaCovered?: boolean;
   resume?: MaterialSearch;
   onJump: (turnId: string, hit?: FindHit, search?: MaterialSearch) => void;
@@ -321,7 +323,7 @@ export default function PaResources(props: Props) {
       <p>
         {conversation
           ? '文件与纪要来自已加载的 ' + turns.length + ' 轮对话。'
-          : props.scheduledIds.length
+          : props.receipt
             ? '已加入的专注时段可在日程里核对。'
             : '选择一段对话后可查看文件与纪要。'}
       </p>
@@ -404,7 +406,7 @@ export default function PaResources(props: Props) {
       <details onToggle={(e) => show(e.currentTarget.open)}>
         <summary>
           <CalendarDays />
-          日程<small>{props.scheduledIds.length ? '本轮与近期' : '近期安排'}</small>
+          日程<small>{props.receipt ? '本轮与近期' : '近期安排'}</small>
           <ChevronRight />
         </summary>
         {showCalendar && <PaMaterialAgenda {...props} />}

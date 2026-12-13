@@ -643,6 +643,14 @@ test('PA plans in the full demo use the shared calendar, reject stale batches an
   const run = (await ask(path,'POST',{...input,id:crypto.randomUUID()})).data.run;
   const receipt = (await confirm(run)).data.run.receipt;
   assert.deepEqual((await confirm(run)).data.run.receipt,receipt);
+  const original = run.plan.slots.map(s => ({date:run.request.date,time:s.start}));
+  assert.deepEqual(receipt.items.map(i=>i.original),original);
+  const update = await ask(agenda+'/'+receipt.ids[0],'PATCH',{revision:1,time:null,title:'保留未定时'});
+  assert.equal(update.status,200);
+  const moved = (await confirm(run)).data.run.receipt;
+  assert.equal(moved.items[0].time,null);
+  assert.equal(moved.items[0].title,'保留未定时');
+  assert.deepEqual(moved.items.map(i=>i.original),original);
   assert.equal((await list()).length,before+run.plan.slots.length);
   assert.equal((await ask(path+'/'+run.id)).data.run.status,'confirmed');
   assert.deepEqual((await session()(path)).data.runs,[]);

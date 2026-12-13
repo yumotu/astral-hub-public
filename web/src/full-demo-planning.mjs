@@ -3,6 +3,7 @@ import {
   planningRequest,
   carryRequest,
   bookedSummary,
+  currentReceipt,
   carryState,
   bindPlanDate,
   planAtTime,
@@ -62,18 +63,7 @@ export function createDemoPlanning(agenda, collect, clock = local) {
     const { stamp, plan, comparison } = entry;
     const run = summary(entry);
     if (run.status === 'confirmed') {
-      return {
-        ...run,
-        receipt: {
-          ...run.receipt,
-          items: run.receipt.ids.map((id) => {
-            const item = agenda.get(id);
-            if (!item) return { id, archived: true };
-            const { title, time, date, revision } = item;
-            return { id, title, time, date, revision };
-          }),
-        },
-      };
+      return { ...run, receipt: currentReceipt(run, agenda) };
     }
     if (run.status !== 'ready') return run;
     if (JSON.stringify(observe(run.goal, run.request)) !== stamp)
@@ -211,7 +201,7 @@ export function createDemoPlanning(agenda, collect, clock = local) {
         fromRevision: run.revision,
         at: Date.now(),
         ids: items.map((i) => i.id),
-        ...bookedSummary(run.request, plan),
+        ...bookedSummary(run.request, plan, items),
       };
       run.status = 'confirmed';
     } else return fail(405, '不支持此操作。');

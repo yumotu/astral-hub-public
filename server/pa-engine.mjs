@@ -6,6 +6,7 @@ import {
   planningRequest,
   carryRequest,
   bookedSummary,
+  currentReceipt,
   carryState,
   bindPlanDate,
   planAtTime,
@@ -157,18 +158,7 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
     );
     if (out.status === 'confirmed') {
       const active = new Map(agenda.list(actor.id).map((i) => [i.id, i]));
-      return {
-        ...out,
-        receipt: {
-          ...run.receipt,
-          items: run.receipt.ids.map((id) => {
-            const item = active.get(id);
-            return item
-              ? { id, title: item.title, date: item.date, time: item.time, revision: item.revision }
-              : { id, archived: true };
-          }),
-        },
-      };
+      return { ...out, receipt: currentReceipt(run, active) };
     }
     if (!types.includes(out.status)) return out;
     let obs;
@@ -460,7 +450,7 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
           ids,
           fromRevision: args.revision,
           at: now(),
-          ...bookedSummary(run.request, visible.plan),
+          ...bookedSummary(run.request, visible.plan, events),
         },
       }),
     };

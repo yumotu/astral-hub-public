@@ -73,10 +73,35 @@ export function carryRequest(input, source, started) {
   return { goal, request: { ...request, positions: remaining.map((item) => item.position) } };
 }
 
-export function bookedSummary(request, plan) {
+export function bookedSummary(request, plan, events) {
   return {
     used: plan.used,
+    // The original date already belongs to the immutable plan request.
+    // Never persist observed titles, notes or a second copy of the event.
+    starts: Object.fromEntries(events.map(({ id, time }) => [id, time])),
     ...(request.focus ? { positions: plan.slots.map((s) => Number(s.id)) } : {}),
+  };
+}
+
+export function currentReceipt(run, agenda) {
+  const { starts, ...receipt } = run.receipt;
+  return {
+    ...receipt,
+    items: receipt.ids.map((id) => {
+      const item = agenda.get(id);
+      const time = starts?.[id];
+      const original = time ? { original: { date: run.request.date, time } } : {};
+      return item
+        ? {
+            id,
+            title: item.title,
+            date: item.date,
+            time: item.time,
+            revision: item.revision,
+            ...original,
+          }
+        : { id, archived: true, ...original };
+    }),
   };
 }
 
