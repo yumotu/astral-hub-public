@@ -478,6 +478,17 @@ export function createPersonalAgent(
   }
 
   return {
+    // Internal reads share the exact same visibility checks as the home page.
+    // In particular, reading waiting tasks must never refresh an executor.
+    readForPlanning(actor, source, asOf) {
+      if (!['task', 'briefing', 'radar', 'memory', 'cycle'].includes(source))
+        throw new RangeError('未知来源');
+      const { lists, statuses } = collect(
+        actor, [source], { asOf, limit: 8 }, !['memory', 'cycle'].includes(source),
+      );
+      if (statuses[source] !== 'ok') throw new Error('来源暂不可读');
+      return lists[source].slice(0, 8);
+    },
     handle(req, url, res, actor) {
       const home = url.pathname === '/api/personal-agent/home';
       if (!home && url.pathname !== '/api/personal-agent/timeline') return false;

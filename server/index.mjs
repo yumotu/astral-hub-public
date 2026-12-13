@@ -13,6 +13,7 @@ import { chatEntrySchema } from '../shared/chat.mjs';
 import { createStore } from './store.mjs';
 import { createUsage } from './usage.mjs';
 import { createExplore, isExplorePath } from './explore.mjs';
+import { createPaEngine } from './pa-engine.mjs';
 import { createUnifiedConversations, conversationCreateSchema } from './unified-conversations.mjs';
 import { unifiedAdapters } from './unified-adapters.mjs';
 import { createProjectManagement } from './project-management.mjs';
@@ -596,6 +597,14 @@ export async function createApp(options = {}) {
       activeAI--;
     }
   }
+  const paEngine = createPaEngine(store.db, {
+    now: options.now,
+    agenda: personalAgenda,
+    projection: personalAgent,
+    complete: config.apiKey
+      ? (messages, limits) => runAI(() => completion(config, messages, true, limits), limits)
+      : null,
+  });
   const explore = createExplore(store.db, {
     now: options.now,
     byok: options.exploreByok,
@@ -757,7 +766,7 @@ export async function createApp(options = {}) {
       const json = (status, data) => {
         res.writeHead(status, {
           'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': explorePath ? 'private, no-store' : 'no-store',
+          'Cache-Control': explorePath || url.pathname.startsWith('/api/personal-agent/') ? 'private, no-store' : 'no-store',
         });
         res.end(JSON.stringify(data));
       };
@@ -823,6 +832,7 @@ export async function createApp(options = {}) {
             owner: actor?.id || owner,
             source: url.pathname.replace(/^\/api\//, ''),
           });
+          if (await paEngine.handle(req, url, json, actor, body)) return;
           if (await unifiedHandle(req, url, json, actor)) return;
           if (await dshRemote.handle(req, url, json, actor, res)) return;
           if (await usage.handle(req, url, json, actor)) return;
@@ -1025,6 +1035,7 @@ export async function createApp(options = {}) {
     }),
   );
   server.on('close', () => {
+    paEngine.close();
     superagentComputer.close();
     superagentDph.close();
     void personalSchedules.close();
