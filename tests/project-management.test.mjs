@@ -31,12 +31,11 @@ async function fixture(t, { location = 'computer' } = {}) {
   const admin = 'synthetic-management-admin-token-1234567890';
   const peer = createRemoteIdentity(),
     sessions = new Map();
-  const requests = { directories: 0, models: 0, writes: 0, creates: 0 };
+  const requests = { directories: 0, piDirectories: 0, scheduleReads: 0, scheduleAcks: 0, models: 0, creates: 0 };
   const scheduled = [];
   let offline = false,
-    projectPause,
-    createPause,
-    scheduledAck;
+    cataloguePause,
+    createPause;
   const options = {
     token: admin,
     dataDir: join(dir, 'data'),
@@ -46,21 +45,18 @@ async function fixture(t, { location = 'computer' } = {}) {
       token: 'synthetic-private-bridge',
       fetch: async (url, init) => {
         if (url.endsWith('/health')) return Response.json({ ready: true, nativeSessions: false });
-        if (url.endsWith('/schedules/pending')) return Response.json({ runs: scheduled });
+        if (url.endsWith('/schedules/pending')) {
+          requests.scheduleReads++;
+          return Response.json({ runs: scheduled });
+        }
         if (url.endsWith('/schedules/ack')) {
-          const result = JSON.parse(init.body);
+          requests.scheduleAcks++;
           scheduled.splice(0);
-          scheduledAck?.(result);
           return Response.json({ ok: true });
         }
         if (url.endsWith('/projects')) {
+          requests.piDirectories++;
           const principal = JSON.parse(init.headers['X-Astral-Project-Principal']);
-          if (projectPause) {
-            const pause = projectPause;
-            projectPause = null;
-            pause.reached();
-            await pause.resume;
-          }
           return Response.json({
             projects: [
               {
@@ -108,6 +104,12 @@ async function fixture(t, { location = 'computer' } = {}) {
       connect: async () => ({
         async workspaces() {
           requests.directories++;
+          if (cataloguePause) {
+            const gate = cataloguePause;
+            cataloguePause = null;
+            gate.reached();
+            await gate.resume;
+          }
           if (offline) throw Error('Synthetic Remote is offline');
           return {
             async *[Symbol.asyncIterator]() {
@@ -261,7 +263,31 @@ async function fixture(t, { location = 'computer' } = {}) {
   const target = { origin: 'server', projectId: 'workspace' };
   const relayTarget = { origin: 'computer', deviceId: device.deviceId, projectId };
   const remoteTarget = { origin: 'remote', connectionId, projectId: 'work' };
-  await own('/assistant/targets');
+  assert.equal((await own('/assistant/project-progress')).status, 200);
+  async function savedConversation(target) {
+    const nativeId = randomUUID(),
+      at = new Date().toISOString(),
+      db = app.store.db;
+    if (target.origin === 'remote') {
+      const created = await own('/assistant/conversations', { id: randomUUID(), target });
+      assert.equal(created.status, 201, JSON.stringify(created));
+      return created.body.conversation;
+    }
+    if (target.origin === 'server') {
+      db.prepare(
+        'INSERT INTO pi_conversations(owner,id,project_id,access,created_at,updated_at) VALUES(?,?,?,?,?,?)',
+      ).run(owner.user.id, nativeId, target.projectId, 'read', at, at);
+    } else {
+      db.prepare(
+        'INSERT INTO relay_conversations(id,owner,device_id,project_id,title,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
+      ).run(nativeId, owner.user.id, target.deviceId, target.projectId, 'Saved relay project', at, at);
+    }
+    const history = await own('/assistant/conversations?targets=deferred');
+    assert.equal(history.status, 200);
+    const saved = history.body.conversations.find((c) => c.active.nativeId === nativeId);
+    assert.ok(saved);
+    return saved;
+  }
   const management = async () => {
     const r = await own('/assistant/project-management');
     assert.equal(r.status, 200, JSON.stringify(r));
@@ -306,28 +332,17 @@ async function fixture(t, { location = 'computer' } = {}) {
     offline() {
       offline = true;
     },
-    pauseNextProjectRead() {
-      let reached, release;
-      const ready = new Promise((resolve) => {
-        reached = resolve;
-      });
-      const resume = new Promise((resolve) => {
-        release = resolve;
-      });
-      projectPause = { reached, resume };
-      return { ready, release };
+    savedConversation,
+    pauseNextRemoteCatalogue() {
+      cataloguePause = pause();
+      return cataloguePause;
     },
     pauseNextRemoteCreate() {
       createPause = pause();
       return createPause;
     },
-    schedule(run) {
-      const result = new Promise((resolve) => {
-        scheduledAck = resolve;
-      });
-      scheduled.push(run);
-      return result;
-    },
+    scheduled,
+
   };
 }
 
@@ -337,15 +352,13 @@ test('project removal persists across restart and heartbeats, preserves history/
     native = {};
   assert.equal((await f.req('/assistant/project-management')).status, 401);
   for (const target of [f.target, f.relayTarget, f.remoteTarget]) {
-    const id = randomUUID();
-    const r = await f.own('/assistant/conversations', { id, target });
-    assert.equal(r.status, 201, JSON.stringify(r));
-    ids.push(id);
-    native[target.origin] = r.body.conversation.active.nativeId;
+    const saved = await f.savedConversation(target);
+    ids.push(saved.id);
+    native[target.origin] = saved.active.nativeId;
   }
   assert.equal(
     (await f.own('/pi/preferences', { defaultProjectId: 'workspace' }, 'PATCH')).status,
-    200,
+    410,
   );
   for (const target of [f.target, f.relayTarget, f.remoteTarget]) {
     const prior = await f.project(target);
@@ -364,7 +377,7 @@ test('project removal persists across restart and heartbeats, preserves history/
     );
     assert.equal(
       (await f.own('/assistant/conversations', { id: randomUUID(), target })).status,
-      409,
+      target.origin === 'remote' ? 409 : 410,
     );
   }
   for (const route of ['/pi/tasks', '/pi/submissions', '/pi/message']) {
@@ -374,7 +387,7 @@ test('project removal persists across restart and heartbeats, preserves history/
       input: 'must stay blocked',
       projectId: 'workspace',
     });
-    assert.equal(sent.status, 409, JSON.stringify({ route, sent }));
+    assert.equal(sent.status, 410, JSON.stringify({ route, sent }));
   }
   const prompt = await f.own('/agent/remote/conversations/' + native.remote + '/prompt', {
     id: randomUUID(),
@@ -387,13 +400,14 @@ test('project removal persists across restart and heartbeats, preserves history/
     'rejected project admission must not reserve an action',
   );
   assert.equal((await f.own('/pi/preferences')).body.preferences.defaultProjectId, null);
+  assert.equal((await f.own('/assistant/conversations?targets=deferred')).body.preferences.defaultBackend, 'dsh');
   assert.equal(
     (await f.own('/pi/preferences', { defaultProjectId: 'workspace' }, 'PATCH')).status,
-    409,
+    410,
   );
   assert.equal(
     (await f.own('/pi/conversations', { id: randomUUID(), projectId: 'workspace' })).status,
-    409,
+    410,
   );
   assert.equal(
     (
@@ -418,8 +432,10 @@ test('project removal persists across restart and heartbeats, preserves history/
   const history = await f.own('/assistant/conversations?targets=deferred');
   assert.deepEqual(history.body.conversations.map((c) => c.id).sort(), ids.sort());
   const other = await f.req('/assistant/targets', undefined, f.member.token);
-  assert.ok(other.body.targets.some((v) => v.origin === 'server' && v.projectId === 'workspace'));
-  assert.ok(!other.body.targets.some((v) => v.origin !== 'server'));
+  assert.deepEqual(other.body.targets, []);
+  const memberProjects = await f.req('/assistant/project-progress', undefined, f.member.token);
+  assert.ok(memberProjects.body.projects.some((v) => v.name === 'Actual folder'));
+  assert.ok(!memberProjects.body.projects.some((v) => v.name === 'Private project'));
   for (const target of [f.target, f.relayTarget, f.remoteTarget])
     assert.equal((await f.change('restore', target)).status, 200);
   assert.equal(await readFile(join(f.folder, 'kept.txt'), 'utf8'), 'project bytes retained');
@@ -534,12 +550,10 @@ test('management stays local while Remote is offline and blocks projects with fi
 test('computer removal revokes the exact credentials, work and terminals while preserving saved account history', async (t) => {
   const f = await fixture(t),
     db = f.app.store.db;
-  const history = [];
-  for (const target of [f.relayTarget, f.remoteTarget]) {
-    const created = await f.own('/assistant/conversations', { id: randomUUID(), target });
-    assert.equal(created.status, 201, JSON.stringify(created));
-    history.push(created.body.conversation);
-  }
+  const history = [
+    await f.savedConversation(f.relayTarget),
+    await f.savedConversation(f.remoteTarget),
+  ];
   const computers = (await f.management()).computers;
   assert.equal(computers.length, 2);
   assert.equal(new Set(computers.map((c) => c.name)).size, 1);
@@ -675,69 +689,75 @@ test('trusted server DSH connections never become removable computers', async (t
   );
 });
 
-test('project removal during asynchronous Pi directory validation prevents execution admission', async (t) => {
+test('project removal during asynchronous DPH directory validation prevents execution admission', async (t) => {
   const f = await fixture(t);
+  const saved = await f.savedConversation(f.target);
+  const piDirectories = f.requests.piDirectories;
   for (const route of ['/pi/tasks', '/pi/submissions', '/pi/message']) {
-    const created = await f.own('/assistant/conversations', { id: randomUUID(), target: f.target });
-    assert.equal(created.status, 201, JSON.stringify(created));
-    const gate = f.pauseNextProjectRead();
     const id = randomUUID();
-    const sent = f.own(route, {
+    const result = await f.own(route, {
       id,
-      conversationId: created.body.conversation.active.nativeId,
-      input: 'blocked after async directory validation',
+      conversationId: saved.active.nativeId,
+      input: 'retired ordinary Pi path',
       projectId: 'workspace',
     });
-    await gate.ready;
-    try {
-      assert.equal((await f.change('remove', f.target)).status, 200);
-    } finally {
-      gate.release();
-    }
-    const result = await sent;
-    assert.equal(result.status, 409, JSON.stringify({ route, result }));
+    assert.equal(result.status, 410, JSON.stringify({ route, result }));
     assert.equal(f.app.store.db.prepare('SELECT 1 FROM pi_jobs WHERE id=?').get(id), undefined);
-    assert.equal((await f.change('restore', f.target)).status, 200);
   }
+  assert.equal(f.requests.piDirectories, piDirectories);
+  const gate = f.pauseNextRemoteCatalogue();
+  const id = randomUUID();
+  const sent = f.own('/assistant/conversations', { id, target: f.remoteTarget });
+  try {
+    const reached = await Promise.race([
+      gate.ready.then(() => true),
+      sent.then(() => false),
+    ]);
+    assert.ok(reached, 'the DPH directory read must happen before reservation');
+    assert.equal((await f.change('remove', f.remoteTarget)).status, 200);
+  } finally {
+    gate.release();
+  }
+  const result = await sent;
+  assert.equal(result.status, 409, JSON.stringify(result));
+  assert.equal(f.requests.creates, 0);
+  assert.equal((await f.change('restore', f.remoteTarget)).status, 200);
   assert.equal(f.requests.models, 0);
 });
 
-test(
-  'removed server projects reject new scheduled admissions without model calls',
-  { timeout: 10000 },
-  async (t) => {
-    const f = await fixture(t);
-    const created = await f.own('/assistant/conversations', { id: randomUUID(), target: f.target });
-    assert.equal(created.status, 201);
-    assert.equal((await f.change('remove', f.target)).status, 200);
-    const id = randomUUID();
-    const ack = await f.schedule({
-      id,
-      ownerId: f.owner.user.id,
-      conversationId: created.body.conversation.active.nativeId,
-      jobId: 'removed-project',
-      jobName: 'removed project synthetic schedule',
-      scheduledAt: '2026-11-16T00:00:00Z',
-      input: 'must remain unexecuted',
-      projectId: 'workspace',
-      access: 'read',
-      thinkingLevel: 'off',
-      timeZone: 'UTC',
-      toolAllowlist: null,
-      skills: [],
-      status: 'queued',
-      createdAt: new Date().toISOString(),
-      output: '',
-      error: '',
-    });
-    assert.equal(ack.status, 'error');
-    assert.equal(ack.disablePlan, true);
-    assert.match(ack.error, /已移除/);
-    assert.equal(f.app.store.db.prepare('SELECT 1 FROM pi_jobs WHERE id=?').get(id), undefined);
-    assert.equal(f.app.store.db.prepare('SELECT 1 FROM pi_tasks WHERE id=?').get(id), undefined);
-    assert.equal(f.requests.models, 0);
-  },
-);
+test('withdrawn ordinary Pi schedules are not polled or admitted after project removal', { timeout: 10000 }, async (t) => {
+  const f = await fixture(t);
+  const saved = await f.savedConversation(f.target);
+  assert.equal((await f.change('remove', f.target)).status, 200);
+  const id = randomUUID();
+  f.scheduled.push({
+    id,
+    ownerId: f.owner.user.id,
+    conversationId: saved.active.nativeId,
+    jobId: 'removed-project',
+    jobName: 'removed project synthetic schedule',
+    scheduledAt: '2026-11-16T00:00:00Z',
+    input: 'must remain unexecuted',
+    projectId: 'workspace',
+    access: 'read',
+    thinkingLevel: 'off',
+    timeZone: 'UTC',
+    toolAllowlist: null,
+    skills: [],
+    status: 'queued',
+    createdAt: new Date().toISOString(),
+    output: '',
+    error: '',
+  });
+  await f.reopen();
+  await new Promise((resolve) => setTimeout(resolve, 1150));
+  assert.equal(f.requests.scheduleReads, 0);
+  assert.equal(f.requests.scheduleAcks, 0);
+  assert.equal(f.scheduled[0].id, id);
+  assert.equal(f.app.store.db.prepare('SELECT 1 FROM pi_jobs WHERE id=?').get(id), undefined);
+  assert.equal(f.app.store.db.prepare('SELECT 1 FROM pi_tasks WHERE id=?').get(id), undefined);
+  assert.equal(f.requests.models, 0);
+});
 
 test('pending and uncertain DSH conversation creation blocks project removal before a runtime binding exists', async (t) => {
   const f = await fixture(t),

@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createApp } from '../server/index.mjs';
+import { seedRelayDelegation } from './fixtures/relay-delegation.mjs';
 
 const MiB = 1024 * 1024;
 async function fixture(t, options = {}) {
@@ -89,7 +90,10 @@ async function fixture(t, options = {}) {
     input: 'synthetic',
     access: 'read',
     execute: false,
+    deliveryPreference: 'queue',
   };
+  assert.equal((await req('/relay/submissions', job, owner.token)).status, 410);
+  seedRelayDelegation(app.store.db, owner.user.id, job);
   assert.equal((await req('/relay/submissions', job, owner.token)).status, 202);
   assert.equal(
     (await req('/relay/device/workspace/jobs/poll', undefined, device.token)).body.job.id,

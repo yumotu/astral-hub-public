@@ -4,7 +4,7 @@ import { AssistantComposer } from './AssistantComposer';
 import { AssistantComposerActions } from './AssistantComposerActions';
 import { AssistantUserMessage } from './AssistantUserMessage';
 import { useMobilePanels } from './MobilePanels';
-import { UnifiedConversationNavigation, useUnifiedConversations } from './UnifiedConversations';
+import { ConversationTargetDialog, UnifiedConversationNavigation, useUnifiedConversations } from './UnifiedConversations';
 import { preparationTextLimit } from '../../shared/conversation-preparation.mjs';
 import { ComposerNotice, type ComposerNoticeState } from './ComposerNotice';
 import type { Settings } from './types';
@@ -37,6 +37,7 @@ export function usePreparedConversation({
   useEffect(() => {
     setVerified('');
     if (
+      origin !== 'remote' ||
       !model ||
       !prep ||
       prep.state !== 'ready' ||
@@ -47,12 +48,7 @@ export function usePreparedConversation({
       return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const path =
-      (origin === 'server'
-        ? '/pi/conversations/'
-        : origin === 'computer'
-          ? '/relay/conversations/'
-          : '/agent/remote/conversations/') + nativeId;
+    const path = '/agent/remote/conversations/' + nativeId;
     const verify = async () => {
       try {
         const result = await api<{ conversation?: { id: string } }>(
@@ -127,6 +123,8 @@ export function PreparingConversation({
   const area = useRef<HTMLTextAreaElement>(null),
     history = useRef<HTMLDivElement>(null);
   const { setPanel } = useMobilePanels();
+  const [chooseRecovery, setChooseRecovery] = useState(false);
+  const legacy = prep.target.origin !== 'remote';
   const [error, setError] = useState(''),
     [tick, setTick] = useState(0);
   useEffect(() => {
@@ -134,8 +132,9 @@ export function PreparingConversation({
     return () => clearInterval(timer);
   }, []);
   useEffect(() => setError(''), [prep.id]);
-  const waiting = prep.state === 'creating' || (prep.state === 'ready' && !prep.resumeRequired);
+  const waiting = !legacy && (prep.state === 'creating' || (prep.state === 'ready' && !prep.resumeRequired));
   const status =
+    legacy ? '旧 Pi 草稿已保留。可另选 DPH 工作区，确认内容后再发送。' :
     prep.state === 'ready'
       ? prep.resumeRequired
         ? '草稿已恢复，确认后继续。'
@@ -210,7 +209,7 @@ export function PreparingConversation({
                 {prep.message && waiting && (
                   <p className="field-help">首条消息已保留，准备完成后发送。</p>
                 )}
-                {prep.message && prep.state !== 'handed' && (
+                {!legacy && prep.message && prep.state !== 'handed' && (
                   <button
                     className="text-link"
                     onClick={() => {
@@ -224,12 +223,12 @@ export function PreparingConversation({
                     编辑待发送消息
                   </button>
                 )}
-                {prep.error && (
+                {!legacy && prep.error && (
                   <p className="error" role="alert">
                     {prep.error}
                   </p>
                 )}
-                {!waiting && prep.state !== 'handed' && prep.state !== 'ready' && (
+                {!legacy && !waiting && prep.state !== 'handed' && prep.state !== 'ready' && (
                   <button
                     className="secondary"
                     onClick={() => void model.retryPreparation(prep.id)}
@@ -237,7 +236,7 @@ export function PreparingConversation({
                     核对并继续连接
                   </button>
                 )}
-                {prep.state === 'ready' && prep.resumeRequired && (
+                {!legacy && prep.state === 'ready' && prep.resumeRequired && (
                   <button
                     className="secondary"
                     onClick={() => {
@@ -250,6 +249,16 @@ export function PreparingConversation({
                   >
                     继续此对话
                   </button>
+                )}
+                {legacy && (
+                  <>
+                    {prep.draft && <p className="work-assistant-draft-preview">{prep.draft}</p>}
+                    {prep.state !== 'handed' && (prep.message?.text || prep.draft) && (
+                      <button type="button" className="secondary" onClick={() => setChooseRecovery(true)}>
+                        将文字草稿带入 DPH
+                      </button>
+                    )}
+                  </>
                 )}
                 {prep.state === 'handed' && (
                   <>
@@ -290,9 +299,10 @@ export function PreparingConversation({
               {error}
             </p>
           )}
-          {prep.notice && (
+          {!legacy && prep.notice && (
             <ComposerNotice
               notice={prep.notice}
+              engine="dph"
               clear={() => {
                 try {
                   model.preparationBring(prep.id, { text: '', notice: prep.notice! });
@@ -303,7 +313,7 @@ export function PreparingConversation({
               }}
             />
           )}
-          <AssistantComposer
+          {!legacy && <AssistantComposer
             area={area}
             history={history}
             value={prep.draft}
@@ -342,9 +352,20 @@ export function PreparingConversation({
               sendLabel="发送"
               sendAria="提交新对话消息"
             />
-          </AssistantComposer>
+          </AssistantComposer>}
         </section>
       </div>
+      {chooseRecovery && legacy && (
+        <ConversationTargetDialog
+          title="将旧草稿带入 DPH"
+          close={() => setChooseRecovery(false)}
+          manage={manage}
+          submit={(target) => model.create(target, {
+            text: [prep.message?.text, prep.draft].filter(Boolean).join('\n\n'),
+            notice: prep.notice,
+          })}
+        />
+      )}
     </>
   );
 }

@@ -6,36 +6,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server/index.mjs';
 import { learningFixture } from './fixtures/learning.mjs';
+import { workDph } from './fixtures/work-dph.mjs';
 
 const adminToken = 'app-features-synthetic-admin-token-12345678901234567890';
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'astral-app-features-'));
-  let payload, release;
-  const sent = [],
-    lesson = learningFixture();
-  const bridgeResult = new Promise((r) => {
-    release = r;
-  });
+  const sent = [], lesson = learningFixture(), dph = workDph(), task = randomUUID();
   const app = await createApp({
     token: adminToken,
     dataDir: dir,
     notifications: { start: false },
-    generateTitle: async () => '合成工具验收',
-    piConfig: {
-      url: 'http://synthetic-pi',
-      token: 'synthetic-private-bridge',
-      fetch: async (url, options) => {
-        if (url.endsWith('/health')) return Response.json({ ready: true, nativeSessions: false });
-        if (url.endsWith('/projects')) return Response.json({ projects: [] });
-        if (url.endsWith('/cancel')) {
-          release();
-          return Response.json({ ok: true });
-        }
-        payload = JSON.parse(options.body);
-        await bridgeResult;
-        return Response.json({ output: 'synthetic task done' });
-      },
-    },
+    dshRemote: dph.config,
+    piConfig: { url: 'http://synthetic-retired-pi', token: 'synthetic-only', fetch: () => assert.fail('ordinary Work must not invoke Pi') },
     mail: {
       imapFactory: () => ({ async connect() {}, async logout() {} }),
       smtpFactory: () => ({
@@ -75,7 +57,8 @@ async function fixture(t) {
     return { status: r.status, ...(await r.json()) };
   }
   t.after(async () => {
-    release();
+    dph.finish(task);
+    app.server.closeAllConnections();
     await new Promise((r) => app.server.close(r));
     await rm(dir, { recursive: true, force: true });
   });
@@ -92,25 +75,15 @@ async function fixture(t) {
     password: 'synthetic-only-password',
     invite: invite.code,
   });
-  const task = randomUUID(),
-    conversation = randomUUID();
-  assert.equal(
-    (
-      await req(
-        '/pi/tasks',
-        { id: task, conversationId: conversation, input: 'synthetic app function task' },
-        owner.token,
-      )
-    ).status,
-    202,
-  );
-  for (let i = 0; !payload && i < 100; i++) await new Promise((r) => setTimeout(r, 10));
-  assert.ok(payload?.appAccess, 'Main conversations must carry app capability');
-  const tool = (input, token = payload.appAccess.token) => req('/pi/app-access', input, token);
+  const conversation = await dph.open(req, owner.token);
+  const grant = await dph.begin(req, owner.token, conversation, task, 'synthetic app function task');
+  const tool = (input, capability) => dph.call(req, task, input, capability);
   let n = 0;
   const invoke = (name, input = {}) =>
     tool({ action: 'invoke', name, input, callId: 'test-' + ++n });
-  return { ...app, req, owner, other, tool, invoke, sent, task, conversation, release, payload };
+  const stop = () => dph.stop(req, owner.token, conversation);
+  return { ...app, req, owner, other, tool, invoke, sent, task, conversation, stop, grant };
+
 }
 
 test('SuperAgent attention rules created through app functions share the signed-in account feed', async (t) => {
@@ -206,7 +179,7 @@ test('memory APIs and both chat-tool scopes share corrected data without leaking
   assert.deepEqual((await f.tool({ action: 'memory', query: '讲解' })).items, []);
   assert.equal((await f.req('/memory', undefined, f.other.token)).items.length, 0);
   assert.equal(
-    (await f.req('/pi/tasks/' + f.task, undefined, f.owner.token, 'DELETE')).status,
+    (await f.stop()).status,
     200,
   );
   assert.ok([403, 409].includes((await f.tool({ action: 'memory', query: '讲解' })).status));
@@ -214,13 +187,16 @@ test('memory APIs and both chat-tool scopes share corrected data without leaking
 test('main-chat tools reuse contacts and SMTP, show frozen previews, isolate accounts, and reject cancelled capabilities', async (t) => {
   const f = await fixture(t);
   const runtime = await f.invoke('assistant.runtime');
-  assert.equal(runtime.result.runtime.backend, 'pi');
-  assert.equal(runtime.result.runtime.transport, 'server');
+  assert.equal(runtime.result.runtime.backend, 'dsh');
+  assert.equal(runtime.result.runtime.transport, 'dsh-remote');
   assert.equal(runtime.result.runState.state, 'executing');
   const remote = await f.invoke('assistant.remote_connections');
-  assert.equal(remote.result.enabled, false);
-  assert.deepEqual(remote.result.connections, []);
-  assert.deepEqual((await f.invoke('assistant.remote_conversations')).result.conversations, []);
+  assert.equal(remote.result.enabled, true);
+  assert.equal(remote.result.connections.length, 1);
+  assert.equal(remote.result.connections[0].id, runtime.result.runtime.connectionId);
+  const native = (await f.invoke('assistant.remote_conversations')).result.conversations;
+  assert.equal(native.length, 1);
+  assert.equal(native[0].id, f.conversation);
   assert.equal(
     (await f.invoke('assistant.remote_conversations', { id: randomUUID() })).status,
     404,
@@ -231,7 +207,7 @@ test('main-chat tools reuse contacts and SMTP, show frozen previews, isolate acc
     c.segments.some((s) => s.nativeId === f.conversation),
   );
   assert.ok(current, 'unified conversation tools share the actual main-chat index');
-  assert.equal(current.active.runtime.backend, 'pi');
+  assert.equal(current.active.runtime.backend, 'dsh');
   const renamed = await f.invoke('assistant.conversation_update', {
     id: current.id,
     title: '工具重命名',
@@ -283,7 +259,7 @@ test('main-chat tools reuse contacts and SMTP, show frozen previews, isolate acc
     404,
   );
   assert.equal(
-    (await f.req('/app-functions/requests/' + p.id + '/confirm', {}, f.payload.appAccess.token))
+    (await f.req('/app-functions/requests/' + p.id + '/confirm', {}, f.grant.token))
       .status,
     401,
   );
@@ -345,13 +321,13 @@ test('main-chat tools reuse contacts and SMTP, show frozen previews, isolate acc
   );
   assert.equal(f.sent.length, 1);
   assert.equal(
-    (await f.req('/pi/tasks/' + f.task, undefined, f.owner.token, 'DELETE')).status,
+    (await f.stop()).status,
     200,
   );
   assert.ok([403, 409].includes((await f.tool({ action: 'catalog' })).status));
 });
 
-test('Pi app functions expose the same investment workflow as DSH and keep writes confirmable', async (t) => {
+test('DPH Work app functions expose the investment workflow and keep writes confirmable', async (t) => {
   const f = await fixture(t);
   const catalog = await f.tool({ action: 'catalog' });
   const names = new Set(catalog.functions.map((item) => item.name));
@@ -488,7 +464,7 @@ test('temporary side-chat retention tool reuses scoped preferences without openi
       'INSERT INTO pi_conversations(owner,id,project_id,access,created_at,updated_at) VALUES(?,?,NULL,?,?,?)',
     )
     .run(f.other.user.id, other, 'read', stamp, stamp);
-  const source = { origin: 'server', id: f.conversation };
+  const source = { origin: 'remote', id: f.conversation };
   const before = f.store.db.prepare('SELECT count(*) n FROM pi_tasks').get().n;
   const read = await f.invoke('assistant.temporary_preferences', { source });
   assert.equal(read.state, 'done');
@@ -510,7 +486,7 @@ test('temporary side-chat retention tool reuses scoped preferences without openi
   );
   assert.equal(f.store.db.prepare('SELECT count(*) n FROM pi_tasks').get().n, before);
   assert.equal(f.store.db.prepare('SELECT count(*) n FROM pi_assistance_parents').get().n, 0);
-  await f.req('/pi/tasks/' + f.task, undefined, f.owner.token, 'DELETE');
+  await f.stop();
   assert.ok(
     [403, 409].includes(
       (await f.invoke('assistant.temporary_preferences', { source, ttlHours: 6 })).status,

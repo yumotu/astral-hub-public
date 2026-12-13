@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server/index.mjs';
+import { seedRelayDelegation } from './fixtures/relay-delegation.mjs';
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'astral-computer-files-'));
@@ -79,6 +80,8 @@ async function fixture(t) {
       execute: false,
       deliveryPreference: 'queue',
     };
+    assert.equal((await req('/relay/submissions', job, owner.token)).status, 410);
+    seedRelayDelegation(app.store.db, owner.user.id, job);
     assert.equal((await req('/relay/submissions', job, owner.token)).status, 202);
     return job;
   };
@@ -140,9 +143,12 @@ test('read-only computer tasks deliver exact binary artifacts, isolate owners an
   assert.equal((await f.req(path, undefined, f.other.token)).status, 404);
   assert.equal(
     (await f.req(path, undefined, f.owner.token, 'DELETE')).status,
-    409,
-    'a delivered file must stay attached to its history',
+    410,
+    'legacy file deletion remains retired even for the owner',
   );
+  const retained = await fetch(f.base + path, { headers: { Authorization: 'Bearer ' + f.owner.token } });
+  assert.equal(retained.status, 200);
+  assert.deepEqual(Buffer.from(await retained.arrayBuffer()), bytes);
   await f.req(
     `/relay/device/workspace/jobs/${f.job.id}/result`,
     { revision: 1, output: 'sent', thinking: '', phase: 'done', tools: [], status: 'done' },

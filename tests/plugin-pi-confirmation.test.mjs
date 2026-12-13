@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { once, EventEmitter } from 'node:events';
+import { createServer } from 'node:http';
 import test from 'node:test';
 import appTools from '../deploy/pi/app-tools.mjs';
 import { pluginApp } from './fixtures/plugin-app.mjs';
+import { workDph } from './fixtures/work-dph.mjs';
 import {
   confirmationFiles,
   confirmationFunction,
@@ -12,28 +13,40 @@ import {
 } from './fixtures/plugin-confirmation.mjs';
 
 test(
-  'Pi app_functions waits for the plugin decision and commits only once',
+  'Pi app_functions client retains plugin confirmation semantics with a real DPH Work capability',
   { timeout: 30_000 },
   async (t) => {
-    const bridge = new EventEmitter();
-    let finishTask;
+    const dph = workDph();
     const f = await pluginApp(t, {
-      generateTitle: async () => '插件确认验收',
-      piConfig: {
-        url: 'http://test-pi',
-        token: 'test-pi-token',
-        async fetch(url, options) {
-          if (url.endsWith('/health')) return Response.json({ ready: true, nativeSessions: false });
-          if (url.endsWith('/projects')) return Response.json({ projects: [] });
-          const task = JSON.parse(options.body);
-          return new Promise((resolve) => {
-            finishTask = () => resolve(Response.json({ output: '插件确认验收结束' }));
-            bridge.emit(task.requestId, task.appAccess);
-          });
-        },
-      },
+      dshRemote: dph.config,
+      piConfig: { url: 'http://synthetic-retired-pi', token: 'synthetic-only', fetch: () => assert.fail('ordinary Work must not invoke Pi') },
     });
-    t.after(() => finishTask?.());
+    const scopes = new Map();
+    // Drive the real historical Pi-side plugin client against an isolated
+    // translator. Every command is authenticated by the actual DPH gateway.
+    const compat = createServer(async (request, response) => {
+      try {
+        const auth = /^Bearer (.+)$/.exec(request.headers.authorization || '')?.[1];
+        const id = auth && scopes.get(auth);
+        if (request.method !== 'POST' || request.url !== '/app-access' || !id) {
+          response.writeHead(403).end(JSON.stringify({ error: 'Unknown capability' }));
+          return;
+        }
+        const chunks = [];
+        for await (const bytes of request) chunks.push(bytes);
+        const action = JSON.parse(Buffer.concat(chunks));
+        const result = await dph.call(f.request, id, action, auth);
+        response.writeHead(result.status, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify(result.body));
+      } catch {
+        response.writeHead(400).end(JSON.stringify({ error: 'Invalid synthetic transport input' }));
+      }
+    });
+    await new Promise((resolve) => compat.listen(0, '127.0.0.1', resolve));
+    t.after(async () => {
+      compat.closeAllConnections();
+      await new Promise((resolve) => compat.close(resolve));
+    });
     const upload = await f.upload(confirmationFiles);
     assert.equal(upload.status, 200);
     const imported = await f.confirm(upload.body.importId);
@@ -46,26 +59,16 @@ test(
     ]) {
       const taskId = randomUUID();
       const signal = AbortSignal.timeout(10_000);
-      const scopeReady = once(bridge, taskId, { signal });
-      scopeReady.catch(() => {});
-      const accepted = await f.request(
-        '/pi/tasks',
-        {
-          id: taskId,
-          conversationId: randomUUID(),
-          input: text,
-        },
-        f.owner.token,
-      );
-      assert.equal(accepted.status, 202);
-      const [scope] = await scopeReady;
-      assert.ok(scope?.token);
+      const conversation = await dph.open(f.request, f.owner.token);
+      const scope = await dph.begin(f.request, f.owner.token, conversation, taskId, text);
+      assert.ok(scope.token);
+      scopes.set(scope.token, taskId);
 
       let tool;
       const previous = process.env.ASTRAL_APP_ACCESS_URL;
       const previousToken = process.env.ASTRAL_APP_ACCESS_TOKEN;
       try {
-        process.env.ASTRAL_APP_ACCESS_URL = f.base() + '/api/pi/app-access';
+        process.env.ASTRAL_APP_ACCESS_URL = 'http://127.0.0.1:' + compat.address().port + '/app-access';
         process.env.ASTRAL_APP_ACCESS_TOKEN = scope.token;
         appTools({
           on() {},
@@ -115,7 +118,7 @@ test(
         assert.equal(Boolean(outcome.isError), decision === 'deny');
         if (decision === 'confirm') assert.equal(value.result.text, text);
       } finally {
-        finishTask?.();
+        dph.finish(taskId);
       }
     }
     const receipts = pluginReceipts(f.store.db);

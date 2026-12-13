@@ -1054,11 +1054,13 @@ export function registerAppFeatures(
     schema: z.object({ conversationId: uuid }).strict(),
     available: () => !!relay,
     prepare: async (ctx, p) => {
+      relay.unified.assertHistoryDeletable(ctx.owner, p.conversationId);
       const { conversation } = await computer(ctx, '/api/relay/conversations/' + p.conversationId);
       const [devices, projects] = await Promise.all([
         computer(ctx, '/api/relay/devices'),
         computer(ctx, '/api/relay/projects?deviceId=' + conversation.deviceId),
       ]);
+      relay.unified.assertHistoryDeletable(ctx.owner, p.conversationId);
       const device = devices.devices.find((d) => d.id === conversation.deviceId),
         project = projects.projects.find((p) => p.id === conversation.projectId);
       return {
@@ -1076,6 +1078,7 @@ export function registerAppFeatures(
       const { conversation } = await computer(ctx, '/api/relay/conversations/' + p.conversationId);
       if (conversation.title !== p.title || conversation.version !== p.version)
         throw fail(409, '对话已变化，请重新预览。');
+      relay.unified.assertHistoryDeletable(ctx.owner, p.conversationId);
     },
     commit: (ctx, p) =>
       computer(ctx, '/api/relay/conversations/' + p.conversationId, undefined, 'DELETE'),

@@ -13,7 +13,10 @@ function fixture(t) {
     CREATE TABLE relay_projects(device_id TEXT,id TEXT,revoked INTEGER);
     CREATE TABLE relay_operations(device_id TEXT,project_id TEXT,status TEXT,input TEXT);
     CREATE TABLE pi_files(id TEXT PRIMARY KEY,name TEXT,bytes INTEGER,sha256 TEXT,created_at TEXT,owner TEXT,conversation_id TEXT);
-    CREATE TABLE pi_turns(owner TEXT,conversation_id TEXT);`);
+    CREATE TABLE pi_turns(owner TEXT,conversation_id TEXT);
+    CREATE TABLE superagent_tasks(owner TEXT,id TEXT,input TEXT);
+    CREATE TABLE superagent_computer_tasks(owner TEXT,task_id TEXT,job_id TEXT,device_id TEXT,
+      project_id TEXT,access TEXT,execute INTEGER,state TEXT);`);
   const actor = { id: randomUUID(), role: 'owner' };
   const device = {
     id: randomUUID(),
@@ -36,13 +39,8 @@ function fixture(t) {
     { role: 'user', content: 'Prior engine visible question' },
     { role: 'assistant', content: 'Prior engine visible answer' },
   ];
-  const patches = [],
-    deleted = [],
-    deleteChecks = [],
-    removals = [];
-  let forbidDelete = false,
-    managedId = null,
-    deleting = false;
+  const patches = [], deleted = [], deleteChecks = [];
+  let forbidDelete = false;
   const service = createRelayComputer(db, {
     body: async (req) => req.input,
     now: Date.now,
@@ -60,26 +58,10 @@ function fixture(t) {
     cancel() {},
     chatFiles: { selected: () => [], async removeConversation() {} },
     unified: () => ({
-      assertWritable() {},
-      forNative() {
-        return managedId ? { id: managedId } : null;
-      },
-      deleting() {
-        return deleting;
-      },
-      async remove(owner, id) {
-        assert.equal(owner.id, actor.id);
-        assert.equal(id, managedId);
-        removals.push(id);
-        const c = service.unified.list(actor)[0];
-        if (c.runState.busy)
-          throw Object.assign(Error('task result remains unresolved'), { status: 409 });
-        deleting = true;
-        try {
-          return (await call('conversations/' + c.id, undefined, 'DELETE')).body;
-        } finally {
-          deleting = false;
-        }
+      assertWritable(owner, ref, options) {
+        assert.equal(owner, actor.id);
+        assert.equal(ref.origin, 'computer');
+        assert.equal(options.specializedPi, true);
       },
       async handoff(owner, ref) {
         assert.equal(owner, actor.id);
@@ -111,15 +93,26 @@ function fixture(t) {
     assert.equal(handled, true);
     return result;
   }
-  const submission = () => ({
-    id: randomUUID(),
-    deviceId: device.id,
-    projectId,
-    conversationId: randomUUID(),
-    input: 'New user instruction',
-    access: 'read',
-    execute: false,
-  });
+  const submission = ({ delegated = true } = {}) => {
+    const value = {
+      id: randomUUID(),
+      deviceId: device.id,
+      projectId,
+      conversationId: randomUUID(),
+      input: 'New user instruction',
+      access: 'read',
+      execute: false,
+      deliveryPreference: 'queue',
+    };
+    if (delegated) {
+      db.prepare('INSERT INTO superagent_tasks VALUES(?,?,?)').run(actor.id, value.conversationId, value.input);
+      db.prepare('INSERT INTO superagent_computer_tasks VALUES(?,?,?,?,?,?,?,?)').run(
+        actor.id, value.conversationId, value.id, value.deviceId, value.projectId,
+        value.access, Number(value.execute), 'dispatching',
+      );
+    }
+    return value;
+  };
   return {
     db,
     actor,
@@ -132,11 +125,6 @@ function fixture(t) {
     patches,
     deleted,
     deleteChecks,
-    removals,
-    manage: () => {
-      managedId = randomUUID();
-      return managedId;
-    },
     forbidDelete: () => {
       forbidDelete = true;
     },
@@ -256,23 +244,34 @@ test('native relay deletion preserves interrupted work and unconfirmed stops bef
   );
 });
 
-test('native relay deletion delegates managed histories once and retains unresolved work', async (t) => {
+test('delegated native relay deletion guards its indexed history and retains unresolved work', async (t) => {
   const f = fixture(t),
     p = f.submission();
   await f.call('submissions', p);
-  const managedId = f.manage();
+  const ref = { origin: 'computer', nativeId: p.conversationId };
   f.db.prepare("UPDATE relay_jobs SET status='interrupted' WHERE id=?").run(p.id);
   await assert.rejects(f.call('conversations/' + p.conversationId, undefined, 'DELETE'), {
     status: 409,
   });
-  assert.deepEqual(f.removals, [managedId]);
+  assert.deepEqual(f.deleteChecks, [[f.actor.id, ref]]);
   assert.ok(f.db.prepare('SELECT 1 FROM relay_jobs WHERE id=?').get(p.id));
   f.db.prepare("UPDATE relay_jobs SET status='done',state='{}' WHERE id=?").run(p.id);
   assert.equal(
     (await f.call('conversations/' + p.conversationId, undefined, 'DELETE')).status,
     200,
   );
-  assert.deepEqual(f.removals, [managedId, managedId]);
+  assert.deepEqual(f.deleteChecks, [[f.actor.id, ref], [f.actor.id, ref]]);
   assert.equal(f.db.prepare('SELECT 1 FROM relay_jobs WHERE id=?').get(p.id), undefined);
   assert.equal(f.deleted.length, 1);
+});
+
+test('ordinary relay requests cannot forge a delegated receipt or enqueue after changing its parameters', async (t) => {
+  const f = fixture(t), ordinary = f.submission({ delegated: false }), delegated = f.submission();
+  await assert.rejects(f.call('submissions', ordinary), { status: 410 });
+  await assert.rejects(f.call('submissions', { ...delegated, input: 'changed ordinary text' }), { status: 410 });
+  await assert.rejects(f.call('submissions', { ...delegated, deliveryPreference: 'steer' }), { status: 410 });
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM relay_jobs').get().n, 0);
+  assert.equal((await f.call('submissions', delegated)).status, 202);
+  assert.equal((await f.call('submissions', delegated)).status, 200);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM relay_jobs').get().n, 1);
 });

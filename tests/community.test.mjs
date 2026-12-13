@@ -7,6 +7,10 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../server/index.mjs';
 import { createStore } from '../server/store.mjs';
+import { createAccounts } from '../server/accounts.mjs';
+import { createPiConversations } from '../server/pi-conversations.mjs';
+import { workDph } from './fixtures/work-dph.mjs';
+import { resolveThinkingLevel } from '../deploy/pi/thinking.mjs';
 import { localDraw, scopedStorageKey } from '../web/src/data.ts';
 import { accountScope, persistSession, loadSession } from '../web/src/session.ts';
 import example from '../server/plugins/journal.example.json' with { type: 'json' };
@@ -47,29 +51,53 @@ async function fixture(t, options = {}) {
   }
   return { ...app, dir, url, request, bootstrap, member };
 }
-test('independent conversations can be prepared before Pi is configured', async t => {
-  const f = await fixture(t), owner = (await f.bootstrap()).body;
-  const created = await f.request('/pi/conversations', { id: randomUUID() }, owner.token);
-  assert.equal(created.status, 201);
-  assert.equal(created.body.conversation.projectId, null);
+const reserveLegacyHelper = (db, owner, id, kind = 'selection') =>
+  db.prepare('INSERT INTO pi_assistance_conversations VALUES(?,?,?)').run(owner, id, kind);
+
+async function taskWhen(request, token, id, status) {
+  for (let attempt = 0; attempt < 150; attempt++) {
+    const { body } = await request('/pi/tasks/' + id, undefined, token);
+    if (body.task?.status === status) return body.task;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(`Expected task ${id} in ${status}`);
+}
+
+test('independent DPH conversations can be prepared without a Pi bridge', async (t) => {
+  const dph = workDph();
+  const f = await fixture(t, { dshRemote: dph.config });
+  const owner = (await f.bootstrap()).body;
+  const legacy = await f.request('/pi/conversations', { id: randomUUID() }, owner.token);
+  assert.equal(legacy.status, 410);
+  assert.match(legacy.body.error, /DPH/);
+  const first = await dph.open(f.request, owner.token);
+  const second = await dph.open(f.request, owner.token);
+  assert.notEqual(first, second);
+  const listing = await f.request('/assistant/conversations', undefined, owner.token);
+  assert.equal(listing.body.preferences.defaultBackend, 'dsh');
+  assert.deepEqual(new Set(listing.body.conversations.map((c) => c.active.nativeId)), new Set([first, second]));
 });
-test('reading an unused conversation does not save it; the first accepted task saves its project scope', async t => {
-  const f=await fixture(t,{piConfig:{url:'http://fixture-pi',token:'synthetic-private',fetch:async url=>{
-    if(url.endsWith('/health'))return Response.json({ready:true,nativeSessions:false});
-    if(url.endsWith('/projects'))return Response.json({projects:[{id:'workspace',readOnly:false}]});
-    return Response.json({output:'Synthetic fixture; no model'});
-  }}});
-  const owner=(await f.bootstrap()).body, id=randomUUID();
-  const request=(path,body)=>f.request(path,body,owner.token);
-  assert.equal((await request('/pi/conversations/'+id)).body.conversation,null);
-  assert.equal((await request('/pi/conversations')).body.conversations.length,0);
-  const rejected=randomUUID();
-  assert.equal((await request('/pi/tasks',{id:randomUUID(),conversationId:rejected,input:'invalid edit',access:'edit',projectId:null})).status,400);
-  assert.equal((await request('/pi/conversations')).body.conversations.length,0);
-  assert.equal((await request('/pi/tasks',{id:randomUUID(),conversationId:id,input:'first message',projectId:'workspace',access:'read'})).status,202);
-  const saved=(await request('/pi/conversations')).body.conversations.find(c=>c.id===id);
-  assert.equal(saved.projectId,'workspace');
+
+test('reading an unused Pi conversation does not save it and a DPH admission binds its project', async (t) => {
+  const dph = workDph();
+  const f = await fixture(t, { dshRemote: dph.config });
+  const owner = (await f.bootstrap()).body;
+  const id = randomUUID();
+  const request = (path, data) => f.request(path, data, owner.token);
+  assert.equal((await request('/pi/conversations/' + id)).body.conversation, null);
+  assert.equal((await request('/pi/conversations')).body.conversations.length, 0);
+  assert.equal((await request('/pi/tasks', { id: randomUUID(), conversationId: id, input: 'invalid edit', access: 'edit' })).status, 410);
+  assert.equal((await request('/pi/conversations')).body.conversations.length, 0);
+  const native = await dph.open(f.request, owner.token);
+  const submission = randomUUID();
+  await dph.begin(f.request, owner.token, native, submission, 'first message');
+  const { conversation } = (await request(dph.path(native))).body;
+  assert.equal(conversation.projectId, 'workspace');
+  assert.ok(conversation.actions.some((action) => action.id === submission && action.state === 'observed'));
+  dph.finish(submission);
+  assert.equal((await request('/pi/conversations')).body.conversations.length, 0);
 });
+
 test('conversation controls persist account metadata, default directory and project bindings without changing native context', async t => {
   const calls = [];
   const f = await fixture(t, { piConfig: { url: 'http://pi', token: 'conversation-test-bridge', fetch: async (url, options) => {
@@ -82,11 +110,15 @@ test('conversation controls persist account metadata, default directory and proj
   const owner = (await f.bootstrap()).body, friend = await f.member(owner.token, 'conversationfriend');
   const request = (path, data, method) => f.request(path, data, owner.token, method);
   assert.equal((await f.request('/pi/conversations')).status, 401);
+  const metadata = createPiConversations(f.store.db);
+  metadata.setPreferences(owner.user.id, 'workspace');
   assert.equal((await request('/pi/preferences')).body.preferences.defaultProjectId, 'workspace');
   const id = randomUUID(), path = '/pi/conversations/' + id;
-  const created = await request('/pi/conversations', { id });
-  assert.equal(created.status, 201);
-  assert.equal(created.body.conversation.projectId, 'workspace');
+  assert.equal((await request('/pi/conversations', { id })).status, 410);
+  metadata.create(owner.user.id, id, { projectId: 'workspace' });
+  const saved = { id: randomUUID(), conversationId: id, input: '保留历史', projectId: 'workspace' };
+  createAccounts(f.store.db).savePiTurn(owner.user.id, saved, '已完成');
+  assert.equal((await request(path)).body.conversation.projectId, 'workspace');
   for (const invalid of [{}, { title: '' }, { title: '  ' }, { title: 'x'.repeat(121) }, { projectId: 'other' }, { pinned: 'yes' }]) assert.equal((await request(path, invalid, 'PATCH')).status, 400);
   const changed = await request(path, { title: '项目分析', pinned: true, archived: true }, 'PATCH');
   assert.equal(changed.status, 200);
@@ -97,26 +129,28 @@ test('conversation controls persist account metadata, default directory and proj
   assert.equal((await request(path)).body.conversation.archivedAt, changed.body.conversation.archivedAt);
   assert.equal((await f.request(path, { title: '偷改' }, friend.token, 'PATCH')).status, 404);
   assert.equal((await f.request(path, undefined, friend.token)).body.conversation, null);
-  assert.equal((await f.request('/pi/preferences', { defaultProjectId: 'workspace' }, friend.token, 'PATCH')).status, 403);
-  assert.equal((await f.request('/pi/conversations', { id: randomUUID(), projectId: 'workspace' }, friend.token)).status, 403);
-  assert.equal((await f.request('/pi/conversations', { id: randomUUID() }, friend.token)).body.conversation.projectId, null);
-  assert.equal((await request('/pi/preferences', { defaultProjectId: '../root' }, 'PATCH')).status, 400);
-  assert.equal((await request('/pi/preferences', { defaultProjectId: 'missing' }, 'PATCH')).status, 404);
-  await request('/pi/preferences', { defaultProjectId: 'other' }, 'PATCH');
-  assert.equal((await request('/pi/conversations', { id: randomUUID() })).body.conversation.projectId, 'other');
+  assert.equal((await f.request('/pi/preferences', { defaultProjectId: 'workspace' }, friend.token, 'PATCH')).status, 410);
+  assert.equal((await f.request('/pi/conversations', { id: randomUUID(), projectId: 'workspace' }, friend.token)).status, 410);
+  assert.equal((await f.request('/pi/conversations', { id: randomUUID() }, friend.token)).status, 410);
+  assert.equal((await f.request('/pi/preferences', undefined, friend.token)).body.preferences.defaultProjectId, null);
+  for (const defaultProjectId of ['../root', 'missing', 'other'])
+    assert.equal((await request('/pi/preferences', { defaultProjectId }, 'PATCH')).status, 410);
+  assert.equal((await request('/pi/preferences')).body.preferences.defaultProjectId, 'workspace');
+  assert.equal((await request('/assistant/conversations?targets=deferred')).body.preferences.defaultBackend, 'dsh');
   assert.equal((await request(path)).body.conversation.projectId, 'workspace');
   assert.equal((await request('/pi/conversations', { id, projectId: 'other' })).status, 409);
-  assert.equal((await request('/pi/tasks', { id: randomUUID(), conversationId: id, input: '越界', projectId: 'other' })).status, 409);
-  assert.equal((await request('/pi/message', { id: randomUUID(), conversationId: id, input: '同目录继续', projectId: 'workspace' })).status, 200);
+  assert.equal((await request('/pi/tasks', { id: randomUUID(), conversationId: id, input: '越界', projectId: 'other' })).status, 410);
+  assert.equal((await request('/pi/message', { ...saved, id: randomUUID(), input: '尝试旧目录继续' })).status, 410);
+  assert.equal((await request('/pi/message', saved)).status, 200);
   assert.equal((await request(path)).body.conversation.title, '项目分析');
   assert.equal((await request(path)).body.turns.length, 1);
   await request(path, { archived: false, pinned: false }, 'PATCH');
   assert.equal((await request(path)).body.conversation.archivedAt, null);
-  assert.equal((await request(path, undefined, 'DELETE')).status, 200);
-  assert.equal((await request(path)).body.turns.length, 0);
-  assert.equal((await request(path)).body.conversation, null);
-  assert.equal((await request('/pi/conversations', { id })).status, 409);
-  assert.equal(calls.length, 1, 'metadata operations must not prompt or replay the agent');
+  assert.equal((await request(path, undefined, 'DELETE')).status, 410);
+  assert.equal((await request(path)).body.turns.length, 1);
+  assert.equal((await request(path)).body.conversation.id, id);
+  assert.equal((await request('/pi/conversations', { id, projectId: 'workspace' })).status, 200);
+  assert.equal(calls.length, 0, 'metadata operations must not prompt or replay the agent');
 });
 test('notification APIs require account ownership, isolate inboxes and reject injected destinations',async t=>{
   const f=await fixture(t,{notifications:{start:false}}),owner=(await f.bootstrap()).body;
@@ -249,13 +283,17 @@ test('context settings derive session scope from the account and validate update
       return Response.json({});
     },
   };
-  const { request, bootstrap, member } = await fixture(t, { piConfig });
+  const { request, bootstrap, member, store } = await fixture(t, { piConfig });
   const owner = (await bootstrap()).body;
   const friend = await member(owner.token, 'ctxfriend');
   const id = randomUUID(),
     path = `/pi/conversations/${id}/context`;
   assert.equal((await request(path)).status, 401);
   assert.equal((await request(path, undefined, adminToken)).status, 401);
+  assert.equal((await request(path, undefined, owner.token)).status, 410);
+  assert.equal((await request(path, { contextWindow: 131072 }, friend.token)).status, 410);
+  reserveLegacyHelper(store.db, owner.user.id, id);
+  reserveLegacyHelper(store.db, friend.user.id, id);
   assert.equal((await request(path, undefined, owner.token)).status, 200);
   assert.equal((await request(path, { contextWindow: 131072 }, friend.token)).status, 200);
   assert.notEqual(calls[0].sessionKey, calls[1].sessionKey);
@@ -490,92 +528,98 @@ test('locations are opt-in, approximate, contact-only, expiring and immediately 
     403,
   );
 });
-test('Pi bridge is account-authenticated, carries only its secret and isolates histories and deletion', async (t) => {
-  const calls = [];
+test('dedicated Pi bridge is account-authenticated, sends only its bridge secret and isolates history and deletion', async (t) => {
+  const calls = [], deletions = [];
   const piConfig = {
     url: 'http://pi:8790',
     token: 'test-bridge-secret-12345678901234567890',
     fetch: async (url, options) => {
       assert.equal(options.headers.Authorization, `Bearer ${piConfig.token}`);
       if (url.endsWith('/health'))
-        return Response.json({ ready: true, version: '1.4.0', model: 'deepseek-flash', nativeSessions: true });
-      if (url.endsWith('/sessions/delete')) return Response.json({ ok: true });
-      const p = JSON.parse(options.body);
-      calls.push(p);
-      assert.match(p.sessionKey, /^[a-f0-9]{64}$/);
-      assert.equal(p.input, p.messages.at(-1).content);
-      assert.equal(JSON.stringify(p).includes(piConfig.token), false);
-      return Response.json({ output: 'Pi 的测试回复' });
+        return Response.json({ ready: true, nativeSessions: true, streaming: true });
+      const payload = JSON.parse(options.body);
+      if (url.endsWith('/sessions/delete')) {
+        deletions.push(payload);
+        return Response.json({ ok: true });
+      }
+      assert.ok(url.endsWith('/run/stream'));
+      calls.push(payload);
+      assert.match(payload.sessionKey, /^[a-f0-9]{64}$/);
+      assert.ok(!JSON.stringify(payload).includes(piConfig.token));
+      return new Response(JSON.stringify({ type: 'done', output: 'Pi 的测试回复', tools: [] }) + '\n', {
+        headers: { 'Content-Type': 'application/x-ndjson' },
+      });
     },
   };
   const { request, alice, bob } = await friends(t, { piConfig });
   assert.equal((await request('/pi/status', undefined, adminToken)).status, 401);
-  assert.equal((await request('/pi/status', undefined, alice.token)).body.version, '1.4.0');
+  assert.equal((await request('/pi/status', undefined, alice.token)).body.available, false);
   const p = { id: randomUUID(), conversationId: randomUUID(), input: '解释异步函数' };
-  assert.equal((await request('/pi/message', p, alice.token)).status, 200);
-  assert.equal((await request('/pi/message', p, alice.token)).status, 200);
+  assert.equal((await request('/pi/message', p, alice.token)).status, 410);
+  assert.equal(calls.length, 0);
+  const dedicated = async (payload, account) => {
+    assert.equal((await request('/pi/assist', { ...payload, kind: 'mail' }, account.token)).status, 202);
+    await taskWhen(request, account.token, payload.id, 'done');
+  };
+  await dedicated(p, alice);
+  await dedicated(p, alice);
   assert.equal(calls.length, 1);
-  assert.equal(
-    (await request('/pi/message', { ...p, input: '不同请求' }, alice.token)).status,
-    409,
-  );
-  assert.equal(
-    (await request(`/pi/conversations/${p.conversationId}`, undefined, bob.token)).body.turns
-      .length,
-    0,
-  );
-  await request('/pi/message', { ...p, id: randomUUID(), input: '继续举例' }, alice.token);
-  assert.equal(calls[1].messages.length, 3);
-  assert.equal(calls[1].messages[1].role, 'assistant');
-  await request('/pi/message', { ...p, id: randomUUID(), input: 'Bob 的问题' }, bob.token);
-  assert.equal(calls[2].messages.length, 1);
-  await request(`/pi/conversations/${p.conversationId}`, undefined, bob.token, 'DELETE');
-  assert.equal(
-    (await request('/pi/conversations', undefined, alice.token)).body.conversations.length,
-    1,
-  );
-  assert.equal(
-    (await request('/pi/conversations', undefined, bob.token)).body.conversations.length,
-    0,
-  );
+  assert.equal(calls[0].input, p.input);
+  assert.equal((await request('/pi/assist', { ...p, kind: 'mail', input: '不同请求' }, alice.token)).status, 409);
+  const path = '/pi/conversations/' + p.conversationId;
+  assert.equal((await request(path, undefined, bob.token)).body.turns.length, 0);
+  await dedicated({ ...p, id: randomUUID(), input: '继续举例' }, alice);
+  assert.deepEqual(calls[1].history.map(({ role }) => role), ['user', 'assistant']);
+  await dedicated({ ...p, id: randomUUID(), input: 'Bob 的问题' }, bob);
+  assert.deepEqual(calls[2].history, []);
+  assert.notEqual(calls[0].sessionKey, calls[2].sessionKey);
+  assert.equal((await request(path, undefined, bob.token, 'DELETE')).status, 200);
+  assert.deepEqual(deletions.map(({ sessionKey }) => sessionKey), [calls[2].sessionKey]);
+  assert.equal((await request(path, undefined, alice.token)).body.turns.length, 2);
+  assert.equal((await request(path, undefined, bob.token)).body.turns.length, 0);
 });
-test('Pi serializes requests, rejects client bridge options, and recovers after errors', { timeout: 10000 }, async (t) => {
-  let release, entered, polled;
-  const started = new Promise((r) => (entered = r));
-  const schedulePolled = new Promise((r) => (polled = r));
+
+test('dedicated Pi serializes requests, rejects injected options and recovers capacity after an error', { timeout: 10000 }, async (t) => {
+  let release, entered;
+  const started = new Promise((resolve) => (entered = resolve));
   let count = 0;
   const piConfig = {
     url: 'http://pi:8790',
     token: 'bridge-secret-12345678901234567890123',
     fetch: async (url) => {
-      if (new URL(url).pathname === '/schedules/pending') {
-        polled();
-        return Response.json({ runs: [] });
-      }
-      assert.equal(new URL(url).pathname, '/run');
+      assert.equal(new URL(url).pathname, '/run/stream');
       if (count++ === 0) {
         entered();
-        await new Promise((r) => (release = r));
+        await new Promise((resolve) => (release = resolve));
         return new Response('', { status: 502 });
       }
-      return Response.json({ output: '恢复成功' });
+      return new Response(JSON.stringify({ type: 'done', output: '恢复成功', tools: [] }) + '\n', {
+        headers: { 'Content-Type': 'application/x-ndjson' },
+      });
     },
   };
-  const { request, alice } = await friends(t, { piConfig });
-  // Exercise the real background poll first; it must not consume a model response.
-  await schedulePolled;
+  const { request, alice } = await friends(t, { piConfig, piConcurrency: 1 });
   const p = { id: randomUUID(), conversationId: randomUUID(), input: '测试' };
   assert.equal((await request('/pi/message', { ...p, tools: ['bash'] }, alice.token)).status, 400);
-  const first = request('/pi/message', p, alice.token);
+  assert.equal((await request('/pi/message', p, alice.token)).status, 410);
+  assert.equal((await request('/pi/assist', { ...p, kind: 'mail', tools: ['bash'] }, alice.token)).status, 400);
+  assert.equal((await request('/pi/assist', { ...p, kind: 'mail' }, alice.token)).status, 202);
   try {
     await started;
-    assert.equal((await request('/pi/message', { ...p, id: randomUUID() }, alice.token)).status, 429);
+    const next = { ...p, id: randomUUID(), kind: 'mail' };
+    assert.equal((await request('/pi/assist', next, alice.token)).status, 202);
+    assert.equal((await request('/pi/tasks/' + next.id, undefined, alice.token)).body.task.status, 'queued');
+    assert.equal(count, 1);
   } finally {
     release?.();
   }
-  assert.equal((await first).status, 502);
-  assert.equal((await request('/pi/message', p, alice.token)).status, 200);
+  await taskWhen(request, alice.token, p.id, 'error');
+  const retry = { ...p, id: randomUUID(), kind: 'mail' };
+  assert.equal((await request('/pi/assist', retry, alice.token)).status, 202);
+  assert.equal((await taskWhen(request, alice.token, retry.id, 'done')).output, '恢复成功');
+  assert.equal(count, 2, 'only an explicit later request can run after a failure');
 });
+
 test('old SQLite records migrate once; plugin deletion survives restart', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'astral-migrate-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -716,80 +760,44 @@ test('account sessions, social messages, latest location and Pi history survive 
   store.close();
 });
 
-test('server projects require owner, bind conversations, and never automatically replay failed edits', { timeout: 10000 }, async (t) => {
-  let runs = 0;
+test('server projects require an owner or explicit grant and historical failed edits are never replayed', async (t) => {
   const calls = [];
-  let resolvePoll;
-  const firstPoll = new Promise((resolve) => { resolvePoll = resolve; });
   const piConfig = {
     url: 'http://pi:8790',
     token: 'bridge-token-12345678901234567890123',
-    fetch: async (url) => {
-      calls.push(new URL(url).pathname);
-      if (url.endsWith('/projects'))
+    fetch: async (url, options) => {
+      const path = new URL(url).pathname;
+      calls.push(path);
+      const principal = JSON.parse(options.headers['X-Astral-Project-Principal']);
+      if (path === '/projects')
         return Response.json({
-          projects: [{ id: 'workspace', name: 'Workspace', readOnly: false }],
+          projects: principal.admin ? [{ id: 'workspace', name: 'Workspace', readOnly: false }] : [],
         });
-      if (url.endsWith('/schedules/pending')) {
-        resolvePoll();
-        return Response.json({ runs: [] });
-      }
-      assert.equal(new URL(url).pathname, '/run');
-      runs++;
-      if (runs === 1)
-        return Response.json(
-          {
-            error: 'failed after tool',
-            tools: [
-              {
-                id: 'call',
-                name: 'project_write',
-                path: 'test.txt',
-                status: 'done',
-                summary: '写入完成',
-              },
-            ],
-          },
-          { status: 502 },
-        );
-      return Response.json({ output: '已读取项目', tools: [] });
+      if (path === '/projects/workspace/read') return Response.json({ content: '已读取项目' });
+      assert.fail('The failed edit must never reach the bridge: ' + path);
     },
   };
-  const { request, owner, alice } = await friends(t, { piConfig });
-  await firstPoll;
-  const memberProjects=await request('/pi/projects', undefined, alice.token);
-  assert.equal(memberProjects.status,200);
-  assert.deepEqual(memberProjects.body.projects,[],'unowned server directories remain hidden until explicitly granted');
-  assert.equal((await request('/pi/projects', undefined, owner.token)).status, 200);
-  const p = {
-    id: randomUUID(),
-    conversationId: randomUUID(),
-    input: '修改文件',
-    projectId: 'workspace',
-    access: 'edit',
-  };
-  assert.equal((await request('/pi/message', p, alice.token)).status, 403);
-  assert.equal((await request('/pi/message', p, owner.token)).status, 502, calls.join(', '));
-  assert.equal(
-    (await request('/pi/jobs/' + p.id, undefined, owner.token)).body.job.tools[0].path,
-    'test.txt',
-  );
+  const { request, owner, alice, store } = await friends(t, { piConfig });
+  const memberProjects = await request('/pi/projects', undefined, alice.token);
+  assert.equal(memberProjects.status, 200);
+  assert.deepEqual(memberProjects.body.projects, []);
+  assert.equal((await request('/pi/projects', undefined, owner.token)).body.projects[0].id, 'workspace');
+  const p = { id: randomUUID(), conversationId: randomUUID(), input: '修改文件', projectId: 'workspace', access: 'edit' };
+  const storage = createAccounts(store.db);
+  storage.reservePiJob(owner.user.id, p);
+  storage.finishPiJob(owner.user.id, p.id, 'error', [
+    { id: 'call', name: 'project_write', path: 'test.txt', status: 'done', summary: '写入完成' },
+  ], 'failed after tool');
+  for (const actor of [owner, alice])
+    assert.equal((await request('/pi/message', p, actor.token)).status, 410);
+  const receipt = await request('/pi/jobs/' + p.id, undefined, owner.token);
+  assert.equal(receipt.body.job.tools[0].path, 'test.txt');
+  assert.equal(receipt.body.job.error, 'failed after tool');
   assert.equal((await request('/pi/jobs/' + p.id, undefined, alice.token)).status, 404);
-  assert.equal((await request('/pi/message', p, owner.token)).status, 409);
-  assert.equal(runs, 1);
-  const next = { ...p, id: randomUUID(), conversationId: randomUUID(), access: 'read' };
-  assert.equal((await request('/pi/message', next, owner.token)).status, 200);
-  assert.equal(
-    (
-      await request(
-        '/pi/message',
-        { id: randomUUID(), conversationId: next.conversationId, input: '换为聊天' },
-        owner.token,
-      )
-    ).status,
-    409,
-  );
-  assert.equal(runs, 2);
+  assert.equal((await request('/pi/projects/workspace/read?path=test.txt', undefined, alice.token)).status, 403);
+  assert.equal((await request('/pi/projects/workspace/read?path=test.txt', undefined, owner.token)).body.content, '已读取项目');
+  assert.ok(calls.every((path) => ['/projects', '/projects/workspace/read'].includes(path)));
+  assert.deepEqual((await request('/pi/jobs/' + p.id, undefined, owner.token)).body, receipt.body);
 });
 
 test('relay pairs once, isolates device credentials, queues idempotently, cancels and revokes', async (t) => {
@@ -919,7 +927,7 @@ test('native Pi keeps all prior turns independently of display pagination and st
       });
     },
   };
-  const { request, bootstrap, store, url } = await fixture(t, { piConfig });
+  const { request, bootstrap, store } = await fixture(t, { piConfig });
   const owner = (await bootstrap()).body,
     conversationId = randomUUID();
   for (let i = 0; i < 52; i++)
@@ -950,26 +958,19 @@ test('native Pi keeps all prior turns independently of display pagination and st
     older.map((x) => x.input),
     ['问题0', '问题1'],
   );
-  const p = { id: randomUUID(), conversationId, input: '继续', stream: true, thinking: true };
-  const response = await fetch(url + '/pi/message', {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + owner.token, 'Content-Type': 'application/json' },
-    body: JSON.stringify(p),
-  });
-  assert.equal(response.status, 200);
-  assert.match(response.headers.get('content-type'), /x-ndjson/);
-  const events = (await response.text())
-    .trim()
-    .split('\n')
-    .map((s) => JSON.parse(s));
-  assert.deepEqual(
-    events.slice(0, 3).map((e) => e.type),
-    ['response_start', 'thinking_delta', 'text_delta'],
-  );
-  assert.equal(events.at(-1).type, 'done');
+  const p = { id: randomUUID(), conversationId, input: '继续' };
+  assert.equal((await request('/pi/message', { ...p, stream: true, thinking: true }, owner.token)).status, 410);
+  assert.equal(received, undefined);
+  reserveLegacyHelper(store.db, owner.user.id, conversationId, 'mail');
+  assert.equal((await request('/pi/assist', { ...p, kind: 'mail' }, owner.token)).status, 202);
+  await taskWhen(request, owner.token, p.id, 'done');
+  const replay = (await request('/pi/tasks/updates?after=0', undefined, owner.token)).body.events;
+  const events = replay.map(({ event }) => event).filter((event) =>
+    ['response_start', 'thinking_delta', 'text_delta'].includes(event.type));
+  assert.deepEqual(events.map((event) => event.type), ['response_start', 'thinking_delta', 'text_delta']);
   assert.equal(received.history.length, 104);
   assert.equal(received.history[0].content, '问题0');
-  assert.equal(received.thinking, true);
+  assert.equal(received.thinkingLevel, 'off');
   assert.equal(received.requestId, p.id);
   assert.match(received.sessionKey, /^[a-f0-9]{64}$/);
   const last = (
@@ -1002,7 +1003,7 @@ test('skills are owner-managed and native session controls are account-scoped', 
       return Response.json({ ok: true, commands: [], context: { messageCount: 0 } });
     },
   };
-  const { request, owner, alice } = await friends(t, { piConfig });
+  const { request, owner, alice, store } = await friends(t, { piConfig });
   const definition = {
     name: 'review',
     description: '审查代码',
@@ -1025,6 +1026,10 @@ test('skills are owner-managed and native session controls are account-scoped', 
   assert.equal(memberAgain.diagnostics, undefined);
   assert.ok(!JSON.stringify(memberAgain).includes('/owner/'));
   const id = randomUUID();
+  assert.equal((await request(`/pi/conversations/${id}/inspect`, {}, owner.token)).status, 410);
+  assert.equal((await request(`/pi/conversations/${id}/cancel`, {}, alice.token)).status, 410);
+  reserveLegacyHelper(store.db, owner.user.id, id);
+  reserveLegacyHelper(store.db, alice.user.id, id);
   assert.equal((await request(`/pi/conversations/${id}/inspect`, {}, owner.token)).status, 200);
   assert.equal((await request(`/pi/conversations/${id}/cancel`, {}, alice.token)).status, 200);
   assert.notEqual(controls[0].sessionKey, controls[1].sessionKey);
@@ -1053,7 +1058,10 @@ test('native command inspection allows a resource handshake longer than fifteen 
     },
   } });
   const owner = (await f.bootstrap()).body;
-  const result = await f.request('/pi/conversations/' + randomUUID() + '/inspect', {}, owner.token);
+  const id = randomUUID(), path = '/pi/conversations/' + id + '/inspect';
+  assert.equal((await f.request(path, {}, owner.token)).status, 410);
+  reserveLegacyHelper(f.store.db, owner.user.id, id);
+  const result = await f.request(path, {}, owner.token);
   assert.equal(result.status, 200);
   assert.equal(result.body.commands[0].name, 'cron');
   assert.equal(prompts, 0);
@@ -1074,11 +1082,13 @@ test('current session inspection survives history reload without rewriting past 
     },
   } });
   const owner = (await f.bootstrap()).body, friend = await f.member(owner.token, 'snapshotfriend');
-  const { createAccounts } = await import('../server/accounts.mjs');
   const accounts = createAccounts(f.store.db), id = randomUUID(), path = '/pi/conversations/' + id;
   const oldExecution = { context: { stats: { tokens: { total: 694807 }, contextUsage: { tokens: 30443, contextWindow: 1048576, percent: 3 } } } };
   accounts.savePiTurn(owner.user.id, { id: randomUUID(), conversationId: id, input: 'before', execution: oldExecution }, 'past reply');
   assert.equal((await f.request(path, undefined, owner.token)).body.sessionContext ?? null, null);
+  assert.equal((await f.request(path + '/inspect', {}, owner.token)).status, 410);
+  reserveLegacyHelper(f.store.db, owner.user.id, id);
+  assert.equal((await f.request(path + '/inspect', {}, friend.token)).status, 410);
   const inspectedResult = await f.request(path + '/inspect', {}, owner.token);
   assert.equal(inspectedResult.status, 200);
   const loaded = (await f.request(path, undefined, owner.token)).body;
@@ -1108,80 +1118,51 @@ test('broken Pi streams never save a fabricated completed reply and release requ
         return new Response(JSON.stringify({ type: 'text_delta', delta: '未完成' }) + '\n', {
           headers: { 'Content-Type': 'application/x-ndjson' },
         });
-      return Response.json({ output: '下一条成功', tools: [] });
+      return new Response(JSON.stringify({ type: 'done', output: '下一条成功', tools: [] }) + '\n', {
+        headers: { 'Content-Type': 'application/x-ndjson' },
+      });
     },
   };
-  const { request, bootstrap, url } = await fixture(t, { piConfig });
+  const { request, bootstrap } = await fixture(t, { piConfig });
   const owner = (await bootstrap()).body;
-  const conversationId = randomUUID(),
-    p = { id: randomUUID(), conversationId, input: '测试中断', stream: true };
-  const response = await fetch(url + '/pi/message', {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + owner.token, 'Content-Type': 'application/json' },
-    body: JSON.stringify(p),
-  });
-  const events = (await response.text())
-    .trim()
-    .split('\n')
-    .map((s) => JSON.parse(s));
-  assert.equal(events.at(-1).type, 'error', JSON.stringify({status:response.status,events}));
-  assert.equal(
-    (await request('/pi/conversations/' + conversationId, undefined, owner.token)).body.turns
-      .length,
-    0,
-  );
-  assert.equal(
-    (await request('/pi/message', { id: randomUUID(), conversationId, input: '继续' }, owner.token))
-      .status,
-    200,
-  );
+  const conversationId = randomUUID();
+  const p = { id: randomUUID(), conversationId, input: '测试中断' };
+  assert.equal((await request('/pi/message', { ...p, stream: true }, owner.token)).status, 410);
+  assert.equal((await request('/pi/assist', { ...p, kind: 'mail' }, owner.token)).status, 202);
+  const failed = await taskWhen(request, owner.token, p.id, 'error');
+  assert.match(failed.error, /结果不完整/);
+  assert.equal((await request('/pi/conversations/' + conversationId, undefined, owner.token)).body.turns.length, 0);
+  const next = { id: randomUUID(), conversationId, input: '继续', kind: 'mail' };
+  assert.equal((await request('/pi/assist', next, owner.token)).status, 202);
+  assert.equal((await taskWhen(request, owner.token, next.id, 'done')).output, '下一条成功');
+  assert.equal(count, 2);
 });
 
-test('thinking effort reaches Pi unchanged and rejects unsupported levels without inference', async (t) => {
-  const received = [];
+test('Pi host thinking resolution preserves its allowed settings while retired Work dispatch refuses every setting', async (t) => {
+  const calls = [];
   const piConfig = {
     url: 'http://pi:8790',
     token: 'thinking-level-bridge-test',
-    fetch: async (url, options) => {
-      received.push(JSON.parse(options.body));
-      return Response.json({ output: 'ok', tools: [] });
-    },
+    fetch: async (url) => { calls.push(url); throw Error('retired Work call'); },
   };
   const { request, bootstrap } = await fixture(t, { piConfig });
   const owner = (await bootstrap()).body;
   for (const thinkingLevel of ['off', 'low', 'high', 'max']) {
     const p = { id: randomUUID(), conversationId: randomUUID(), input: '测试强度', thinkingLevel };
-    assert.equal((await request('/pi/message', p, owner.token)).status, 200);
-    assert.equal(received.at(-1).thinkingLevel, thinkingLevel);
+    assert.equal(resolveThinkingLevel(thinkingLevel, false), thinkingLevel);
+    assert.equal((await request('/pi/message', p, owner.token)).status, 410);
   }
-  assert.equal(
-    (
-      await request(
-        '/pi/message',
-        {
-          id: randomUUID(),
-          conversationId: randomUUID(),
-          input: '无效档位',
-          thinkingLevel: 'ultra',
-        },
-        owner.token,
-      )
-    ).status,
-    400,
-  );
-  assert.equal(received.length, 4);
-  const legacy = {
-    id: randomUUID(),
-    conversationId: randomUUID(),
-    input: '旧版开关',
-    thinking: true,
-  };
-  assert.equal((await request('/pi/message', legacy, owner.token)).status, 200);
-  assert.equal(received.at(-1).thinkingLevel, 'high');
+  assert.throws(() => resolveThinkingLevel('ultra', false));
+  const invalid = { id: randomUUID(), conversationId: randomUUID(), input: '无效档位', thinkingLevel: 'ultra' };
+  assert.equal((await request('/pi/message', invalid, owner.token)).status, 400);
+  const legacy = { id: randomUUID(), conversationId: randomUUID(), input: '旧版开关', thinking: true };
+  assert.equal(resolveThinkingLevel(undefined, true), 'high');
+  assert.equal((await request('/pi/message', legacy, owner.token)).status, 410);
+  assert.deepEqual(calls, []);
 });
 
 test('agent permissions are server-derived and Bash output is retained in task replay and history', async (t) => {
-  const calls = [];
+  const calls = [], inspections = [];
   const piConfig = {
     url: 'http://pi',
     token: 'qa-server-derived-capability',
@@ -1189,6 +1170,10 @@ test('agent permissions are server-derived and Bash output is retained in task r
       const p = init.body && JSON.parse(init.body);
       if (url.endsWith('/projects'))
         return Response.json({ projects: [{ id: 'alpha', readOnly: false }] });
+      if (url.endsWith('/sessions/inspect')) {
+        inspections.push(p);
+        return Response.json({ commands: [], context: { messageCount: 0 } });
+      }
       if (url.endsWith('/run/stream')) {
         calls.push(p);
         const tool = {
@@ -1250,7 +1235,7 @@ test('agent permissions are server-derived and Bash output is retained in task r
       return Response.json({ output: '完成', tools: [] });
     },
   };
-  const { request, owner, alice } = await friends(t, { piConfig });
+  const { request, owner, alice, store } = await friends(t, { piConfig });
   const id = randomUUID(),
     conversationId = randomUUID();
   assert.equal(
@@ -1278,18 +1263,16 @@ test('agent permissions are server-derived and Bash output is retained in task r
         alice.token,
       )
     ).status,
-    403,
+    410,
   );
-  assert.equal(
-    (
-      await request(
-        '/pi/tasks',
-        { id, conversationId, input: '运行检查', projectId: 'alpha', access: 'edit' },
-        owner.token,
-      )
-    ).status,
-    202,
-  );
+  const inspectPath = '/pi/conversations/' + conversationId + '/inspect';
+  assert.equal((await request(inspectPath, {}, owner.token)).status, 410);
+  reserveLegacyHelper(store.db, owner.user.id, conversationId, 'mail');
+  reserveLegacyHelper(store.db, alice.user.id, conversationId, 'mail');
+  assert.equal((await request(inspectPath, {}, owner.token)).status, 200);
+  assert.equal((await request(inspectPath, {}, alice.token)).status, 200);
+  assert.deepEqual(inspections.map(({ canManageSkills }) => canManageSkills), [true, false]);
+  assert.equal((await request('/pi/assist', { id, conversationId, input: '运行检查', kind: 'mail' }, owner.token)).status, 202);
   let done;
   for (let i = 0; i < 80; i++) {
     done = (await request('/pi/tasks', undefined, owner.token)).body.tasks.find(
@@ -1299,7 +1282,8 @@ test('agent permissions are server-derived and Bash output is retained in task r
     await new Promise((r) => setTimeout(r, 20));
   }
   assert.equal(done.status, 'done');
-  assert.equal(calls[0].canManageSkills, true);
+  assert.equal(calls[0].canManageSkills, false);
+  assert.deepEqual(calls[0].toolAllowlist, []);
   assert.equal(done.tools[0].output, 'ready');
   assert.equal(done.tools[0].exitCode, 0);
   const replay = (await request('/pi/tasks/updates?after=0', undefined, owner.token)).body;
@@ -1325,11 +1309,9 @@ test('agent permissions are server-derived and Bash output is retained in task r
   assert(replay.events.some((e) => e.event.type === 'usage' && e.event.usage.cacheRead === 900));
   assert.deepEqual(done.execution, history[0].execution);
   assert.deepEqual(done.timeline, history[0].timeline);
-  const member = await request(
-    '/pi/message',
-    { id: randomUUID(), conversationId: randomUUID(), input: '查询技能' },
-    alice.token,
-  );
-  assert.equal(member.status, 200);
+  const p = { id: randomUUID(), conversationId, input: '查询技能', kind: 'mail' };
+  assert.equal((await request('/pi/assist', p, alice.token)).status, 202);
+  await taskWhen(request, alice.token, p.id, 'done');
   assert.equal(calls.at(-1).canManageSkills, false);
+  assert.equal((await request('/pi/tasks/' + id, undefined, alice.token)).status, 404);
 });

@@ -42,13 +42,6 @@
   gap: 4px;
 }
 /* 特异性压过加载更晚的 .assistant-workspace .assistant-layout .chat-panel。 */
-.assistant-workspace .assistant-layout.has-computer > .server-chat-panel,
-.assistant-workspace .assistant-layout.has-computer > .file-workbench {
-  display: none;
-}
-.assistant-workspace .assistant-layout.has-computer {
-  grid-template-columns: clamp(210px, 19%, 260px) minmax(0, 1fr);
-}
 .assistant-computer-view .computer-location-label {
   min-width: 0;
   max-width: 220px;
@@ -102,9 +95,6 @@
   color: var(--muted);
   background: var(--surface-soft);
 }
-.computer-connections-dialog .computer-page > .page-heading {
-  display: none;
-}
 .project-tree summary .project-row-more {
   flex: none;
   width: 24px;
@@ -116,17 +106,6 @@
 .project-tree summary:hover .project-row-more,
 .project-tree summary:focus-within .project-row-more {
   opacity: 1;
-}
-.computer-connections-dialog .computer-page > .surface {
-  padding: 12px;
-}
-.computer-connections-dialog .computer-toolbar > label {
-  min-width: 0;
-}
-@media (max-width: 1000px) {
-  .assistant-workspace .assistant-layout.has-computer {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 @media (max-width: 600px) {
   /* Keep adjacent attachments together in the latest turn on short phone

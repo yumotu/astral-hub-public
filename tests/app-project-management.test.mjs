@@ -9,6 +9,7 @@ import { createAppFunctions } from '../server/app-functions.mjs';
 import { registerProjectManagementFeatures } from '../server/app-feature-tools.mjs';
 import { fail } from '../server/accounts.mjs';
 import { createApp } from '../server/index.mjs';
+import { workDph } from './fixtures/work-dph.mjs';
 
 const targetKey = (p) =>
   JSON.stringify([p.origin, p.projectId ?? null, p.deviceId ?? null, p.connectionId ?? null]);
@@ -378,47 +379,22 @@ test('actual main-chat app capability shares management routes, preserves files 
     adminToken = 'synthetic-management-app-tools-admin-token-1234567890';
   await mkdir(folder);
   await writeFile(join(folder, 'retained.txt'), 'retained project bytes');
-  let payload, release;
-  const hold = new Promise((resolve) => {
-    release = resolve;
-  });
+  const task = randomUUID();
+  const dph = workDph({ workspaces: [
+    { id: 'active', name: 'Active task project', path: join(dir, 'active') },
+    { id: 'workspace', name: 'Actual folder', path: folder },
+  ] });
   const app = await createApp({
     token: adminToken,
     dataDir: join(dir, 'data'),
     notifications: { start: false },
-    generateTitle: async () => '合成管理工具验证',
-    piConfig: {
-      url: 'http://synthetic-management-pi',
-      token: 'synthetic-private-bridge',
-      fetch: async (url, init) => {
-        if (url.endsWith('/health')) return Response.json({ ready: true, nativeSessions: false });
-        if (url.endsWith('/projects'))
-          return Response.json({
-            projects: [
-              { id: 'active', name: 'Active task project', readOnly: false, memberAccess: 'read' },
-              {
-                id: 'workspace',
-                name: 'Actual folder',
-                serverPath: folder,
-                readOnly: false,
-                memberAccess: 'read',
-              },
-            ],
-          });
-        if (url.endsWith('/schedules/pending')) return Response.json({ runs: [] });
-        if (url.endsWith('/cancel')) {
-          release();
-          return Response.json({ ok: true });
-        }
-        payload = JSON.parse(init.body);
-        await hold;
-        return Response.json({ output: 'synthetic management tool task done' });
-      },
-    },
+    dshRemote: dph.config,
+    piConfig: { url: 'http://synthetic-retired-pi', token: 'synthetic-only', fetch: () => assert.fail('ordinary Work must not invoke Pi') },
   });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
-    release();
+    dph.finish(task);
+    app.server.closeAllConnections();
     await new Promise((resolve) => app.server.close(resolve));
     await rm(dir, { recursive: true, force: true });
   });
@@ -446,48 +422,24 @@ test('actual main-chat app capability shares management routes, preserves files 
     password: 'synthetic-only-password',
     invite: invite.code,
   });
-  const task = randomUUID(),
-    conversationId = randomUUID();
-  assert.equal(
-    (
-      await req(
-        '/pi/tasks',
-        {
-          id: task,
-          conversationId,
-          projectId: 'active',
-          input: 'synthetic management tools task',
-        },
-        owner.token,
-      )
-    ).status,
-    202,
-  );
-  for (let i = 0; !payload?.appAccess && i < 100; i++) await new Promise((r) => setTimeout(r, 10));
-  assert.ok(payload?.appAccess);
+  const connectionId = await dph.connect(req, owner.token);
+  const otherConnectionId = await dph.connect(req, other.token);
+  const conversation = await dph.open(req, owner.token, 'active');
+  await dph.begin(req, owner.token, conversation, task, 'synthetic management tools task');
   let call = 0;
   const tool = async (name, input = {}) =>
-    req(
-      '/pi/app-access',
-      {
-        action: 'invoke',
-        name,
-        input,
-        callId: 'actual-management-' + ++call,
-      },
-      payload.appAccess.token,
-    );
+    dph.call(req, task, { action: 'invoke', name, input, callId: 'actual-management-' + ++call });
   const confirmation = (id, action = 'confirm', token = owner.token) =>
     req('/app-functions/requests/' + id + '/' + action, {}, token);
-  await req('/assistant/targets?backend=pi', undefined, owner.token);
-  await req('/assistant/targets?backend=pi', undefined, other.token);
-  const catalog = await req('/pi/app-access', { action: 'catalog' }, payload.appAccess.token);
+  await req('/assistant/targets', undefined, owner.token);
+  await req('/assistant/targets', undefined, other.token);
+  const catalog = await dph.call(req, task, { action: 'catalog' });
   assert.ok(catalog.functions.some((f) => f.name === 'assistant.project_remove'));
   const listing = await tool('assistant.projects');
   let project = listing.result.projects.find((p) => p.target.projectId === 'workspace');
   assert.ok(project);
   assert.equal(project.revision, 1);
-  const target = { origin: 'server', projectId: 'workspace' };
+  const target = { origin: 'remote', projectId: 'workspace', connectionId };
   const named = await tool('assistant.project_rename', { target, name: '工具显示名称' });
   assert.equal(named.state, 'done');
   assert.equal(
@@ -526,14 +478,12 @@ test('actual main-chat app capability shares management routes, preserves files 
     await req('/assistant/project-management', undefined, owner.token)
   ).projects.find((p) => p.target.projectId === 'workspace');
   assert.ok(removed.removedAt);
-  assert.equal(
-    (await req('/assistant/project-management', undefined, other.token)).projects.find(
-      (p) => p.target.projectId === 'workspace',
-    ).removedAt,
-    null,
-  );
+  const otherProject = (await req('/assistant/project-management', undefined, other.token)).projects.find(
+    (p) => p.target.projectId === 'workspace');
+  assert.equal(otherProject.target.connectionId, otherConnectionId);
+  assert.equal(otherProject.removedAt, null);
   assert.ok(
-    !(await req('/assistant/targets?backend=pi', undefined, owner.token)).targets.some(
+    !(await req('/assistant/targets', undefined, owner.token)).targets.some(
       (p) => p.projectId === 'workspace',
     ),
   );
@@ -542,7 +492,7 @@ test('actual main-chat app capability shares management routes, preserves files 
     'done',
   );
   assert.ok(
-    (await req('/assistant/targets?backend=pi', undefined, owner.token)).targets.some(
+    (await req('/assistant/targets', undefined, owner.token)).targets.some(
       (p) => p.projectId === 'workspace',
     ),
   );

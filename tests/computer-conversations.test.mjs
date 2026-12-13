@@ -5,6 +5,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server/index.mjs';
+import { seedRelayDelegation } from './fixtures/relay-delegation.mjs';
+import { workDph } from './fixtures/work-dph.mjs';
+import { createPiSchedulePump } from '../server/pi-schedules.mjs';
 async function fixture(t, options = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'astral-computer-chats-'));
   let time = Date.now();
@@ -72,6 +75,27 @@ async function fixture(t, options = {}) {
     deliveryPreference: 'steer',
     ...extra,
   });
+  async function admitDelegation(job) {
+    assert.equal(job.deliveryPreference, 'queue');
+    const ordinary = await req('/relay/submissions', job, owner.token);
+    assert.equal(ordinary.status, 410, JSON.stringify(ordinary));
+    seedRelayDelegation(app.store.db, owner.user.id, job, new Date(time).toISOString());
+    const accepted = await req('/relay/submissions', job, owner.token);
+    assert.equal(accepted.status, 202, JSON.stringify(accepted));
+    return accepted;
+  }
+  function saveLegacyJob(job, status, { state = {}, parentId = null, sent = false, output = '' } = {}) {
+    const at = new Date(time).toISOString();
+    const db = app.store.db;
+    db.prepare(`INSERT OR IGNORE INTO relay_conversations (id, owner, device_id, project_id, title, created_at, updated_at)
+      VALUES(?,?,?,?,?,?,?)`).run(job.conversationId, owner.user.id, job.deviceId, job.projectId, job.input, at, at);
+    db.prepare(`INSERT INTO relay_jobs(id,owner,device_id,project_id,conversation_id,input,access,execute,status,state,
+      submission,parent_id,delivery_sent,output,attachments,thinking_level,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(job.id, owner.user.id, job.deviceId, job.projectId, job.conversationId, job.input, job.access,
+        Number(job.execute), status, JSON.stringify(state), JSON.stringify(job), parentId, Number(sent), output,
+        JSON.stringify(job.attachments || []), job.thinkingLevel || 'off', at, at);
+  }
   const poll = () => req('/relay/device/workspace/jobs/poll?capacity=2', undefined, device.token);
   const state = { revision: 1, output: 'partial', thinking: '', phase: '正在回复', tools: [] };
   return {
@@ -83,6 +107,8 @@ async function fixture(t, options = {}) {
     projects,
     announce,
     submit,
+    admitDelegation,
+    saveLegacyJob,
     poll,
     state,
     db: app.store.db,
@@ -91,8 +117,8 @@ async function fixture(t, options = {}) {
 }
 test('computer cancellation remains pending until the executor acknowledges stop and keeps the same conversation lane blocked', async (t) => {
   const f = await fixture(t),
-    p = f.submit();
-  await f.req('/relay/submissions', p, f.owner.token);
+    p = f.submit(undefined, 'Stop delegation', { deliveryPreference: 'queue' });
+  await f.admitDelegation(p);
   await f.poll();
   await f.req('/relay/device/workspace/jobs/' + p.id + '/progress', f.state, f.device.token);
   await f.req('/relay/jobs/' + p.id + '/cancel', {}, f.owner.token);
@@ -101,7 +127,7 @@ test('computer cancellation remains pending until the executor acknowledges stop
     true,
   );
   const next = f.submit(p.conversationId, 'after stop', { deliveryPreference: 'queue' });
-  await f.req('/relay/submissions', next, f.owner.token);
+  assert.equal((await f.req('/relay/submissions', next, f.owner.token)).status, 410);
   assert.equal((await f.poll()).body.job, null);
   await f.req(
     '/relay/device/workspace/jobs/' + p.id + '/result',
@@ -121,218 +147,98 @@ test('computer cancellation remains pending until the executor acknowledges stop
   assert.equal(stopped.stopPending, false);
   assert.equal(stopped.status, 'cancelled');
   assert.equal(stopped.output, 'partial');
-  assert.equal((await f.poll()).body.job.id, next.id);
+  assert.equal((await f.req('/relay/submissions', next, f.owner.token)).status, 410);
+  assert.equal((await f.poll()).body.job, null);
+  const independent = f.submit(undefined, 'Explicit new delegation after stop', { deliveryPreference: 'queue' });
+  await f.admitDelegation(independent);
+  assert.equal((await f.poll()).body.job.id, independent.id);
 });
-test('interrupted computer questions admit one explicit same-target continuation and keep unknown operations blocked', async (t) => {
+test('interrupted ordinary computer questions remain readable and cannot dispatch continuations', async (t) => {
   const f = await fixture(t);
   await f.req(
     '/relay/device/workspace/announce',
     { version: 2, projects: f.projects, capabilities: ['question_resume'] },
     f.device.token,
   );
-  async function waiting(extra = {}) {
-    const p = f.submit(undefined, 'Original task', { access: 'edit', ...extra });
-    await f.req('/relay/submissions', p, f.owner.token);
-    await f.poll();
-    const q = {
-      id: randomUUID(),
-      source: 'ask_user',
-      questionId: randomUUID(),
-      toolCallId: 'original-question',
-      method: 'input',
-      title: 'Which file?',
-      message: 'Select the scope',
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-    };
-    await f.req(
-      '/relay/device/workspace/jobs/' + p.id + '/progress',
-      { ...f.state, uiRequests: [q] },
-      f.device.token,
-    );
-    f.tick(46000);
-    const status = await f.req('/relay/jobs/' + p.id, null, f.owner.token);
-    assert.equal(status.body.job.status, 'interrupted');
-    return { p, q, path: '/relay/jobs/' + p.id + '/question-resume' };
-  }
-  const a = await waiting(),
-    answer = { id: a.q.id, value: 'Only README.md' };
-  assert.equal((await f.req(a.path, answer, f.other.token)).status, 404);
-  assert.equal((await f.req(a.path, { ...answer, execute: true }, f.owner.token)).status, 400);
-  const next = await f.req(a.path, answer, f.owner.token);
-  assert.equal(next.status, 202, JSON.stringify(next.body));
-  assert.notEqual(next.body.job.id, a.p.id);
-  assert.equal(next.body.job.input, answer.value);
-  for (const key of ['deviceId', 'projectId', 'conversationId', 'access', 'execute'])
-    assert.equal(next.body.job[key], a.p[key]);
-  assert.equal(next.body.job.resumeQuestion.previousTaskId, a.p.id);
-  assert.equal((await f.req(a.path, answer, f.owner.token)).body.job.id, next.body.job.id);
-  assert.equal((await f.req(a.path, { ...answer, value: 'different' }, f.owner.token)).status, 409);
-  const claimed = (await f.poll()).body.job;
-  assert.equal(claimed.id, next.body.job.id);
-  await f.req(
-    '/relay/device/workspace/jobs/' + claimed.id + '/result',
-    { ...f.state, status: 'done' },
-    f.device.token,
-  );
-  assert.equal(
-    f.db.prepare('SELECT status FROM relay_jobs WHERE id=?').get(a.p.id).status,
-    'interrupted',
-  );
-  const revoked = await waiting();
-  await f.req(
-    '/relay/device/workspace/announce',
-    {
-      version: 2,
-      projects: f.projects.map((p) => ({ ...p, allowWrite: false })),
-      capabilities: ['question_resume'],
-    },
-    f.device.token,
-  );
-  assert.equal(
-    (await f.req(revoked.path, { id: revoked.q.id, value: 'continue' }, f.owner.token)).status,
-    403,
-  );
-  await f.req(
-    '/relay/device/workspace/announce',
-    { version: 2, projects: f.projects, capabilities: ['question_resume'] },
-    f.device.token,
-  );
-  const cancelled = await waiting();
-  f.db.prepare("UPDATE relay_jobs SET status='cancelled' WHERE id=?").run(cancelled.p.id);
-  assert.equal(
-    (await f.req(cancelled.path, { id: cancelled.q.id, value: 'continue' }, f.owner.token)).status,
-    409,
-  );
-  const unknown = await waiting();
-  const another = f.submit(unknown.p.conversationId, 'Other unknown operation', {
-    deliveryPreference: 'queue',
-  });
-  // This older row has no tagged question; it must continue to block the lane.
-  f.db
-    .prepare(
-      'INSERT INTO relay_jobs(id,owner,device_id,project_id,conversation_id,input,access,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
-    )
-    .run(
-      another.id,
-      f.owner.user.id,
-      f.device.deviceId,
-      another.projectId,
-      another.conversationId,
-      another.input,
-      'read',
-      'interrupted',
-      new Date().toISOString(),
-      new Date().toISOString(),
-    );
-  assert.equal(
-    (await f.req(unknown.path, { id: unknown.q.id, value: 'continue' }, f.owner.token)).status,
-    409,
-  );
-  assert.equal(
-    f.db.prepare('SELECT count(*) n FROM relay_jobs WHERE resumed IS NOT NULL').get().n,
-    1,
-  );
+  const p = f.submit(undefined, 'Original task', { access: 'edit' });
+  const question = {
+    id: randomUUID(), source: 'ask_user', questionId: randomUUID(),
+    toolCallId: 'original-question', method: 'input', title: 'Which file?',
+    message: 'Select the scope', status: 'pending', createdAt: new Date().toISOString(),
+  };
+  f.saveLegacyJob(p, 'interrupted', { state: { uiRequests: [question] } });
+  const path = '/relay/jobs/' + p.id;
+  const answer = { id: question.id, value: 'Only README.md' };
+  const saved = await f.req(path, undefined, f.owner.token);
+  assert.equal(saved.body.job.status, 'interrupted');
+  assert.deepEqual(saved.body.job.uiRequests, [question]);
+  assert.equal((await f.req(path, undefined, f.other.token)).status, 404);
+  assert.equal((await f.req(path + '/question-resume', answer, f.other.token)).status, 404);
+  for (const reply of [answer, { ...answer, value: 'different' }, answer])
+    assert.equal((await f.req(path + '/question-resume', reply, f.owner.token)).status, 410);
+  assert.equal((await f.poll()).body.job, null);
+  assert.deepEqual((await f.req(path, undefined, f.owner.token)).body.job, saved.body.job);
+  const unknown = f.submit(p.conversationId, 'Other unknown operation', { deliveryPreference: 'queue' });
+  f.saveLegacyJob(unknown, 'interrupted');
+  assert.equal((await f.req(path + '/question-resume', answer, f.owner.token)).status, 410);
+  await f.req('/relay/device/workspace/announce', {
+    version: 2, projects: f.projects.map((project) => ({ ...project, allowWrite: false })),
+    capabilities: ['question_resume'],
+  }, f.device.token);
+  assert.equal((await f.req(path + '/question-resume', answer, f.owner.token)).status, 410);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM relay_jobs WHERE resumed IS NOT NULL').get().n, 0);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM relay_jobs WHERE conversation_id=?').get(p.conversationId).n, 2);
 });
-test('remote main conversations can invoke current-account app functions without local file-write permission', async (t) => {
-  const f = await fixture(t),
-    p = f.submit(undefined, 'app functions', { projectId: f.projects[1].id });
-  assert.equal((await f.req('/relay/submissions', p, f.owner.token)).status, 202);
-  assert.equal((await f.poll()).body.job.id, p.id);
-  const path = '/relay/device/workspace/jobs/' + p.id + '/app-functions';
-  assert.equal((await f.req(path, { action: 'catalog' }, f.owner.token)).status, 401);
-  const catalog = (await f.req(path, { action: 'catalog' }, f.device.token)).body;
-  assert.ok(catalog.functions.some((x) => x.name === 'contacts.send'));
-  assert.ok(catalog.functions.some((x) => x.name === 'assistant.attachments'));
-  const inputs = await f.req(
-    path,
-    { action: 'invoke', name: 'assistant.attachments', input: {}, callId: 'attachments' },
-    f.device.token,
-  );
+
+test('DPH Work can invoke scoped account app functions without a Relay file-write grant', async (t) => {
+  const dph = workDph();
+  const f = await fixture(t, { dshRemote: dph.config });
+  const legacy = f.submit(undefined, 'app functions', { projectId: f.projects[1].id });
+  assert.equal((await f.req('/relay/submissions', legacy, f.owner.token)).status, 410);
+  assert.equal((await f.poll()).body.job, null);
+  const conversation = await dph.open(f.req, f.owner.token);
+  const id = randomUUID();
+  const grant = await dph.begin(f.req, f.owner.token, conversation, id, 'app functions');
+  const command = (payload, token) => dph.call(f.req, id, payload, token);
+  const invoke = (name, input, callId) => command({ action: 'invoke', name, input, callId });
+  assert.equal((await command({ action: 'catalog' }, f.owner.token)).status, 403);
+  const catalog = (await command({ action: 'catalog' })).body;
+  assert.ok(catalog.functions.some((item) => item.name === 'contacts.send'));
+  assert.ok(catalog.functions.some((item) => item.name === 'attachments.list'));
+  const inputs = await invoke('attachments.list', {}, 'attachments');
   assert.equal(inputs.status, 200);
   assert.deepEqual(inputs.body.result.files, []);
-  const runtime = await f.req(
-    path,
-    { action: 'invoke', name: 'assistant.runtime', input: {}, callId: 'runtime' },
-    f.device.token,
-  );
+  const runtime = await invoke('assistant.runtime', {}, 'runtime');
   assert.equal(runtime.status, 200);
-  assert.equal(runtime.body.result.runtime.backend, 'pi');
-  assert.equal(runtime.body.result.runtime.transport, 'astral-relay');
-  assert.equal(runtime.body.result.runtime.deviceId, f.device.deviceId);
-  assert.equal(runtime.body.result.runtime.projectId, p.projectId);
+  assert.equal(runtime.body.result.runtime.backend, 'dsh');
+  assert.equal(runtime.body.result.runtime.transport, 'dsh-remote');
+  assert.equal(runtime.body.result.runtime.projectId, 'workspace');
   assert.equal(runtime.body.result.runState.state, 'executing');
-  const learning = await f.req(
-    path,
-    { action: 'invoke', name: 'learning.list', input: {}, callId: 'list' },
-    f.device.token,
-  );
+  const learning = await invoke('learning.list', {}, 'list');
   assert.deepEqual(learning.body.result.lessons, []);
   await f.req('/social/contacts', { username: f.other.user.username }, f.owner.token);
   await f.req('/social/contacts/' + f.owner.user.id, { accept: true }, f.other.token);
-  const proposal = (
-    await f.req(
-      path,
-      {
-        action: 'invoke',
-        name: 'contacts.send',
-        input: { contactId: f.other.user.id, content: 'Remote chat synthetic message' },
-        callId: 'send',
-      },
-      f.device.token,
-    )
-  ).body;
+  const destination = { contactId: f.other.user.id, content: 'Remote chat synthetic message' };
+  const proposal = (await invoke('contacts.send', destination, 'send')).body;
   assert.equal(proposal.state, 'prepared');
-  assert.equal(
-    (await f.req('/app-functions/requests/' + proposal.id + '/confirm', {}, f.device.token)).status,
-    401,
-  );
-  assert.equal(
-    (await f.req('/app-functions/requests/' + proposal.id + '/confirm', {}, f.other.token)).status,
-    404,
-  );
-  assert.equal(
-    (await f.req('/app-functions/requests/' + proposal.id + '/confirm', {}, f.owner.token)).body
-      .state,
-    'done',
-  );
-  const other = f.submit();
-  await f.req('/relay/submissions', other, f.owner.token);
-  await f.poll();
-  assert.equal(
-    (
-      await f.req(
-        '/relay/device/workspace/jobs/' + other.id + '/app-functions',
-        { action: 'status', id: proposal.id },
-        f.device.token,
-      )
-    ).status,
-    404,
-  );
-  const denied = (
-    await f.req(
-      path,
-      {
-        action: 'invoke',
-        name: 'contacts.send',
-        input: { contactId: f.other.user.id, content: 'Expired request' },
-        callId: 'expired',
-      },
-      f.device.token,
-    )
-  ).body;
+  const path = '/app-functions/requests/' + proposal.id + '/confirm';
+  assert.equal((await f.req(path, {}, grant.token)).status, 401);
+  assert.equal((await f.req(path, {}, f.other.token)).status, 404);
+  assert.equal((await f.req(path, {}, f.owner.token)).body.state, 'done');
+  const otherConversation = await dph.open(f.req, f.owner.token);
+  const otherId = randomUUID();
+  await dph.begin(f.req, f.owner.token, otherConversation, otherId, 'Another authorized task');
+  assert.equal((await dph.call(f.req, otherId, { action: 'status', id: proposal.id })).status, 404);
+  const expired = (await invoke('contacts.send', { ...destination, content: 'Expired request' }, 'expired')).body;
   f.tick(20 * 60000);
-  assert.equal((await f.req(path, { action: 'catalog' }, f.device.token)).status, 409);
-  assert.equal(
-    (await f.req('/app-functions/requests/' + denied.id + '/confirm', {}, f.owner.token)).status,
-    409,
-  );
+  assert.ok([403, 409].includes((await command({ action: 'catalog' })).status));
+  assert.equal((await f.req('/app-functions/requests/' + expired.id + '/confirm', {}, f.owner.token)).status, 409);
   assert.equal(f.db.prepare('SELECT count(*) n FROM direct_messages').get().n, 1);
 });
 
 test('computer runtime identity and optional capabilities stay bound across offline status, cancellation and reopening', async (t) => {
   const f = await fixture(t),
-    p = f.submit();
+    p = f.submit(undefined, 'Bound delegated runtime', { deliveryPreference: 'queue' });
   await f.req(
     '/relay/device/workspace/announce',
     {
@@ -342,7 +248,7 @@ test('computer runtime identity and optional capabilities stay bound across offl
     },
     f.device.token,
   );
-  const created = await f.req('/relay/submissions', p, f.owner.token);
+  const created = await f.admitDelegation(p);
   assert.equal(created.status, 202);
   const runtime = created.body.job.runtime;
   assert.equal(runtime.sessionKey, p.conversationId);
@@ -382,143 +288,76 @@ test('computer runtime identity and optional capabilities stay bound across offl
   );
 });
 
-test('natural-language scheduling captures the live computer scope and durable occurrences remain on that target through offline and revocation', async (t) => {
-  const runs = [],
-    requests = [],
-    acks = [];
+test('legacy computer schedules keep their exact scope in isolation and the ordinary app never polls them', async (t) => {
+  let bridgeCalls = 0;
   const f = await fixture(t, {
     piConfig: {
-      url: 'http://synthetic-scheduler',
-      token: 'synthetic-only',
-      fetch: async (url, options) => {
-        if (url.endsWith('/health')) return Response.json({ ready: true, scheduledTasks: true });
-        if (url.endsWith('/schedules/pending')) return Response.json({ runs });
-        const p = options?.body ? JSON.parse(options.body) : {};
-        if (url.endsWith('/schedules/manage')) {
-          requests.push(p);
-          return Response.json({
-            content: [{ type: 'text', text: 'Bound synthetic plan' }],
-            details: { job: { id: 'synthetic-plan' } },
-          });
-        }
-        if (url.endsWith('/schedules/ack')) {
-          acks.push(p);
-          return Response.json({ ok: true });
-        }
-        return Response.json({});
-      },
+      url: 'http://synthetic-scheduler', token: 'synthetic-only',
+      fetch: async () => { bridgeCalls++; return Response.json({ runs: [] }); },
     },
   });
-  await f.req(
-    '/relay/device/workspace/announce',
-    { version: 2, projects: f.projects, capabilities: ['scheduled_tasks', 'thinking_levels'] },
-    f.device.token,
-  );
-  const p = f.submit(undefined, 'create a bound schedule', { projectId: f.projects[1].id });
-  await f.req('/relay/submissions', p, f.owner.token);
-  await f.poll();
-  const path = '/relay/device/workspace/jobs/' + p.id + '/app-functions';
-  const input = {
-    action: 'create',
-    name: 'check',
-    schedule: 'every 30m',
-    prompt: 'Verify the project',
-    longGoal: true,
-  };
-  const command = { action: 'invoke', name: 'schedules.manage', input, callId: 'create-plan' };
-  const result = await f.req(path, command, f.device.token);
-  assert.equal(result.status, 200);
-  assert.equal(result.body.state, 'done', JSON.stringify(result.body));
-  assert.deepEqual(requests[0].context.target, {
-    kind: 'computer',
-    deviceId: f.device.deviceId,
-    execute: false,
-  });
-  assert.equal(requests[0].context.projectId, p.projectId);
-  assert.equal(requests[0].context.access, 'read');
-  assert.match(requests[0].data.params.prompt, /^\/long-goal /);
-  assert.equal((await f.req(path, command, f.device.token)).body.id, result.body.id);
-  assert.equal(requests.length, 1);
-  assert.equal(
-    (
-      await f.req(
-        path,
-        { ...command, callId: 'forge', input: { ...input, execute: true } },
-        f.device.token,
-      )
-    ).status,
-    400,
-  );
-  assert.equal((await f.req(path, command, f.other.token)).status, 401);
-  await f.req(
-    '/relay/device/workspace/jobs/' + p.id + '/result',
-    { ...f.state, status: 'done' },
-    f.device.token,
-  );
+  const root = f.submit(undefined, 'create a bound schedule', { projectId: f.projects[1].id });
+  assert.equal((await f.req('/relay/submissions', root, f.owner.token)).status, 410);
+  assert.equal((await f.poll()).body.job, null);
   const run = {
-    id: randomUUID(),
-    ownerId: f.owner.user.id,
-    conversationId: p.conversationId,
-    projectId: p.projectId,
-    jobId: 'synthetic-plan',
-    jobName: 'check',
-    scheduledAt: 'synthetic-slot',
-    input: '/long-goal Verify the project',
-    access: 'read',
-    thinkingLevel: 'off',
-    timeZone: 'Asia/Shanghai',
-    toolAllowlist: ['project_read'],
-    skills: [],
-    status: 'queued',
-    createdAt: new Date().toISOString(),
-    output: '',
-    error: '',
-    target: requests[0].context.target,
+    id: randomUUID(), ownerId: f.owner.user.id, conversationId: root.conversationId,
+    projectId: root.projectId, jobId: 'synthetic-plan', jobName: 'check', scheduledAt: 'synthetic-slot',
+    input: '/long-goal Verify the project', access: 'read', thinkingLevel: 'off', timeZone: 'Asia/Shanghai',
+    toolAllowlist: ['project_read'], skills: [], status: 'queued',
+    createdAt: new Date().toISOString(), output: '', error: '',
+    target: { kind: 'computer', deviceId: f.device.deviceId, execute: false },
   };
-  f.tick(60000); // Target is offline; admission may queue it, never execute on Pi.
-  runs.push(run);
-  const wait = async (check) => {
-    for (let i = 0; i < 80; i++) {
-      if (check()) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error('schedule dispatch timeout');
-  };
-  await wait(() => !!f.db.prepare('SELECT 1 FROM relay_jobs WHERE id=?').get(run.id));
-  assert.equal(f.db.prepare('SELECT count(*) n FROM pi_tasks WHERE id=?').get(run.id).n, 0);
-  const stored = f.db.prepare('SELECT * FROM relay_jobs WHERE id=?').get(run.id);
-  assert.equal(stored.status, 'queued');
-  assert.equal(stored.device_id, f.device.deviceId);
-  assert.equal(stored.execute, 0);
-  assert.deepEqual(JSON.parse(stored.scheduled).toolAllowlist, ['project_read']);
-  await wait(() => acks.some((a) => a.id === run.id && a.status === 'accepted'));
-  assert.equal((await f.poll()).body.job.id, run.id);
-  await f.req(
-    '/relay/device/workspace/jobs/' + run.id + '/result',
-    { ...f.state, status: 'done' },
-    f.device.token,
-  );
-  await wait(() => acks.some((a) => a.id === run.id && a.status === 'done'));
-  assert.equal(f.db.prepare('SELECT count(*) n FROM relay_jobs WHERE id=?').get(run.id).n, 1);
-  runs.length = 0;
-  await f.req(
-    '/relay/device/workspace/announce',
-    { version: 2, projects: [f.projects[0]], capabilities: ['scheduled_tasks'] },
-    f.device.token,
-  );
   const revoked = { ...run, id: randomUUID(), scheduledAt: 'next-slot' };
-  runs.push(revoked);
-  await wait(() => acks.some((a) => a.id === revoked.id && a.status === 'error' && a.disablePlan));
-  assert.equal(f.db.prepare('SELECT count(*) n FROM relay_jobs WHERE id=?').get(revoked.id).n, 0);
-  assert.equal(f.db.prepare('SELECT count(*) n FROM pi_tasks WHERE id=?').get(revoked.id).n, 0);
+  const acks = [], claims = new Map();
+  let pending = run, online = false, authorized = true;
+  const pump = createPiSchedulePump({
+    interval: 60000,
+    bridge: async (_path, ack) => ack ? (acks.push(ack), { ok: true }) : { runs: [pending] },
+    tasks: {
+      get: () => assert.fail('computer occurrence fell back to server'),
+      add: () => assert.fail('computer occurrence was added to the server queue'),
+    },
+    ownerAllowed: (id) => id === f.owner.user.id,
+    scope: () => null,
+    completed: () => null,
+    computer: async (occurrence) => {
+      assert.deepEqual(occurrence, pending);
+      if (!authorized) throw Object.assign(Error('Project access revoked'), { status: 403 });
+      if (!online) return;
+      if (!claims.has(occurrence.id)) claims.set(occurrence.id, { status: 'queued' });
+      return claims.get(occurrence.id);
+    },
+  });
+  t.after(() => pump.close());
+  await pump.tick();
+  assert.equal(acks.length, 0);
+  online = true;
+  await pump.tick();
+  assert.equal(acks.at(-1).status, 'accepted');
+  claims.set(run.id, { status: 'done', output: 'Synthetic completed occurrence' });
+  await pump.tick();
+  assert.equal(acks.at(-1).status, 'done');
+  assert.equal(claims.size, 1);
+  pending = revoked;
+  authorized = false;
+  await pump.tick();
+  assert.equal(acks.at(-1).status, 'error');
+  assert.equal(acks.at(-1).disablePlan, true);
+  assert.equal(claims.has(revoked.id), false);
+  // Run past the original Work scheduler's tick with application HTTP active.
+  await new Promise((resolve) => setTimeout(resolve, 1150));
+  assert.equal(bridgeCalls, 0);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM relay_jobs WHERE id IN (?,?)').get(run.id, revoked.id).n, 0);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM pi_tasks WHERE id IN (?,?)').get(run.id, revoked.id).n, 0);
 });
+
 test('computer conversations keep project/account bindings, independent lanes, progress and idempotent submissions', async (t) => {
   const f = await fixture(t),
-    a = f.submit(),
-    b = f.submit(),
-    c = f.submit(a.conversationId, 'next', { deliveryPreference: 'queue' });
-  for (const p of [a, b, c])
-    assert.equal((await f.req('/relay/submissions', p, f.owner.token)).status, 202);
+    a = f.submit(undefined, 'lane A', { deliveryPreference: 'queue' }),
+    b = f.submit(undefined, 'lane B', { deliveryPreference: 'queue' }),
+    c = f.submit(a.conversationId, 'old ordinary next', { deliveryPreference: 'queue' });
+  for (const p of [a, b]) await f.admitDelegation(p);
+  assert.equal((await f.req('/relay/submissions', c, f.owner.token)).status, 410);
   assert.equal((await f.req('/relay/submissions', a, f.owner.token)).status, 200);
   assert.equal(
     (await f.req('/relay/submissions', { ...a, input: 'changed' }, f.owner.token)).status,
@@ -562,13 +401,16 @@ test('computer conversations keep project/account bindings, independent lanes, p
     { ...f.state, revision: 3, output: 'final', status: 'done' },
     f.device.token,
   );
-  assert.equal((await f.poll()).body.job.id, c.id);
+  assert.equal((await f.req('/relay/submissions', c, f.owner.token)).status, 410);
+  const next = f.submit(undefined, 'new authorized lane', { deliveryPreference: 'queue' });
+  await f.admitDelegation(next);
+  assert.equal((await f.poll()).body.job.id, next.id);
   const history = (
     await f.req('/relay/conversations/' + a.conversationId, undefined, f.owner.token)
   ).body;
   assert.deepEqual(
     history.jobs.map((j) => j.id),
-    [a.id, c.id],
+    [a.id],
   );
   assert.equal(history.jobs[0].output, 'final');
   assert.equal(
@@ -596,17 +438,22 @@ test('computer conversations keep project/account bindings, independent lanes, p
     403,
   );
 });
-test('steering is delivered once before completion and revoked or disconnected tasks cannot revive', async (t) => {
+test('relay confirms only previously sent steering and never revives revoked or disconnected work', async (t) => {
   const f = await fixture(t),
-    p = f.submit();
-  await f.req('/relay/submissions', p, f.owner.token);
+    p = f.submit(undefined, 'delegated conversation', { deliveryPreference: 'queue' });
+  await f.admitDelegation(p);
   await f.poll();
-  const addition = f.submit(p.conversationId, 'supplement');
-  const a = await f.req('/relay/submissions', addition, f.owner.token);
-  assert.equal(a.body.job.parentId, p.id);
+  const addition = f.submit(p.conversationId, 'Previously sent supplement');
+  const unsent = f.submit(p.conversationId, 'Never sent supplement');
+  f.saveLegacyJob(addition, 'delivering', { parentId: p.id, sent: true });
+  f.saveLegacyJob(unsent, 'delivering', { parentId: p.id });
+  const controlPath = `/relay/device/workspace/jobs/${p.id}/control`;
+  assert.equal((await f.req(controlPath, { id: unsent.id, status: 'applied' }, f.device.token)).status, 409);
   const heartbeat = () => f.req('/relay/device/heartbeat', { jobId: p.id }, f.device.token);
-  assert.deepEqual((await heartbeat()).body.controls, [{ id: addition.id, input: addition.input }]);
   assert.deepEqual((await heartbeat()).body.controls, []);
+  assert.deepEqual((await heartbeat()).body.controls, []);
+  assert.equal((await f.req('/relay/jobs/' + unsent.id, undefined, f.owner.token)).body.job.status, 'interrupted');
+  assert.equal(f.db.prepare('SELECT delivery_sent FROM relay_jobs WHERE id=?').get(unsent.id).delivery_sent, 0);
   await f.req(
     `/relay/device/workspace/jobs/${p.id}/control`,
     { id: addition.id, status: 'applied' },
@@ -630,8 +477,8 @@ test('steering is delivered once before completion and revoked or disconnected t
     (await f.req('/relay/jobs/' + addition.id, undefined, f.owner.token)).body.job.status,
     'done',
   );
-  const unknown = f.submit();
-  await f.req('/relay/submissions', unknown, f.owner.token);
+  const unknown = f.submit(undefined, 'Unknown delegation', { deliveryPreference: 'queue' });
+  await f.admitDelegation(unknown);
   await f.poll();
   f.tick(46000);
   assert.equal(
@@ -655,10 +502,10 @@ test('steering is delivered once before completion and revoked or disconnected t
         f.owner.token,
       )
     ).status,
-    409,
+    410,
   );
-  const running = f.submit();
-  await f.req('/relay/submissions', running, f.owner.token);
+  const running = f.submit(undefined, 'Revoked delegation', { deliveryPreference: 'queue' });
+  await f.admitDelegation(running);
   await f.poll();
   f.projects.splice(0, 1);
   await f.announce();
@@ -678,6 +525,27 @@ test('computer PTY transport requires local execution, preserves cursors and nev
   assert.equal((await f.req('/relay/terminals', open, f.owner.token)).status, 202);
   assert.equal((await f.req('/relay/terminals', open, f.owner.token)).status, 200);
   assert.equal((await f.req('/relay/terminals/' + id, undefined, f.other.token)).status, 404);
+  async function admitDelegation(job) {
+    assert.equal(job.deliveryPreference, 'queue');
+    const ordinary = await req('/relay/submissions', job, owner.token);
+    assert.equal(ordinary.status, 410, JSON.stringify(ordinary));
+    seedRelayDelegation(app.store.db, owner.user.id, job, new Date(time).toISOString());
+    const accepted = await req('/relay/submissions', job, owner.token);
+    assert.equal(accepted.status, 202, JSON.stringify(accepted));
+    return accepted;
+  }
+  function saveLegacyJob(job, status, { state = {}, parentId = null, sent = false, output = '' } = {}) {
+    const at = new Date(time).toISOString();
+    const db = app.store.db;
+    db.prepare(`INSERT OR IGNORE INTO relay_conversations (id, owner, device_id, project_id, title, created_at, updated_at)
+      VALUES(?,?,?,?,?,?,?)`).run(job.conversationId, owner.user.id, job.deviceId, job.projectId, job.input, at, at);
+    db.prepare(`INSERT INTO relay_jobs(id,owner,device_id,project_id,conversation_id,input,access,execute,status,state,
+      submission,parent_id,delivery_sent,output,attachments,thinking_level,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(job.id, owner.user.id, job.deviceId, job.projectId, job.conversationId, job.input, job.access,
+        Number(job.execute), status, JSON.stringify(state), JSON.stringify(job), parentId, Number(sent), output,
+        JSON.stringify(job.attachments || []), job.thinkingLevel || 'off', at, at);
+  }
   const poll = () => f.req('/relay/device/workspace/poll?batch=1', undefined, f.device.token);
   assert.equal((await poll()).body.operations[0].kind, 'terminal_open');
   assert.deepEqual((await poll()).body.operations, []);
@@ -822,9 +690,12 @@ test('older computer conversations remain paginated, versioned and isolated with
     101,
   );
   assert.equal((await f.req(base + '&before=' + first.next, undefined, f.other.token)).status, 404);
-  const selected = second.conversations[0],
-    p = f.submit(selected.id, 'version check');
-  await f.req('/relay/submissions', p, f.owner.token);
+  const selected = second.conversations[0];
+  const replay = f.submit(selected.id, 'old history may not execute');
+  assert.equal((await f.req('/relay/submissions', replay, f.owner.token)).status, 410);
+  assert.equal((await f.req('/relay/conversations/' + selected.id, undefined, f.owner.token)).body.conversation.version, selected.version);
+  const p = f.submit(undefined, 'version check', { deliveryPreference: 'queue' });
+  await f.admitDelegation(p);
   await f.poll();
   const before = (await f.req('/relay/conversations/' + p.conversationId, undefined, f.owner.token))
     .body.conversation.version;
@@ -841,8 +712,8 @@ test('older computer conversations remain paginated, versioned and isolated with
 
 test('computer conversation menus preserve bindings, guard active deletion and tombstone old submissions and uploads', async (t) => {
   const f = await fixture(t),
-    p = f.submit(undefined, 'menu history');
-  assert.equal((await f.req('/relay/submissions', p, f.owner.token)).status, 202);
+    p = f.submit(undefined, 'menu history', { deliveryPreference: 'queue' });
+  await f.admitDelegation(p);
   const path = '/relay/conversations/' + p.conversationId;
   for (const method of ['GET', 'PATCH', 'DELETE'])
     assert.equal(
@@ -924,105 +795,102 @@ test('computer conversation menus preserve bindings, guard active deletion and t
   );
 });
 
-test('computer inputs require advertised support, account ownership and a running device lease; legacy receipts are not replayed', async (t) => {
+test('legacy computer input bytes stay readable to the owner and leased dedicated tasks, while ordinary Pi attachment submission stays retired', async (t) => {
   const f = await fixture(t),
-    p = f.submit(undefined, 'read attachment', { thinkingLevel: 'high' });
-  assert.equal((await f.req('/relay/submissions', p, f.owner.token)).status, 409);
-  await f.req(
-    '/relay/device/workspace/announce',
-    { version: 2, projects: f.projects, capabilities: ['chat_inputs', 'thinking_levels'] },
-    f.device.token,
-  );
-  const upload = await fetch(
-    f.base + `/pi/conversations/${p.conversationId}/files?name=input.txt`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + f.owner.token,
-        'Content-Type': 'application/octet-stream',
-      },
-      body: 'computer input sentinel',
-    },
-  );
-  const file = (await upload.json()).file;
+    p = f.submit(undefined, 'read attachment', { thinkingLevel: 'high', deliveryPreference: 'queue' });
+  assert.equal((await f.req('/relay/submissions', p, f.owner.token)).status, 410);
+  await f.req('/relay/device/workspace/announce', {
+    version: 2, projects: f.projects, capabilities: ['chat_inputs', 'thinking_levels'],
+  }, f.device.token);
+  const filePath = `/pi/conversations/${p.conversationId}/files`;
+  const upload = await fetch(f.base + filePath + '?name=input.txt', {
+    method: 'POST', headers: {
+      Authorization: 'Bearer ' + f.owner.token, 'Content-Type': 'application/octet-stream',
+    }, body: 'computer input sentinel',
+  });
   assert.equal(upload.status, 201);
+  const { file } = await upload.json();
   p.attachments = [file.id];
   assert.equal((await f.req('/relay/submissions', p, f.other.token)).status, 404);
-  assert.equal(
-    (await f.req('/relay/submissions', { ...p, attachments: [randomUUID()] }, f.owner.token))
-      .status,
-    404,
-  );
-  assert.equal((await f.req('/relay/submissions', p, f.owner.token)).status, 202);
+  assert.equal((await f.req('/relay/submissions', { ...p, attachments: [randomUUID()] }, f.owner.token)).status, 404);
+  assert.equal((await f.req('/relay/submissions', p, f.owner.token)).status, 410);
+  f.saveLegacyJob(p, 'queued');
   const inputs = '/relay/device/workspace/jobs/' + p.id + '/inputs';
+  assert.equal((await f.req(inputs, undefined, f.device.token)).status, 410);
+  seedRelayDelegation(f.db, f.owner.user.id, p);
   assert.equal((await f.req(inputs, undefined, f.device.token)).status, 403);
   const job = (await f.poll()).body.job;
   assert.equal(job.thinkingLevel, 'high');
   assert.equal(job.attachments[0].id, file.id);
   assert.equal((await f.req(inputs, undefined, f.owner.token)).status, 401);
   assert.equal((await f.req(inputs, undefined, f.device.token)).body.files[0].id, file.id);
-  const discovered = await f.req(
-    '/relay/device/workspace/jobs/' + p.id + '/app-functions',
-    { action: 'invoke', name: 'assistant.attachments', input: {}, callId: 'current-inputs' },
-    f.device.token,
-  );
-  assert.equal(discovered.status, 200);
-  assert.equal(discovered.body.result.files[0].id, file.id);
-  assert.ok(discovered.body.result.files.every((f) => !('path' in f)));
   const bytes = await fetch(f.base + inputs + '/' + file.id, {
     headers: { Authorization: 'Bearer ' + f.device.token },
   });
   assert.equal(bytes.status, 200);
   assert.equal(await bytes.text(), 'computer input sentinel');
-  assert.equal(
-    (
-      await f.req(
-        `/pi/conversations/${p.conversationId}/files/${file.id}`,
-        undefined,
-        f.owner.token,
-        'DELETE',
-      )
-    ).status,
-    409,
-  );
+  const foreign = await fetch(f.base + filePath + '/' + file.id, {
+    headers: { Authorization: 'Bearer ' + f.other.token },
+  });
+  assert.equal(foreign.status, 404);
+  assert.equal((await f.req(filePath + '/' + file.id, undefined, f.owner.token, 'DELETE')).status, 410);
   await f.req('/relay/jobs/' + p.id + '/cancel', {}, f.owner.token);
   assert.equal((await f.req(inputs, undefined, f.device.token)).status, 403);
-  const old = f.submit(undefined, 'legacy receipt');
-  await f.req('/relay/submissions', old, f.owner.token);
-  const stored = JSON.parse(
-    f.db.prepare('SELECT submission FROM relay_jobs WHERE id=?').get(old.id).submission,
-  );
-  delete stored.attachments;
-  delete stored.thinkingLevel;
-  f.db.prepare('UPDATE relay_jobs SET submission=? WHERE id=?').run(JSON.stringify(stored), old.id);
-  const receipt = await f.req(
-    '/relay/submissions',
-    { ...old, thinkingLevel: 'high' },
-    f.owner.token,
-  );
+  const old = f.submit(undefined, 'legacy receipt', { deliveryPreference: 'queue' });
+  f.saveLegacyJob(old, 'done');
+  const receipt = await f.req('/relay/submissions', { ...old, thinkingLevel: 'high' }, f.owner.token);
   assert.equal(receipt.status, 200);
   assert.equal(receipt.body.job.thinkingLevel, 'off');
   assert.equal(f.db.prepare('SELECT count(*) n FROM relay_jobs WHERE id=?').get(old.id).n, 1);
 });
 
 test('computer app functions reuse scoped menus, freeze delete previews and execute confirmed deletion once', async (t) => {
-  const f = await fixture(t),
-    history = f.submit();
-  await f.req('/relay/submissions', history, f.owner.token);
+  const dph = workDph();
+  const f = await fixture(t, { dshRemote: dph.config });
+  const history = f.submit(undefined, 'Dedicated saved history', { deliveryPreference: 'queue' });
+  await f.admitDelegation(history);
   await f.poll();
-  await f.req(
-    '/relay/device/workspace/jobs/' + history.id + '/result',
-    { ...f.state, status: 'done' },
-    f.device.token,
-  );
-  const current = f.submit();
-  await f.req('/relay/submissions', current, f.owner.token);
-  await f.poll();
-  const path = '/relay/device/workspace/jobs/' + current.id + '/app-functions';
+  await f.req('/relay/device/workspace/jobs/' + history.id + '/result', { ...f.state, status: 'done' }, f.device.token);
+  const ordinary = f.submit(undefined, 'Read-only ordinary history');
+  f.saveLegacyJob(ordinary, 'done');
+  const reusedHistory = await f.req('/superagent/computer/tasks', {
+    id: ordinary.conversationId, deviceId: ordinary.deviceId, projectId: ordinary.projectId,
+    title: 'Attempted conversion of ordinary history', input: 'Synthetic read', access: 'read',
+  }, f.owner.token);
+  assert.equal(reusedHistory.status, 409, JSON.stringify(reusedHistory));
+  const staleBinding = f.submit(ordinary.conversationId, 'An old prepared grant', { deliveryPreference: 'queue' });
+  seedRelayDelegation(f.db, f.owner.user.id, staleBinding);
+  assert.equal((await f.req('/relay/submissions', staleBinding, f.owner.token)).status, 409);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM relay_jobs WHERE conversation_id=?')
+    .get(ordinary.conversationId).n, 1);
+  const current = await dph.open(f.req, f.owner.token);
+  const requestId = randomUUID();
+  await dph.begin(f.req, f.owner.token, current, requestId, 'manage saved histories');
   let n = 0;
-  const invoke = async (name, input = {}) =>
-    (await f.req(path, { action: 'invoke', name, input, callId: 'menu-' + ++n }, f.device.token))
-      .body;
+  const invoke = async (name, input = {}) => (await dph.call(f.req, requestId, {
+    action: 'invoke', name, input, callId: 'menu-' + ++n,
+  })).body;
+  const blocked = await dph.call(f.req, requestId, {
+    action: 'invoke', name: 'computer.conversation_delete',
+    input: { conversationId: ordinary.conversationId }, callId: 'read-only-delete',
+  });
+  assert.equal(blocked.status, 410, JSON.stringify(blocked));
+  assert.match(blocked.body.error, /DPH/);
+  assert.equal(blocked.body.preview, undefined);
+  assert.equal((await f.req('/relay/conversations/' + ordinary.conversationId, undefined, f.owner.token)).status, 200);
+  assert.equal((await f.req('/relay/conversations/' + ordinary.conversationId, undefined, f.owner.token, 'DELETE')).status, blocked.status);
+  assert.equal(f.db.prepare("SELECT count(*) n FROM app_function_calls WHERE owner=? AND name=? AND state='prepared'")
+    .get(f.owner.user.id, 'computer.conversation_delete').n, 0);
+  const active = f.submit(undefined, 'Still busy', { deliveryPreference: 'queue' });
+  await f.admitDelegation(active);
+  const busy = await dph.call(f.req, requestId, {
+    action: 'invoke', name: 'computer.conversation_delete',
+    input: { conversationId: active.conversationId }, callId: 'busy-delete',
+  });
+  assert.equal(busy.status, 409);
+  assert.match(busy.body.error, /排队/);
+  assert.equal(busy.body.preview, undefined);
+  assert.equal((await f.req('/relay/conversations/' + active.conversationId, undefined, f.owner.token, 'DELETE')).status, busy.status);
   const devices = await invoke('computer.devices');
   assert.equal(devices.result.devices[0].id, f.device.deviceId);
   const update = await invoke('computer.conversation_update', {
@@ -1078,8 +946,8 @@ test('computer app functions reuse scoped menus, freeze delete previews and exec
 
 test('computer questions persist and bind replies to one owner/job, reject stale choices, and preserve acknowledgement across progress', async (t) => {
   const f = await fixture(t),
-    p = f.submit(undefined, 'ASK_USER');
-  await f.req('/relay/submissions', p, f.owner.token);
+    p = f.submit(undefined, 'ASK_USER', { deliveryPreference: 'queue' });
+  await f.admitDelegation(p);
   await f.poll();
   const ui = {
     id: randomUUID(),

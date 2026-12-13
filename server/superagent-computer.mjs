@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { fail } from './accounts.mjs';
+import { createComputerContinuationLinks } from './work-computer-continuations.mjs';
 import { createProjectLabels } from './project-labels.mjs';
 import { parseComputerAuthorization } from '../shared/computer-authorization.mjs';
 
@@ -58,6 +59,18 @@ export function createSuperAgentComputer(db, { ledger, relay, actorFor, now = Da
   const byJob = db.prepare('SELECT * FROM superagent_computer_tasks WHERE job_id=?');
   const jobFor = db.prepare('SELECT * FROM relay_jobs WHERE owner=? AND id=?');
   const grantFor = db.prepare('SELECT * FROM superagent_computer_grants WHERE owner=? AND id=?');
+  const continuation = createComputerContinuationLinks(db);
+  const withInput = (binding) => ({
+    ...binding, task_input: ledger.get(binding.owner, binding.task_id)?.input,
+  });
+  const latestJob = (binding) => continuation(withInput(binding));
+  function bindingForJob(job) {
+    const root = byJob.get(job.id);
+    if (root) return root;
+    if (!job.resumed) return null;
+    const binding = byTask.get(job.owner, job.conversation_id);
+    return binding && continuation(withInput(binding), job.id) ? binding : null;
+  }
   const inflight = new Map();
 
   function targets(owner) {
@@ -115,7 +128,7 @@ export function createSuperAgentComputer(db, { ledger, relay, actorFor, now = Da
       .find((grant) => validGrant(binding, grant));
   }
   function scopeFor(job) {
-    const binding = byJob.get(job.id);
+    const binding = bindingForJob(job);
     if (!binding) return null;
     if (!binding.grant_id) return { grantId: null, expiresAt: null, scope: 'read', revoked: false, active: false, expired: false, backgroundPlanId: binding.plan_id };
     const grant = grantFor.get(binding.owner, binding.grant_id);
@@ -131,7 +144,7 @@ export function createSuperAgentComputer(db, { ledger, relay, actorFor, now = Da
     };
   }
   function allowedJob(job) {
-    const binding = byJob.get(job.id);
+    const binding = bindingForJob(job);
     if (!binding) return;
     target(binding.owner, binding);
     if (
@@ -158,7 +171,7 @@ export function createSuperAgentComputer(db, { ledger, relay, actorFor, now = Da
   function sync(binding) {
     const current = ledger.get(binding.owner, binding.task_id);
     if (!active.has(current?.status)) return current;
-    const job = jobFor.get(binding.owner, binding.job_id);
+    const job = latestJob(binding);
     if (!job) {
       if (binding.state === 'dispatching' && !inflight.has(binding.owner + ':' + binding.task_id))
         return report(binding.owner, binding.task_id, 'unknown', {
@@ -203,7 +216,7 @@ export function createSuperAgentComputer(db, { ledger, relay, actorFor, now = Da
     const binding = byTask.get(owner, id);
     if (!binding) return {};
     const current = ledger.get(owner, id);
-    const job = jobFor.get(owner, binding.job_id);
+    const job = latestJob(binding);
     return {
       origin: 'computer',
       deviceId: binding.device_id,
@@ -300,6 +313,10 @@ export function createSuperAgentComputer(db, { ledger, relay, actorFor, now = Da
       return { ...sync(known), ...describe(owner, data.id) };
     }
     if (ledger.get(owner, data.id)) throw fail(409, '任务编号已用于其他委派。');
+    if (db.prepare(
+      'SELECT 1 FROM relay_conversations WHERE id=? UNION ALL SELECT 1 FROM relay_closed_conversations WHERE id=? LIMIT 1',
+    ).get(data.id, data.id))
+      throw fail(409, '此编号已用于电脑历史，请新建独立委派。');
     const binding = {
       owner,
       task_id: data.id,
@@ -465,7 +482,8 @@ export function createSuperAgentComputer(db, { ledger, relay, actorFor, now = Da
       const task = ledger.get(owner, id);
       if (!binding || !task) throw fail(404, '电脑委派不存在。');
       if (task.revision !== revision) throw fail(409, '任务状态已更新，请重新读取。');
-      if (jobFor.get(owner, binding.job_id)) relay.cancelJob(owner, binding.job_id);
+      const job = latestJob(binding);
+      if (job) relay.cancelJob(owner, job.id);
       return report(owner, id, 'cancelled', { attention: '', report: '已请求停止电脑任务。' });
     },
     owns: (owner, id) => !!byTask.get(owner, id),

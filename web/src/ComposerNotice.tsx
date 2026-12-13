@@ -7,6 +7,7 @@ export type ComposerPrefillSource = 'share' | 'selection' | 'link';
 export type ComposerPrefill = {
   id: string;
   owner: string;
+  server: string;
   source: ComposerPrefillSource;
   text: string;
   truncated: boolean;
@@ -22,15 +23,17 @@ const notices: Record<ComposerPrefillSource, string> = {
 export function ComposerNotice({
   notice,
   clear,
+  engine,
 }: {
   notice: ComposerNoticeState;
   clear: () => void;
+  engine?: 'dph';
 }) {
   return (
     <div className="composer-notice" role="status" aria-live="polite">
       <Info size={16} className="composer-notice-icon" aria-hidden="true" />
       <div className="composer-notice-copy">
-        <p>{notices[notice.source]}</p>
+        <p>{engine === 'dph' ? '文字已带入草稿。确认内容后，发送到所选 DPH 工作区。' : notices[notice.source]}</p>
         {notice.truncated && (
           <p className="composer-notice-more">内容较长，只带入了前 {appDraftTextLimit} 字。</p>
         )}

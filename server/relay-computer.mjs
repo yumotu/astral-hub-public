@@ -1,5 +1,11 @@
 import { z } from 'zod';
 import { personalAppTools, personalScheduledTools } from './personal-app-tools.mjs';
+import { rejectPiWork } from './work-execution-policy.mjs';
+import {
+  createComputerContinuationLinks,
+  queueComputerContinuation,
+  sameComputerContinuationSettings,
+} from './work-computer-continuations.mjs';
 import { fail } from './accounts.mjs';
 import { createRelayArtifacts } from './relay-artifacts.mjs';
 import { longGoalControl } from '../deploy/pi/long-goal-command.mjs';
@@ -249,34 +255,77 @@ export function createRelayComputer(
         .prepare(`SELECT ${aggregates} FROM relay_jobs WHERE owner=? AND conversation_id=?`)
         .get(owner, id),
     );
+  const resolveContinuation = createComputerContinuationLinks(db);
+  function delegation(owner, conversation) {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='superagent_computer_tasks'").get())
+      return null;
+    return db.prepare(
+      `SELECT binding.*,task.input AS task_input FROM superagent_computer_tasks binding
+       JOIN superagent_tasks task ON task.owner=binding.owner AND task.id=binding.task_id
+       WHERE binding.owner=? AND binding.task_id=? AND binding.state IN ('dispatching','submitted')`,
+    ).get(owner, conversation);
+  }
+  function admitsPi(owner, job) {
+    const binding = delegation(owner, job.conversationId);
+    if (
+      !binding || binding.job_id !== job.id || binding.device_id !== job.deviceId ||
+      binding.project_id !== job.projectId || binding.access !== job.access ||
+      binding.execute !== Number(job.execute) || binding.task_input !== job.input
+    ) rejectPiWork();
+  }
   function allowed(j) {
     if (!j.project_id) return;
+    const binding = delegation(j.owner, j.conversation_id);
+    if (!binding || !resolveContinuation(binding, j.id)) rejectPiWork();
     authorizeJob?.(j);
     runtimeFor(j.owner, j.device_id, j.project_id, j.conversation_id);
     const p = project(j.device_id, j.project_id);
     if (j.access === 'edit' && !p.allow_write) throw fail(403, '本机已撤销文件修改权限。');
     if (j.execute && !p.allow_execute) throw fail(403, '本机未授权执行命令。');
   }
+  function resumeAdmission(owner, p, internal) {
+    if (!internal.resumeFrom) {
+      admitsPi(owner, p);
+      if (p.attachments.length || p.deliveryPreference !== 'queue' || p.thinkingLevel !== 'off')
+        rejectPiWork();
+      if (db.prepare('SELECT 1 FROM relay_conversations WHERE id=?').get(p.conversationId))
+        throw fail(409, '此编号已用于电脑历史，请新建独立委派。');
+      return null;
+    }
+    const original = db.prepare('SELECT * FROM relay_jobs WHERE id=? AND owner=?')
+      .get(internal.resumeFrom, owner);
+    if (
+      !original ||
+      original.conversation_id !== p.conversationId || original.device_id !== p.deviceId ||
+      original.project_id !== p.projectId || original.access !== p.access ||
+      original.execute !== Number(p.execute) || p.deliveryPreference !== 'queue' ||
+      !sameComputerContinuationSettings(original, {
+        thinking_level: p.thinkingLevel, attachments: JSON.stringify(p.attachments),
+        scheduled: internal.schedule ? JSON.stringify(internal.schedule) : null,
+      })
+    ) throw fail(409, '续接必须沿用原电脑任务的项目及权限。');
+    allowed(original);
+    const continuation = questionContinuation(owner, view(original), internal.reply);
+    if (
+      continuation.id !== p.id || p.input !== internal.reply.value ||
+      JSON.stringify(continuation.resumeQuestion) !== JSON.stringify(internal.resumeQuestion)
+    ) throw fail(409, '问题已变化，请刷新后重新核对。');
+    return { original, continuation };
+  }
   function controls(j) {
     if (!j.project_id || j.status !== 'running') return [];
-    const rows = db
-      .prepare(
-        "SELECT id,input FROM relay_jobs WHERE parent_id=? AND status='delivering' AND delivery_sent=0 ORDER BY created_at,rowid LIMIT 20",
-      )
-      .all(j.id);
-    // Delivery is claimed before responding. Lost acknowledgements never cause an
-    // automatic repeat of a steering message with possible side effects.
-    for (const r of rows) db.prepare('UPDATE relay_jobs SET delivery_sent=1 WHERE id=?').run(r.id);
+    // A cached ordinary supplement must never become new work, even when an
+    // older copy was attached to a conversation with a valid delegation.
+    db.prepare(
+      "UPDATE relay_jobs SET status='interrupted',error=?,updated_at=? WHERE owner=? AND parent_id=? AND status='delivering' AND delivery_sent=0",
+    ).run('普通 Pi 补充已停用，未发送到电脑。', new Date(now()).toISOString(), j.owner, j.id);
     // Replies may be delivered again after a lost heartbeat. The worker consumes
     // each dialog ID once; this cannot repeat a command or steering submission.
     const state = JSON.parse(j.state || '{}');
-    return [
-      ...rows,
-      ...Object.values(state.uiReplies || {}).map((reply) => ({
-        type: 'extension_ui_response',
-        ...reply,
-      })),
-    ];
+    return Object.values(state.uiReplies || {}).map((reply) => ({
+      type: 'extension_ui_response',
+      ...reply,
+    }));
   }
   const artifacts = createRelayArtifacts(db, { chatFiles, job, allowed, ownedDevice, now, limit });
   function settleChildren(id) {
@@ -309,8 +358,33 @@ export function createRelayComputer(
       settleChildren(j.id);
     }
   }
+  function conversationFor(owner, id) {
+    const conversation = db.prepare('SELECT * FROM relay_conversations WHERE id=? AND owner=?')
+      .get(id, owner);
+    if (!conversation) throw fail(404, '电脑对话不存在。');
+    return conversation;
+  }
+
+  function assertHistoryDeletable(owner, conversation) {
+    ownedDevice(conversation.device_id, owner);
+    project(conversation.device_id, conversation.project_id);
+    const id = conversation.id;
+    const binding = delegation(owner, id);
+    const jobs = db.prepare('SELECT * FROM relay_jobs WHERE owner=? AND conversation_id=? ORDER BY rowid')
+      .all(owner, id);
+    if (!binding || jobs[0]?.id !== binding.job_id || !resolveContinuation(binding, binding.job_id))
+      rejectPiWork();
+    unified?.()?.assertNativeDelete(owner, { origin: 'computer', nativeId: id });
+    if (jobs.map(view).some((job) => job.runState.busy || job.runState.state === 'unknown'))
+      throw fail(409, '对话仍有执行中、排队或结果待核对的任务，请先确认任务与停止结果。');
+    if (db.prepare('SELECT 1 FROM pi_turns WHERE owner=? AND conversation_id=?').get(owner, id))
+      throw fail(409, '此编号仍有关联服务器历史，请先分别处理。');
+  }
   return {
     unified: {
+      assertHistoryDeletable(owner, id) {
+        assertHistoryDeletable(owner, conversationFor(owner, uuid.parse(id)));
+      },
       list(actor) {
         return db
           .prepare('SELECT * FROM relay_conversations WHERE owner=? ORDER BY updated_at DESC')
@@ -562,6 +636,7 @@ export function createRelayComputer(
             .parse(await body(req));
           const c = job(d.id, p.id);
           if (c.parent_id !== j.id) throw fail(404, '补充不存在。');
+          if (!c.delivery_sent) throw fail(409, '这条补充未发送到电脑，不能登记为已执行。');
           if (j.status === 'running' && ['delivering', 'accepted', 'applied'].includes(c.status))
             db.prepare('UPDATE relay_jobs SET status=?,error=?,updated_at=? WHERE id=?').run(
               c.status === 'applied' && p.status === 'accepted' ? 'applied' : p.status,
@@ -683,11 +758,12 @@ export function createRelayComputer(
           const resumed = db
             .prepare('SELECT * FROM relay_jobs WHERE id=? AND owner=?')
             .get(next.id, actor.id);
-          if (!resumed) throw fail(409, '续接结果未确认，不能重复执行。');
+          const binding = delegation(actor.id, original.conversation_id);
+          if (!resumed || !binding || !resolveContinuation(binding, next.id))
+            throw fail(409, '续接结果未确认，不能重复执行。');
           json(200, { job: view(resumed) });
           return true;
         }
-        cancel(original.id);
         const input = {
           id: next.id,
           deviceId: original.device_id,
@@ -803,7 +879,7 @@ export function createRelayComputer(
         if (p.attachments.length) chatFiles.selected(actor.id, p.conversationId, p.attachments);
         const signature = JSON.stringify(p),
           old = db.prepare('SELECT * FROM relay_jobs WHERE id=?').get(p.id);
-        if (old) {
+        function receipt(old) {
           if (
             (old.resumed || null) !==
             (internal.resumeQuestion ? JSON.stringify(internal.resumeQuestion) : null)
@@ -831,13 +907,23 @@ export function createRelayComputer(
               canonical(previous.thinkingLevel === undefined ? { ...p, thinkingLevel: 'off' } : p)
           )
             throw fail(409, '请求编号已用于其他内容。');
-          json(200, { job: view(old) });
+          if (internal.resumeFrom) {
+            const resume = resumeAdmission(actor.id, p, internal);
+            const binding = delegation(actor.id, p.conversationId);
+            if (!resume.continuation.reused || !binding || !resolveContinuation(binding, p.id))
+              throw fail(409, '续接结果未确认，不能重复执行。');
+          }
+          return view(old);
+        }
+        if (old) {
+          json(200, { job: receipt(old) });
           return true;
         }
+        resumeAdmission(actor.id, p, internal);
         unified?.()?.assertWritable(
           actor.id,
           { origin: 'computer', nativeId: p.conversationId },
-          internal.schedule ? { switchingStatus: 503 } : undefined,
+          { specializedPi: true },
         );
         unified?.()?.assertProjectSelectable?.(actor, {
           origin: 'computer',
@@ -889,6 +975,7 @@ export function createRelayComputer(
         )
           throw fail(409, '当前对话已有待处理任务，请先核对后再续接。');
         const parent =
+          !internal.resumeFrom &&
           (p.deliveryPreference === 'steer' || longGoalControl(p.input)) && !p.attachments.length
             ? db
                 .prepare(
@@ -913,7 +1000,7 @@ export function createRelayComputer(
         unified?.()?.assertWritable(
           actor.id,
           { origin: 'computer', nativeId: p.conversationId },
-          internal.schedule ? { switchingStatus: 503 } : undefined,
+          { specializedPi: true },
         );
         unified?.()?.assertProjectSelectable?.(actor, {
           origin: 'computer',
@@ -923,77 +1010,83 @@ export function createRelayComputer(
         ownedDevice(p.deviceId, actor.id);
         project(p.deviceId, p.projectId);
         const at = new Date(now()).toISOString();
+        let replay;
         db.exec('BEGIN IMMEDIATE');
         try {
-          bindings.bind(actor.id, 'computer', p.conversationId, runtime);
-          if (internal.resumeFrom) {
-            const original = db
-              .prepare('SELECT * FROM relay_jobs WHERE id=? AND owner=?')
-              .get(internal.resumeFrom, actor.id);
-            const next = questionContinuation(actor.id, view(original), internal.reply);
-            if (
-              next.id !== p.id ||
-              JSON.stringify(next.resumeQuestion) !== JSON.stringify(internal.resumeQuestion)
-            )
-              throw fail(409, '问题已变化，请刷新后重新核对。');
-            const state = JSON.parse(original.state || '{}');
-            state.uiRequests = continuedQuestions(state.uiRequests, internal.reply, next);
-            state.questionContinuation = p.id;
-            state.uiRevision = (state.uiRevision || 0) + 1;
-            db.prepare('UPDATE relay_jobs SET state=?,updated_at=? WHERE id=?').run(
-              JSON.stringify(state),
-              at,
-              original.id,
-            );
-          }
-          if (!conversation)
+          const prior = db.prepare('SELECT * FROM relay_jobs WHERE id=?').get(p.id);
+          if (prior) replay = receipt(prior);
+          else {
+            const resume = resumeAdmission(actor.id, p, internal);
+            if (resume?.continuation.reused) throw fail(409, '续接结果未确认，不能重复执行。');
+            bindings.bind(actor.id, 'computer', p.conversationId, runtime);
+            if (resume) {
+              const { original, continuation: next } = resume;
+              if (db.prepare(
+                "SELECT 1 FROM relay_jobs WHERE owner=? AND conversation_id=? AND parent_id IS NULL AND id<>? AND (status IN ('queued','running') OR (status='interrupted' AND json_extract(state,'$.questionContinuation') IS NULL))",
+              ).get(actor.id, p.conversationId, original.id))
+                throw fail(409, '当前对话已有未决任务，请先核对后再续接。');
+              queueComputerContinuation(db, actor.id, p.conversationId, at);
+              const state = JSON.parse(original.state || '{}');
+              state.uiRequests = continuedQuestions(state.uiRequests, internal.reply, next);
+              state.questionContinuation = p.id;
+              state.uiRevision = (state.uiRevision || 0) + 1;
+              db.prepare('UPDATE relay_jobs SET state=?,updated_at=? WHERE id=?').run(
+                JSON.stringify(state),
+                at,
+                original.id,
+              );
+            }
+            if (!conversation)
+              db.prepare(
+                'INSERT INTO relay_conversations(id,owner,device_id,project_id,title,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
+              ).run(
+                p.conversationId,
+                actor.id,
+                p.deviceId,
+                p.projectId,
+                p.input.slice(0, 40) || '附件对话',
+                at,
+                at,
+              );
             db.prepare(
-              'INSERT INTO relay_conversations(id,owner,device_id,project_id,title,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
+              'INSERT INTO relay_jobs(id,owner,device_id,project_id,conversation_id,parent_id,execute,input,access,status,submission,created_at,updated_at,attachments,thinking_level,scheduled,resumed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
             ).run(
-              p.conversationId,
+              p.id,
               actor.id,
               p.deviceId,
               p.projectId,
-              p.input.slice(0, 40) || '附件对话',
+              p.conversationId,
+              parent?.id || null,
+              Number(p.execute),
+              p.input,
+              p.access,
+              parent ? 'delivering' : 'queued',
+              signature,
               at,
               at,
+              JSON.stringify(p.attachments),
+              p.thinkingLevel,
+              internal.schedule ? JSON.stringify(internal.schedule) : null,
+              internal.resumeQuestion ? JSON.stringify(internal.resumeQuestion) : null,
             );
-          db.prepare(
-            'INSERT INTO relay_jobs(id,owner,device_id,project_id,conversation_id,parent_id,execute,input,access,status,submission,created_at,updated_at,attachments,thinking_level,scheduled,resumed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-          ).run(
-            p.id,
-            actor.id,
-            p.deviceId,
-            p.projectId,
-            p.conversationId,
-            parent?.id || null,
-            Number(p.execute),
-            p.input,
-            p.access,
-            parent ? 'delivering' : 'queued',
-            signature,
-            at,
-            at,
-            JSON.stringify(p.attachments),
-            p.thinkingLevel,
-            internal.schedule ? JSON.stringify(internal.schedule) : null,
-            internal.resumeQuestion ? JSON.stringify(internal.resumeQuestion) : null,
-          );
-          if (handoff.length)
-            db.prepare('UPDATE relay_jobs SET handoff=? WHERE id=?').run(
-              JSON.stringify(handoff),
-              p.id,
+            if (handoff.length)
+              db.prepare('UPDATE relay_jobs SET handoff=? WHERE id=?').run(
+                JSON.stringify(handoff),
+                p.id,
+              );
+            db.prepare('UPDATE relay_conversations SET updated_at=? WHERE id=?').run(
+              at,
+              p.conversationId,
             );
-          db.prepare('UPDATE relay_conversations SET updated_at=? WHERE id=?').run(
-            at,
-            p.conversationId,
-          );
+          }
           db.exec('COMMIT');
         } catch (e) {
           db.exec('ROLLBACK');
           throw e;
         }
-        json(202, { job: view(db.prepare('SELECT * FROM relay_jobs WHERE id=?').get(p.id)) });
+        json(replay ? 200 : 202, {
+          job: replay ?? view(db.prepare('SELECT * FROM relay_jobs WHERE id=?').get(p.id)),
+        });
         return true;
       }
       if (path === '/api/relay/conversations' && req.method === 'GET') {
@@ -1059,13 +1152,9 @@ export function createRelayComputer(
       }
       const conversation = path.match(/^\/api\/relay\/conversations\/([^/]+)$/);
       if (conversation) {
-        const c = db
-          .prepare('SELECT * FROM relay_conversations WHERE id=? AND owner=?')
-          .get(uuid.parse(conversation[1]), actor.id);
-        if (!c) throw fail(404, '电脑对话不存在。');
+        const c = conversationFor(actor.id, uuid.parse(conversation[1]));
         // Saved account history remains readable after the computer is revoked.
-        // Mutations still require the live device and project grants below.
-        if (req.method !== 'GET') {
+        if (req.method === 'PATCH') {
           ownedDevice(c.device_id, actor.id);
           project(c.device_id, c.project_id);
         }
@@ -1130,28 +1219,8 @@ export function createRelayComputer(
           return true;
         }
         if (req.method === 'DELETE') {
-          const manager = unified?.(),
-            ref = { origin: 'computer', nativeId: c.id };
-          const managed = manager?.forNative(actor.id, ref);
-          if (managed && !manager.deleting(actor.id, ref)) {
-            json(200, await manager.remove(actor, managed.id));
-            return true;
-          }
-          manager?.assertNativeDelete(actor.id, ref);
-          if (
-            db
-              .prepare('SELECT * FROM relay_jobs WHERE owner=? AND conversation_id=?')
-              .all(actor.id, c.id)
-              .map(view)
-              .some((j) => j.runState.busy || j.runState.state === 'unknown')
-          )
-            throw fail(409, '对话仍有执行中、排队或结果待核对的任务，请先确认任务与停止结果。');
-          if (
-            db
-              .prepare('SELECT 1 FROM pi_turns WHERE owner=? AND conversation_id=?')
-              .get(actor.id, c.id)
-          )
-            throw fail(409, '此编号仍有关联服务器历史，请先分别处理。');
+          assertHistoryDeletable(actor.id, c);
+          const manager = unified?.(), ref = { origin: 'computer', nativeId: c.id };
           db.exec('BEGIN IMMEDIATE');
           try {
             db.prepare('INSERT INTO relay_closed_conversations VALUES(?,?,?,?,?)').run(

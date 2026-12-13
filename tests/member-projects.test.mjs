@@ -108,7 +108,7 @@ test('username folders cannot claim pre-existing contents or follow changed ance
   await assert.rejects(sandboxArgs(manifest,manifest[0].root,'pwd'),error=>error.code==='ENOENT'||/实际路径/.test(error.message));
 });
 
-test('HTTP project operations use the authenticated member identity, explicit grants and native task scope', async (t) => {
+test('HTTP project operations use authenticated member grants and the scoped temporary Pi executor', async (t) => {
   const { createApp } = await import('../server/index.mjs');
   const { root, registry } = await fixture(t),
     calls = [];
@@ -215,8 +215,9 @@ test('HTTP project operations use the authenticated member identity, explicit gr
   assert.match(own.serverPath, /\/users\/member_a$/);
   assert.equal(
     (await request('/pi/preferences', null, member.token)).body.preferences.defaultProjectId,
-    own.id,
+    null,
   );
+  assert.equal((await request('/assistant/conversations', undefined, member.token)).body.preferences.defaultBackend, 'dsh');
   assert.equal(
     (await request('/pi/projects/workspace/list?path=.', null, member.token)).status,
     403,
@@ -306,27 +307,22 @@ test('HTTP project operations use the authenticated member identity, explicit gr
     ).status,
     403,
   );
-  const id = randomUUID(),
-    conversationId = randomUUID();
-  assert.equal(
-    (
-      await request(
-        '/pi/tasks',
-        {
-          id,
-          conversationId,
-          input: 'Read only my project',
-          projectId: project.id,
-          access: 'read',
-        },
-        member.token,
-      )
-    ).status,
-    202,
-  );
+  const id = randomUUID(), conversationId = randomUUID(), saved = randomUUID();
+  assert.equal((await request('/pi/tasks', {
+    id, conversationId, input: 'Read only my project', projectId: project.id, access: 'read',
+  }, member.token)).status, 410);
+  assert.equal(calls.length, 0);
+  app.store.db.prepare(
+    'INSERT INTO pi_turns(owner,id,conversation_id,input,output,project_id,created_at) VALUES(?,?,?,?,?,?,?)',
+  ).run(member.user.id, randomUUID(), saved, 'Previously saved project text', 'Visible answer', project.id, new Date().toISOString());
+  assert.equal((await request('/pi/assist', {
+    id, conversationId, input: 'Explain saved text', kind: 'selection', source: { origin: 'server', id: saved },
+  }, member.token)).status, 202);
   for (let i = 0; i < 30 && !calls.length; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(calls.length, 1);
   assert.equal(calls[0].canManageSkills, false);
+  assert.equal(calls[0].projectId, undefined);
+  assert.match(calls[0].input, /Previously saved project text/);
   assert.deepEqual(calls[0].projectPrincipal, {
     id: member.user.id,
     username: 'member_a',
