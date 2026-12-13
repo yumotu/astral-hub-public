@@ -116,6 +116,27 @@
   font: inherit;
 }
 .sa-planning-form textarea { resize: vertical; }
+.sa-focus-clock,
+.sa-focus-clock strong {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  color: var(--accent);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.sa-focus-clock { justify-content: space-between; }
+.sa-focus-clock .sa-personal-action,
+.sa-focus-legacy .sa-personal-action { min-height: 40px; }
+.sa-focus-legacy {
+  border-inline-start: 2px solid var(--border);
+  padding-inline-start: 10px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+.sa-focus-legacy p { margin: 0; }
 .sa-agenda-review {
   display: grid;
   min-width: 0;

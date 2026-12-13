@@ -4,6 +4,7 @@ export type Booking = {
   title?: string;
   date?: string;
   time?: string | null;
+  focusMinutes?: number;
   revision?: number;
   archived?: true;
 };
@@ -44,6 +45,10 @@ export function validReceipt(receipt: PlanReceipt | undefined, day: string) {
         typeof item.id === 'string' &&
         item.id.length > 0 &&
         item.id === ids[index] &&
+        (item.focusMinutes === undefined ||
+          (Number.isInteger(item.focusMinutes) &&
+            item.focusMinutes > 0 &&
+            item.focusMinutes <= 999)) &&
         (item.original === undefined ||
           (item.original?.date === day && date(day) && time(item.original.time))) &&
         (item.archived === true ||

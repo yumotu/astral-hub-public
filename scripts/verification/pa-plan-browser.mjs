@@ -230,6 +230,8 @@ async function check(width, height, theme) {
     receiptView = 'only';
     await refreshAgenda();
     await drawer.getByText('下一项已在上方显示。').waitFor();
+    await drawer.getByText('下一项 · 来自本轮', { exact: true }).waitFor();
+    assert.doesNotMatch(await drawer.locator('.pa-agenda-next small').first().innerText(), /来自本轮/);
     assert.equal(await drawer.locator('[data-agenda-id]').count(), count);
     const visibleIds = await drawer
       .locator('[data-agenda-id]')

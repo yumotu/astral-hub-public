@@ -1,6 +1,7 @@
 // npm run build && node scripts/verification/agenda-calendar-export-browser.mjs dist <output-dir>
 // Local Chrome, synthetic account, temporary SQLite. No native calendar access.
 import assert from 'node:assert/strict';
+import { agendaTrigger } from './pa-agenda-entry.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -73,7 +74,7 @@ async function run(width, height, timezoneId) {
       return route.continue();
     });
     await page.goto(app.server);
-    const open = button(page.locator('.pa-conversation'), '日程');
+    const open = await agendaTrigger(page);
     const dialog = page.getByRole('dialog', { name: '日程与待办' });
     const edit = dialog.getByRole('form');
     const toggle = button(edit, '导出日历文件');

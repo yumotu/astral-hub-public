@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { displayNotes, focusMinutes } from './pa-focus-time.mjs';
 
 // Mirrors the account agenda into the phone calendar. These rules are pure: they take the agenda
 // items, the settings and what the phone already holds, and return what to write. Nothing here
@@ -86,14 +87,17 @@ export function agendaCalendarEvents(items, settings, now = new Date()) {
     const allDay = item.data.time === null;
     const begin = allDay ? Date.UTC(year, month - 1, day) : new Date(year, month - 1, day, ...item.data.time.split(':').map(Number)).getTime();
     const notes = settings.includeNotes ? item.data.notes.trim() : '';
+    const duration = focusMinutes(item.data) ?? agendaCalendarEventHours * 60;
     events.set(item.data.id, {
       key: item.data.id,
       title: item.data.title,
       begin,
-      end: begin + (allDay ? dayMs : agendaCalendarEventHours * 3_600_000),
+      end: begin + (allDay ? dayMs : duration * 60_000),
       allDay,
-      notes,
+      notes: settings.includeNotes ? displayNotes(item.data).trim() : '',
       reminderMinutes: settings.reminderMinutes,
+      // Keep the original revision fingerprint. A new display format must not
+      // reinsert a previously deleted event or rewrite a phone on upgrade.
       fingerprint: JSON.stringify([item.data.revision, notes, settings.reminderMinutes]),
     });
   }

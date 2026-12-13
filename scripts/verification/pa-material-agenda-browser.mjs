@@ -1,7 +1,7 @@
 // Real PA and agenda routes, isolated local SQLite and synthetic dates.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromePath, loadChromium, signInContext, startOfflineApp } from './offline-app.mjs';
@@ -180,6 +180,97 @@ async function check(width, height, theme, timezoneId) {
     await drawer.getByRole('button', { name: '重试', exact: true }).click();
     await drawer.getByText('账号近期安排').waitFor();
     assert.equal(writes.length, 1);
+    // Legacy generated suffix, hand-written text containing the same clock,
+    // then a concurrent change made on a second local HTTP connection.
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached' });
+    const memo = '保留 08:15 的旧车票，到 08:15 结束。';
+    const legacy = '星屿专注时段 · 15 分钟\n到 08:15 结束。原事项仍需自行处理。\n' + memo;
+    const focusId = randomUUID();
+    await api('POST', '', {
+      id: focusId,
+      title: '专注 · 木桥集合',
+      kind: 'event',
+      date: tomorrow,
+      time: '08:00',
+      notes: legacy,
+    });
+    const getFocus = async () => (await api('GET')).items.find((i) => i.id === focusId);
+    await open();
+    const focus = drawer.locator('[data-agenda-id="' + focusId + '"]');
+    await focus.getByText(/08:00–08:15 · 15 分钟/).waitFor();
+    await focus.click();
+    const form = detail.getByRole('form', { name: '编辑事项' });
+    const click = (name) => detail.getByRole('button', { name, exact: true }).click();
+    const time = form.locator('input[type=time]');
+    const note = form.getByRole('textbox', { name: '备注', exact: true });
+    const clock = form.locator('.sa-focus-clock strong');
+    await clock.waitFor();
+    await page.waitForFunction(() => {
+      const node = document.querySelector('dialog[open] .sa-focus-clock strong');
+      if (!node) return false;
+      const { left, right, top, bottom } = node.getBoundingClientRect();
+      return [top + 1, bottom - 1].every((y) =>
+        node.contains(document.elementFromPoint((left + right) / 2, y)),
+      );
+    });
+    await shot('focus-open');
+    assert.equal(await note.inputValue(), memo);
+    await time.fill('17:45');
+    await form.getByText('17:45–18:00 · 15 分钟', { exact: true }).waitFor();
+    await form.getByText(/旧备注写着到 08:15/).waitFor();
+    await shot('focus-edited');
+    await click('撤去定时');
+    await form.getByText('未定时 · 15 分钟', { exact: true }).waitFor();
+    await click('恢复定时');
+    assert.equal(await time.inputValue(), '17:45');
+    await time.fill('23:55');
+    await form.getByText('23:55–次日 00:10 · 15 分钟', { exact: true }).waitFor();
+    await click('移除旧结束时间');
+    await click('撤销移除');
+    await click('移除旧结束时间');
+    assert.equal(await note.inputValue(), memo);
+    assert.equal((await getFocus()).notes, legacy);
+    assert.equal(writes.length, 1, 'no implicit edits');
+    await shot('focus-midnight');
+    await api('PATCH', '/' + focusId, { revision: 1, notes: legacy + '\n另一端的补充' });
+    const conflict = page.waitForResponse(
+      (r) => r.request().method() === 'PATCH' && r.url().endsWith(focusId),
+    );
+    await click('保存');
+    assert.equal((await conflict).status(), 409);
+    await click('重新读取');
+    await click('保留我的修改');
+    assert.equal(await note.inputValue(), memo + '\n另一端的补充');
+    assert.equal(await time.inputValue(), '23:55');
+    await click('保存');
+    await form.waitFor({ state: 'detached' });
+    const current = await getFocus();
+    assert.equal(
+      current.notes,
+      legacy.replace('到 08:15 结束。原事项', '原事项') + '\n另一端的补充',
+    );
+    assert.equal(current.revision, 3);
+    assert.equal(current.time, '23:55');
+    assert.equal(current.id, focusId);
+    await click('关闭详情');
+    await focus.getByText(/23:55–次日 00:10 · 15 分钟/).waitFor();
+    await shot('focus-drawer');
+    await focus.click();
+    await click('导出日历文件');
+    await form.getByText(/保留本地开始时间和 15 分钟时长/).waitFor();
+    await form.getByRole('checkbox', { name: '包含备注' }).check();
+    const file = page.waitForEvent('download');
+    await click('下载 .ics');
+    const data = (await readFile(await (await file).path(), 'utf8')).replaceAll('\r\n ', '');
+    assert.match(data, /T235500\r\nDURATION:PT15M\r\n/);
+    assert.doesNotMatch(data, /到 08:15 结束。原事项/);
+    assert.ok(data.includes(memo + '\\n另一端的补充'));
+    assert.deepEqual(writes.slice(1), [
+      ['PATCH', '/api/superagent/agenda/' + focusId],
+      ['PATCH', '/api/superagent/agenda/' + focusId],
+    ]);
+    await shot('focus-export');
     assert.deepEqual(errors, []);
     results.push({
       width,
@@ -191,6 +282,7 @@ async function check(width, height, theme, timezoneId) {
       midnight: true,
       localMinute: true,
       staleTarget: true,
+      focus: { end: '次日 00:10', conflictPreserved: true, icsDuration: 'PT15M' },
       writes: writes.length,
       errors,
     });

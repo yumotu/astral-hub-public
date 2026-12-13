@@ -3,6 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import type { PaRequest } from './PersonalAgentPage';
 import { agendaWindow, readAgendaItems, type MaterialAgendaItem } from './pa-material-agenda';
 import { PaBookingNote } from './PaBookingNote';
+import { focusRange } from '../../shared/pa-focus-time.mjs';
 import { needsReceiptCheck, type PlanReceipt } from './pa-booking';
 
 type Props = {
@@ -118,11 +119,11 @@ export function PaMaterialAgenda({
     const lead = item === next;
     const booking = receipt?.items.find((i) => i.id === item.id);
     const when = item.date === day ? '今天' : item.date;
+    const range = focusRange(item.time, item.focusMinutes);
     const text = [
       when,
       item.time,
       item.done ? '已完成' : item.kind === 'todo' ? '待办' : item.time ? '开始' : '未定时',
-      lead && pinned && '· 来自本轮',
     ]
       .filter(Boolean)
       .join(' ');
@@ -139,7 +140,15 @@ export function PaMaterialAgenda({
         }}
       >
         <span>
-          <small>{text}</small>
+          <small>
+            {range ? (
+              <>
+                {when} <time>{range}</time>
+              </>
+            ) : (
+              text
+            )}
+          </small>
           <strong>{item.title}</strong>
           {booking && <PaBookingNote booking={booking} current={item} />}
         </span>
@@ -213,7 +222,7 @@ export function PaMaterialAgenda({
           </div>
           {next ? (
             <>
-              <p className="pa-agenda-lead">下一项</p>
+              <p className="pa-agenda-lead">下一项{pinned && ' · 来自本轮'}</p>
               {render(next)}
             </>
           ) : (

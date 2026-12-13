@@ -1,10 +1,11 @@
 import type { AgendaItem } from './SuperAgentAgenda.tsx';
 import { localDay } from './pa-hub.ts';
+import { focusMinutes } from '../../shared/pa-focus-time.mjs';
 
 export type MaterialAgendaItem = Pick<
   AgendaItem,
   'id' | 'date' | 'time' | 'kind' | 'title' | 'done'
-> & { revision?: number };
+> & { revision?: number; focusMinutes?: number };
 
 // Do not let a malformed row masquerade as a missing receipt or an empty day.
 export function readAgendaItems(items: unknown): MaterialAgendaItem[] {
@@ -32,6 +33,7 @@ export function readAgendaItems(items: unknown): MaterialAgendaItem[] {
       throw Error('日程内容不完整');
     seen.add(item.id);
     const { id, title, kind, date, time, done } = item;
+    const duration = focusMinutes(item);
     return {
       id,
       title,
@@ -39,6 +41,7 @@ export function readAgendaItems(items: unknown): MaterialAgendaItem[] {
       date,
       time,
       done,
+      ...(duration ? { focusMinutes: duration } : {}),
       ...(Number.isSafeInteger(item.revision) && item.revision > 0
         ? { revision: item.revision }
         : {}),

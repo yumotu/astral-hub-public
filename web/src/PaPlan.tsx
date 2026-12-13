@@ -15,6 +15,7 @@ import type { Planning, Run, DateAnchor } from './pa-planning';
 import type { PaTimelineItem } from './PersonalAgentPage';
 import { remainingMaterials, sourceLabels } from '../../shared/pa-execution.mjs';
 import { wallTime } from '../../shared/pa-day-planner.mjs';
+import { focusRange } from '../../shared/pa-focus-time.mjs';
 import { budgetChoices, budgetMinutes } from './pa-plan-budget';
 import { PaBookingNote } from './PaBookingNote';
 import './pa-plan.css';
@@ -583,7 +584,7 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onAdjust, onH
                   {i.title}
                   <small>
                     {position && '第 ' + position + ' 项 · '}
-                    {i.date} {i.time ?? '未定时'}
+                    {i.date} <time>{focusRange(i.time, i.focusMinutes) ?? i.time ?? '未定时'}</time>
                   </small>
                   <PaBookingNote booking={i} />
                 </span>

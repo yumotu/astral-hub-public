@@ -1,5 +1,6 @@
 // Run after npm run build. Synthetic account, real loopback API and SQLite, no external services.
 import assert from 'node:assert/strict';
+import { agendaTrigger } from './pa-agenda-entry.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -52,13 +53,14 @@ async function run(width, height) {
     const { item } = await api('POST', { id: randomUUID(), title: '原定的阅读讨论', date, time: '14:00', kind: 'event' });
     await page.goto(app.server);
     const button = (root, name) => root.getByRole('button', { name, exact: true });
-    await button(page.locator('.pa-conversation'), '日程').click();
+    const open = await agendaTrigger(page);
+    await open.click();
     const dialog = page.getByRole('dialog', { name: '日程与待办' });
     const form = dialog.getByRole('form');
     const reopen = async () => {
       await page.keyboard.press('Escape');
       await dialog.waitFor({ state: 'hidden' });
-      await button(page.locator('.pa-conversation'), '日程').click();
+      await open.click();
       await dialog.waitFor();
     };
     const name = form.getByLabel('名称'), notes = form.getByLabel('备注');

@@ -3,6 +3,7 @@
 // Run `npm run build` first: the server serves `dist`.
 // Usage: ASTRAL_PLAYWRIGHT_MODULE=<playwright-core index.js> node scripts/verification/agenda-calendar-browser.mjs [output-dir]
 import assert from 'node:assert/strict';
+import { agendaTrigger } from './pa-agenda-entry.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -252,8 +253,13 @@ try {
   {
     const owner = await account();
     await seed(owner.token);
+    const focusDate = day(1);
+    await add(owner.token, {
+      title: '跨日专注', date: focusDate, time: '23:55',
+      notes: '星屿专注时段 · 15 分钟\n到 08:15 结束。原事项仍需自行处理。\n手写备注',
+    });
     const { context, page, errors } = await phone(owner, { width: 320, theme: 'dark', personal: true });
-    const trigger = page.locator('.pa-conversation').getByRole('button', { name: '日程', exact: true });
+    const trigger = await agendaTrigger(page);
     await trigger.click();
     const agenda = page.getByRole('dialog', { name: '日程与待办' });
     await agenda.waitFor();
@@ -261,18 +267,24 @@ try {
     await fits(page, 'PA agenda');
     assert.equal((await phoneState(page)).events.length, 0);
     await rowButton(page).click();
-    await waitStatus(page, '已同步到手机日历 · 3 项');
-    assert.equal((await phoneState(page)).events.length, 3);
+    await waitStatus(page, '已同步到手机日历 · 4 项');
+    const { events } = await phoneState(page);
+    assert.equal(events.length, 4);
+    const focus = events.find(([, item]) => item.title === '跨日专注')[1];
+    assert.equal(focus.begin, Date.parse(focusDate + 'T23:55:00+08:00'));
+    assert.equal(focus.end - focus.begin, 15 * 60_000);
+    assert.equal(focus.notes, '');
+    assert.doesNotMatch(focus.description, /手写备注|08:15/);
     await page.screenshot({ path: join(output, 'pa-calendar-320-dark.png') });
     await page.keyboard.press('Escape');
     await agenda.waitFor({ state: 'hidden' });
     assert.ok(await trigger.evaluate((node) => document.activeElement === node));
     await trigger.click();
-    await waitStatus(page, '已同步到手机日历 · 3 项');
-    assert.equal((await phoneState(page)).calls.filter((call) => call === 'insert').length, 3);
+    await waitStatus(page, '已同步到手机日历 · 4 项');
+    assert.equal((await phoneState(page)).calls.filter((call) => call === 'insert').length, 4);
     assert.deepEqual(errors, []);
     await context.close();
-    results.push({ width: 320, theme: 'dark', checks: ['pa-entry', 'pa-sync', 'pa-focus', 'pa-reopen-no-duplicate'], errors });
+    results.push({ width: 320, theme: 'dark', checks: ['pa-entry', 'pa-sync', 'pa-focus', 'pa-cross-midnight-15m', 'pa-notes-private', 'pa-reopen-no-duplicate'], errors });
   }
 
   for (const width of [375, 320])

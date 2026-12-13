@@ -1,5 +1,6 @@
 // Run after npm run build. Synthetic account, real loopback API and SQLite, no external services.
 import assert from 'node:assert/strict';
+import { openAgendaGroup } from './pa-agenda-entry.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -81,8 +82,17 @@ async function run(width, height) {
     const dialog = page.getByRole('dialog', { name: '日程与待办' });
     const form = dialog.getByRole('form', { name: '编辑事项' });
     const notes = form.getByRole('textbox', { name: '备注', exact: true });
-    const hub = page.locator('.pa-hub-summary');
-    const openA = () => button(hub, '00:01 · 日程甲').click();
+    const drawer = await openAgendaGroup(page);
+    const openItem = async (item) => {
+      const row = drawer.locator('[data-agenda-id="' + item.id + '"]');
+      await row.waitFor({ state: 'attached' });
+      const collapsed = drawer.locator('.pa-agenda-group:not([open])').filter({
+        has: page.locator('[data-agenda-id="' + item.id + '"]'),
+      });
+      if (await collapsed.count()) await collapsed.locator('summary').click();
+      await row.getByText(item.title, { exact: true }).click();
+    };
+    const openA = () => openItem(a);
     const exportFile = button(form, '导出日历文件');
     const recheck = button(form, '重新读取');
     const adopt = button(form, '采用服务器版本');
@@ -92,13 +102,12 @@ async function run(width, height) {
     };
     const viaB = async () => {
       await close();
-      await button(hub, '00:02 · 日程乙').click();
+      await openItem(b);
       assert.equal(await notes.inputValue(), b.notes);
       await button(form, '取消').click();
       await form.waitFor({ state: 'hidden' });
     };
     const row = button(dialog, '编辑 日程甲');
-    await button(page, '展开今日简报').click();
     await openA();
     await notes.fill('保留甲草稿');
     await viaB();

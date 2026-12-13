@@ -7,6 +7,7 @@ import {
   tomorrow,
   nextStart,
 } from './pa-day-planner.mjs';
+import { focusMinutes, focusNotes } from './pa-focus-time.mjs';
 
 // A retry may refer to a relative phrase uttered days ago. Bind the new
 // preview to the date the user actually saw in the account's calendar.
@@ -98,6 +99,7 @@ export function currentReceipt(run, agenda) {
             date: item.date,
             time: item.time,
             revision: item.revision,
+            focusMinutes: focusMinutes(item),
             ...original,
           }
         : { id, archived: true, ...original };
@@ -287,6 +289,6 @@ function focusEvent(request, local, plan, slot, eventId) {
     title: title.join(''),
     date: request.date,
     time: slot.start,
-    notes: '星屿专注时段 · ' + slot.cost + ' 分钟\n到 ' + slot.end + ' 结束。原事项仍需自行处理。',
+    notes: focusNotes(slot.cost),
   };
 }

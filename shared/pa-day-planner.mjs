@@ -1,3 +1,5 @@
+import { focusMinutes } from './pa-focus-time.mjs';
+
 // Time is expressed as minutes on a local calendar date. No host timezone,
 // language model, implicit clock, account or I/O is part of the solver.
 const pad = (n) => String(n).padStart(2, '0');
@@ -100,11 +102,8 @@ export function calendarData(entries, date) {
         continue;
       }
       const start = minutes(entry.time) + (Date.parse(entry.date) - Date.parse(date)) / 60000;
-      const hint = /^星屿专注时段 · (\d{1,3}) 分钟(?:\n|$)/u.exec(entry.notes ?? '');
-      const { cost, estimated } =
-        hint && Number(hint[1]) > 0
-          ? { cost: Number(hint[1]), estimated: false }
-          : effort(title, 60);
+      const duration = focusMinutes(entry);
+      const { cost, estimated } = duration ? { cost: duration, estimated: false } : effort(title, 60);
       if (start + cost > 0)
         blocks.push({
           id,

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Download, ListTodo, Plus, Search } from 'lucide-react';
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Download, ListTodo, Plus, Search } from 'lucide-react';
+import { displayNotes, focusMemo, focusMinutes, focusRange } from '../../shared/pa-focus-time.mjs';
 import { agendaCalendarText, savedCalendarEvent } from './agenda-calendar-export';
 import { AgendaFind } from './AgendaFind';
 import { api } from './data';
@@ -48,7 +49,46 @@ function monthBounds(month: string) {
   const days = end.getUTCDate();
   return { first: month + '-01', last: month + '-' + days, offset: (first.getUTCDay() + 6) % 7, days, year, number };
 }
+function AgendaNotes({ draft, change, disabled }: {
+  draft: AgendaDraft; change: (next: AgendaDraft) => void; disabled: boolean;
+}) {
+  const previous = useRef(draft.time || draft.original?.time);
+  const clock = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // The title's autofocus alone can leave the range below the month grid.
+    const form = clock.current?.closest('form');
+    if (form?.contains(document.activeElement)) {
+      form.scrollIntoView({ block: 'start', behavior: 'instant' });
+    }
+  }, []);
+  const source = draft.original && focusMemo(draft.original);
+  const memo = source && focusMemo(draft);
+  const range = focusRange(draft.time, focusMinutes(draft));
+  // Reserve space for the full original prefix, so undo never truncates user text.
+  const limit = memo && source ? 2000 - (source.withBody('x').length - 1) : 2000;
+  return <>
+    {range && <div className="sa-focus-clock" ref={clock}>
+      <strong role="status"><Clock3 size={16} aria-hidden />{range}</strong>
+      {(draft.time || previous.current) && <button type="button" className="sa-personal-action" disabled={disabled || !draft.date}
+        onClick={() => {
+          if (draft.time) previous.current = draft.time;
+          change({ ...draft, time: draft.time ? '' : previous.current || '' });
+        }}>{draft.time ? '撤去定时' : '恢复定时'}</button>}
+    </div>}
+    <label>备注<textarea rows={2} maxLength={limit} value={memo?.body ?? draft.notes} disabled={disabled}
+      onChange={event => change({ ...draft, notes: memo ? memo.withBody(event.target.value) : event.target.value })} /></label>
+    {source?.oldEnd && memo && <div className="sa-focus-legacy">
+      <p role="status">{memo.oldEnd ? '旧备注写着到 ' + memo.oldEnd + ' 结束，排期按专注时长计算。' : '保存后移除旧结束时间，保留手写备注。'}</p>
+      <button type="button" className="sa-personal-action" disabled={disabled}
+        onClick={() => change({ ...draft, notes: memo.oldEnd ? memo.withoutEnd : source.withBody(memo.body) })}>
+        {memo.oldEnd ? '移除旧结束时间' : '撤销移除'}
+      </button>
+    </div>}
+  </>;
+}
+
 function CalendarExport({ item }: { item: AgendaItem }) {
+  const duration = item.time && focusMinutes(item);
   const [expanded, setExpanded] = useState(false);
   const [includeNotes, setIncludeNotes] = useState(false);
   const [message, setMessage] = useState('');
@@ -88,7 +128,7 @@ function CalendarExport({ item }: { item: AgendaItem }) {
         setMessage('');
       }}><Download size={15} aria-hidden="true" />导出日历文件</button>
     {expanded && <div className="sa-agenda-review" role="group" aria-label="日历文件范围">
-      <p>导出这条已保存日程的名称和日期{item.time ? '，保留本地开始时间，不设时长' : '，按全天处理'}。不会自动添加到日历。</p>
+      <p>导出这条已保存日程的名称和日期{duration ? '，保留本地开始时间和 ' + duration + ' 分钟时长' : item.time ? '，保留本地开始时间，不设时长' : '，按全天处理'}。不会自动添加到日历。</p>
       {item.notes && <label className="sa-planning-check" style={{ minHeight: 36 }}>
         <input type="checkbox" checked={includeNotes} onChange={event => {
           pending.current = null;
@@ -526,7 +566,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
           }} /></label>
           <label>时间<input type="time" value={draft.time} disabled={busy || uncertain || !draft.date} onChange={event => setDraft({ ...draft, time: event.target.value })} /></label>
         </div>
-        <label>备注<textarea rows={2} maxLength={2000} value={draft.notes} disabled={busy || uncertain} onChange={event => setDraft({ ...draft, notes: event.target.value })} /></label>
+        <AgendaNotes key={draft.id + ':' + draft.revision} draft={draft} change={setDraft} disabled={busy || uncertain} />
         {full && <div className="sa-agenda-review">
           <p role="status">{agendaCapacity.error}暂存草稿后，可先归档一条再继续。</p>
           <button type="button" className="sa-personal-action" disabled={disabled} onClick={parkNewItem}>暂存并整理</button>
@@ -536,7 +576,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
           {review.latest && <>
             <strong>服务器版本 · {review.latest.title}</strong>
             <span>{review.latest.date || '未排期'} {review.latest.time}</span>
-            {review.latest.notes && <p>{review.latest.notes}</p>}
+            {review.latest.notes && <p>{displayNotes(review.latest)}</p>}
           </>}
           <div className="sa-planning-actions">
             {review.latest && <>
@@ -570,8 +610,8 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
             aria-label={(item.done ? '恢复待办 ' : '完成待办 ') + item.title} onClick={() => toggleDone(item)} disabled={disabled || !!draft}>{item.done && <Check size={13} />}</button>}
           <div>
             <strong>{item.title}</strong>
-            <small>{item.kind === 'event' ? '日程' : item.done ? '已完成' : item.date && item.date < today ? '已逾期' : '待办'} · {view === 'todos' && item.date ? item.date + ' ' : ''}{item.time || (item.date ? '未指定时间' : '未排期')}</small>
-            {item.notes && <p>{item.notes}</p>}
+            <small>{item.kind === 'event' ? '日程' : item.done ? '已完成' : item.date && item.date < today ? '已逾期' : '待办'} · {view === 'todos' && item.date ? item.date + ' ' : ''}{focusRange(item.time, focusMinutes(item)) || item.time || (item.date ? '未指定时间' : '未排期')}</small>
+            {item.notes && <p>{focusMemo(item)?.body ?? item.notes}</p>}
             {calendar?.status === 'fallback' && agendaCalendarEvents([item], calendar.settings, new Date()).has(item.id) &&
               <button type="button" className="sa-personal-action sa-calendar-add" disabled={disabled || !!draft || calendarBusy || calendar.manual.includes(item.id)}
                 onClick={() => addViaCalendar(item)}>{calendar.manual.includes(item.id) ? '已在手机日历' : '加到日历'}</button>}

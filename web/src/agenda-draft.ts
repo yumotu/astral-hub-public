@@ -1,4 +1,5 @@
 import type { AgendaItem } from './SuperAgentAgenda';
+import { focusMemo, displayNotes } from '../../shared/pa-focus-time.mjs';
 
 export type AgendaDraft = Pick<AgendaItem, 'id' | 'kind' | 'title' | 'notes' | 'revision'> & {
   date: string;
@@ -98,7 +99,13 @@ export function mergeAgendaDraft(draft: AgendaDraft, latest: AgendaItem): Agenda
   const next = itemDraft(latest);
   const fields = agendaFields(draft);
   if (fields.title !== original.title) next.title = draft.title;
-  if (fields.notes !== original.notes) next.notes = draft.notes;
+  if (fields.notes !== original.notes) {
+    // Clearing the generated end hint is a separate intent from editing the
+    // human memo. Apply that operation to the fresh text on a conflict.
+    const memo = focusMemo(original);
+    next.notes = memo?.oldEnd && draft.notes === memo.withoutEnd
+      ? displayNotes(latest) : draft.notes;
+  }
   if (fields.date !== original.date) next.date = draft.date;
   if (fields.time !== original.time) {
     next.time = draft.time;

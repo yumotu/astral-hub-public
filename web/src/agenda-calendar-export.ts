@@ -1,5 +1,6 @@
 import type { AgendaDraft } from './agenda-draft';
 import type { AgendaItem } from './SuperAgentAgenda';
+import { displayNotes, focusMinutes } from '../../shared/pa-focus-time.mjs';
 
 const encoder = new TextEncoder();
 
@@ -84,8 +85,9 @@ export async function agendaCalendarText(item: AgendaItem, includeNotes = false,
   );
   const stamp = now.toISOString().slice(0, 19).replace(/[-:]/g, '') + 'Z';
   const date = item.date!.replaceAll('-', '');
-  // No time zone or end time is stored. DATE alone spans one calendar day,
-  // while a floating DATE-TIME preserves the entered wall clock time.
+  // Timed focus events have an explicit duration. Ordinary timestamps and
+  // all-day dates retain their existing floating calendar semantics.
+  const duration = item.time && focusMinutes(item);
   const start = item.time
     ? 'DTSTART:' + date + 'T' + item.time.replace(':', '') + '00'
     : 'DTSTART;VALUE=DATE:' + date;
@@ -98,8 +100,9 @@ export async function agendaCalendarText(item: AgendaItem, includeNotes = false,
       'UID:' + uid,
       'DTSTAMP:' + stamp,
       start,
+      ...(duration ? ['DURATION:PT' + duration + 'M'] : []),
       'SUMMARY:' + escapeText(item.title),
-      ...(includeNotes && item.notes ? ['DESCRIPTION:' + escapeText(item.notes)] : []),
+      ...(includeNotes && item.notes ? ['DESCRIPTION:' + escapeText(displayNotes(item))] : []),
       'END:VEVENT',
       'END:VCALENDAR',
     ]
