@@ -34,7 +34,7 @@
 .pa-continue-bar button {
   min-height: 44px;
   border: none;
-  border-radius: 18px;
+  border-radius: var(--radius-xl);
   font: inherit;
   font-weight: 550;
   background: transparent;
@@ -54,7 +54,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: 12px;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--surface-group);
 }
 .pa-quote-list label {
