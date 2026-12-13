@@ -22,6 +22,7 @@ type Plan = {
   unplaced: Candidate[];
 };
 export type FocusItem = { title: string; cost: number };
+export type DateAnchor = { date: string; zone: string };
 export type RequestBody = {
   id: string;
   goal: string;
@@ -29,11 +30,14 @@ export type RequestBody = {
   parentId?: string;
   budget?: number;
   focus?: FocusItem[];
+  anchor?: DateAnchor;
 };
 export type Run = RequestBody & {
   revision: number;
   status: 'running' | 'ready' | 'partial' | 'confirmed' | 'cancelled' | 'stale' | 'interrupted';
   zone: string;
+  calendar?: { today: string; tomorrow: string; todayOpen: boolean; zone: string };
+  staleReason?: 'started' | 'past' | 'zone' | 'ended';
   stage: string;
   createdAt: number;
   model: string;
@@ -139,6 +143,10 @@ export function usePlanning(
       const code = (e as { status?: number }).status;
       if (create && code && code >= 400 && code < 500) {
         attempts.delete(room);
+        if (action.anchor && code === 409 && current?.run) {
+          setState({ ...current, error: describe(e) });
+          return false;
+        }
         setState((old) => (old?.room === room && old.id === id ? current : old));
         throw e;
       }
@@ -199,12 +207,28 @@ export function usePlanning(
       document.removeEventListener('visibilitychange', schedule);
     };
   }, [current, available]);
+  useEffect(() => {
+    if (
+      !available ||
+      current?.busy ||
+      current?.error ||
+      !run ||
+      !['ready', 'stale', 'partial'].includes(run.status)
+    )
+      return;
+    const refresh = () => {
+      if (!document.hidden) void fetchRun(run.id, run);
+    };
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, [current, available]);
   async function begin(
     text: string,
     budget?: number,
     model = false,
     compare = false,
     focus?: FocusItem[],
+    anchor?: DateAnchor,
   ) {
     const previous = attempts.get(room);
     const mode = compare && run ? run.mode : model ? 'model' : 'local';
@@ -220,10 +244,20 @@ export function usePlanning(
       previous.budget === budget &&
       previous.parentId === parentId &&
       JSON.stringify(previous.focus) === JSON.stringify(focus) &&
+      previous.anchor?.date === anchor?.date &&
+      previous.anchor?.zone === anchor?.zone &&
       previous.mode === mode;
     const input = repeat
       ? previous
-      : ({ id: crypto.randomUUID(), goal: text, mode, parentId, budget, focus } as RequestBody);
+      : ({
+          id: crypto.randomUUID(),
+          goal: text,
+          mode,
+          parentId,
+          budget,
+          focus,
+          anchor,
+        } as RequestBody);
     attempts.set(room, input);
     return fetchRun(input.id, undefined, input);
   }

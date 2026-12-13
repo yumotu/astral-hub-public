@@ -1,4 +1,45 @@
-import { calendarData, solveDay, minutes, timeRequest } from './pa-day-planner.mjs';
+import {
+  calendarData,
+  solveDay,
+  minutes,
+  timeRequest,
+  tomorrow,
+  nextStart,
+} from './pa-day-planner.mjs';
+
+// A retry may refer to a relative phrase uttered days ago. Bind the new
+// preview to the date the user actually saw in the account's calendar.
+export function bindPlanDate(request, input, local, zone) {
+  const { anchor } = input;
+  if (!anchor) return request;
+  if (
+    input.parentId ||
+    zone !== anchor.zone ||
+    !(
+      anchor.date === tomorrow(local.date) ||
+      (anchor.date === local.date && nextStart(local) < request.end)
+    )
+  )
+    throw new RangeError('日期或时区已变化，请重新读取原方案。');
+  return { ...request, date: anchor.date };
+}
+
+export function planAtTime(run, local, zone, firstStart) {
+  if (!['ready', 'stale', 'partial', 'interrupted'].includes(run.status)) return run;
+  const calendar = {
+    today: local.date,
+    tomorrow: tomorrow(local.date),
+    zone,
+    todayOpen: nextStart(local) < run.request.end,
+  };
+  const sameDay = run.request.date === local.date;
+  let staleReason;
+  if (run.zone !== zone) staleReason = 'zone';
+  else if (run.request.date < local.date) staleReason = 'past';
+  else if (sameDay && minutes(local.time) >= run.request.end) staleReason = 'ended';
+  else if (sameDay && firstStart && firstStart <= local.time.slice(0, 5)) staleReason = 'started';
+  return staleReason ? { ...run, calendar, status: 'stale', staleReason } : { ...run, calendar };
+}
 
 // Titles are the user's editable labels. Never parse dates/effort from them or
 // send them through ranking. A budget adjustment inherits the exact selection.
@@ -37,8 +78,8 @@ export function planningRequest(input, started, parent) {
   };
 }
 
-// The tool language describes reads and ordering only. Neither model text nor
-// client-provided dates, owners or write payloads can become an agenda command.
+// The tool language describes reads and ordering only. Calendar writes require
+// a separate confirmation bound to the entire reviewed plan.
 export const sourceLabels = Object.freeze({
   agenda: '日程与待办',
   task: '待我确认',

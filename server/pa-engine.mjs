@@ -4,6 +4,8 @@ import { digest, fail } from './accounts.mjs';
 import { briefingLocalParts, isBriefingTimezone } from '../shared/briefing-timing.mjs';
 import {
   planningRequest,
+  bindPlanDate,
+  planAtTime,
   allowedReads,
   calendarBatch,
   candidates,
@@ -22,6 +24,10 @@ const createSchema = z
     goal: z.string().trim().min(1).max(800),
     mode: z.enum(['local', 'model']).default('local'),
     parentId: id.optional(),
+    anchor: z
+      .object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), zone: z.string().min(1).max(100) })
+      .strict()
+      .optional(),
     budget: z.number().int().min(5).max(480).optional(),
     focus: z.array(z.object({ title: z.string(), cost: z.number() }).strict()).optional(),
   })
@@ -131,7 +137,9 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
     };
   }
   function view(actor, run) {
-    const out = summary(run);
+    const current = zone(actor);
+    const local = makeLocal(now(), current);
+    const out = planAtTime(summary(run), local, current, run.firstStart);
     if (out.status === 'confirmed') {
       const active = new Map(agenda.list(actor.id).map((i) => [i.id, i]));
       return {
@@ -156,6 +164,11 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
       throw e;
     }
     const plan = planWithEvidence(run.request, run.started, obs, run.order);
+    // Older persisted plans did not record their first start.
+    if (!run.firstStart && plan.slots.length) {
+      const checked = planAtTime(out, local, current, plan.slots[0].start);
+      if (checked.status === 'stale') return checked;
+    }
     let comparison = null;
     if (run.base) {
       const rows = candidates(obs, run.request);
@@ -228,6 +241,11 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
       request = planningRequest(input, started, parent);
     } catch (e) {
       throw fail(400, e.message);
+    }
+    try {
+      request = bindPlanDate(request, input, started, current);
+    } catch (e) {
+      throw fail(409, e.message);
     }
     if (request.date < started.date) throw changed();
     const allowed = request.focus ? ['agenda'] : allowedReads(goal);
@@ -335,8 +353,9 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
       await yieldToRequests();
       current();
       const verified = revalidate(actor, run);
-      planWithEvidence(run.request, run.started, verified, order);
+      const plan = planWithEvidence(run.request, run.started, verified, order);
       run = save(actor, run, {
+        firstStart: plan.slots[0]?.start,
         status: missing.size || model === 'failed' ? 'partial' : 'ready',
         stage: 'done',
       });
@@ -372,6 +391,7 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
     }
     if (action === 'retry') {
       if (!['partial', 'interrupted'].includes(state)) throw obsolete();
+      if (view(actor, run).status === 'stale') throw changed();
       requireRoom(actor);
       revalidate(actor, run);
       return {
@@ -380,6 +400,7 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
           stage: 'observe',
           attempt: run.attempt + 1,
           started: makeLocal(now(), run.zone),
+          firstStart: undefined,
           expiresAt: now() + 55000,
           failures: [],
           model: run.model === 'failed' ? 'pending' : run.model,
@@ -427,8 +448,13 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
               "SELECT data FROM private_records WHERE owner=? AND deleted=0 ORDER BY json_extract(data,'$.updatedAt') DESC,rowid DESC LIMIT 80",
             )
             .all(ownerKey(actor));
+          const current = zone(actor);
+          const local = makeLocal(now(), current);
           json(200, {
-            runs: rows.map((r) => summary(JSON.parse(r.data))),
+            runs: rows.map((r) => {
+              const run = JSON.parse(r.data);
+              return planAtTime(summary(run), local, current, run.firstStart);
+            }),
             modelAvailable: !!complete,
           });
         }

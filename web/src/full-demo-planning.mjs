@@ -1,6 +1,8 @@
 import { maxActiveItems, agendaCapacity } from '../../shared/agenda-capacity.mjs';
 import {
   planningRequest,
+  bindPlanDate,
+  planAtTime,
   allowedReads,
   summarizeSource,
   planWithEvidence,
@@ -26,8 +28,10 @@ const local = () => {
 
 // One in-memory ledger per demo session, sharing the same agenda as the calendar.
 // Use the production solver, but never perform network I/O or invoke a model.
-export function createDemoPlanning(agenda, collect) {
+export function createDemoPlanning(agenda, collect, clock = local) {
   const runs = new Map();
+  const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const summary = (entry) => planAtTime(entry.run, clock(), zone(), entry.plan.slots[0]?.start);
   function observe(goal, { date, focus }) {
     const entries = focus ? {} : collect();
     return Object.fromEntries(
@@ -43,7 +47,8 @@ export function createDemoPlanning(agenda, collect) {
     );
   }
   function view(entry) {
-    const { run, stamp, plan, comparison } = entry;
+    const { stamp, plan, comparison } = entry;
+    const run = summary(entry);
     if (run.status === 'confirmed') {
       return {
         ...run,
@@ -74,10 +79,7 @@ export function createDemoPlanning(agenda, collect) {
         entry
           ? { run: view(entry) }
           : {
-              runs: [...runs.values()]
-                .reverse()
-                .slice(0, 80)
-                .map((e) => e.run),
+              runs: [...runs.values()].reverse().slice(0, 80).map(summary),
               modelAvailable: false,
             },
       );
@@ -87,7 +89,14 @@ export function createDemoPlanning(agenda, collect) {
       if (!id || typeof goal !== 'string' || !goal.trim() || goal.length > 800)
         return fail(400, '请填写有效目标。');
       if (mode !== 'local') return fail(503, '演示仅支持本地规划。');
-      const signature = JSON.stringify([id, goal, mode, budget, parentId, { focus: body.focus }]);
+      const signature = JSON.stringify([
+        id,
+        goal,
+        mode,
+        budget,
+        parentId,
+        { focus: body.focus, anchor: body.anchor },
+      ]);
       const prior = runs.get(id);
       if (prior)
         return signature === prior.signature
@@ -103,13 +112,18 @@ export function createDemoPlanning(agenda, collect) {
           budget > 480)
       )
         return fail(409, '请核对原方案与时间。');
-      const started = local();
+      const started = clock();
       const title = parent?.run.goal ?? goal;
       let request;
       try {
         request = planningRequest(body, started, parent?.run);
       } catch (e) {
         return fail(400, e.message);
+      }
+      try {
+        request = bindPlanDate(request, body, started, zone());
+      } catch (e) {
+        return fail(409, e.message);
       }
       const sources = observe(title, request);
       const plan = planWithEvidence(request, started, sources);
@@ -125,7 +139,7 @@ export function createDemoPlanning(agenda, collect) {
         revision: 1,
         createdAt: Date.now(),
         updatedAt: Date.now(),
-        zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        zone: zone(),
         sources: Object.fromEntries(
           Object.keys(sources).map((key) => [key, { state: 'ok', reads: 1 }]),
         ),
@@ -154,7 +168,7 @@ export function createDemoPlanning(agenda, collect) {
       if (agenda.size + body.count > maxActiveItems) return reply(agendaCapacity, 409);
       let items;
       try {
-        items = calendarBatch(run.request, local(), plan, () => crypto.randomUUID());
+        items = calendarBatch(run.request, clock(), plan, () => crypto.randomUUID());
       } catch (e) {
         return fail(409, e.message);
       }

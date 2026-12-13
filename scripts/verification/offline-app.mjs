@@ -54,6 +54,7 @@ export async function startOfflineApp({
   tag = 'ui',
   pages = false,
   syntheticCompletion,
+  now,
   seed,
 }) {
   const { createApp } = await import(pathToFileURL(resolve(repoRoot, 'server', 'index.mjs')).href);
@@ -83,6 +84,7 @@ export async function startOfflineApp({
       startInvestmentScheduler: false,
       notifications: { start: false },
       ...fixture.workbenchAppOptions({ dense: false }),
+      ...(now && { now }),
       ...(syntheticCompletion && {
         aiConfig: {
           apiKey: 'local-synthetic-only', model: 'fixture-chat',

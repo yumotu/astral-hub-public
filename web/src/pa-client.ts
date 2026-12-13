@@ -1991,8 +1991,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           engine.current && h(Suspense,{fallback:fallback()},h(PaPlan,{
             key:engine.current.id, engine, pinned, onOpen:openSource, onAgenda:showAgenda,
             onHide: () => { engine.hide(); composer.current?.focus(); },
-            onPlan: (text, budget, model) => void work('规划', async () => {
-              await engine.begin(text, budget, model, false, engine.run?.request.focus);
+            onPlan: (text, budget, model, anchor) => void work('规划', async () => {
+              await engine.begin(text, budget, model, false, engine.run?.request.focus, anchor);
             }),
           })),
           briefRoom === readingScope && h('div', {

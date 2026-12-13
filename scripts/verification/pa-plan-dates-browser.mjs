@@ -1,0 +1,170 @@
+// Calendar time is controlled only in the isolated HTTP server. Leave the browser clock real.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromePath, loadChromium, signInContext, startOfflineApp } from './offline-app.mjs';
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const distDir = resolve(process.argv[2] || 'dist');
+const out = resolve(process.argv[3] || 'out/pa-plan-dates');
+await mkdir(out, { recursive: true });
+const results = [];
+const browser = await (await loadChromium()).launch({ executablePath: chromePath });
+async function check(width, height, theme) {
+  let clock = Date.parse('2030-01-02T02:00:00Z');
+  const app = await startOfflineApp({ repoRoot, distDir, tag: 'plandates', now: () => clock });
+  const context = await browser.newContext({
+    viewport: { width, height },
+    hasTouch: width < 700,
+    isMobile: width < 700,
+    reducedMotion: 'reduce',
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  const errors = [],
+    writes = [];
+  const base = '/api/personal-agent/runs';
+  const pa = page.locator('.pa-conversation');
+  const panel = pa.locator('.pa-plan');
+  const heading = panel.locator('header strong');
+  const btn = (name) => panel.getByRole('button', { name, exact: true });
+  const confirm = btn('全部加入日程 · 2 项');
+  const choose = panel.getByRole('combobox', { name: '选择目标日期' });
+  const preview = btn('预览安排');
+  async function api(path, body) {
+    const res = await fetch(app.server + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { Authorization: 'Bearer ' + app.owner.token, 'Content-Type': 'application/json' },
+      body: body && JSON.stringify(body),
+    });
+    assert.ok(res.ok, path + ' ' + res.status);
+    return res.json();
+  }
+  const rows = async () => (await api('/api/superagent/agenda')).items;
+  const shot = async (name) => {
+    await page.evaluate(() => document.fonts.ready);
+    assert.ok(
+      await pa.evaluate((el) =>
+        [
+          document.documentElement,
+          el,
+          ...el.querySelectorAll('.pa-stream,.pa-plan,.pa-replan'),
+        ].every((e) => e.scrollWidth <= e.clientWidth + 1),
+      ),
+      name + ' overflow',
+    );
+    await page.screenshot({ path: join(out, width + '-' + name + '.png') });
+  };
+  try {
+    await signInContext(context, { ...app, theme });
+    const focus = [
+      { title: '核对集合位置', cost: 20 },
+      { title: '整理路线图', cost: 15 },
+    ];
+    const before = (await rows()).length;
+    await api(base, { id: randomUUID(), goal: '明天上午安排两项对话资料', focus });
+    await context.route('**/*', (route) => {
+      const req = route.request();
+      const { origin, pathname } = new URL(req.url());
+      if (
+        origin !== app.server ||
+        (req.method() !== 'GET' &&
+          /^\/api\/(pi|assistant\/conversations|superagent\/(tasks|agenda))/.test(pathname))
+      ) {
+        errors.push(pathname);
+        return route.abort();
+      }
+      if (pathname.startsWith(base) && req.method() === 'POST') writes.push(req.postDataJSON());
+      return route.continue();
+    });
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(app.server);
+    await pa.getByRole('button', { name: '星屿，查看活动' }).click();
+    await pa.locator('.pa-plan-history summary').click();
+    await pa.locator('.pa-plan-history button').filter({ hasText: '原始请求' }).first().click();
+    await confirm.waitFor();
+    clock += 22 * 3600_000;
+    await confirm.click();
+    await btn('重新读取').click();
+    await panel.getByText(/首个时段已经开始/).waitFor();
+    assert.equal(await confirm.count(), 0);
+    await panel.getByText('仍排 2030-01-03').waitFor();
+    await shot('started');
+    await btn('重新规划').click();
+    await confirm.waitFor();
+    assert.equal(writes.at(-1).anchor.date, '2030-01-03');
+    assert.deepEqual(writes.at(-1).focus, focus);
+    assert.match(writes.at(-1).goal, /08:00–12:00/);
+    assert.match(await panel.innerText(), /08:05/);
+    assert.equal(await heading.innerText(), '2030-01-03 · 35 分钟');
+    await shot('replanned');
+    clock += 22 * 3600_000;
+    await page.reload();
+    await choose.waitFor();
+    assert.equal(await choose.inputValue(), '');
+    assert.equal(await preview.isDisabled(), true);
+    assert.equal(await confirm.count(), 0);
+    await shot('expired');
+    await choose.selectOption('2030-01-04');
+    clock += 24 * 3600_000;
+    await preview.click();
+    await btn('重新读取').click();
+    await choose.waitFor();
+    assert.equal(await choose.inputValue(), '');
+    assert.equal(await preview.isDisabled(), true);
+    await choose.selectOption('2030-01-06');
+    await panel.getByText('目标 2030-01-06').waitFor();
+    await shot('choose');
+    await preview.click();
+    await confirm.waitFor();
+    assert.match(writes.at(-1).goal, /08:00–12:00/);
+    const previewHeading = await heading.innerText();
+    assert.equal(previewHeading, '2030-01-06 · 35 分钟');
+    await shot('new-date');
+    assert.equal((await rows()).length, before);
+    await confirm.click();
+    await panel.getByText('已加入日程 · 2 项').waitFor();
+    assert.equal(await heading.innerText(), previewHeading);
+    assert.equal(
+      await panel.locator('.pa-plan-rows button').filter({ hasText: '2030-01-06' }).count(),
+      2,
+    );
+    await shot('receipt');
+    const after = await rows();
+    assert.equal(after.length, before + 2);
+    for (const item of focus)
+      assert.ok(after.some((x) => x.title.includes(item.title) && x.date === '2030-01-06'));
+    const attempts = writes.map((w) => w.anchor?.date ?? w.count);
+    assert.deepEqual(attempts, [2, '2030-01-03', '2030-01-04', '2030-01-06', 2]);
+    assert.deepEqual(errors, []);
+    results.push({
+      width,
+      height,
+      theme,
+      attempts,
+      previewHeading,
+      firstAvailable: '08:05',
+      added: after.length - before,
+    });
+  } catch (e) {
+    await page.screenshot({ path: join(out, width + '-failure.png') }).catch(() => {});
+    throw e;
+  } finally {
+    await context.close();
+    await app.close();
+  }
+}
+try {
+  for (const s of [
+    [320, 640, 'dark'],
+    [390, 844, 'light'],
+    [1024, 640, 'dark'],
+  ])
+    await check(...s);
+  await writeFile(join(out, 'results.json'), JSON.stringify(results, null, 2));
+  console.log('PA plan dates passed', results.length);
+} finally {
+  await browser.close();
+}

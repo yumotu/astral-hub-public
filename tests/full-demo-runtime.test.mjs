@@ -1,8 +1,39 @@
 import assert from 'node:assert/strict';
 import {createDemoPi} from '../web/src/full-demo-pi.ts';
+import { createDemoPlanning } from '../web/src/full-demo-planning.mjs';
 import test from 'node:test';
 import { createFullDemoRouter, DEMO_USER } from '../web/src/full-demo-runtime.ts';
 import { destinationFromNotification, destinationFromNotificationRef } from '../shared/app-entry.mjs';
+
+test('demo reopens expired plans without adding anything or changing the anchored date', async () => {
+  let now = { date: '2030-01-02', time: '10:00' };
+  const agenda = new Map();
+  const route = createDemoPlanning(agenda, () => ({}), () => now);
+  const path = '/api/personal-agent/runs';
+  const initial = { id: 'first', goal: '明天上午安排资料', focus: [{ title: '核对路线图', cost: 20 }] };
+  const { run } = await route(path, 'POST', initial).json();
+  const anchor = { date: run.request.date, zone: run.zone };
+  now = { date: anchor.date, time: '08:00' };
+  assert.equal((await route(path + '/first', 'GET').json()).run.staleReason, 'started');
+  const ack = { revision: run.revision, count: 1 };
+  assert.equal(route(path + '/first/confirm', 'POST', ack).status, 409);
+  const retry = { ...initial, id: 'second', anchor };
+  const second = (await route(path, 'POST', retry).json()).run;
+  assert.equal(second.request.date, '2030-01-03');
+  assert.equal(second.plan.slots[0].start, '08:05');
+  now = { date: '2030-01-04', time: '07:00' };
+  assert.equal((await route(path, 'GET').json()).runs[0].staleReason, 'past');
+  assert.equal(route(path, 'POST', { ...retry, id: 'third' }).status, 409);
+  assert.equal(agenda.size, 0);
+  const next = { ...retry, id: 'fourth', anchor: { ...anchor, date: '2030-01-05' } };
+  assert.equal(route(path, 'POST', next).status, 202);
+  const confirm = () => route(path + '/fourth/confirm', 'POST', ack);
+  assert.equal(confirm().status, 200);
+  now = { date: '2030-01-06', time: '08:00' };
+  assert.equal(confirm().status, 200);
+  assert.equal(agenda.size, 1);
+  assert.equal([...agenda.values()][0].date, '2030-01-05');
+});
 
 function session(demoDelivery) {
   const route = createFullDemoRouter('https://demo.astral.invalid', demoDelivery);

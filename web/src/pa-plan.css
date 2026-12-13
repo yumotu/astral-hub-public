@@ -6,6 +6,32 @@
   font-size: 14px;
   line-height: 1.65;
 }
+.pa-replan label {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.pa-plan .pa-replan select {
+  min-width: 0;
+  width: 100%;
+  font-size: 16px;
+  min-height: 44px;
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background-color: var(--surface-group);
+  padding-inline: 10px 28px;
+}
+.pa-replan > div:not(.pa-replan-items) {
+  display: flex;
+  align-items: center;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  margin-block: 6px;
+}
+.pa-plan .pa-replan-items p {
+  margin: 2px 0;
+}
 .pa-plan {
   width: 100%;
   margin: 0;

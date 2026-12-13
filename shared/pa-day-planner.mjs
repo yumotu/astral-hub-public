@@ -14,7 +14,8 @@ const windows = {
   afternoon: [13 * 60, 18 * 60],
   evening: [18 * 60, 22 * 60],
 };
-const tomorrow = (date) => new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10);
+export const tomorrow = (date) => new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10);
+export const nextStart = (local) => 5 * Math.ceil((minutes(local.time) + 5) / 5);
 
 export function timeRequest(text, local, previous, overrides = {}) {
   const input = text.normalize('NFKC');
@@ -151,7 +152,7 @@ const byPriority = (a, b) =>
 export function solveDay(request, local, calendar, extra = [], priorities = []) {
   const { date, start, end, budget } = request;
   const earliest =
-    date === local.date ? Math.max(start, 5 * Math.ceil((minutes(local.time) + 5) / 5)) : start;
+    date === local.date ? Math.max(start, nextStart(local)) : start;
   const blocks = calendar.blocks.filter((b) => b.end > earliest && b.start < end);
   const ranked = [...calendar.tasks, ...extra]
     .map((t) => {

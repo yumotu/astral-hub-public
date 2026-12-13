@@ -241,6 +241,58 @@ test('A real account can branch 40 → 20, see evidence and confirm one slot exa
   assert.equal((await api(confirm, { ...ack, count: 2 })).status, 409);
 });
 
+test('Opening a plan after its first slot started never offers that slot again, even after midnight', async (t) => {
+  const { api, startRun, advance } = await fixture(t);
+  const focus = [{ title: '复盘周五的记录', cost: 20 }];
+  const input = proposal({ goal: '明天上午安排资料', focus });
+  const first = await startRun(input);
+  const pathOf = path + '/' + first.id;
+  assert.equal(first.request.date, '2030-01-03');
+  advance(22 * 3600_000);
+  const check = await api(pathOf + '/confirm', { revision: first.revision, count: 1 });
+  assert.equal(check.status, 409);
+  const expired = (await api(pathOf)).run;
+  assert.equal(expired.status, 'stale');
+  assert.equal(expired.plan, undefined);
+  assert.equal(expired.staleReason, 'started');
+  assert.equal(expired.calendar.today, first.request.date);
+  const anchor = { date: first.request.date, zone: first.zone };
+  const sameDay = { ...input, id: randomUUID(), anchor };
+  const fresh = await startRun(sameDay);
+  assert.equal(fresh.request.date, first.request.date);
+  assert.equal(fresh.plan.slots[0].start, '08:05');
+  assert.deepEqual(fresh.request.focus, focus);
+  assert.equal(
+    (await api(path, { ...sameDay, anchor: { ...anchor, date: '2030-01-04' } })).status,
+    409,
+  );
+  for (const invalid of [
+    { ...anchor, zone: 'UTC' },
+    { ...anchor, date: '2030-01-05' },
+  ]) {
+    assert.equal((await api(path, { ...sameDay, id: randomUUID(), anchor: invalid })).status, 409);
+  }
+  assert.equal((await api(path, proposal({ parentId: fresh.id, budget: 15, anchor }))).status, 409);
+  assert.equal(
+    (await api(path, { ...sameDay, id: randomUUID(), anchor: { ...anchor, read: true } })).status,
+    400,
+  );
+  assert.equal((await api(agenda)).items.length, 0);
+  advance(22 * 3600_000);
+  const past = (await api(pathOf)).run;
+  assert.equal(past.staleReason, 'past');
+  assert.equal(past.calendar.today, '2030-01-04');
+  assert.equal((await api(path, { ...sameDay, id: randomUUID() })).status, 409);
+  assert.equal((await api(path, sameDay)).run.id, fresh.id);
+  const next = await startRun({
+    ...input,
+    id: randomUUID(),
+    anchor: { ...anchor, date: past.calendar.tomorrow },
+  });
+  assert.equal(next.request.date, '2030-01-05');
+  assert.equal((await api(agenda)).items.length, 0);
+});
+
 test('Account separation, lost access, all-day conflicts and elapsed slots fail closed before writing', async (t) => {
   const { api, add, startRun, advance } = await fixture(t);
   const invite = await api('auth/invitations', {});

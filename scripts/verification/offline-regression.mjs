@@ -40,6 +40,7 @@ const suites = {
     'pa-material-focus',
     'pa-material-recovery',
     'pa-plan',
+    'pa-plan-dates',
     'choice-search',
     'pa-outbox',
     'pa-links',

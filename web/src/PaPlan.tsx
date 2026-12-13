@@ -10,9 +10,10 @@ import {
   ListChecks,
   X,
 } from 'lucide-react';
-import type { Planning, Run } from './pa-planning';
+import type { Planning, Run, DateAnchor } from './pa-planning';
 import type { PaTimelineItem } from './PersonalAgentPage';
 import { sourceLabels } from '../../shared/pa-execution.mjs';
+import { wallTime } from '../../shared/pa-day-planner.mjs';
 import './pa-plan.css';
 
 const label = {
@@ -37,7 +38,7 @@ type Props = {
   pinned: { current: boolean };
   onOpen: (entry: PaTimelineItem, trigger: HTMLButtonElement) => void;
   onAgenda: (id?: string) => void;
-  onPlan: (goal: string, budget?: number, model?: boolean) => void;
+  onPlan: (goal: string, budget?: number, model?: boolean, anchor?: DateAnchor) => void;
   onHide: () => void;
 };
 
@@ -88,6 +89,81 @@ export function PlanHistory({
         ))
       )}
     </details>
+  );
+}
+
+const staleMessage = {
+  started: '首个时段已经开始，请重新核对空档。',
+  ended: '原时间段已结束，请选择新的日期。',
+  past: '原日期已过，请选择新的日期。',
+  zone: '日历时区已变化，请重新选择日期。',
+};
+
+function Replan({ run, busy, onPlan }: { run: Run; busy: boolean; onPlan: Props['onPlan'] }) {
+  const [picked, setPicked] = useState('');
+  const { calendar, plan, request } = run;
+  const stale = run.status === 'stale' || plan?.elapsed;
+  const alternate =
+    run.status === 'ready' &&
+    !!plan &&
+    (!!plan.allDay.length || (!!request.focus && plan.deferred.length > 0)) &&
+    request.date === calendar?.today;
+  if (!stale && !alternate) return null;
+  if (!calendar) return <p>请更新服务后重新核对日期。</p>;
+  const { today, tomorrow, todayOpen, zone } = calendar;
+  const choose =
+    !alternate &&
+    (run.staleReason === 'zone' ||
+      (request.date !== tomorrow && (request.date !== today || !todayOpen)));
+  const valid = picked === tomorrow || (picked === today && todayOpen);
+  const target = alternate ? tomorrow : choose ? (valid ? picked : '') : request.date;
+  const windowLabel = wallTime(request.start) + '–' + wallTime(request.end);
+  const goal = request.focus
+    ? (target === today ? '今天' : '明天') +
+      ' ' +
+      windowLabel +
+      '，安排选中的 ' +
+      request.focus.length +
+      ' 项对话资料'
+    : run.goal;
+  return (
+    <div className="pa-replan">
+      {choose && (
+        <label>
+          选择目标日期
+          <select value={target} disabled={busy} onChange={(e) => setPicked(e.target.value)}>
+            <option value="" disabled>
+              请选择具体日期
+            </option>
+            {todayOpen && <option value={today}>{today} · 今天</option>}
+            <option value={tomorrow}>{tomorrow} · 明天</option>
+          </select>
+        </label>
+      )}
+      {stale && request.focus && (
+        <div className="pa-replan-items">
+          {request.focus.map((item, i) => (
+            <p key={i}>
+              {item.title} · {item.cost} 分钟
+            </p>
+          ))}
+        </div>
+      )}
+      <div>
+        <button
+          type="button"
+          disabled={!target || busy}
+          onClick={() => onPlan(goal, request.budget, false, { date: target, zone })}
+        >
+          {alternate ? <CalendarDays size={16} aria-hidden /> : <RefreshCw size={16} aria-hidden />}
+          {alternate ? '改看明天' : choose ? '预览安排' : '重新规划'}
+        </button>
+        <small aria-live="polite">
+          {target ? (target === request.date ? '仍排 ' : '目标 ') + target : '未选择日期'}
+        </small>
+      </div>
+      {run.staleReason === 'zone' && <small>当前时区 · {zone}</small>}
+    </div>
   );
 }
 
@@ -172,7 +248,9 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
                   : run.status === 'confirmed'
                     ? '已加入日程 · ' + run.receipt?.ids.length + ' 项'
                     : run.status === 'stale'
-                      ? '来源或安排已变化，请重新规划。'
+                      ? run.staleReason
+                        ? staleMessage[run.staleReason]
+                        : '来源或安排已变化，请重新规划。'
                       : run.status === 'cancelled'
                         ? '已停止，没有添加日程。'
                         : run.status === 'interrupted'
@@ -188,27 +266,9 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
                                   : '没有需要排入的事项。'}
         </div>
       )}
-      {run && !current.error && (run.status === 'stale' || plan?.elapsed) && (
-        <button type="button" disabled={busy} onClick={() => onPlan(run.goal, run.request.budget)}>
-          <RefreshCw size={16} aria-hidden />
-          重新规划
-        </button>
+      {run && !current.error && (
+        <Replan key={JSON.stringify(run.calendar)} run={run} busy={busy} onPlan={onPlan} />
       )}
-      {run?.request.focus &&
-        run.goal.startsWith('今天') &&
-        !current.error &&
-        run.status === 'ready' &&
-        plan &&
-        (plan.deferred.length > 0 || plan.allDay.length > 0) && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onPlan('明天' + run.goal.slice(2), run.request.budget)}
-          >
-            <CalendarDays size={16} aria-hidden />
-            改看明天
-          </button>
-        )}
       {run?.receipt && (
         <div className="pa-plan-rows">
           {run.receipt.items.map((i) => (
@@ -347,7 +407,7 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
             <p key={i.kind + i.id}>待核对 · {i.title}</p>
           ))}
           {!!plan?.unexamined && <p>另有 {plan.unexamined} 项未参与本次排序。</p>}
-          {!run.request.focus && run.mode === 'local' && run.status === 'ready' && (
+          {!run.request.focus && run.calendar && run.mode === 'local' && run.status === 'ready' && (
             <button
               type="button"
               disabled={busy}
@@ -375,7 +435,10 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
                     disabled={busy}
                     onClick={() => {
                       showPrompt(false);
-                      onPlan(run.goal, run.request.budget, true);
+                      onPlan(run.goal, run.request.budget, true, {
+                        date: run.request.date,
+                        zone: run.zone,
+                      });
                     }}
                   >
                     使用模型重新排序
