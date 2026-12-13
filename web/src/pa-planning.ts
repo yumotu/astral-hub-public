@@ -3,7 +3,7 @@ import type { PaRequest, PaTimelineItem } from './PersonalAgentPage';
 type Source = Exclude<PaTimelineItem['sourceRef']['type'], 'mail' | 'explore' | 'learning'>;
 type Candidate = {
   id: string;
-  kind: Source;
+  kind: Source | 'focus';
   title: string;
   cost: number;
   reason: string;
@@ -21,12 +21,14 @@ type Plan = {
   deferred: (Candidate & { why: string })[];
   unplaced: Candidate[];
 };
+export type FocusItem = { title: string; cost: number };
 export type RequestBody = {
   id: string;
   goal: string;
   mode: 'local' | 'model';
   parentId?: string;
   budget?: number;
+  focus?: FocusItem[];
 };
 export type Run = RequestBody & {
   revision: number;
@@ -35,7 +37,7 @@ export type Run = RequestBody & {
   stage: string;
   createdAt: number;
   model: string;
-  request: { date: string; budget: number; start: number; end: number };
+  request: { date: string; budget: number; start: number; end: number; focus?: FocusItem[] };
   sources: Partial<Record<Source, { state: 'pending' | 'failed' | 'ok'; reads: number }>>;
   plan?: Plan;
   comparison?: {
@@ -197,7 +199,13 @@ export function usePlanning(
       document.removeEventListener('visibilitychange', schedule);
     };
   }, [current, available]);
-  async function begin(text: string, budget?: number, model = false, compare = false) {
+  async function begin(
+    text: string,
+    budget?: number,
+    model = false,
+    compare = false,
+    focus?: FocusItem[],
+  ) {
     const previous = attempts.get(room);
     const mode = compare && run ? run.mode : model ? 'model' : 'local';
     const parentId = compare ? run?.id : undefined;
@@ -211,10 +219,11 @@ export function usePlanning(
       previous.goal === text &&
       previous.budget === budget &&
       previous.parentId === parentId &&
+      JSON.stringify(previous.focus) === JSON.stringify(focus) &&
       previous.mode === mode;
     const input = repeat
       ? previous
-      : ({ id: crypto.randomUUID(), goal: text, mode, parentId, budget } as RequestBody);
+      : ({ id: crypto.randomUUID(), goal: text, mode, parentId, budget, focus } as RequestBody);
     attempts.set(room, input);
     return fetchRun(input.id, undefined, input);
   }

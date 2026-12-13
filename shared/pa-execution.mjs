@@ -1,4 +1,41 @@
-import { calendarData, solveDay, minutes } from './pa-day-planner.mjs';
+import { calendarData, solveDay, minutes, timeRequest } from './pa-day-planner.mjs';
+
+// Titles are the user's editable labels. Never parse dates/effort from them or
+// send them through ranking. A budget adjustment inherits the exact selection.
+export function planningRequest(input, started, parent) {
+  const { focus, budget } = input;
+  if (focus === undefined)
+    return parent
+      ? { ...parent.request, budget }
+      : timeRequest(input.goal, started, undefined, { budget });
+  if (
+    input.mode === 'model' ||
+    input.parentId ||
+    !Array.isArray(focus) ||
+    !focus.length ||
+    focus.length > 3 ||
+    !focus.every(
+      (item) =>
+        item &&
+        Object.keys(item).length === 2 &&
+        typeof item.title === 'string' &&
+        item.title.trim() === item.title &&
+        item.title.length > 0 &&
+        item.title.length <= 80 &&
+        !/\p{Cc}|\p{Zl}|\p{Zp}/u.test(item.title) &&
+        Number.isInteger(item.cost) &&
+        item.cost >= 5 &&
+        item.cost <= 120,
+    )
+  )
+    throw new RangeError('请选择 1 至 3 条资料，每条填写单行标题和 5 至 120 分钟的时长。');
+  return {
+    ...timeRequest(input.goal, started, undefined, {
+      budget: budget ?? focus.reduce((sum, item) => sum + item.cost, 0),
+    }),
+    focus,
+  };
+}
 
 // The tool language describes reads and ordering only. Neither model text nor
 // client-provided dates, owners or write payloads can become an agenda command.
@@ -26,8 +63,9 @@ export function allowedReads(goal) {
 
 // Only expose the minimal public identity of non-calendar records. An
 // outstanding approval is always a request to review, never to approve it.
-export function summarizeSource(kind, entries, date) {
-  if (kind === 'agenda') return calendarData(entries, date);
+export function summarizeSource(kind, entries, date, focusOnly = false) {
+  if (kind === 'agenda')
+    return calendarData(focusOnly ? entries.filter((e) => e.kind === 'event') : entries, date);
   const [cost, priority, verb] = descriptors[kind];
   return entries.map(({ sourceRef, title, reason, occurredAt }) => ({
     kind,
@@ -46,14 +84,25 @@ export function referenceKey(row) {
   return row.kind + '#' + row.id;
 }
 
-export function candidates(sources) {
+export function candidates(sources, request) {
+  if (request?.focus)
+    return request.focus.map(({ title, cost }, index) => ({
+      kind: 'focus',
+      id: String(index + 1),
+      title,
+      cost,
+      estimated: false,
+      priority: 30 - index,
+      deadline: null,
+      reason: '选自对话资料',
+    }));
   return Object.keys(sourceLabels).flatMap((k) =>
     k === 'agenda' ? (sources.agenda?.tasks ?? []) : (sources[k] ?? []),
   );
 }
 
 export function planWithEvidence(request, local, sources, ranking = []) {
-  const items = candidates(sources);
+  const items = candidates(sources, request);
   if (!sources.agenda)
     return {
       unplaced: items.slice(0, 12),
@@ -70,7 +119,7 @@ export function planWithEvidence(request, local, sources, ranking = []) {
     ...solveDay(
       request,
       local,
-      sources.agenda,
+      request.focus ? { ...sources.agenda, tasks: [] } : sources.agenda,
       items.filter((t) => t.kind !== 'agenda'),
       ranking,
     ),

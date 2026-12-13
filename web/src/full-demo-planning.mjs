@@ -1,6 +1,6 @@
 import { maxActiveItems, agendaCapacity } from '../../shared/agenda-capacity.mjs';
-import { timeRequest } from '../../shared/pa-day-planner.mjs';
 import {
+  planningRequest,
   allowedReads,
   summarizeSource,
   planWithEvidence,
@@ -28,12 +28,17 @@ const local = () => {
 // Use the production solver, but never perform network I/O or invoke a model.
 export function createDemoPlanning(agenda, collect) {
   const runs = new Map();
-  function observe(goal, date) {
-    const entries = collect();
+  function observe(goal, { date, focus }) {
+    const entries = focus ? {} : collect();
     return Object.fromEntries(
-      allowedReads(goal).map((k) => [
+      (focus ? ['agenda'] : allowedReads(goal)).map((k) => [
         k,
-        summarizeSource(k, k === 'agenda' ? [...agenda.values()] : (entries[k] ?? []), date),
+        summarizeSource(
+          k,
+          k === 'agenda' ? [...agenda.values()] : (entries[k] ?? []),
+          date,
+          !!focus,
+        ),
       ]),
     );
   }
@@ -54,7 +59,7 @@ export function createDemoPlanning(agenda, collect) {
       };
     }
     if (run.status !== 'ready') return run;
-    if (JSON.stringify(observe(run.goal, run.request.date)) !== stamp)
+    if (JSON.stringify(observe(run.goal, run.request)) !== stamp)
       return { ...run, status: 'stale' };
     return { ...run, plan, comparison };
   }
@@ -82,7 +87,7 @@ export function createDemoPlanning(agenda, collect) {
       if (!id || typeof goal !== 'string' || !goal.trim() || goal.length > 800)
         return fail(400, '请填写有效目标。');
       if (mode !== 'local') return fail(503, '演示仅支持本地规划。');
-      const signature = JSON.stringify([id, goal, mode, budget, parentId]);
+      const signature = JSON.stringify([id, goal, mode, budget, parentId, { focus: body.focus }]);
       const prior = runs.get(id);
       if (prior)
         return signature === prior.signature
@@ -102,13 +107,11 @@ export function createDemoPlanning(agenda, collect) {
       const title = parent?.run.goal ?? goal;
       let request;
       try {
-        request = parent
-          ? { ...parent.run.request, budget }
-          : timeRequest(goal, started, undefined, { budget });
+        request = planningRequest(body, started, parent?.run);
       } catch (e) {
         return fail(400, e.message);
       }
-      const sources = observe(title, request.date);
+      const sources = observe(title, request);
       const plan = planWithEvidence(request, started, sources);
       const run = {
         id,

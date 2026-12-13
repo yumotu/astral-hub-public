@@ -8,6 +8,7 @@ export { paDelivery } from './pa-agentcore.ts';
 export type PaDrafts = {
   reading?: ReadingMarks;
   planning?: Map<string, import('./pa-planning').RequestBody>;
+  focusDrafts?: Map<string, import('./PaMaterialFocus').FocusDraft>;
   agenda?: AgendaDrafts;
   memories?: Map<string, { content: string; revision: number; compare: boolean }>;
   entries: Map<string, Draft>;

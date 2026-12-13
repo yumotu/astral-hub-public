@@ -113,6 +113,7 @@
   flex: 1 1 130px;
   text-wrap: pretty;
 }
+.pa-conversation .pa-plan .pa-plan-selected,
 .pa-conversation .pa-plan .pa-plan-rows button,
 .pa-conversation .pa-plan-history > button {
   display: grid;
@@ -128,6 +129,10 @@
 }
 .pa-plan-history {
   margin: 2px 18px 12px;
+}
+.pa-conversation .pa-plan .pa-plan-selected {
+  grid-template-columns: auto minmax(0, 1fr);
+  overflow-wrap: anywhere;
 }
 .pa-conversation .pa-plan-history > button {
   grid-template-columns: minmax(0, 1fr) 16px;

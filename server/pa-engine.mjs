@@ -2,8 +2,8 @@ import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import { z } from 'zod';
 import { digest, fail } from './accounts.mjs';
 import { briefingLocalParts, isBriefingTimezone } from '../shared/briefing-timing.mjs';
-import { timeRequest } from '../shared/pa-day-planner.mjs';
 import {
+  planningRequest,
   allowedReads,
   calendarBatch,
   candidates,
@@ -23,6 +23,7 @@ const createSchema = z
     mode: z.enum(['local', 'model']).default('local'),
     parentId: id.optional(),
     budget: z.number().int().min(5).max(480).optional(),
+    focus: z.array(z.object({ title: z.string(), cost: z.number() }).strict()).optional(),
   })
   .strict();
 const changeSchema = z.object({ revision }).strict();
@@ -85,7 +86,7 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
       kind === 'agenda'
         ? agenda.list(actor.id)
         : projection.readForPlanning(actor, kind, new Date(now()).toISOString());
-    return summarizeSource(kind, entries, run.request.date);
+    return summarizeSource(kind, entries, run.request.date, !!run.request.focus);
   }
   function revalidate(actor, run) {
     if (run.zone !== zone(actor)) throw changed();
@@ -157,7 +158,7 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
     const plan = planWithEvidence(run.request, run.started, obs, run.order);
     let comparison = null;
     if (run.base) {
-      const rows = candidates(obs);
+      const rows = candidates(obs, run.request);
       const old = {
         used: run.base.used,
         slots: run.base.keys
@@ -224,14 +225,12 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
     const goal = parent?.goal ?? input.goal;
     let request;
     try {
-      request = parent
-        ? { ...parent.request, budget: input.budget }
-        : timeRequest(input.goal, started, undefined, { budget: input.budget });
+      request = planningRequest(input, started, parent);
     } catch (e) {
       throw fail(400, e.message);
     }
     if (request.date < started.date) throw changed();
-    const allowed = allowedReads(goal);
+    const allowed = request.focus ? ['agenda'] : allowedReads(goal);
     tools ??= input.mode === 'local' ? allowed : ['agenda', 'task'];
     const run = {
       id: input.id,

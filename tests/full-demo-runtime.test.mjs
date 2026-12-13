@@ -595,6 +595,32 @@ test('PA plans in the full demo use the shared calendar, reject stale batches an
   assert.deepEqual((await session()(path)).data.runs,[]);
 });
 
+test('Selected materials in the demo retain their own labels and reject a stale calendar', async () => {
+  const ask = session();
+  const path = '/personal-agent/runs', agenda = '/superagent/agenda';
+  const focus = [{ title: '河岸走读', cost: 10 }, { title: '复核记录', cost: 20 }];
+  const input = { id: crypto.randomUUID(), goal: '明天全天，安排选中的 2 项对话资料', focus };
+  const first = (await ask(path, 'POST', input)).data.run;
+  assert.equal(first.request.budget, 30);
+  assert.deepEqual(first.plan.slots.map(s => s.title), focus.map(i => i.title));
+  assert.deepEqual(Object.keys(first.sources), ['agenda']);
+  assert.equal((await ask(path, 'POST', { ...input, focus: focus.slice(1) })).status, 409);
+  const adjusted = (await ask(path, 'POST', {
+    id: crypto.randomUUID(), parentId: first.id, goal: '改成10分钟', budget: 10,
+  })).data.run;
+  assert.equal(adjusted.comparison.removed[0].title, focus[1].title);
+  await ask(agenda, 'POST', {
+    id: crypto.randomUUID(), kind: 'event', title: '新安排',
+    date: first.request.date, time: first.plan.slots[0].start,
+  });
+  const before = (await ask(agenda)).data.items;
+  const failed = await ask(path + '/' + first.id + '/confirm', 'POST', {
+    revision: first.revision, count: 2,
+  });
+  assert.equal(failed.status, 409);
+  assert.deepEqual((await ask(agenda)).data.items, before);
+});
+
 test('Materials preview and its file belong only to the selected synthetic session', async () => {
   const base = 'https://demo.astral.invalid';
   const room = crypto.randomUUID(), bookmark = crypto.randomUUID();

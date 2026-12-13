@@ -1,0 +1,201 @@
+.pa-resources[hidden] {
+  display: none;
+}
+.pa-material-line,
+.pa-focus-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pa-resources .pa-material-line .pa-resource-link {
+  color: var(--accent);
+  font-weight: 600;
+}
+.pa-page .pa-resources-panel[open]:has(.pa-focus) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  align-content: stretch;
+}
+.pa-focus {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.pa-focus-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 14px;
+  padding: 4px;
+}
+.pa-focus h3 {
+  margin: 4px 0 12px;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 620;
+  outline: none;
+}
+.pa-focus small,
+.pa-focus p {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  margin: 8px 0;
+}
+.pa-focus [role='alert'] {
+  color: var(--danger);
+}
+.pa-focus-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 12px;
+  background: var(--surface-group);
+  border-radius: var(--radius-card);
+}
+.pa-focus button {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  border: 0;
+  border-radius: var(--radius-control);
+}
+.pa-focus button[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--surface-content);
+  font-weight: 600;
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--text) 9%, transparent);
+}
+.pa-focus button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.pa-focus input:not([type='checkbox']),
+.pa-focus select {
+  min-width: 0;
+  width: 100%;
+  height: 46px;
+  box-sizing: border-box;
+  font-size: 16px;
+  padding: 8px 10px;
+  color: var(--text);
+  background: var(--surface-content);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+.pa-focus .pa-focus-row {
+  display: grid;
+  align-items: start;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  margin: 0 0 4px;
+  padding: 12px 10px;
+  cursor: pointer;
+  border-radius: var(--radius-control);
+}
+.pa-focus .pa-focus-row:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-content));
+}
+.pa-focus-row input[type='checkbox'] {
+  width: 19px;
+  height: 19px;
+  accent-color: var(--accent);
+  margin: 2px 0;
+}
+.pa-focus-row :is(strong, small),
+.pa-focus-field small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.pa-focus-row strong {
+  font-weight: 560;
+  color: var(--text);
+  font-size: 15px;
+}
+.pa-focus-row small {
+  margin: 3px 0 0;
+}
+.pa-focus-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 102px;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 12px 0 16px;
+}
+.pa-focus-field small {
+  grid-column: 1/-1;
+  margin: 0;
+}
+.pa-focus-field label {
+  position: relative;
+  display: block;
+  margin: 0;
+}
+.pa-focus .pa-focus-field input[type='text'] {
+  padding-inline: 6px;
+  text-overflow: ellipsis;
+}
+.pa-focus-field label svg {
+  position: absolute;
+  right: 9px;
+  top: calc(50% - 8px);
+  pointer-events: none;
+}
+.pa-focus .pa-focus-field select {
+  appearance: none;
+  padding-inline: 7px 24px;
+}
+.pa-focus-actions {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+}
+.pa-focus-actions p {
+  flex-basis: 100%;
+  max-height: 18dvh;
+  overflow: auto;
+  margin: 0;
+}
+.pa-focus .pa-focus-next {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 15px;
+  font-weight: 600;
+  padding-inline: 18px;
+  border-radius: var(--radius-pill);
+}
+.pa-focus .pa-material-line button:first-child {
+  color: var(--accent);
+  padding-inline: 2px;
+}
+.pa-focus :is(input, select, button):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .pa-focus :is(button, .pa-focus-row) {
+    transition:
+      background-color 155ms ease,
+      transform 130ms var(--ease-out-expo);
+  }
+  :root:not([data-motion='reduced']) .pa-focus button:enabled:active {
+    transform: scale(0.98);
+  }
+}

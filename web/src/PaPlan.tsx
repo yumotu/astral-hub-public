@@ -117,6 +117,7 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
   if (!current) return null;
   const open = (item: Item, trigger: HTMLButtonElement) => {
     const { kind, id, title, reason } = item;
+    if (kind === 'focus') return;
     onOpen(
       {
         kind,
@@ -193,6 +194,21 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
           重新规划
         </button>
       )}
+      {run?.request.focus &&
+        run.goal.startsWith('今天') &&
+        !current.error &&
+        run.status === 'ready' &&
+        plan &&
+        (plan.deferred.length > 0 || plan.allDay.length > 0) && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onPlan('明天' + run.goal.slice(2), run.request.budget)}
+          >
+            <CalendarDays size={16} aria-hidden />
+            改看明天
+          </button>
+        )}
       {run?.receipt && (
         <div className="pa-plan-rows">
           {run.receipt.items.map((i) => (
@@ -229,27 +245,38 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
             </div>
           )}
           <div className="pa-plan-rows">
-            {plan.slots.map((item) => (
-              <button
-                key={item.kind + item.id}
-                type="button"
-                onClick={(e) => open(item, e.currentTarget)}
-                aria-label={'查看依据 ' + item.title}
-              >
-                <span className="pa-plan-time">
-                  {item.start}
-                  <small>{item.end}</small>
-                </span>
-                <span>
-                  {item.title}
-                  <small>
-                    {item.estimated ? '预计 ' : ''}
-                    {item.cost} 分钟 · {item.reason}
-                  </small>
-                </span>
-                <ChevronRight size={16} aria-hidden />
-              </button>
-            ))}
+            {plan.slots.map((item) => {
+              const content = (
+                <>
+                  <span className="pa-plan-time">
+                    {item.start}
+                    <small>{item.end}</small>
+                  </span>
+                  <span>
+                    {item.title}
+                    <small>
+                      {item.estimated ? '预计 ' : ''}
+                      {item.cost} 分钟 · {item.reason}
+                    </small>
+                  </span>
+                </>
+              );
+              return item.kind === 'focus' ? (
+                <div key={item.id} className="pa-plan-selected">
+                  {content}
+                </div>
+              ) : (
+                <button
+                  key={item.kind + item.id}
+                  type="button"
+                  onClick={(e) => open(item, e.currentTarget)}
+                  aria-label={'查看依据 ' + item.title}
+                >
+                  {content}
+                  <ChevronRight size={16} aria-hidden />
+                </button>
+              );
+            })}
           </div>
           {plan.allDay.map((i) => (
             <button type="button" key={i.id} onClick={() => onAgenda(i.id)}>
@@ -259,7 +286,16 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
           ))}
           {ok && (
             <>
-              <p>仅新增以上 {plan.slots.length} 个专注时段。原待办、邮件和授权状态保持不变。</p>
+              {run.request.focus && plan.deferred.length > 0 && (
+                <p>未排入 · {plan.deferred.map((i) => i.title).join('、')}</p>
+              )}
+              <p>
+                {run.request.focus
+                  ? '确认后只新增以上时段，原文和书签保持不变。'
+                  : '仅新增以上 ' +
+                    plan.slots.length +
+                    ' 个专注时段。原待办、邮件和授权状态保持不变。'}
+              </p>
               <button
                 type="button"
                 className="pa-plan-confirm"
@@ -291,7 +327,7 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
           </p>
           {Object.entries(run.sources).map(([k, info]) => (
             <p key={k}>
-              {sourceLabels[k as Item['kind']]} ·{' '}
+              {sourceLabels[k as keyof typeof sourceLabels]} ·{' '}
               {info.state === 'ok' ? '已核对' : info.state === 'pending' ? '等待读取' : '读取失败'}
             </p>
           ))}
@@ -311,7 +347,7 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
             <p key={i.kind + i.id}>待核对 · {i.title}</p>
           ))}
           {!!plan?.unexamined && <p>另有 {plan.unexamined} 项未参与本次排序。</p>}
-          {run.mode === 'local' && run.status === 'ready' && (
+          {!run.request.focus && run.mode === 'local' && run.status === 'ready' && (
             <button
               type="button"
               disabled={busy}

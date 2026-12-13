@@ -12,6 +12,7 @@ import {
 import type { PaRequest } from './PersonalAgentPage';
 import type { PiTurn, Settings } from './types';
 import { ChatFiles } from './ChatFiles';
+import { PaMaterialFocus, type FocusProps } from './PaMaterialFocus';
 import {
   materialIndex,
   markPin,
@@ -76,7 +77,7 @@ function LocalFind({
     </>
   );
 }
-type Props = {
+type Props = FocusProps & {
   ownerKey: string;
   conversation?: string;
   turns: PiTurn[];
@@ -254,6 +255,26 @@ export default function PaResources(props: Props) {
     return () => window.removeEventListener('storage', refresh);
   }, [key]);
   const [showCalendar, show] = useState(false);
+  const [selectFrom, setSelectFrom] = useState<'notes' | 'pins'>();
+  const origin = useRef<HTMLButtonElement>(null);
+  const amount = props.focusDrafts.get(key)?.items.length ?? 0;
+  function arrange(from: 'notes' | 'pins') {
+    return (
+      <button
+        className="pa-resource-link"
+        type="button"
+        onClick={(e) => {
+          origin.current = e.currentTarget;
+          setSelectFrom(from);
+        }}
+      >
+        {amount ? '继续安排 · ' + amount : '安排时间'}
+      </button>
+    );
+  }
+  useEffect(() => {
+    if (!selectFrom) origin.current?.focus();
+  }, [selectFrom]);
   function entry(m: (typeof minutes)[number]) {
     const added = pins.includes(m.id);
     return (
@@ -273,8 +294,8 @@ export default function PaResources(props: Props) {
       </div>
     );
   }
-  return (
-    <div className="pa-resources">
+  const overview = (
+    <div className="pa-resources" hidden={!!selectFrom}>
       <p>
         {conversation
           ? '文件与纪要来自已加载的 ' + minutes.length + ' 轮对话。'
@@ -337,7 +358,10 @@ export default function PaResources(props: Props) {
                 count={shown.length}
               />
             )}
-            <p>仅查找本机已加载的内容，点按定位原文。</p>
+            <div className="pa-material-line">
+              <small>点按定位原文</small>
+              {arrange('notes')}
+            </div>
             {shown.map(entry)}
           </>
         ) : (
@@ -434,6 +458,12 @@ export default function PaResources(props: Props) {
         {!missing.length && !!pins.length && progress === 'found' && (
           <p role="status">已找回全部原文。</p>
         )}
+        {!!pinned.length && (
+          <div className="pa-material-line">
+            <small>点按定位原文</small>
+            {arrange('pins')}
+          </div>
+        )}
         {shownPins.map(entry)}
       </details>
       {props.more && !props.failed && (
@@ -447,5 +477,20 @@ export default function PaResources(props: Props) {
         </button>
       )}
     </div>
+  );
+  return (
+    <>
+      {selectFrom && (
+        <PaMaterialFocus
+          {...props}
+          room={key}
+          source={selectFrom}
+          minutes={minutes}
+          pins={pins}
+          onBack={() => setSelectFrom(undefined)}
+        />
+      )}
+      {overview}
+    </>
   );
 }

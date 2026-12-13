@@ -130,6 +130,71 @@ async function fixture(t, model) {
   };
 }
 
+test('Selected material labels stay local to the planner, obey conflicts and survive budget changes', async (t) => {
+  const { api, startRun, add, calls, restart } = await fixture(t, () => ({}));
+  await add(todo('不应顺带排入 5分钟'), event('13:00'));
+  const focus = [
+    { title: '周五回顾 30分钟', cost: 10 },
+    { title: '复查地图', cost: 15 },
+  ];
+  const input = proposal({ focus, goal: '今天下午安排选中的资料' });
+  const run = await startRun(input);
+  assert.deepEqual(Object.keys(run.sources), ['agenda']);
+  assert.equal(run.model, 'off');
+  assert.equal(run.request.budget, 25);
+  assert.deepEqual(
+    run.plan.slots.map((s) => [s.title, s.start, s.end]),
+    [
+      [focus[0].title, '13:15', '13:25'],
+      [focus[1].title, '13:25', '13:40'],
+    ],
+  );
+  assert.equal((await api(path, input)).status, 200);
+  assert.equal((await api(path, { ...input, focus: focus.slice(1) })).status, 409);
+  assert.equal((await api(agenda)).items.length, 2);
+  const child = await startRun(proposal({ parentId: run.id, budget: 10 }));
+  assert.deepEqual(child.request.focus, focus);
+  assert.deepEqual(
+    child.comparison.removed.map((i) => i.title),
+    [focus[1].title],
+  );
+  assert.equal(child.plan.slots.length, 1);
+  assert.equal((await api(path, proposal({ parentId: run.id, budget: 10, focus }))).status, 400);
+  await add(todo('另一条待办'));
+  assert.equal((await api(path + '/' + run.id)).run.status, 'ready');
+  await add(event('13:20'));
+  assert.equal(
+    (await api(path + '/' + run.id + '/confirm', { revision: run.revision, count: 2 })).status,
+    409,
+  );
+  assert.equal((await api(agenda)).items.length, 4);
+  const current = await startRun({ ...input, id: randomUUID() });
+  const confirm = path + '/' + current.id + '/confirm';
+  const data = { revision: current.revision, count: 2 };
+  const first = await api(confirm, data);
+  assert.equal(first.status, 200);
+  await restart();
+  assert.deepEqual((await api(confirm, data)).run.receipt.ids, first.run.receipt.ids);
+  assert.equal((await api(agenda)).items.length, 6);
+  assert.equal(calls.length, 0);
+});
+
+test('Selection rejects extra message fields, invalid time, model ranking and oversized batches', async (t) => {
+  const { api, calls } = await fixture(t, () => ({}));
+  const row = { title: '路线', cost: 10 };
+  for (const focus of [
+    [],
+    Array(4).fill(row),
+    [{ ...row, turn: 'not transmitted' }],
+    ...[4, 121, 5.5, '10'].map((cost) => [{ ...row, cost }]),
+    ...[' ', '越界\n内容', '甲'.repeat(81)].map((title) => [{ ...row, title }]),
+  ])
+    assert.equal((await api(path, proposal({ focus }))).status, 400);
+  assert.equal((await api(path, proposal({ focus: [row], mode: 'model' }))).status, 400);
+  assert.deepEqual((await api(path)).runs, []);
+  assert.equal(calls.length, 0);
+});
+
 test('A real account can branch 40 → 20, see evidence and confirm one slot exactly once across restarts', async (t) => {
   const { api, startRun, add, restart, db, owner } = await fixture(t);
   const schema = () => db.prepare('SELECT sql FROM sqlite_schema ORDER BY name').all();

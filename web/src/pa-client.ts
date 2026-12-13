@@ -532,6 +532,7 @@ function PaDialog({
   priority = 105,
   sheet = false,
   resources = false,
+  backStep,
 }: {
   title: string;
   children: ReactNode;
@@ -539,6 +540,7 @@ function PaDialog({
   priority?: number;
   sheet?: boolean;
   resources?: boolean;
+  backStep?: React.RefObject<null | (()=>void)>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -550,8 +552,9 @@ function PaDialog({
     ref.current?.close();
     onClose();
   }
-  useBackLayer(true, dismiss, priority);
-  const swipe = usePaSwipe(resources, true, dismiss);
+  const back = () => backStep?.current ? backStep.current() : dismiss();
+  useBackLayer(true, back, priority);
+  const swipe = usePaSwipe(resources, true, back);
   return h(
     'dialog',
     {
@@ -563,7 +566,7 @@ function PaDialog({
       'aria-label': title,
       onCancel: (event: React.SyntheticEvent) => {
         event.preventDefault();
-        dismiss();
+        back();
       },
     },
     h(
@@ -609,6 +612,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const mode = sendChoice === 'delegate' ? 'delegate' : 'conversation';
   const [thinking, setThinking] = useState(prefs.thinking);
   const [sheet, setSheet] = useState<PaSheet>();
+  const resourceBack = useRef<null | (()=>void)>(null);
   const [briefRoom, setBriefRoom] = useState<string>();
   const briefNode = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<{ key: string; text: string }>();
@@ -694,6 +698,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const task = delegation.current;
   const readingScope = JSON.stringify([mode, selected, currentNative]);
   const [planRequests] = useState(() => drafts.planning ??= new Map());
+  const [focusDrafts] = useState(() => drafts.focusDrafts ??= new Map());
   const engine = usePlanning(request, JSON.stringify([prefScope, readingScope]),
     available && mode === 'conversation', planRequests);
   const reading = usePaReading(readingScope, scroll, pinned, task?.id);
@@ -1987,7 +1992,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             key:engine.current.id, engine, pinned, onOpen:openSource, onAgenda:showAgenda,
             onHide: () => { engine.hide(); composer.current?.focus(); },
             onPlan: (text, budget, model) => void work('规划', async () => {
-              await engine.begin(text, budget, model);
+              await engine.begin(text, budget, model, false, engine.run?.request.focus);
             }),
           })),
           briefRoom === readingScope && h('div', {
@@ -2162,7 +2167,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           h(PaQuickSettings, { connect: () => props.onOpenConnection?.() })),
       }),
       sheet === 'resources' && h(PaDialog, {
-        title: '对话资料', sheet: true, resources: true,
+        title: '对话资料', sheet: true, resources: true, backStep: resourceBack,
         onClose: () => setSheet(undefined),
         children: h(PaResources, {
           key: readingScope, ownerKey: native ? 'pa:'+prefScope : prefScope,
@@ -2171,6 +2176,16 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           more: records.hasOlder, loading: records.loading, failed: records.failed, onOlder: records.load,
           recover: records.recover, initialReady: !records.firstUnavailable,
           settings, request, available, scheduledIds: engine.run?.receipt?.ids ?? [],
+          focusDrafts, backStep: resourceBack,
+          planBusy: !!busy || engine.busy || engine.run?.status === 'running',
+          onPlan: async (goal, focus) => {
+            if (!available || submitting.current || engine.busy) return false;
+            return engine.begin(goal, undefined, false, false, focus);
+          },
+          onPreview: () => {
+            setSheet(undefined);
+            follow.toEnd(false);
+          },
           onJump: (id: string) => {
             setSheet(undefined);
             reading.locate({ target: 'turn', id });
