@@ -93,13 +93,6 @@
   font-size: var(--text-xs);
   white-space: nowrap;
 }
-
-.assistant-workspace-heading .pi-model-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .assistant-status-dot {
   width: 5px;
   height: 5px;
@@ -184,15 +177,7 @@
   background: var(--surface);
   box-shadow: 0 8px 32px var(--shadow);
 }
-.assistant-options-label {
-  display: block;
-  padding: 5px 9px;
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-.assistant-options-menu > button,
-.assistant-engine-current,
-.assistant-engine-pending {
+.assistant-options-menu > button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -205,18 +190,6 @@
 }
 .assistant-options-menu > button:hover {
   background: var(--surface-active);
-}
-.assistant-engine-current > span,
-.assistant-engine-pending > span {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-.assistant-engine-pending {
-  color: var(--muted);
-  padding-bottom: 13px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--border);
 }
 
 .assistant-workspace .assistant-layout {
@@ -431,9 +404,6 @@
   .assistant-options > summary {
     gap: 3px;
     padding: 0 5px;
-  }
-  .assistant-workspace-heading .assistant-connection-label {
-    display: none;
   }
   .assistant-workspace-heading h1 {
     font-size: var(--text-xs);

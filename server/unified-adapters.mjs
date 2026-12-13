@@ -4,6 +4,7 @@ import { fail } from './accounts.mjs';
 import { createAgentBindings } from './agent-bindings.mjs';
 import { createProjectLabels } from './project-labels.mjs';
 import { createAssistanceContext } from './assistance-context.mjs';
+import { rejectPiWork } from './work-execution-policy.mjs';
 export function unifiedAdapters(db, { community, relay, dshRemote, now = Date.now }) {
   const bindings = createAgentBindings(db),
     labels = createProjectLabels(db);
@@ -17,19 +18,13 @@ export function unifiedAdapters(db, { community, relay, dshRemote, now = Date.no
       value = data;
     };
     const url = new URL('http://internal' + path);
-    const handled =
-      (await dshRemote.handle(req, url, json, actor)) ||
-      (await community.after(req, url, json, actor)) ||
-      (await relay.after(req, url, json, actor));
+    const handled = await dshRemote.handle(req, url, json, actor);
     if (!handled || code >= 400) throw fail(code || 500, value?.error || '会话功能暂不可用。');
     return value;
   }
   const visible = createAssistanceContext(db, {
     now,
-    serverProject: async (owner, id) => {
-      const projects = await community.unified.projects(community.accounts.profile(owner));
-      if (!projects.projects.some((p) => p.id === id)) throw fail(403, '主对话项目授权已失效。');
-    },
+    serverProject: (owner, id) => community.unified.assertHistoricalProject(owner, id),
   });
   function nativeList(actor) {
     const server = community.unified
@@ -63,7 +58,7 @@ export function unifiedAdapters(db, { community, relay, dshRemote, now = Date.no
   const cachedTargets = new Map(),
     targetReads = new Map(),
     pendingReads = new Map();
-  const unavailable = () => fail(409, '目标引擎、项目或主机当前不可用，请检查连接及授权。');
+  const unavailable = () => fail(409, 'DPH 工作区当前不可用。请在助手中管理 DPH 连接，检查主机是否在线及项目授权是否有效。');
   function computerTargets(actor) {
     const items = [];
     for (const d of db
@@ -101,21 +96,7 @@ export function unifiedAdapters(db, { community, relay, dshRemote, now = Date.no
     locationName: '服务器',
     projectName: '独立对话',
   };
-  function deferredTargets(actor) {
-    // This is a display directory, never evidence of authorization. The history
-    // route must not contact Pi or any Remote host; mutations revalidate the one
-    // selected target independently below.
-    const server = community.piReady
-      ? [
-          independentServerTarget,
-          ...(cachedTargets.get(actor.id) || []).filter(
-            (t) => t.origin === 'server' && t.projectId !== null,
-          ),
-        ]
-      : [];
-    return [...server, ...computerTargets(actor)];
-  }
-  async function piTargets(actor) {
+  async function legacyProjectTargets(actor) {
     const items = computerTargets(actor);
     if (community.piReady) {
       try {
@@ -149,11 +130,18 @@ export function unifiedAdapters(db, { community, relay, dshRemote, now = Date.no
     }
     return items;
   }
-  async function loadTargets(actor) {
-    const items = await piTargets(actor);
-    if (dshRemote.status(actor.id).chatAvailable) {
+  function deferredTargets(actor) {
+    return cachedTargets.get(actor.id) || [];
+  }
+  function piTargets() {
+    return [];
+  }
+  async function loadTargets(actor, { reportUnavailable = true } = {}) {
+    const items = [];
+    const status = dshRemote.status(actor.id);
+    if (status.chatAvailable) {
       const outcomes = await Promise.allSettled(
-        dshRemote.status(actor.id).connections.map(async (c) => {
+        status.connections.map(async (c) => {
           const catalogue = await request(actor, `/api/agent/remote/connections/${c.id}/catalogue`);
           return catalogue.workspaces.map((w) => ({
             origin: 'remote',
@@ -168,13 +156,27 @@ export function unifiedAdapters(db, { community, relay, dshRemote, now = Date.no
         }),
       );
       for (const r of outcomes) if (r.status === 'fulfilled') items.push(...r.value);
+      if (reportUnavailable && outcomes.length && outcomes.every((result) => result.status === 'rejected')) {
+        cachedTargets.delete(actor.id);
+        targetReads.delete(actor.id);
+        throw unavailable();
+      }
     }
     cachedTargets.set(actor.id, items);
     targetReads.set(actor.id, now());
     return items;
   }
   async function targets(actor, { fresh = false } = {}) {
-    if (fresh) return loadTargets(actor);
+    if (fresh) {
+      // The project-progress service passes fresh:true to revalidate its
+      // source ACL independently. The ordinary Work directory and conversation
+      // endpoints always use the DPH-only branch below.
+      const [remote, legacy] = await Promise.all([
+        loadTargets(actor, { reportUnavailable: false }),
+        legacyProjectTargets(actor),
+      ]);
+      return [...remote, ...legacy];
+    }
     if (now() - (targetReads.get(actor.id) || 0) < 15000) return cachedTargets.get(actor.id) || [];
     if (pendingReads.has(actor.id)) return pendingReads.get(actor.id);
     const read = loadTargets(actor).finally(() => pendingReads.delete(actor.id));
@@ -224,26 +226,9 @@ export function unifiedAdapters(db, { community, relay, dshRemote, now = Date.no
     piTargets,
     deferredTargets,
     available,
-    async remove(actor, ref) {
-      return request(
-        actor,
-        (ref.origin === 'server' ? '/api/pi/conversations/' : '/api/relay/conversations/') +
-          ref.nativeId,
-        undefined,
-        'DELETE',
-      );
-    },
     cachedTargets: (owner) => cachedTargets.get(owner) || [],
     async create(actor, target, id) {
-      if (target.origin === 'computer') return relay.unified.create(actor, target, id);
-      if (target.origin === 'server')
-        return (
-          await request(actor, '/api/pi/conversations', {
-            id,
-            projectId: target.projectId,
-            access: 'read',
-          })
-        ).conversation;
+      if (target.origin !== 'remote') rejectPiWork();
       return (
         await request(actor, '/api/agent/remote/conversations', {
           id,
@@ -278,8 +263,7 @@ export function unifiedAdapters(db, { community, relay, dshRemote, now = Date.no
     refreshInvestmentResearch: (actor, id) =>
       request(actor, `/api/agent/remote/conversations/${id}`),
     async state(actor, ref) {
-      if (ref.origin === 'server') return community.unified.state(actor, ref.nativeId);
-      if (ref.origin === 'computer') return relay.unified.state(actor, ref.nativeId);
+      if (ref.origin !== 'remote') rejectPiWork();
       const c = (await request(actor, `/api/agent/remote/conversations/${ref.nativeId}`))
         .conversation;
       const connection = dshRemote

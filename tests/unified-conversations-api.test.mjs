@@ -19,7 +19,8 @@ async function fixture(
   const dir = await mkdtemp(join(tmpdir(), 'astral-unified-api-'));
   const admin = 'synthetic-unified-admin-token-1234567890';
   const peer = createRemoteIdentity();
-  const piRuns = [],
+  const piCalls = [],
+    piRuns = [],
     prompts = [],
     creates = [],
     sessions = new Map(),
@@ -88,6 +89,7 @@ async function fixture(
       url: 'http://synthetic-pi',
       token: 'synthetic-bridge-token',
       fetch: async (url, options) => {
+        piCalls.push(new URL(url).pathname);
         if (url.endsWith('/health')) return Response.json({ ready: true, nativeSessions: false });
         if (url.endsWith('/projects')) return Response.json({ projects: piProjects });
         if (url.endsWith('/schedules/pending')) return Response.json({ runs: [] });
@@ -245,6 +247,7 @@ async function fixture(
     own,
     owner,
     other,
+    piCalls,
     piRuns,
     prompts,
     creates,
@@ -289,123 +292,66 @@ async function waitTask(f, id) {
   }
   throw Error('Synthetic Pi task did not settle');
 }
-async function createPi(f) {
-  const result = await f.own('/assistant/conversations', { id: randomUUID(), target: f.piTarget });
-  assert.equal(result.status, 201, JSON.stringify(result.body));
-  return result.body.conversation;
-}
-async function submitPi(f, conversation, input) {
-  const id = randomUUID();
-  const result = await f.own('/pi/tasks', {
-    id,
-    conversationId: conversation.active.nativeId,
-    projectId: 'workspace',
-    access: 'read',
-    input,
-  });
-  assert.equal(result.status, 202, JSON.stringify(result.body));
-  return id;
+async function legacy(f, { account = f.owner, projectId = 'workspace', status } = {}) {
+  const nativeId = randomUUID(), receipt = randomUUID(), now = new Date().toISOString();
+  f.app.store.db.prepare(
+    'INSERT INTO pi_turns(id,owner,conversation_id,input,output,created_at,project_id,access) VALUES(?,?,?,?,?,?,?,?)',
+  ).run(receipt, account.user.id, nativeId, 'PI-ORIGINAL question about the project',
+    'PI-ANSWER about the original project', now, projectId, 'read');
+  if (status) {
+    const id = randomUUID();
+    const payload = {
+      id, conversationId: nativeId, projectId, input: 'Synthetic saved task',
+      access: 'read', mode: 'queue', parentId: null, attachments: [], thinkingLevel: 'off',
+    };
+    f.app.store.db.prepare('INSERT INTO pi_tasks(owner,id,conversation_id,payload,state) VALUES(?,?,?,?,?)')
+      .run(account.user.id, id, nativeId, JSON.stringify(payload), JSON.stringify({ status }));
+  }
+  const result = await f.req('/assistant/conversations?targets=deferred', undefined, account.token);
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  return { ...result.body.conversations.find((c) => c.active.nativeId === nativeId), receipt };
 }
 
-test('deferred history and selected Pi or paired computer creation do not wait for an unrelated DSH directory', async (t) => {
-  const f = await fixture(t),
-    now = Date.now(),
-    deviceId = randomUUID(),
-    projectId = randomUUID();
-  f.app.store.db
-    .prepare(
-      'INSERT INTO relay_devices(id,owner,name,platform,root_label,allow_write,token_hash,expires,last_seen,created_at,capabilities) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-    )
-    .run(
-      deviceId,
-      f.owner.user.id,
-      'Existing paired computer',
-      'linux',
-      'private-root',
-      1,
-      randomUUID(),
-      now + 600000,
-      now,
-      new Date(now).toISOString(),
-      '["conversation_handoff_v1"]',
-    );
-  f.app.store.db
-    .prepare('INSERT INTO relay_projects(device_id,id,name,allow_write,allow_execute,revoked) VALUES(?,?,?,?,?,?)')
-    .run(deviceId, projectId, 'Existing project', 1, 1, 0);
+function pair(f, name = 'Existing paired computer', owner = f.owner.user.id) {
+  const deviceId = randomUUID(), projectId = randomUUID();
+  const now = Date.now();
+  f.app.store.db.prepare(
+    'INSERT INTO relay_devices(id,owner,name,platform,root_label,allow_write,token_hash,expires,last_seen,created_at,capabilities) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+  ).run(deviceId, owner, name, 'linux', '/private/relay-root', 1, randomUUID(),
+    now + 600000, now, new Date(now).toISOString(), '["conversation_handoff_v1"]');
+  f.app.store.db.prepare(
+    'INSERT INTO relay_projects(device_id,id,name,allow_write,allow_execute,revoked) VALUES(?,?,?,?,?,0)',
+  ).run(deviceId, projectId, 'Existing project', 1, 1);
+  return { origin: 'computer', deviceId, projectId };
+}
+
+test('deferred history and rejection of old Pi targets do not start or wait for Remote discovery', async (t) => {
+  const f = await fixture(t);
+  const previous = await legacy(f);
+  const computer = pair(f);
   f.holdDirectory();
-  const prompt = async (promise) => {
+  const fast = async (promise) => {
     let deadline;
     try {
       return await Promise.race([
         promise,
         new Promise((_, reject) => {
-          deadline = setTimeout(
-            () => reject(Error('unrelated DSH directory blocked local conversation')),
-            1000,
-          );
+          deadline = setTimeout(() => reject(Error('history waited for a DPH host')), 1000);
         }),
       ]);
     } finally {
       clearTimeout(deadline);
     }
   };
-  const history = await prompt(f.own('/assistant/conversations?targets=deferred'));
-  assert.equal(history.status, 200);
-  assert.ok(history.body.targets.some((v) => v.origin === 'computer' && v.deviceId === deviceId));
-  assert.equal(f.directoryReads.length, 0, 'deferred history does not start a Remote call');
-  const piDirectory = await prompt(f.own('/assistant/targets?backend=pi'));
-  assert.equal(piDirectory.status, 200);
-  assert.ok(
-    piDirectory.body.targets.some((v) => v.origin === 'server' && v.projectId === 'workspace'),
-    'cold Pi directory includes authorized server folders',
-  );
-  assert.ok(
-    piDirectory.body.targets.some((v) => v.origin === 'computer' && v.deviceId === deviceId),
-  );
-  assert.ok(piDirectory.body.targets.every((v) => v.origin !== 'remote'));
-  assert.equal(f.directoryReads.length, 0, 'Pi directory does not start a Remote call');
-  const server = await prompt(
-    f.own('/assistant/conversations', { id: randomUUID(), target: f.piTarget }),
-  );
-  assert.equal(server.status, 201, JSON.stringify(server.body));
-  const target = { origin: 'computer', deviceId, projectId };
-  const computer = await prompt(f.own('/assistant/conversations', { id: randomUUID(), target }));
-  assert.equal(computer.status, 201, JSON.stringify(computer.body));
-  assert.equal(computer.body.conversation.active.runtime.deviceId, deviceId);
-  assert.equal(f.directoryReads.length, 0, 'neither Pi target reads any DSH directory');
-  for (const update of [
-    { sql: 'expires=?', value: now - 1 },
-    { sql: 'last_seen=?', value: now - 60000 },
-    { sql: 'capabilities=?', value: '[]' },
-  ]) {
-    f.app.store.db
-      .prepare('UPDATE relay_devices SET ' + update.sql + ' WHERE id=?')
-      .run(update.value, deviceId);
-    const denied = await prompt(f.own('/assistant/conversations', { id: randomUUID(), target }));
-    assert.equal(denied.status, 409, update.sql + ' must invalidate the formerly available target');
-    f.app.store.db
-      .prepare('UPDATE relay_devices SET expires=?,last_seen=?,capabilities=? WHERE id=?')
-      .run(now + 600000, now, '["conversation_handoff_v1"]', deviceId);
-  }
-  assert.equal(
-    f.app.store.db
-      .prepare('SELECT COUNT(*) AS n FROM relay_devices WHERE owner=?')
-      .get(f.owner.user.id).n,
-    1,
-    'conversation creation reuses the existing paired device',
-  );
-  f.app.store.db
-    .prepare('UPDATE relay_projects SET revoked=1 WHERE device_id=? AND id=?')
-    .run(deviceId, projectId);
-  const denied = await prompt(f.own('/assistant/conversations', { id: randomUUID(), target }));
-  assert.equal(denied.status, 409);
-  const other = await prompt(
-    f.req('/assistant/conversations', { id: randomUUID(), target }, f.other.token),
-  );
-  assert.equal(other.status, 409);
-  const after = await prompt(f.own('/assistant/conversations?targets=deferred'));
-  assert.equal(after.body.conversations.length, 2);
-  assert.ok(!after.body.targets.some((v) => v.origin === 'computer'));
+  const history = await fast(f.own('/assistant/conversations?targets=deferred'));
+  assert.deepEqual(history.body.targets, []);
+  assert.equal(history.body.conversations[0].active.nativeId, previous.active.nativeId);
+  assert.deepEqual((await fast(f.own('/assistant/targets?backend=pi'))).body.targets, []);
+  for (const target of [computer, f.piTarget])
+    assert.equal((await fast(f.own('/assistant/conversations', { id: randomUUID(), target }))).status, 410);
+  assert.deepEqual(f.directoryReads, []);
+  assert.deepEqual(f.piCalls, []);
+  assert.deepEqual(f.creates, []);
 });
 
 test('independent target endpoint is authenticated, owner scoped and validates the selected DSH workspace', async (t) => {
@@ -441,101 +387,28 @@ test('independent target endpoint is authenticated, owner scoped and validates t
   assert.ok(!other.body.targets.some((v) => v.origin === 'remote'));
 });
 
-test('server target directory uses source projects as folders without duplicate levels', async (t) => {
-  const f = await fixture(t, {
-    piProjects: [
-      { id: 'workspace', name: '服务器项目目录', source: true, readOnly: false },
-      {
-        id: 'users',
-        name: 'users',
-        source: false,
-        sourceId: 'workspace',
-        readOnly: false,
-      },
-      { id: 'astral-hub', name: '星屿应用源码', source: true, readOnly: false },
-    ],
-  });
-  const response = await f.own('/assistant/targets?backend=pi');
-  assert.equal(response.status, 200);
-  const projects = response.body.targets.filter((target) => target.origin === 'server');
-  const workspace = projects.find((target) => target.projectId === 'workspace');
-  const users = projects.find((target) => target.projectId === 'users');
-  const source = projects.find((target) => target.projectId === 'astral-hub');
-  assert.deepEqual(
-    {
-      workspaceId: workspace.workspaceId,
-      workspaceName: workspace.workspaceName,
-    },
-    { workspaceId: 'workspace', workspaceName: '服务器项目目录' },
-  );
-  assert.deepEqual(
-    { workspaceId: users.workspaceId, workspaceName: users.workspaceName },
-    { workspaceId: 'workspace', workspaceName: '服务器项目目录' },
-  );
-  assert.deepEqual(
-    { workspaceId: source.workspaceId, workspaceName: source.workspaceName },
-    { workspaceId: 'astral-hub', workspaceName: '星屿应用源码' },
-  );
+test('legacy directory and default project calls remain local and cannot activate Pi', async (t) => {
+  const f = await fixture(t, { piProjects: [
+    { id: 'source', name: 'Synthetic private source' },
+    { id: 'child', name: 'Synthetic private child', sourceId: 'source' },
+  ] });
+  assert.deepEqual((await f.own('/assistant/targets?backend=pi')).body.targets, []);
+  assert.equal((await f.own('/pi/status')).body.available, false);
+  assert.equal((await f.own('/pi/preferences')).status, 200);
+  assert.equal((await f.own('/pi/preferences', { defaultProjectId: 'source' }, 'PATCH')).status, 410);
+  assert.deepEqual(f.piCalls, []);
 });
 
 for (const location of ['server', 'computer'])
   test(`unified target directory preserves ${location} DSH location and distinct same-name computer identities without private metadata`, async (t) => {
     const f = await fixture(t, { location });
-    const projectId = randomUUID(),
-      first = randomUUID(),
-      second = randomUUID(),
-      now = Date.now();
-    const insertDevice = f.app.store.db.prepare(
-      'INSERT INTO relay_devices(id,owner,name,platform,root_label,allow_write,token_hash,expires,last_seen,created_at,capabilities) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-    );
-    for (const [id, owner, lastSeen] of [
-      [first, f.owner.user.id, now],
-      [second, f.owner.user.id, now],
-      [randomUUID(), f.other.user.id, now],
-      [randomUUID(), f.owner.user.id, now - 60000],
-    ]) {
-      insertDevice.run(
-        id,
-        owner,
-        'Same computer name',
-        'linux',
-        '/private/relay-root',
-        1,
-        randomUUID(),
-        now + 600000,
-        lastSeen,
-        new Date(now).toISOString(),
-        '["conversation_handoff_v1"]',
-      );
-      f.app.store.db
-        .prepare('INSERT INTO relay_projects(device_id,id,name,allow_write,allow_execute,revoked) VALUES(?,?,?,?,?,?)')
-        .run(id, projectId, 'Same project name', 1, 1, 0);
-    }
+    pair(f, 'Same computer name');
+    pair(f, 'Same computer name');
+    pair(f, 'Same computer name', f.other.user.id);
     const result = await f.own('/assistant/conversations');
     assert.equal(result.status, 200);
     const targets = result.body.targets;
-    assert.equal(targets.filter((target) => target.origin === 'server').length, 2);
-    assert.ok(
-      targets
-        .filter((target) => target.origin === 'server')
-        .every((target) => target.location === 'server'),
-    );
-    assert.deepEqual(
-      targets
-        .filter((target) => target.origin === 'computer')
-        .sort((a, b) => a.deviceId.localeCompare(b.deviceId)),
-      [first, second].sort().map((id) => ({
-        origin: 'computer',
-        deviceId: id,
-        location: 'computer',
-        hostId: id,
-        projectId,
-        workspaceId: id,
-        workspaceName: '本机工作区',
-        locationName: 'Same computer name',
-        projectName: 'Same project name',
-      })),
-    );
+    assert.ok(targets.every((target) => target.origin === 'remote'));
     assert.deepEqual(
       targets.filter((target) => target.origin === 'remote'),
       [
@@ -554,23 +427,23 @@ for (const location of ['server', 'computer'])
       JSON.stringify(targets),
       /private|synthetic-access|synthetic-web|token_hash/,
     );
+    assert.deepEqual(f.piCalls, []);
     assert.deepEqual(f.piRuns, []);
     assert.deepEqual(f.prompts, []);
     assert.deepEqual(f.creates, []);
   });
 
-test('unified HTTP directory preserves ownership, defaults, immutable segments and Pi → DSH → Pi visible context without replay', async (t) => {
+test('unified HTTP directory preserves ownership, defaults, immutable Pi history and one-way DPH handoff without replay', async (t) => {
   const f = await fixture(t);
   assert.equal((await f.req('/assistant/conversations')).status, 401);
-  let conversation = await createPi(f);
-  const stableId = conversation.id,
-    originalPi = conversation.active.nativeId;
-  const firstTask = await submitPi(
-    f,
-    conversation,
-    'PI-ORIGINAL question about the shared project',
-  );
-  assert.equal((await waitTask(f, firstTask)).status, 'done');
+  let conversation = await legacy(f);
+  const stableId = conversation.id, originalPi = conversation.active.nativeId;
+  f.app.store.db.prepare('INSERT INTO assistant_preferences VALUES(?,?)').run(f.owner.user.id, 'pi');
+  assert.equal((await f.own('/assistant/conversations')).body.preferences.defaultBackend, 'dsh');
+  assert.equal((await f.own('/assistant/preferences', { defaultBackend: 'pi' }, 'PATCH')).status, 410);
+  const history = await f.own('/pi/conversations/' + originalPi);
+  assert.equal(history.body.turns[0].id, conversation.receipt);
+  assert.equal((await f.req('/pi/conversations/' + originalPi, undefined, f.other.token)).body.turns.length, 0);
   assert.equal(
     (await f.own('/assistant/preferences', { defaultBackend: 'dsh' }, 'PATCH')).status,
     200,
@@ -582,7 +455,7 @@ test('unified HTTP directory preserves ownership, defaults, immutable segments a
   assert.equal(
     (await f.req('/assistant/conversations', undefined, f.other.token)).body.preferences
       .defaultBackend,
-    'pi',
+    'dsh',
   );
   assert.equal(
     (
@@ -625,7 +498,7 @@ test('unified HTTP directory preserves ownership, defaults, immutable segments a
     projectId: 'workspace',
     input: 'Do not run the old segment',
   });
-  assert.equal(stale.status, 409, JSON.stringify(stale.body));
+  assert.equal(stale.status, 410, JSON.stringify(stale.body));
   const dshId = conversation.active.nativeId,
     promptId = randomUUID();
   const sent = await f.own('/agent/remote/conversations/' + dshId + '/prompt', {
@@ -646,22 +519,11 @@ test('unified HTTP directory preserves ownership, defaults, immutable segments a
     id: randomUUID(),
     target: f.piTarget,
   });
-  assert.equal(back.status, 200, JSON.stringify(back.body));
-  conversation = back.body.conversation;
-  assert.equal(conversation.id, stableId);
-  assert.equal(conversation.segments.length, 3);
-  assert.notEqual(
-    conversation.active.nativeId,
-    originalPi,
-    'switching back cannot reuse a stale native context',
-  );
-  const nextTask = await submitPi(f, conversation, 'PI-RETURN user message');
-  assert.equal((await waitTask(f, nextTask)).status, 'done');
-  assert.equal(f.piRuns.length, 2);
-  const history = JSON.stringify(f.piRuns[1].history);
-  for (const content of ['PI-ORIGINAL', 'PI-ANSWER', 'DSH-FOLLOWUP', 'DSH-ANSWER'])
-    assert.ok(history.includes(content), content);
-  assert.doesNotMatch(history, /星屿回复排版约定|本次用户内容/);
+  assert.equal(back.status, 410, JSON.stringify(back.body));
+  assert.equal(f.creates.length, 1);
+  assert.equal(f.prompts.length, 1);
+  assert.equal((await f.own('/assistant/conversations/' + stableId, undefined, 'DELETE')).status, 409);
+  assert.deepEqual(f.piCalls, []);
   const directory = await f.own('/assistant/conversations');
   assert.equal(
     directory.body.conversations.length,
@@ -677,18 +539,13 @@ test('unified HTTP directory preserves ownership, defaults, immutable segments a
 
 test('unified switch refuses active Pi work and unknown DSH acceptance without invoking another model or replaying an operation', async (t) => {
   const f = await fixture(t);
-  let conversation = await createPi(f);
-  const release = f.holdPi();
-  t.after(release);
-  const task = await submitPi(f, conversation, 'Hold this original Pi task');
+  let conversation = await legacy(f, { status: 'interrupted' });
   const busy = await f.own('/assistant/conversations/' + conversation.id + '/switch', {
-    id: randomUUID(),
-    target: f.dshTarget,
+    id: randomUUID(), target: f.dshTarget,
   });
   assert.equal(busy.status, 409, JSON.stringify(busy.body));
   assert.equal(f.creates.length, 0);
-  release();
-  assert.equal((await waitTask(f, task)).status, 'done');
+  conversation = await legacy(f);
   const switched = await f.own('/assistant/conversations/' + conversation.id + '/switch', {
     id: randomUUID(),
     target: f.dshTarget,
@@ -707,10 +564,112 @@ test('unified switch refuses active Pi work and unknown DSH acceptance without i
     id: randomUUID(),
     target: f.piTarget,
   });
-  assert.equal(denied.status, 409, JSON.stringify(denied.body));
+  assert.equal(denied.status, 410, JSON.stringify(denied.body));
   assert.equal(
     (await f.own('/assistant/conversations')).body.conversations[0].active.runtime.backend,
     'dsh',
   );
+  assert.deepEqual(f.piCalls, []);
+});
+
+test('DPH creation and prompts need the selected owned workspace without any Pi fallback', async (t) => {
+  const f = await fixture(t);
+  const payload = { id: randomUUID(), target: f.dshTarget };
+  assert.equal((await f.req('/assistant/conversations', payload, f.other.token)).status, 409);
+  const made = await f.own('/assistant/conversations', payload);
+  assert.equal(made.status, 201);
+  const previous = made.body.conversation;
+  assert.equal(previous.active.runtime.backend, 'dsh');
+  assert.equal(previous.active.runtime.connectionId, f.connectionId);
+  const repeated = await f.own('/assistant/conversations', payload);
+  assert.equal(repeated.body.conversation.active.nativeId, previous.active.nativeId);
+  assert.equal(f.creates.length, 1);
+  const path = '/agent/remote/conversations/' + previous.active.nativeId + '/prompt';
+  const request = { id: randomUUID(), text: 'First ordinary DPH prompt' };
+  assert.equal((await f.req(path, request, f.other.token)).status, 404);
+  assert.equal((await f.own(path, request)).status, 200);
+  assert.equal((await f.own(path, request)).status, 200);
+  assert.equal(f.prompts.length, 1);
+  assert.doesNotMatch(f.prompts[0].text, /引擎切换交接/);
+  assert.equal((await f.own('/agent/remote/connections/' + f.connectionId, undefined, 'DELETE')).status, 200);
+  const unavailable = await f.own('/assistant/conversations', { ...payload, id: randomUUID() });
+  assert.equal(unavailable.status, 409);
+  assert.match(unavailable.body.error, /DPH|授权/);
+  assert.equal(f.creates.length, 1);
+  assert.deepEqual(f.piCalls, []);
+});
+
+test('old direct submissions, controls and queued Pi work cannot invoke the bridge; exact history receipts survive', async (t) => {
+  const f = await fixture(t);
+  const prior = await legacy(f, { projectId: null, status: 'queued' });
+  const conversationId = prior.active.nativeId;
+  const task = { id: randomUUID(), conversationId, projectId: null, input: 'Synthetic stale message' };
+  for (const path of ['/pi/tasks', '/pi/submissions', '/pi/message'])
+    assert.equal((await f.own(path, task)).status, 410, path);
+  for (const action of ['inspect', 'compact', 'cancel', 'context'])
+    assert.equal((await f.own('/pi/conversations/' + conversationId + '/' + action, {})).status, 410, action);
+  assert.equal((await f.own('/pi/conversations', { id: randomUUID(), projectId: null })).status, 410);
+  assert.equal((await f.own('/pi/conversations', { id: conversationId, projectId: null })).status, 200);
+  assert.equal((await f.own('/pi/message', {
+    ...task, id: prior.receipt, input: 'PI-ORIGINAL question about the project',
+  })).status, 200);
+  const queued = (await f.own('/pi/tasks')).body.tasks.find((task) => task.conversationId === conversationId);
+  assert.equal((await waitTask(f, queued.id)).status, 'error');
+  const retry = await f.own('/pi/tasks', { ...task, id: queued.id, input: 'Synthetic saved task' });
+  assert.equal(retry.status, 200);
+  assert.equal(retry.body.task.status, 'error');
+  assert.deepEqual(f.piCalls, []);
+});
+
+test('paired-computer Pi direct submissions cannot bypass the ordinary Work policy', async (t) => {
+  const f = await fixture(t);
+  const { deviceId, projectId } = pair(f);
+  const body = {
+    id: randomUUID(), deviceId, projectId, conversationId: randomUUID(),
+    input: 'Synthetic stale computer request', access: 'read', deliveryPreference: 'queue',
+  };
+  assert.equal((await f.own('/relay/submissions', body)).status, 410);
+  assert.equal((await f.req('/relay/submissions', body, f.other.token)).status, 404);
+  assert.equal(f.app.store.db.prepare('SELECT COUNT(*) AS total FROM relay_jobs').get().total, 0);
+  assert.deepEqual(f.piCalls, []);
+});
+
+test('project-bound Pi migration revalidates authorization without querying the old host', async (t) => {
+  const f = await fixture(t);
+  const prior = await legacy(f);
+  f.app.store.db.prepare(
+    'INSERT INTO assistant_project_management(owner,target_key,target,name,original_name,removed_at,revision) VALUES(?,?,?,?,?,?,1)',
+  ).run(f.owner.user.id, JSON.stringify(['server', 'workspace']),
+    JSON.stringify(f.piTarget), 'Removed', 'Removed', new Date().toISOString());
+  const switched = await f.own('/assistant/conversations/' + prior.id + '/switch', {
+    id: randomUUID(), target: f.dshTarget,
+  });
+  assert.equal(switched.status, 409);
+  assert.equal((await f.own('/pi/conversations/' + prior.active.nativeId)).body.turns.length, 1);
+  assert.equal(f.creates.length, 0);
+  assert.deepEqual(f.piCalls, []);
+});
+
+test('the explicit temporary consultation keeps its isolated bridge while ordinary DPH never chooses Pi', async (t) => {
+  const f = await fixture(t);
+  const source = await legacy(f, { projectId: null });
+  const conversationId = randomUUID();
+  const received = await f.own('/pi/assist', {
+    id: randomUUID(), conversationId, input: 'Synthetic only for consultation',
+    kind: 'selection', source: { origin: 'server', id: source.active.nativeId },
+  });
+  assert.equal(received.status, 202, JSON.stringify(received.body));
+  const settled = await waitTask(f, received.body.task.id);
+  assert.equal(settled.status, 'done');
+  assert.equal(f.piRuns.length, 1);
+  const dispatched = f.piRuns[0];
+  assert.equal(dispatched.conversationId, conversationId);
+  assert.match(dispatched.input, /Synthetic only for consultation/);
+  assert.match(dispatched.input, /PI-ORIGINAL/);
+  assert.doesNotMatch(JSON.stringify(dispatched.toolAllowlist), /project_write|bash/);
+  const ordinary = await f.own('/pi/tasks', {
+    id: randomUUID(), conversationId, input: 'Cannot reuse the consultation as ordinary Work',
+  });
+  assert.equal(ordinary.status, 410);
   assert.equal(f.piRuns.length, 1);
 });

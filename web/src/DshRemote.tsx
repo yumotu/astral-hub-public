@@ -31,6 +31,8 @@ import { AssistantUserMessage } from './AssistantUserMessage';
 import { readChatPosition, restoreChatPosition, type ChatPosition } from './chat-reading-position';
 import { DshMessage } from './DshMessage';
 import { JumpToLatest } from './JumpToLatest';
+import { PiMessageFind, type PiMessageTarget } from './PiMessageFind';
+import { ComposerNotice, type ComposerNoticeState } from './ComposerNotice';
 import { RunSummary } from './ExecutionInfo';
 import { ChatFiles, uploadChatFile, type ChatFile } from './ChatFiles';
 import { AppFunctionRequests } from './AppFunctionRequests';
@@ -44,8 +46,6 @@ import {
   type MenuAnchor,
   type Conversation,
 } from './ConversationMenu';
-import { FileWorkbenchProvider, FileWorkbenchPanel } from './FileWorkbench';
-import { usePiTasks } from './pi-tasks';
 import { useMobilePanels } from './MobilePanels';
 import { useAssistantPreferences } from './assistant-preferences';
 import { useBackLayer } from './back-navigation';
@@ -53,7 +53,6 @@ import './dsh-remote.css';
 import {
   useUnifiedConversations,
   UnifiedConversationNavigation,
-  ConversationEngineSettings,
   ConversationSegmentHistory,
 } from './UnifiedConversations';
 const Terminal = lazy(() => import('./DshTerminal').then((m) => ({ default: m.DshTerminal })));
@@ -195,7 +194,7 @@ export function RemoteConnectionManager({
       <p className="field-help">
         关联已有的DSH主机。远程加密连接由星屿服务器建立，服务器会处理聊天内容；主机仍使用自己的模型和权限。
       </p>
-      {status && !status.enabled && <p className="field-help">{status.reason}</p>}
+      {status && !status.chatAvailable && <p className="field-help" role="status">{status.reason}</p>}
       {error && (
         <p className="error" role="alert">
           {error}
@@ -452,14 +451,14 @@ export function DshRemoteWorkspace({
   actions,
   openNavigation,
   manage,
-  navigationControls,
+  startNew,
 }: {
   settings: Settings;
   owner: string;
   actions: ReactNode;
   openNavigation: () => void;
   manage: () => void;
-  navigationControls?: { newProject: () => void; defaultDirectory: ReactNode };
+  startNew?: () => void;
 }) {
   const unified = useUnifiedConversations();
   const [connections, setConnections] = useState<RemoteConnection[]>([]),
@@ -467,6 +466,7 @@ export function DshRemoteWorkspace({
     [conversations, setConversations] = useState<DshConversation[]>([]),
     [selected, setSelected] = useState(
       () =>
+        unified ? (unified.selected?.origin === 'remote' ? unified.selected.nativeId : '') :
         (readAssistantSelection(
           localStorage,
           sessionStorage,
@@ -637,8 +637,8 @@ export function DshRemoteWorkspace({
     });
   }
   useEffect(() => {
-    if (unified?.selected?.origin === 'remote') setSelected(unified.selected.nativeId);
-  }, [unified?.selected?.origin, unified?.selected?.nativeId]);
+    if (unified) setSelected(unified.selected?.origin === 'remote' ? unified.selected.nativeId : '');
+  }, [!!unified, unified?.selected?.origin, unified?.selected?.nativeId]);
   useEffect(() => {
     if (!selected) {
       setConversation(null);
@@ -730,13 +730,21 @@ export function DshRemoteWorkspace({
               c.segments.some((s) => s.origin === 'remote' && s.nativeId === selected),
             )?.title ||
               conversation?.title ||
-              'DSH智能助手'}
+              '智能助手'}
           </h1>
           <small className="pi-model-status">
-            DSH · {current?.host?.name || '选择已有主机'}
+            DPH · {current?.host?.name || '选择工作区'}
             {projectName ? ` · ${projectName}` : ''}
           </small>
-          {syncError && <small role="status">连接暂时中断，正在重新同步…</small>}
+          {syncError ? (
+            <small role="alert">DPH 会话同步失败。请核对连接与工作区授权。
+              <button type="button" className="text-link" onClick={manage}>管理连接</button>
+            </small>
+          ) : conversation?.connection === 'reconnecting' && (
+            <small role="status">DPH 主机连接中断。草稿会保留，恢复连接后可以继续。
+              <button type="button" className="text-link" onClick={manage}>管理连接</button>
+            </small>
+          )}
         </div>
         {actions}
         <button
@@ -754,7 +762,7 @@ export function DshRemoteWorkspace({
       )}
       <div className="chat-layout pi-layout assistant-layout dsh-workspace">
         {unified ? (
-          <UnifiedConversationNavigation manage={manage} {...navigationControls} />
+          <UnifiedConversationNavigation manage={manage} />
         ) : (
           <>
             <button
@@ -904,12 +912,13 @@ export function DshRemoteWorkspace({
             </aside>
           </>
         )}
-        {conversation ? (
+        {conversation?.id === selected && (unified?.selected?.nativeId ?? selected) === selected ? (
           <DshChat
             key={selected}
             settings={settings}
             owner={owner}
             conversation={conversation}
+            manage={manage}
             update={(c) => {
               if (selectedRef.current === c.id) {
                 // An older in-flight poll must not replace a newly expanded window.
@@ -922,11 +931,14 @@ export function DshRemoteWorkspace({
         ) : (
           <div className="surface chat-panel">
             <div className="small-empty pi-welcome">
-              <h2>选择一个DSH项目开始对话</h2>
-              <p>在侧栏继续主机已有会话，或新建会话。</p>
-              <button className="secondary" onClick={manage}>
-                关联主机
-              </button>
+              <h2>{selected ? (syncError ? 'DPH 会话暂不可用' : '正在打开 DPH 对话') : '使用 DPH 开始对话'}</h2>
+              {selected && syncError && <p role="status">当前会话不可用，已有草稿仍保留。</p>}
+              {!selected && startNew && (
+                <button type="button" className="primary" onClick={startNew}>新建 DPH 对话</button>
+              )}
+              {(!unified?.targets.length || syncError) && (
+                <button type="button" className="secondary" onClick={manage}>管理 DPH 连接</button>
+              )}
             </div>
           </div>
         )}
@@ -1001,11 +1013,13 @@ function DshChat({
   settings,
   owner,
   conversation: c,
+  manage,
   update,
 }: {
   settings: Settings;
   owner: string;
   conversation: DshConversation;
+  manage: () => void;
   update: (c: DshConversation) => void;
 }) {
   const unified = useUnifiedConversations();
@@ -1022,7 +1036,6 @@ function DshChat({
       p.target.projectId === c.projectId &&
       p.removedAt,
   );
-  const helperTasks = usePiTasks(settings, true).tasks;
   const draftKey = `astral.dsh.draft:${settings.url}:${owner}:${c.id}`;
   type Pending = { id: string; text: string; mode: string; state: string; files?: ChatFile[] };
   const [attachments, setAttachments] = useState<ChatFile[]>(() => {
@@ -1057,7 +1070,17 @@ function DshChat({
     setPending(next);
   };
   const [input, setInput] = useState(() => sessionStorage.getItem(draftKey) || ''),
+    [notice, setNotice] = useState<ComposerNoticeState | undefined>(() => {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(draftKey + ':notice') || 'null');
+        return saved && ['share', 'selection', 'link'].includes(saved.source) &&
+          typeof saved.truncated === 'boolean' ? saved : undefined;
+      } catch {
+        return undefined;
+      }
+    }),
     [historyOpened, setHistoryOpened] = useState(false),
+    [findHit, setFindHit] = useState<PiMessageTarget | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [showLatest, setShowLatest] = useState(false),
@@ -1116,7 +1139,9 @@ function DshChat({
   }, []);
   useEffect(() => {
     sessionStorage.setItem(draftKey, input);
-  }, [draftKey, input]);
+    if (input && notice) sessionStorage.setItem(draftKey + ':notice', JSON.stringify(notice));
+    else sessionStorage.removeItem(draftKey + ':notice');
+  }, [draftKey, input, notice]);
   useEffect(() => {
     const seen = new Set([...c.messages.map((v) => v.rpcId), ...c.queue.map((v) => v.rpcId)]);
     const next = pendingRef.current
@@ -1188,6 +1213,32 @@ function DshChat({
     if (alive.current) update(r.conversation);
     return r;
   }
+  async function loadEarlier() {
+    if (lock.current || !c.hasMore || c.connection !== 'connected') return;
+    lock.current = true;
+    setBusy(true);
+    setHistoryOpened(true);
+    setError('');
+    follow.current = false;
+    try {
+      await perform('history', {});
+    } catch (error) {
+      if (alive.current) setError((error as Error).message);
+    } finally {
+      lock.current = false;
+      if (alive.current) setBusy(false);
+    }
+  }
+  useLayoutEffect(() => {
+    if (!findHit) return;
+    const element = scroll.current?.querySelector<HTMLElement>(
+      `[data-message-id="${CSS.escape(findHit.id)}"]`,
+    );
+    if (element) {
+      follow.current = false;
+      element.scrollIntoView({ block: 'center', behavior: 'instant' });
+    }
+  }, [findHit]);
   async function send(prepared?: PreparedMessage, preparedSaved?: () => void) {
     const sendingInput = prepared?.text ?? input;
     if (removedComputer) {
@@ -1202,6 +1253,7 @@ function DshChat({
       lock.current ||
       uploadLock.current ||
       (!sendingInput.trim() && !attachments.length) ||
+      !control.controls || control.loading || control.error ||
       c.connection !== 'connected'
     )
       return;
@@ -1227,6 +1279,7 @@ function DshChat({
     }
     setLastAction(id);
     setInput('');
+    setNotice(undefined);
     saveAttachments([]);
     follow.current = true;
     try {
@@ -1272,7 +1325,10 @@ function DshChat({
       !!control.controls &&
       !control.loading &&
       !control.error,
-    restoreDraft: setInput,
+    restoreDraft: (text, source) => {
+      setInput(text);
+      setNotice(source);
+    },
     send,
   });
   async function stop() {
@@ -1301,15 +1357,7 @@ function DshChat({
   ]);
   const unresolvedPending = pending.filter((v) => !displayedRequestIds.has(v.id));
   return (
-    <FileWorkbenchProvider
-      settings={settings}
-      tasks={helperTasks}
-      conversation={c.id}
-      source={{ origin: 'remote', id: c.id }}
-      projects={[]}
-      projectId={null}
-    >
-      <div data-assistance-source={`remote:${c.id}`} className="surface chat-panel">
+    <div className="surface chat-panel">
         {(removedComputer || removedProject) && (
           <p className="pi-archived-banner" role="status">
             {removedComputer
@@ -1317,6 +1365,22 @@ function DshChat({
               : '项目已移除，历史和草稿仍保留。请在“更多 → 已移除”恢复项目后继续发送。'}
           </p>
         )}
+        <div className="dsh-find">
+          <PiMessageFind
+            entries={c.messages.filter((message) => message.role === 'user' || message.role === 'assistant')
+              .map((message) => ({ turn: { id: message.id,
+                input: message.role === 'user' ? message.text : '',
+                output: message.role === 'assistant' ? message.text : '',
+              } }))}
+            loading={c.state === 'cached'}
+            unavailable={c.connection !== 'connected'}
+            historyBefore={c.hasMore ? 1 : null}
+            readingOlder={busy}
+            readOlder={() => void loadEarlier()}
+            active={findHit}
+            locate={setFindHit}
+          />
+        </div>
         <details
           className="dsh-chat-settings"
           onToggle={(e) => {
@@ -1327,7 +1391,7 @@ function DshChat({
             <Settings2 size={16} />
             设置
           </summary>
-          <ConversationEngineSettings origin="remote" nativeId={c.id} />
+          <p className="field-help">执行内核 · DPH</p>
           <DshPermissions
             controls={control.controls}
             disabled={control.loading || c.connection !== 'connected'}
@@ -1418,20 +1482,12 @@ function DshChat({
               scroll={scroll}
               follow={follow}
             >
-              <ConversationSegmentHistory settings={settings} origin="remote" nativeId={c.id} />
+              <ConversationSegmentHistory settings={settings} origin="remote" nativeId={c.id} manage={manage} />
               {c.hasMore ? (
                 <button
                   className="load-history text-link"
                   disabled={busy || c.connection !== 'connected'}
-                  onClick={() => {
-                    setBusy(true);
-                    setHistoryOpened(true);
-                    setError('');
-                    follow.current = false;
-                    void perform('history', {})
-                      .catch((e) => setError(e.message))
-                      .finally(() => setBusy(false));
-                  }}
+                  onClick={() => void loadEarlier()}
                 >
                   加载更早对话 · 不影响模型上下文
                 </button>
@@ -1621,11 +1677,18 @@ function DshChat({
             正在上传附件…
           </p>
         )}
+        {notice && input && <ComposerNotice notice={notice} engine="dph" clear={() => {
+          setInput('');
+          setNotice(undefined);
+        }} />}
         <AssistantComposer
           area={area}
           history={scroll}
           value={input}
-          onValue={setInput}
+          onValue={(text) => {
+            setInput(text);
+            if (!text) setNotice(undefined);
+          }}
           send={send}
           upload={upload}
           attributes={{
@@ -1730,6 +1793,7 @@ function DshChat({
               removedProject ||
               busy ||
               uploading ||
+              !control.controls || control.loading || !!control.error ||
               (!input.trim() && !attachments.length) ||
               c.connection !== 'connected'
             }
@@ -1740,7 +1804,9 @@ function DshChat({
                   ? '请先恢复已移除的项目。'
                   : c.connection !== 'connected'
                     ? '请等待主机重新连接。'
-                    : undefined
+                    : !control.controls || control.loading || control.error
+                      ? '正在核对 DPH 主机的设置与授权，请检查连接后重试。'
+                      : undefined
             }
             sendLabel={c.runState.busy ? (messageMode === 'steer' ? '补充' : '排队') : '发送'}
             sendAria="发送给DSH"
@@ -1794,9 +1860,7 @@ function DshChat({
             </section>
           </div>
         )}
-        <FileWorkbenchPanel browserProject={null} onCloseBrowser={() => {}} />
-      </div>
-    </FileWorkbenchProvider>
+    </div>
   );
 }
 

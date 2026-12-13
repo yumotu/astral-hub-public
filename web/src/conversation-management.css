@@ -227,33 +227,6 @@
   flex: 1;
   min-width: 0;
 }
-.assistant-workspace .pi-default-directory > span {
-  display: grid;
-  gap: 3px;
-}
-.assistant-workspace .pi-default-directory small {
-  font-size: var(--text-xs);
-}
-.assistant-workspace .pi-default-directory b {
-  font-weight: 500;
-  color: var(--text);
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.assistant-workspace .pi-archive-heading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 14px 0 8px;
-}
-.assistant-workspace .pi-archive-heading h2 {
-  margin: 0;
-  flex: 1;
-}
-.assistant-workspace .pi-archive-heading small {
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
 .assistant-workspace .pi-archived-banner {
   display: flex;
   flex-wrap: wrap;

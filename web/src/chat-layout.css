@@ -133,72 +133,6 @@ html {
   line-height: 1.5;
   white-space: normal;
 }
-.pi-thinking[role='status'] .pi-thinking-avatar {
-  width: 28px;
-  height: 28px;
-  margin-top: 2px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-sm);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.pi-thinking[role='status'] .pi-thinking-body {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-}
-.pi-thinking[role='status'] .pi-thinking-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  width: fit-content;
-  max-width: 100%;
-  padding: 4px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--surface-elevated);
-  font-size: var(--text-xs);
-  line-height: 18px;
-  color: var(--text-secondary);
-}
-.pi-thinking[role='status'] .pi-thinking-dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.pi-thinking[role='status'] .pi-thinking-skeleton {
-  display: grid;
-  gap: 8px;
-  width: 100%;
-  max-width: 440px;
-  padding-top: 2px;
-}
-.pi-thinking[role='status'] .pi-thinking-skel-line {
-  position: relative;
-  display: block;
-  height: 12px;
-  width: 100%;
-  border-radius: var(--radius-pill);
-  background: var(--surface-active);
-  overflow: hidden;
-}
-.pi-thinking[role='status'] .pi-thinking-skel-line.is-short {
-  width: 66%;
-}
-.pi-thinking[role='status'] .pi-thinking-skel-shimmer {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--accent) 18%, var(--surface-elevated)),
-    transparent
-  );
-}
 
 /* Shared status dot & semantic badge for output cards. */
 .output-card-dot {
@@ -267,8 +201,7 @@ html {
 
 /* Unified output cards: code, artifact, file-changes, tool-log. */
 .pi-code,
-:root[data-theme='dark'] .pi-code,
-.pi-terminal .pi-code {
+:root[data-theme='dark'] .pi-code {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
@@ -489,8 +422,7 @@ html {
   font: 400 var(--text-xs) / 1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-.tool-log,
-.pi-terminal .tool-log {
+.tool-log {
   min-width: 0;
   max-width: 100%;
   margin: 14px 0;
@@ -606,9 +538,6 @@ html {
   :root .assistant-workspace .message.assistant .pi-thinking[role='status'],
   .pi-thinking[role='status'] {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .pi-thinking[role='status'] .pi-thinking-avatar {
-    display: none;
   }
   .pi-code-head,
   .assistant-artifact-heading,

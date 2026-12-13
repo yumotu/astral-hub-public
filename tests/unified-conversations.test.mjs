@@ -21,7 +21,8 @@ function fixture(t) {
     created = [];
   const adapters = {
     actor: (id) => ({ id }),
-    nativeList: (a) => native.filter((n) => n.owner === a.id),
+    nativeList: (a) => native.filter((n) => n.owner === a.id)
+      .map((n) => ({ ...n, runState: { busy, label: '正在执行' } })),
     targets: async () => (allow ? [source, target] : []),
     available: async (_a, t) => {
       if (!allow || ![source, target].some((v) => JSON.stringify(v) === JSON.stringify(t)))
@@ -75,6 +76,11 @@ function fixture(t) {
     messages,
     created,
     service,
+    legacy(s, a) {
+      const id = randomUUID();
+      native.push({ owner: a.id, nativeId: id, origin: 'server', runtime: serverPiRuntime(a.id, id, source.projectId) });
+      return s.cached(a).conversations.find((c) => c.active.nativeId === id);
+    },
     adapters,
     setBusy: (v) => (busy = v),
     setAllow: (v) => (allow = v),
@@ -83,35 +89,30 @@ function fixture(t) {
     setAfterCreate: (v) => (afterCreate = v),
   };
 }
-test('Pi → DPH → Pi is one owned display conversation with immutable segments and visible handoff after restart', async (t) => {
+test('Pi history and one-way DPH handoff are one owned display conversation with immutable segments and visible handoff after restart', async (t) => {
   const f = fixture(t),
     s = f.service(),
-    a = f.actors[0],
-    id = randomUUID();
-  const first = await s.create(a, { id, target: f.source });
+    a = f.actors[0];
+  const first = f.legacy(s, a), id = first.id;
   f.messages.set(first.active.nativeId, [
     { role: 'user', content: 'remember blue' },
     { role: 'assistant', content: 'blue acknowledged' },
   ]);
   s.preferences(a.id, { defaultBackend: 'dsh' });
-  assert.equal(s.preferences(f.actors[1].id).defaultBackend, 'pi');
+  assert.equal(s.preferences(f.actors[1].id).defaultBackend, 'dsh');
   const switched = await s.switch(a, id, { id: randomUUID(), target: f.target });
   assert.equal(switched.id, id);
   assert.equal(switched.segments.length, 2);
   assert.equal(switched.active.runtime.backend, 'dsh');
-  assert.throws(() => s.assertWritable(a.id, first.active), /已结束/);
+  assert.throws(() => s.assertWritable(a.id, first.active), /停用执行/);
   const h = await s.handoff(a.id, switched.active);
   assert.ok(h.some((m) => m.content === 'remember blue'));
-  f.messages.set(switched.active.nativeId, [
-    { role: 'user', content: 'also green' },
-    { role: 'assistant', content: 'green acknowledged' },
-  ]);
-  const third = await s.switch(a, id, { id: randomUUID(), target: f.source });
-  assert.equal(third.segments.length, 3);
-  assert.notEqual(third.active.nativeId, first.active.nativeId);
+  await assert.rejects(s.switch(a, id, { id: randomUUID(), target: f.source }), /停用执行/);
+  assert.equal(switched.segments.length, 2);
+  assert.notEqual(switched.active.nativeId, first.active.nativeId);
   const restored = f.service();
   assert.equal(restored.cached(a).conversations.length, 1);
-  assert.ok((await restored.handoff(a.id, third.active)).some((m) => m.content === 'also green'));
+  assert.ok((await restored.handoff(a.id, switched.active)).some((m) => m.content === 'remember blue'));
   assert.equal(restored.cached(f.actors[1]).conversations.length, 0);
   await assert.rejects(
     restored.switch(f.actors[1], id, { id: randomUUID(), target: f.target }),
@@ -120,7 +121,7 @@ test('Pi → DPH → Pi is one owned display conversation with immutable segment
   await restored.patch(a, id, { title: 'Keep this', pinned: true, archived: true });
   assert.equal(restored.cached(a).conversations[0].title, 'Keep this');
   f.setAllow(false);
-  await assert.rejects(restored.handoff(a.id, third.active), /revoked/);
+  await assert.rejects(restored.handoff(a.id, switched.active), /revoked/);
 });
 
 test('creation and switching validate only the selected target before and after native creation', async (t) => {
@@ -134,45 +135,44 @@ test('creation and switching validate only the selected target before and after 
     checks.push(target);
     return validate(actor, target);
   };
-  const before = await Promise.race([
-    s.create(a, { id: randomUUID(), target: f.source }),
+  await Promise.race([
+    s.create(a, { id: randomUUID(), target: f.target }),
     new Promise((_, reject) =>
       setTimeout(() => reject(Error('creation waited for unrelated targets')), 500),
     ),
   ]);
-  assert.deepEqual(checks, [f.source, f.source]);
+  assert.deepEqual(checks, [f.target, f.target]);
   checks.length = 0;
   await Promise.race([
-    s.switch(a, before.id, { id: randomUUID(), target: f.target }),
+    s.switch(a, f.legacy(s, a).id, { id: randomUUID(), target: f.target }),
     new Promise((_, reject) =>
       setTimeout(() => reject(Error('switch waited for unrelated targets')), 500),
     ),
   ]);
   assert.deepEqual(checks, [f.target, f.target]);
   f.setAfterCreate(() => f.setAllow(false));
-  await assert.rejects(s.create(a, { id: randomUUID(), target: f.source }), /不可用/);
+  await assert.rejects(s.create(a, { id: randomUUID(), target: f.target }), /不可用/);
   assert.equal(
     s.cached(a).conversations.length,
-    1,
+    2,
     'revocation before commit cannot expose a new display row',
   );
 });
 test('unknown creation is never replayed; same operation reconciles saved native result only', async (t) => {
   const f = fixture(t),
     s = f.service(),
-    a = f.actors[0],
-    id = randomUUID();
-  await s.create(a, { id, target: f.source });
+    a = f.actors[0];
+  const { id } = f.legacy(s, a);
   f.setFailure(true);
   const op = { id: randomUUID(), target: f.target };
   await assert.rejects(s.switch(a, id, op), /unknown/);
   f.setFailure(false);
   await assert.rejects(s.switch(a, id, op), /不会重复创建/);
-  assert.equal(f.created.length, 2);
+  assert.equal(f.created.length, 1);
   await assert.rejects(s.switch(a, id, { id: randomUUID(), target: f.target }), /不会创建第二个/);
-  assert.equal(f.created.length, 2);
+  assert.equal(f.created.length, 1);
   assert.equal(s.cached(a).conversations[0].segments.length, 1);
-  const nativeId = f.created[1];
+  const nativeId = f.created[0];
   f.native.push({
     owner: a.id,
     origin: 'remote',
@@ -196,19 +196,18 @@ test('unknown creation is never replayed; same operation reconciles saved native
   );
   const ready = await s.switch(a, id, op);
   assert.equal(ready.segments.length, 2);
-  assert.equal(f.created.length, 2);
+  assert.equal(f.created.length, 1);
   const retry = await s.switch(a, id, op);
   assert.equal(retry.active.nativeId, ready.active.nativeId);
 });
 test('busy, revoked target and concurrent switch cannot send or change an active selection', async (t) => {
   const f = fixture(t),
     s = f.service(),
-    a = f.actors[0],
-    id = randomUUID();
-  const c = await s.create(a, { id, target: f.source });
+    a = f.actors[0];
+  const c = f.legacy(s, a), id = c.id;
   f.setBusy(true);
   await assert.rejects(s.switch(a, id, { id: randomUUID(), target: f.target }), /暂不可切换/);
-  assert.equal(f.created.length, 1);
+  assert.equal(f.created.length, 0);
   f.setBusy(false);
   f.setAllow(false);
   await assert.rejects(s.switch(a, id, { id: randomUUID(), target: f.target }), /不可用/);
@@ -217,11 +216,11 @@ test('busy, revoked target and concurrent switch cannot send or change an active
   f.setPaused(new Promise((r) => (release = r)));
   const switching = s.switch(a, id, { id: randomUUID(), target: f.target });
   await new Promise((r) => setImmediate(r));
-  assert.throws(() => s.assertWritable(a.id, c.active), /切换引擎/);
+  assert.throws(() => s.assertWritable(a.id, c.active), /停用执行/);
   await assert.rejects(s.switch(a, id, { id: randomUUID(), target: f.target }), /正在切换/);
   release();
   await switching;
-  assert.equal(f.created.length, 2);
+  assert.equal(f.created.length, 1);
 });
 test('native import separates same UUID across owners and transports', async (t) => {
   const f = fixture(t),
@@ -243,9 +242,8 @@ test('native import separates same UUID across owners and transports', async (t)
 test('poll after native creation but before switch commit never imports a duplicate, including restart', async (t) => {
   const f = fixture(t),
     s = f.service(),
-    a = f.actors[0],
-    id = randomUUID();
-  await s.create(a, { id, target: f.source });
+    a = f.actors[0];
+  const { id } = f.legacy(s, a);
   let entered, release;
   const created = new Promise((r) => (entered = r)),
     paused = new Promise((r) => (release = r));
@@ -271,25 +269,23 @@ test('poll after native creation but before switch commit never imports a duplic
 test('creating a new display row also reserves the native session while polling', async (t) => {
   const f = fixture(t),
     s = f.service(),
-    a = f.actors[0],
-    id = randomUUID();
+    a = f.actors[0];
   f.setAfterCreate(async () => {
     assert.equal(s.cached(a).conversations.length, 0);
   });
-  await s.create(a, { id, target: f.source });
+  await s.create(a, { id: randomUUID(), target: f.target });
   assert.equal(s.cached(a).conversations.length, 1);
 });
 test('recovery refuses an unavailable native result and never creates it twice', async (t) => {
   const f = fixture(t),
     s = f.service(),
-    a = f.actors[0],
-    id = randomUUID();
-  await s.create(a, { id, target: f.source });
+    a = f.actors[0];
+  const { id } = f.legacy(s, a);
   f.setFailure(true);
   const op = { id: randomUUID(), target: f.target };
   await assert.rejects(s.switch(a, id, op), /unknown/);
   f.setFailure(false);
-  const nativeId = f.created[1];
+  const nativeId = f.created[0];
   f.native.push({
     owner: a.id,
     origin: 'remote',
@@ -308,7 +304,7 @@ test('recovery refuses an unavailable native result and never creates it twice',
     },
   });
   await assert.rejects(s.switch(a, id, op), /待核对/);
-  assert.equal(f.created.length, 2);
+  assert.equal(f.created.length, 1);
   assert.equal(s.cached(a).conversations.length, 1);
   assert.equal(s.cached(a).conversations[0].segments.length, 1);
 });
@@ -316,9 +312,8 @@ test('recovery refuses an unavailable native result and never creates it twice',
 test('target preparation validates the actual native binding before changing display state', async (t) => {
   const f = fixture(t),
     s = f.service(),
-    a = f.actors[0],
-    id = randomUUID();
-  await s.create(a, { id, target: f.source });
+    a = f.actors[0];
+  const { id } = f.legacy(s, a);
   f.setAfterCreate(async (n) => {
     n.runtime = { ...n.runtime, projectId: 'other-project' };
   });
@@ -328,12 +323,11 @@ test('target preparation validates the actual native binding before changing dis
   assert.equal(rows[0].segments.length, 1);
 });
 
-test('single native deletion removes unified index while segmented history cannot be deleted piecemeal', async (t) => {
+test('single and segmented history remains readable and cannot be deleted through ordinary Work', async (t) => {
   const f = fixture(t),
     s = f.service(),
-    a = f.actors[0],
-    id = randomUUID();
-  const c = await s.create(a, { id, target: f.source });
+    a = f.actors[0];
+  const c = f.legacy(s, a), id = c.id;
   assert.equal(s.forNative(a.id, c.active).id, id);
   await s.nativePatch(a, c.active, { title: 'Unified native title' });
   assert.equal(s.cached(a).conversations[0].title, 'Unified native title');
@@ -341,27 +335,19 @@ test('single native deletion removes unified index while segmented history canno
   assert.throws(() => s.assertNativeDelete(a.id, c.active), /多个引擎/);
   await assert.rejects(s.remove(a, id), /归档/);
   assert.equal(s.cached(a).conversations.length, 1);
-  const single = await s.create(a, { id: randomUUID(), target: f.source });
-  f.adapters.remove = async (actor, ref) => {
-    const index = f.native.findIndex((n) => n.owner === actor.id && n.nativeId === ref.nativeId);
-    f.native.splice(index, 1);
-    s.nativeDeleted(actor.id, ref);
-  };
-  f.setBusy(true);
-  await assert.rejects(s.remove(a, single.id), /暂不可切换/);
-  f.setBusy(false);
-  await s.remove(a, single.id);
-  assert.equal(s.cached(a).conversations.length, 1);
-  assert.equal(s.cached(a).conversations[0].segments.length, next.segments.length);
-  assert.equal(s.forNative(a.id, single.active), null);
+  const single = f.legacy(s, a);
+  await assert.rejects(s.remove(a, single.id), /历史记录只读/);
+  assert.equal(s.cached(a).conversations.length, 2);
+  assert.equal(s.forNative(a.id, single.active).id, single.id);
+  assert.equal(s.forNative(a.id, next.active).segments.length, next.segments.length);
+
 });
 
 test('visible handoff remains bounded when the last older message has less room than its omission marker', async (t) => {
   const f = fixture(t),
     s = f.service(),
-    a = f.actors[0],
-    id = randomUUID();
-  const first = await s.create(a, { id, target: f.source });
+    a = f.actors[0];
+  const first = f.legacy(s, a), id = first.id;
   f.messages.set(first.active.nativeId, [
     { role: 'user', content: 'OLDER'.repeat(20000) },
     { role: 'assistant', content: 'N'.repeat(47990) },
@@ -375,9 +361,8 @@ test('visible handoff remains bounded when the last older message has less room 
 test('handoff labels paginated source history as an excerpt even when remaining text fits', async (t) => {
   const f = fixture(t),
     s = f.service(),
-    a = f.actors[0],
-    id = randomUUID();
-  await s.create(a, { id, target: f.source });
+    a = f.actors[0];
+  const { id } = f.legacy(s, a);
   f.adapters.visible = async () => ({
     messages: [{ role: 'assistant', content: 'Latest visible prose' }],
     hasMore: true,

@@ -3,6 +3,7 @@ import { lazyPage } from './lazy-page';
 import { Capacitor } from '@capacitor/core';
 import { Menu } from 'lucide-react';
 import { CaptureInboxButton } from '../CaptureInbox';
+import { serverIdentity } from '../session';
 
 let loaded = false;
 const PiPage = lazyPage(async () => {
@@ -29,7 +30,8 @@ export function AssistantEntry(props: ComponentProps<typeof PiPage>) {
     return () => window.removeEventListener('online', resume);
   }, [waiting]);
   if (!waiting) return <PiPage {...props} />;
-  const draft = props.session && props.prefill?.owner === props.session.user.id ? props.prefill : null;
+  const draft = props.session && props.prefill?.owner === props.session.user.id &&
+    props.prefill.server === serverIdentity(props.settings) ? props.prefill : null;
   return (
     <section className="capture-offline" aria-label="准备中的对话消息">
       <header>

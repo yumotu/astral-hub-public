@@ -1655,17 +1655,6 @@ footer {
 .pi-turn .assistant {
   max-width: 96%;
 }
-.pi-suggestions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 9px;
-  margin-top: 20px;
-}
-.pi-suggestions .secondary {
-  font-size: var(--text-xs);
-  padding: 8px 12px;
-}
 .pi-welcome {
   padding-top: 50px;
 }
@@ -2023,19 +2012,6 @@ footer {
   font-size: 12px;
   color: var(--muted);
 }
-.assistant-layout .pi-suggestions {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 15px;
-}
-.assistant-layout .pi-suggestions button {
-  font-size: var(--text-xs);
-  background: var(--surface);
-  border-color: var(--border);
-  padding: 9px 12px;
-}
 .assistant-composer {
   margin: 0;
   padding: 16px 24px 12px;
@@ -2100,38 +2076,6 @@ footer {
   background: var(--surface);
   border-top: 1px solid var(--border);
 }
-.thinking-panel {
-  margin: 10px 0 18px;
-  background: var(--surface-soft);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 10px 13px;
-  color: var(--muted);
-}
-.thinking-panel summary {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-.thinking-panel pre {
-  font-size: 12px;
-  line-height: 1.8;
-  margin: 12px 0 0;
-  color: var(--muted);
-  max-height: 260px;
-  overflow: auto;
-}
-.stream-cursor {
-  display: inline-block;
-  vertical-align: middle;
-  width: 5px;
-  height: 15px;
-  margin-left: 4px;
-  background: var(--accent);
-  animation: cursor-pulse 1s infinite;
-}
 @keyframes cursor-pulse {
   50% {
     opacity: 0.2;
@@ -2162,20 +2106,6 @@ footer {
   font-size: 13px;
   line-height: 2;
   margin-bottom: 28px;
-}
-.assistant-preview-prompts {
-  display: flex;
-  justify-content: center;
-  gap: 35px;
-  flex-wrap: wrap;
-  margin-top: 55px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.assistant-preview-prompts span {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 .assistant-layout .project-browser {
   margin: 0;
@@ -2273,9 +2203,6 @@ footer {
   .assistant-layout .pi-welcome h2 {
     font-size: 19px;
   }
-  .assistant-layout .pi-suggestions {
-    display: grid;
-  }
   .thinking-options {
     gap: 8px;
   }
@@ -2288,11 +2215,6 @@ footer {
   }
   .assistant-landing h2 {
     font-size: 24px;
-  }
-  .assistant-preview-prompts {
-    gap: 20px;
-    margin-top: 35px;
-    font-size: var(--text-xs);
   }
 }
 
@@ -2426,13 +2348,6 @@ footer {
   font-size: var(--text-xs);
   text-align: right;
 }
-.pi-command-menu .pi-command-feedback {
-  margin: 0;
-  padding: 10px;
-  font-size: 12px;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
 .pi-command-menu button:hover {
   background: var(--surface-soft);
 }
@@ -2468,160 +2383,6 @@ footer {
   display: block;
 }
 /* Pi's dark terminal presentation, within the shared Astral navigation. */
-.pi-terminal .chat-panel.surface {
-  background: var(--surface-soft);
-  border-color: var(--border);
-  box-shadow: none;
-}
-.pi-terminal .chat-heading {
-  background: var(--surface);
-  border-color: var(--border);
-}
-.pi-terminal .chat-heading h2 {
-  color: var(--text);
-}
-.pi-terminal .chat-heading small {
-  color: var(--muted);
-}
-.pi-terminal .assistant-toolbar {
-  background: var(--surface);
-  border-color: var(--border);
-}
-.pi-terminal .assistant-toolbar button {
-  color: var(--muted);
-}
-.pi-terminal .assistant-toolbar button:hover,
-.pi-terminal .assistant-toolbar button.selected {
-  background: var(--surface-active);
-  color: var(--text);
-}
-.pi-terminal .assistant-toolbar select {
-  background: var(--surface-deep);
-  border-color: var(--border);
-  color: var(--text);
-}
-.pi-terminal .pi-messages {
-  background: var(--surface-soft);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-}
-.pi-terminal .message.assistant {
-  background: transparent;
-  color: var(--text);
-  max-width: 100%;
-  padding: 12px 0;
-}
-.pi-terminal .message.mine {
-  background: var(--surface-active);
-  color: var(--text);
-  border-color: var(--border);
-  max-width: 94%;
-  border-radius: var(--radius-xs);
-}
-.pi-terminal .message small {
-  color: var(--muted);
-}
-.pi-terminal .message.assistant > small {
-  color: var(--accent);
-}
-.pi-terminal .assistant-composer {
-  background: var(--surface);
-  border-color: var(--border);
-}
-.pi-terminal .assistant-composer textarea {
-  color: var(--text);
-  caret-color: var(--accent);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-}
-.pi-terminal textarea::placeholder {
-  color: var(--muted);
-}
-.pi-terminal .thinking-options label {
-  color: var(--muted);
-}
-.pi-terminal .composer-bottom .primary {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-.pi-terminal .assistant-statusbar {
-  background: var(--surface);
-  border-color: var(--border);
-  color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-}
-.pi-terminal .thinking-panel {
-  background: var(--surface-deep);
-  border-color: var(--border);
-  color: var(--muted);
-}
-.pi-terminal .thinking-panel pre {
-  color: var(--muted);
-}
-.pi-terminal .pi-code {
-  background: var(--surface-soft);
-  border-color: var(--border);
-}
-.pi-terminal .pi-markdown code {
-  background: var(--surface-active);
-  color: var(--text);
-}
-.pi-terminal .pi-code pre code {
-  background: none;
-  color: var(--text);
-}
-.pi-terminal .pi-markdown td,
-.pi-terminal .pi-markdown th {
-  border-color: var(--border);
-}
-.pi-terminal .pi-markdown a {
-  color: var(--accent);
-}
-.pi-terminal .pi-command-menu {
-  background: var(--surface);
-  border-color: var(--border);
-}
-.pi-terminal .pi-command-menu button:hover {
-  background: var(--surface-active);
-}
-.pi-terminal .pi-command-menu code {
-  color: var(--text);
-}
-.pi-terminal .pi-command-menu span {
-  color: var(--muted);
-}
-.pi-terminal .command-toggle {
-  border-color: var(--border);
-  color: var(--text);
-}
-.pi-terminal .tool-log {
-  background: var(--surface-deep);
-  border-color: var(--border);
-  color: var(--muted);
-}
-.pi-terminal .tool-log b {
-  color: var(--text);
-}
-.pi-terminal .tool-log small {
-  color: var(--muted);
-}
-.pi-terminal .assistant-orb {
-  background: var(--surface-active);
-  border-color: var(--border);
-  color: var(--accent);
-}
-.pi-terminal .pi-welcome h2 {
-  color: var(--text);
-}
-.pi-terminal .pi-welcome p {
-  color: var(--muted);
-}
-.pi-terminal .pi-suggestions button {
-  background: var(--surface);
-  border-color: var(--border);
-  color: var(--text);
-}
-.pi-terminal .stream-cursor {
-  background: var(--accent);
-}
 .message .pi-markdown {
   padding: 13px 16px;
   background: #f2f5ec;
@@ -2645,29 +2406,6 @@ footer {
 }
 .message .pi-markdown p:last-child {
   margin-bottom: 0;
-}
-.pi-terminal .message .pi-markdown {
-  padding: 0;
-  background: none;
-  border: 0;
-  border-radius: 0;
-  color: #d0d7c7;
-}
-.pi-terminal .message.mine {
-  padding: 12px 16px;
-  border: 1px solid #3a4632;
-}
-.pi-terminal .message.mine p {
-  padding: 0;
-  background: none;
-  border: 0;
-  color: #cfddc0;
-}
-.pi-terminal .message.assistant > p,
-.pi-terminal .thinking-panel pre {
-  background: none;
-  border: 0;
-  color: #b8c8a9;
 }
 
 /* Ordered activity and file changes */

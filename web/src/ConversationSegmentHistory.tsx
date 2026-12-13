@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './data';
 import type { Settings, PiTurn } from './types';
 import { AssistantUserMessage } from './AssistantUserMessage';
@@ -9,6 +9,7 @@ import { RunMetrics, RunSummary } from './ExecutionInfo';
 import { CopyButton } from './CopyButton';
 import { DshMessage } from './DshMessage';
 import { useAssistantPreferences } from './assistant-preferences';
+import { PiMessageFind, positionPiMessage, type PiMessageTarget } from './PiMessageFind';
 import type { NativeConversationRef } from './UnifiedConversations';
 const Reply = lazy(() => import('./PiMarkdown').then((m) => ({ default: m.AssistantReply })));
 type HistoryMessage = {
@@ -36,9 +37,11 @@ type HistoryJob = {
 export function NativeSegmentHistory({
   settings,
   segment,
+  legacy = false,
 }: {
   settings: Settings;
   segment: NativeConversationRef;
+  legacy?: boolean;
 }) {
   const { showThinking } = useAssistantPreferences();
   const [data, setData] = useState<{
@@ -60,6 +63,13 @@ export function NativeSegmentHistory({
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
     [more, setMore] = useState(false);
+  const content = useRef<HTMLDivElement>(null);
+  const [hit, setHit] = useState<PiMessageTarget | null>(null);
+  useLayoutEffect(() => {
+    if (!hit || !content.current) return;
+    const scroller = content.current.closest<HTMLElement>('.message-scroll');
+    if (scroller) positionPiMessage(scroller, content.current, hit);
+  }, [hit]);
   const path =
     segment.origin === 'server'
       ? `/pi/conversations/${segment.nativeId}`
@@ -134,12 +144,27 @@ export function NativeSegmentHistory({
       active = false;
     };
   }, [settings, path]);
+  const origins = data?.turns?.map((turn) => ({ turn })) ??
+    data?.jobs?.map((job) => ({
+      turn: { id: job.id, input: job.input, output: job.output },
+      task: { parentId: job.parentId || null },
+    })) ?? [];
   return (
-    <section className="conversation-segment-history" aria-label="切换前的对话记录">
+    <section className="conversation-segment-history" aria-label={legacy ? 'Pi 历史记录' : '切换前的对话记录'}>
       <p className="conversation-segment-label">
         {segment.runtime.backend === 'dsh' ? 'DeepSeek Harness' : 'Pi'} ·{' '}
-        {segment.runtime.location === 'server' ? '服务器' : '电脑'} · 切换前的记录
+        {segment.runtime.location === 'server' ? '服务器' : '电脑'} · {legacy ? '只读' : '切换前的记录'}
       </p>
+      {segment.origin !== 'remote' && <PiMessageFind
+        entries={origins}
+        loading={busy && !data}
+        unavailable={!!error}
+        historyBefore={more ? 1 : null}
+        readingOlder={busy && !!data}
+        readOlder={() => void load(true)}
+        active={hit}
+        locate={setHit}
+      />}
       {busy && !data && <p role="status">正在读取原引擎记录…</p>}
       {error && (
         <p className="error" role="alert">
@@ -154,8 +179,9 @@ export function NativeSegmentHistory({
           加载这段更早记录
         </button>
       )}
+      <div ref={content}>
       {data?.turns?.map((t) => (
-        <article className="pi-turn" key={t.id}>
+        <article className="pi-turn" key={t.id} data-find-hit={hit?.id === t.id ? hit.role : undefined}>
           <AssistantUserMessage
             input={t.input}
             at={t.createdAt}
@@ -184,9 +210,11 @@ export function NativeSegmentHistory({
                 projectId={t.projectId}
               />
             ) : (
-              <Suspense fallback={<pre>{t.output}</pre>}>
-                <Reply text={t.output} />
-              </Suspense>
+              <div className="pi-answer-body">
+                <Suspense fallback={<pre>{t.output}</pre>}>
+                  <Reply text={t.output} />
+                </Suspense>
+              </div>
             )}
             {!t.timeline?.length && (
               <ToolLog tools={t.tools || []} settings={settings} projectId={t.projectId} />
@@ -204,7 +232,7 @@ export function NativeSegmentHistory({
       {data?.jobs
         ?.filter((j) => !j.parentId)
         .map((j) => (
-          <article className="pi-turn" key={j.id}>
+          <article className="pi-turn" key={j.id} data-find-hit={hit?.id === j.id ? hit.role : undefined}>
             <AssistantUserMessage
               input={j.input}
               at={j.createdAt}
@@ -226,9 +254,11 @@ export function NativeSegmentHistory({
               ))}
             <div className="message assistant">
               <RunSummary status={j.status} phase={j.phase} />
-              <Suspense fallback={<pre>{j.output}</pre>}>
-                <Reply text={j.output} />
-              </Suspense>
+              <div className="pi-answer-body">
+                <Suspense fallback={<pre>{j.output}</pre>}>
+                  <Reply text={j.output} />
+                </Suspense>
+              </div>
               <ToolLog tools={j.tools || []} />
               {j.error && (
                 <p className="error" role="alert">
@@ -287,6 +317,7 @@ export function NativeSegmentHistory({
           )}
         </>
       )}
+      </div>
     </section>
   );
 }

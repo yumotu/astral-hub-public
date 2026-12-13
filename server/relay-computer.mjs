@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { personalAppTools, personalScheduledTools } from './personal-app-tools.mjs';
+import { rejectPiWork } from './work-execution-policy.mjs';
 import { fail } from './accounts.mjs';
 import { createRelayArtifacts } from './relay-artifacts.mjs';
 import { longGoalControl } from '../deploy/pi/long-goal-command.mjs';
@@ -249,8 +250,26 @@ export function createRelayComputer(
         .prepare(`SELECT ${aggregates} FROM relay_jobs WHERE owner=? AND conversation_id=?`)
         .get(owner, id),
     );
+  function delegated(owner, job) {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='superagent_computer_tasks'").get())
+      return false;
+    return !!db.prepare(
+      `SELECT 1 FROM superagent_computer_tasks binding
+       JOIN superagent_tasks task ON task.owner=binding.owner AND task.id=binding.task_id
+       WHERE binding.owner=? AND binding.job_id=? AND binding.task_id=? AND binding.device_id=?
+       AND binding.project_id=? AND binding.access=? AND binding.execute=? AND task.input=?
+       AND binding.state IN ('dispatching','submitted')`,
+    ).get(owner, job.id, job.conversationId, job.deviceId, job.projectId, job.access, Number(job.execute), job.input);
+  }
+  function admitsPi(owner, job) {
+    if (!delegated(owner, job)) rejectPiWork();
+  }
   function allowed(j) {
     if (!j.project_id) return;
+    admitsPi(j.owner, {
+      id: j.id, conversationId: j.conversation_id, deviceId: j.device_id,
+      projectId: j.project_id, access: j.access, execute: Boolean(j.execute), input: j.input,
+    });
     authorizeJob?.(j);
     runtimeFor(j.owner, j.device_id, j.project_id, j.conversation_id);
     const p = project(j.device_id, j.project_id);
@@ -834,10 +853,13 @@ export function createRelayComputer(
           json(200, { job: view(old) });
           return true;
         }
+        admitsPi(actor.id, p);
+        if (p.attachments.length || p.deliveryPreference !== 'queue' || p.thinkingLevel !== 'off')
+          rejectPiWork();
         unified?.()?.assertWritable(
           actor.id,
           { origin: 'computer', nativeId: p.conversationId },
-          internal.schedule ? { switchingStatus: 503 } : undefined,
+          { specializedPi: true },
         );
         unified?.()?.assertProjectSelectable?.(actor, {
           origin: 'computer',
@@ -913,8 +935,9 @@ export function createRelayComputer(
         unified?.()?.assertWritable(
           actor.id,
           { origin: 'computer', nativeId: p.conversationId },
-          internal.schedule ? { switchingStatus: 503 } : undefined,
+          { specializedPi: true },
         );
+        admitsPi(actor.id, p);
         unified?.()?.assertProjectSelectable?.(actor, {
           origin: 'computer',
           deviceId: p.deviceId,
@@ -1132,11 +1155,9 @@ export function createRelayComputer(
         if (req.method === 'DELETE') {
           const manager = unified?.(),
             ref = { origin: 'computer', nativeId: c.id };
-          const managed = manager?.forNative(actor.id, ref);
-          if (managed && !manager.deleting(actor.id, ref)) {
-            json(200, await manager.remove(actor, managed.id));
-            return true;
-          }
+          if (!db.prepare(
+            'SELECT 1 FROM superagent_computer_tasks WHERE owner=? AND task_id=?',
+          ).get(actor.id, c.id)) rejectPiWork();
           manager?.assertNativeDelete(actor.id, ref);
           if (
             db

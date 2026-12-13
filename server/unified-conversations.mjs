@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { fail } from './accounts.mjs';
 import { agentRuntimeSchema } from '../shared/agent-runtime.mjs';
+import { rejectPiWork } from './work-execution-policy.mjs';
 const uuid = z.string().uuid();
 export const conversationTargetSchema = z.discriminatedUnion('origin', [
   z
@@ -68,8 +69,7 @@ const bounded = (messages, omitted = false) => {
 };
 export function createUnifiedConversations(db, adapters) {
   const now = adapters.now || Date.now,
-    locks = new Set(),
-    deleting = new Set();
+    locks = new Set();
   db.exec(`CREATE TABLE IF NOT EXISTS assistant_conversations(owner TEXT NOT NULL,id TEXT NOT NULL,title TEXT,pinned_at TEXT,archived_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(owner,id));
  CREATE TABLE IF NOT EXISTS assistant_segments(owner TEXT NOT NULL,display_id TEXT NOT NULL,ordinal INTEGER NOT NULL,origin TEXT NOT NULL,native_id TEXT NOT NULL,runtime TEXT NOT NULL,handoff TEXT NOT NULL DEFAULT '[]',PRIMARY KEY(owner,origin,native_id),UNIQUE(owner,display_id,ordinal));
  CREATE TABLE IF NOT EXISTS assistant_preferences(owner TEXT PRIMARY KEY,default_backend TEXT NOT NULL);
@@ -172,22 +172,13 @@ export function createUnifiedConversations(db, adapters) {
     }
     return native;
   }
-  const preferences = (owner, p) => {
-    if (p) {
-      const value = z
-        .object({ defaultBackend: z.enum(['pi', 'dsh']) })
-        .strict()
-        .parse(p);
-      db.prepare(
-        'INSERT INTO assistant_preferences VALUES(?,?) ON CONFLICT(owner) DO UPDATE SET default_backend=excluded.default_backend',
-      ).run(owner, value.defaultBackend);
+  function preferences(_owner, input) {
+    if (input !== undefined) {
+      const value = z.object({ defaultBackend: z.enum(['pi', 'dsh']) }).strict().parse(input);
+      if (value.defaultBackend === 'pi') rejectPiWork();
     }
-    return {
-      defaultBackend:
-        db.prepare('SELECT default_backend FROM assistant_preferences WHERE owner=?').get(owner)
-          ?.default_backend || 'pi',
-    };
-  };
+    return { defaultBackend: 'dsh' };
+  }
   async function available(actor, target) {
     await adapters.available(actor, target);
   }
@@ -196,20 +187,15 @@ export function createUnifiedConversations(db, adapters) {
     const valid =
       (n.id || n.nativeId) === nativeId &&
       runtime.projectId === target.projectId &&
-      (target.origin === 'server'
-        ? runtime.backend === 'pi' && runtime.transport === 'server'
-        : target.origin === 'computer'
-          ? runtime.backend === 'pi' &&
-            runtime.transport === 'astral-relay' &&
-            runtime.deviceId === target.deviceId
-          : runtime.backend === 'dsh' &&
-            runtime.transport === 'dsh-remote' &&
-            runtime.connectionId === target.connectionId);
+      runtime.backend === 'dsh' &&
+      runtime.transport === 'dsh-remote' &&
+      runtime.connectionId === target.connectionId;
     if (!valid) throw fail(409, '目标会话绑定与请求不一致，保留原选择并等待核对。');
     if (n.state && n.state !== 'ready') throw fail(409, '目标创建结果待核对，不会重复创建。');
     return runtime;
   }
-  function assertWritable(owner, ref, { switchingStatus = 409 } = {}) {
+  function assertWritable(owner, ref, { switchingStatus = 409, specializedPi = false } = {}) {
+    if (ref.origin !== 'remote' && !specializedPi) rejectPiWork();
     const s = segment(owner, ref);
     if (!s) {
       const pending = db
@@ -235,7 +221,12 @@ export function createUnifiedConversations(db, adapters) {
     if (refKey(active) !== refKey(ref)) throw fail(409, '此会话段已结束，请回到当前对话继续发送。');
   }
   async function idle(actor, ref) {
-    const s = await adapters.state(actor, ref);
+    // Legacy state is reconstructed from local durable receipts. Checking it
+    // must never start, reconnect to or inspect an old engine.
+    const s = ref.origin === 'remote'
+      ? await adapters.state(actor, ref)
+      : adapters.nativeList(actor).find((item) => refKey(item) === refKey(ref))?.runState;
+    if (!s && ref.origin !== 'remote') throw fail(404, '旧会话状态无法核对。');
     if (s?.busy) throw fail(409, `${s.label || '任务或待回答问题尚未结束'}，暂不可切换引擎。`);
   }
   async function collect(actor, segments) {
@@ -261,6 +252,7 @@ export function createUnifiedConversations(db, adapters) {
         .get(actor.id, p.id);
       if (op && op.signature !== signature) throw fail(409, '操作编号已有不同内容。');
       if (op?.state === 'done') return view(actor.id, op.display_id, adapters.nativeList(actor));
+      if (p.target.origin !== 'remote') rejectPiWork();
       await available(actor, p.target);
       let n;
       if (op) {
@@ -338,6 +330,7 @@ export function createUnifiedConversations(db, adapters) {
       if (op && (op.signature !== signature || op.display_id !== id))
         throw fail(409, '操作编号已有不同内容。');
       if (op?.state === 'done') return view(actor.id, id, adapters.nativeList(actor));
+      if (p.target.origin !== 'remote') rejectPiWork();
       if (
         db
           .prepare(
@@ -348,8 +341,7 @@ export function createUnifiedConversations(db, adapters) {
         throw fail(409, '已有切换结果待核对，请恢复原操作，不会创建第二个目标会话。');
       const previous = refs(actor.id, id),
         active = previous.at(-1);
-      if (active.runtime.backend === (p.target.origin === 'remote' ? 'dsh' : 'pi'))
-        throw fail(400, '请选择另一种引擎。');
+      if (active.runtime.backend !== 'pi') throw fail(400, '此对话已使用 DPH。');
       await idle(actor, active);
       await available(actor, p.target);
       const messages = await collect(actor, previous);
@@ -432,11 +424,7 @@ export function createUnifiedConversations(db, adapters) {
       if (refs(owner, s.display_id).length > 1)
         throw fail(409, '此对话包含多个引擎的历史，请归档整段对话；不能单独删除其中一段。');
       const key = JSON.stringify([owner, s.display_id]);
-      if (locks.has(key) && !deleting.has(key)) throw fail(409, '此对话正在切换引擎，请稍候。');
-    },
-    deleting(owner, ref) {
-      const s = segment(owner, ref);
-      return !!s && deleting.has(JSON.stringify([owner, s.display_id]));
+      if (locks.has(key)) throw fail(409, '此对话正在切换引擎，请稍候。');
     },
     nativeDeleted(owner, ref) {
       const s = segment(owner, ref);
@@ -465,23 +453,7 @@ export function createUnifiedConversations(db, adapters) {
     async remove(actor, id) {
       uuid.parse(id);
       row(actor.id, id);
-      const segments = refs(actor.id, id),
-        ref = segments[0],
-        key = JSON.stringify([actor.id, id]);
-      if (segments.length !== 1 || ref.origin === 'remote')
-        throw fail(409, '此对话请使用归档；当前不支持删除跨引擎或DSH原生历史。');
-      if (locks.has(key)) throw fail(409, '此对话正在切换引擎，请稍候。');
-      locks.add(key);
-      deleting.add(key);
-      try {
-        await idle(actor, ref);
-        await adapters.remove(actor, ref);
-        this.nativeDeleted(actor.id, ref);
-        return { ok: true };
-      } finally {
-        deleting.delete(key);
-        locks.delete(key);
-      }
+      throw fail(409, '历史记录只读，可以归档对话。');
     },
     async list(actor, { targets = 'full' } = {}) {
       const native = sync(actor);

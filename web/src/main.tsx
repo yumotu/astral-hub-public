@@ -50,7 +50,7 @@ import type { PluginLayout } from './data';
 import { loadSession, persistSession, accountScope, serverIdentity } from './session';
 import { AccountPage } from './AccountPage';
 import { isInvestmentDemo } from './investment-demo-route';
-import { saveUnifiedSelection, unifiedSelectionKey } from '../../shared/unified-selection.mjs';
+import type { AssistantOpenRequest } from './PiPage';
 import type { SuperAgentFollowRequest } from './SuperAgentPersonalPanel';
 import type { FocusRadarItem } from './FocusRadarPage';
 import { MobileBottomNav } from './MobileBottomNav';
@@ -291,21 +291,14 @@ function Workspace({
       });
       return;
     }
-    localStorage.setItem(
-      `astral.pi.last:${settings.url}:${session?.user.id || 'guest'}`,
-      destination.id,
-    );
-    window.dispatchEvent(
-      new CustomEvent('astral-open-pi', { detail: { conversationId: destination.id } }),
-    );
-    navigate('pi');
+    openAssistantConversation(destination.id);
   }
   // Links, notification taps and other apps enter here. An entry only opens a page or fills the composer.
   async function openEntry(entry: AppEntry | AppDestination, capture?: CaptureEntry) {
     const intent = ++navigationIntent.current;
     if (entry.type === 'draft') {
       // The text belongs to the account that was signed in when it arrived.
-      setComposerPrefill({ ...entry, id: capture?.id ?? crypto.randomUUID(), owner: session?.user.id || '' });
+      setComposerPrefill({ ...entry, id: capture?.id ?? crypto.randomUUID(), owner: session?.user.id || '', server: serverIdentity(settings) });
       if (capture && session) setIncomingCaptures((entries) => [capture, ...entries]);
       setPage('pi');
       return;
@@ -333,6 +326,7 @@ function Workspace({
   const notifications = useNotifications(settings, session?.user.id, openEntry);
   const phoneCalendar = useAgendaCalendarSync(settings, session?.user.id);
   const [composerPrefill, setComposerPrefill] = useState<ComposerPrefill | null>(null);
+  const [assistantOpenRequest, setAssistantOpenRequest] = useState<AssistantOpenRequest | null>(null);
   const [incomingCaptures, setIncomingCaptures] = useState<CaptureEntry[]>([]);
   // Lets the sign-in page say that a shared text is waiting for the account.
   const [shareWaiting, setShareWaiting] = useState(false);
@@ -452,7 +446,12 @@ function Workspace({
       window.removeEventListener('astral:unread-change', refresh);
     };
   }, [legacyCaretaker, session, settings]);
-  const [recentConversations, setRecentConversations] = useState<PaletteConversation[]>([]);
+  const [recentConversationSnapshot, setRecentConversations] = useState<{
+    scope: string; rows: PaletteConversation[];
+  }>();
+  const paletteScope = session ? JSON.stringify([serverIdentity(settings), session.user.id]) : '';
+  const recentConversations = recentConversationSnapshot?.scope === paletteScope
+    ? recentConversationSnapshot.rows : undefined;
   const entriesRef = useRef(entries);
   const syncLock = useRef(false);
   const history = entries
@@ -592,19 +591,19 @@ function Workspace({
         .slice(0, 6);
     };
     const cached = peekAPI<{ conversations: PaletteConversation[] }>(settings, path);
-    if (cached) setRecentConversations(pick(cached.conversations));
+    if (cached) setRecentConversations({ scope: paletteScope, rows: pick(cached.conversations) });
     void api<{ conversations: PaletteConversation[] }>(settings, path, undefined, undefined, false, {
       fresh: true,
       timeout: 12000,
     })
       .then((result) => {
-        if (live) setRecentConversations(pick(result.conversations));
+        if (live) setRecentConversations({ scope: paletteScope, rows: pick(result.conversations) });
       })
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [paletteOpen, session, settings]);
+  }, [paletteOpen, session, settings, paletteScope]);
   function saveSettings(s: Settings) {
     saveConnection(s);
     setNotice('本机设置已保存，AI 密钥不会同步。');
@@ -679,18 +678,24 @@ function Workspace({
     );
     if (destination.success) applyDestination(destination.data, 'superagent');
   }
-  function openSubagentConversation(conversationId: string, origin: 'server' | 'computer' | 'remote' | 'dph' = 'server') {
-    if(origin==='dph'){setDphExecutionId(conversationId);return;}
+  function openAssistantConversation(
+    nativeId: string,
+    origin?: AssistantOpenRequest['origin'],
+  ) {
     if (session) {
-      const key = unifiedSelectionKey(serverIdentity(settings), session.user.id);
-      if (!saveUnifiedSelection(localStorage, key, { origin, nativeId: conversationId })) {
-        setNotice('对话位置未能保存，请从项目列表打开。');
-        return;
-      }
-      localStorage.removeItem(key + ':preparation-selection');
+      setAssistantOpenRequest({ nativeId, origin, owner: session.user.id, server: serverIdentity(settings) });
     }
-    if (origin !== 'server') { navigate('pi'); return; }
-    applyDestination({ type: 'conversation', id: conversationId });
+    navigate('pi');
+  }
+  function openSubagentConversation(
+    conversationId: string,
+    origin: 'server' | 'computer' | 'remote' | 'dph' = 'server',
+  ) {
+    if (origin === 'dph') {
+      setDphExecutionId(conversationId);
+      return;
+    }
+    openAssistantConversation(conversationId, origin);
   }
   const sidebarPlugins: SidebarPlugin[] = [
     ...builtinSidebarPlugins.map((plugin) => plugin.id === 'mail' ? { ...plugin, badge: unread.mail?.count ?? 0 } : plugin),
@@ -858,7 +863,7 @@ function Workspace({
         run: () => paletteActions.current.openPlugin(plugin.id),
       })),
     ];
-    const conversationEntries: PaletteEntry[] = recentConversations.map((conversation) => ({
+    const conversationEntries: PaletteEntry[] = (recentConversations || []).map((conversation) => ({
       key: `conversation:${conversation.active.origin}:${conversation.active.nativeId}`,
       group: '最近会话',
       label: conversation.title?.trim() || '未命名对话',
@@ -1146,6 +1151,8 @@ function Workspace({
                   login={() => navigate('account')}
                   shellActions={shellActions}
                   openNavigation={() => setMobileNav(true)}
+                  openRequest={assistantOpenRequest}
+                  requestShown={(request) => setAssistantOpenRequest((current) => current === request ? null : current)}
                   prefill={composerPrefill}
                   prefillShown={() => setComposerPrefill(null)}
                 />
@@ -1198,16 +1205,8 @@ function Workspace({
                       openSubagentConversation(conversationId, origin);
                       return;
                     }
-                    navigate('pi');
-                    if (/^[a-f0-9-]{36}$/.test(conversationId)) {
-                      localStorage.setItem(
-                        `astral.pi.last:${settings.url}:${session?.user.id || 'guest'}`,
-                        conversationId,
-                      );
-                      window.dispatchEvent(
-                        new CustomEvent('astral-open-pi', { detail: { conversationId } }),
-                      );
-                    } else setNotice(`「${title}」没有可直接打开的对话。`);
+                    if (/^[a-f0-9-]{36}$/.test(conversationId)) openAssistantConversation(conversationId);
+                    else setNotice(`「${title}」没有可直接打开的对话。`);
                   }}
                 />
               ) : page === 'learning' ? (
@@ -1231,16 +1230,7 @@ function Workspace({
                   key={investmentScope}
                   settings={settings}
                   scope={investmentScope}
-                  onOpenResearch={session ? (nativeId) => {
-                    const key = unifiedSelectionKey(serverIdentity(settings), session.user.id);
-                    if (!saveUnifiedSelection(localStorage, key, { origin: 'remote', nativeId })) {
-                      setNotice('无法切换到此 DPH 对话，请从对话列表打开。');
-                      return;
-                    }
-                    // Deselect any preparation overlay while retaining its draft journal.
-                    localStorage.removeItem(key + ':preparation-selection');
-                    navigate('pi');
-                  } : undefined}
+                  onOpenResearch={session ? (nativeId) => openAssistantConversation(nativeId, 'remote') : undefined}
                 />
               ) : page === 'yushe' ? (
                 <YushePage settings={settings} />

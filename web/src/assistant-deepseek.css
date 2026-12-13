@@ -772,13 +772,6 @@
   font-size: var(--text-xs);
 }
 
-.assistant-workspace .background-task-bar {
-  padding: 7px 18px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-soft);
-  font-size: var(--text-xs);
-}
-
 /* ── messages ─────────────────────────────────────────────────────────── */
 
 .assistant-workspace .pi-turn {
@@ -878,31 +871,6 @@
   color: var(--muted);
 }
 
-.assistant-workspace .pi-suggestions {
-  margin-top: 16px;
-  gap: 7px;
-}
-
-.assistant-workspace .pi-suggestions button {
-  padding: 7px 11px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  font-size: var(--text-xs);
-  color: var(--muted);
-}
-
-.assistant-workspace .pi-suggestions button:hover {
-  background: var(--surface-active);
-  color: var(--text);
-}
-
-.assistant-workspace .thinking-panel {
-  border-color: var(--border);
-  background: var(--surface-soft);
-  border-radius: var(--radius-sm);
-}
-
 /* ── composer ─────────────────────────────────────────────────────────── */
 
 .assistant-workspace .assistant-composer {
@@ -960,11 +928,6 @@
   background: transparent;
   font-size: var(--text-xs);
   color: var(--muted);
-}
-
-.assistant-workspace .file-drop-active {
-  outline: 2px dashed var(--accent);
-  outline-offset: -8px;
 }
 
 /* ── plugin wish ──────────────────────────────────────────────────────── */
@@ -1084,17 +1047,6 @@
   background: var(--surface-soft);
   border-color: var(--border);
   color: var(--muted);
-}
-
-:root[data-theme='dark'] .assistant-workspace .pi-suggestions button {
-  background: var(--surface);
-  border-color: var(--border);
-  color: var(--muted);
-}
-
-:root[data-theme='dark'] .assistant-workspace .pi-suggestions button:hover {
-  background: var(--surface-active);
-  color: var(--text);
 }
 
 /* ── read-only Gmail page ─────────────────────────────────────────────── */

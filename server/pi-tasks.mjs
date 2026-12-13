@@ -24,6 +24,7 @@ export function createPiTasks(
     maxConcurrentPerUser,
     activeCount,
     prepareQuestionResume,
+    retired,
   },
 ) {
   db.exec(`CREATE TABLE IF NOT EXISTS pi_tasks(seq INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT NOT NULL,id TEXT NOT NULL,conversation_id TEXT NOT NULL,payload TEXT NOT NULL,state TEXT NOT NULL,UNIQUE(owner,id));
@@ -258,8 +259,13 @@ export function createPiTasks(
           "SELECT * FROM pi_tasks WHERE json_extract(state,'$.status')='queued' ORDER BY seq",
         )
         .all()) {
-        const task = decode(r),
-          key = lane(r.owner, task);
+        const task = decode(r);
+        const retirement = retired?.(r.owner, task);
+        if (retirement) {
+          update(r.owner, task.id, { status: 'error', phase: '', error: retirement });
+          continue;
+        }
+        const key = lane(r.owner, task);
         if (!first.has(key)) first.set(key, { owner: r.owner, task, key });
       }
       const choices = [...first.values()].filter(

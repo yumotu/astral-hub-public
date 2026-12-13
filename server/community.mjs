@@ -3,7 +3,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createAccounts, equal, fail } from './accounts.mjs';
 import { createChatFiles, readUpload } from './files.mjs';
 import { createPiTasks } from './pi-tasks.mjs';
-import { createPiSchedulePump } from './pi-schedules.mjs';
 import { cronAction } from './schedule-actions.mjs';
 import { questionReplySchema } from './question-continuation.mjs';
 import { createPiConversations } from './pi-conversations.mjs';
@@ -16,9 +15,9 @@ import { concurrencyLimits } from '../deploy/pi/concurrency.mjs';
 import { clientAddress } from './client-address.mjs';
 import { createProjectLabels, projectLabelSchema } from './project-labels.mjs';
 import { activityDeadline } from '../deploy/pi/activity-deadline.mjs';
-import { longGoalControl } from '../deploy/pi/long-goal-command.mjs';
 import { createAgentBindings, serverPiRuntime } from './agent-bindings.mjs';
 import { agentRunState, agentCapabilities } from '../shared/agent-runtime.mjs';
+import { piWorkRetired, rejectPiWork } from './work-execution-policy.mjs';
 import { createSuperAgent } from './superagent.mjs';
 import { createSubagentDispatcher } from './subagent-dispatcher.mjs';
 import { createSuperAgentPi } from './superagent-pi.mjs';
@@ -88,6 +87,19 @@ export function createCommunity(store, { token, body, options = {} }) {
   );
   const defaultPi = piReady && typeof options.subagentAdapters?.Pi?.start !== 'function';
   let piSubagents;
+  const dedicatedTask = (owner, task) => !!(
+    task?.assistance || task?.subagent ||
+    (task?.resumeQuestion && piSubagents?.owns(owner, task.conversationId))
+  );
+  function assertDedicatedTask(owner, task) {
+    if (task && !dedicatedTask(owner, task)) rejectPiWork();
+  }
+  function assertDedicatedConversation(owner, id) {
+    const helper = store.db.prepare(
+      'SELECT 1 FROM pi_assistance_conversations WHERE owner=? AND id=?',
+    ).get(owner, id);
+    if (!helper && !piSubagents?.owns(owner, id)) rejectPiWork();
+  }
   const assistanceContext = createAssistanceContext(store.db, {
     now: options.now,
     serverProject: (owner, id) => projectFor(accounts.profile(owner), id, 'read'),
@@ -456,6 +468,7 @@ export function createCommunity(store, { token, body, options = {} }) {
     maxConcurrent: concurrency,
     maxConcurrentPerUser: limits.maxConcurrentPerUser,
     activeCount: activeFor,
+    retired: (owner, task) => dedicatedTask(owner, task) ? null : piWorkRetired,
     available: (owner, task) =>
       piReady &&
       activePi.size < concurrency &&
@@ -469,6 +482,7 @@ export function createCommunity(store, { token, body, options = {} }) {
         )
         .get(owner, id),
     cancel: async (owner, task) => {
+      assertDedicatedTask(owner, task);
       await options.terminals?.revoke(owner, task.id);
       options.sandboxNetwork?.revokeTask(owner, task.id);
       options.mailAgent?.revoke(owner, task.id);
@@ -476,6 +490,7 @@ export function createCommunity(store, { token, body, options = {} }) {
       return bridge('/cancel', { sessionKey: keyFor(owner, task.conversationId) });
     },
     respond: async (owner, task, response) => {
+      assertDedicatedTask(owner, task);
       if (await options.terminals?.respond(owner, task, response)) return;
       if (await options.mailAgent?.respond(owner, task, response)) return;
       return bridge('/ui-response', {
@@ -485,6 +500,7 @@ export function createCommunity(store, { token, body, options = {} }) {
       });
     },
     prepareQuestionResume: async (owner, task) => {
+      assertDedicatedTask(owner, task);
       const actor = accounts.profile(owner);
       if (task.projectId) await projectFor(actor, task.projectId, task.access);
       chatFiles.selected(owner, task.conversationId, task.attachments);
@@ -496,6 +512,7 @@ export function createCommunity(store, { token, body, options = {} }) {
       chatFiles.selected(owner, task.conversationId, task.attachments);
     },
     async steer(owner, task) {
+      assertDedicatedTask(owner, task);
       const parent = tasks.get(owner, task.parentId);
       if (
         !parent ||
@@ -528,6 +545,7 @@ export function createCommunity(store, { token, body, options = {} }) {
       }
     },
     async run(owner, p, event) {
+      assertDedicatedTask(owner, p);
       if (cleaningHelpers.has(`${owner}:${p.conversationId}`))
         throw fail(409, '临时对话正在清理，请重新打开后发送。');
       activePi.add(`${owner}:${p.conversationId}`);
@@ -1338,28 +1356,6 @@ export function createCommunity(store, { token, body, options = {} }) {
     }
   }, options.temporaryChatSweepMs ?? 60000);
   helperTimer.unref();
-  const scheduled = createPiSchedulePump({
-    bridge,
-    tasks,
-    ownerAllowed: (owner) =>
-      store.db.prepare('SELECT role FROM users WHERE id=?').get(owner)?.role === 'owner',
-    scope: (owner, id, run) => {
-      options
-        .unified?.()
-        ?.assertWritable(owner, { origin: 'server', nativeId: id }, { switchingStatus: 503 });
-      const scope =
-        accounts.piScope(owner, id) ||
-        tasks.scope(owner, id) ||
-        conversationMetadata.get(owner, id);
-      options.unified?.()?.assertProjectSelectable?.(accounts.profile(owner), {
-        origin: 'server',
-        projectId: scope?.projectId ?? run?.projectId ?? null,
-      });
-      return scope;
-    },
-    completed: (owner, id) => accounts.piTurn(owner, id),
-    computer: (run) => options.scheduleComputer?.(run),
-  });
   const unifiedList = (owner) =>
     conversationList({
       history: accounts.piConversations(owner),
@@ -1405,30 +1401,13 @@ export function createCommunity(store, { token, body, options = {} }) {
       projects: projectsFor,
       visible: (owner, ref) =>
         assistanceContext.read(owner, { origin: ref.origin, id: ref.nativeId }),
-      async state(actor, id) {
-        const c = unifiedList(actor.id).find((c) => c.id === id);
-        if (!c) throw fail(404, '对话不存在。');
-        if (c.projectId) await projectFor(actor, c.projectId);
-        if (!piReady) throw fail(503, 'Pi尚未配置。');
-        const pending = tasks
-          .all(actor.id)
-          .filter(
-            (t) =>
-              t.conversationId === id &&
-              ['queued', 'running', 'stopping', 'delivering', 'accepted', 'interrupted'].includes(
-                t.status,
-              ),
-          );
-        const t = pending[0];
-        return t
-          ? { ...agentRunState(t), busy: true }
-          : {
-              busy:
-                helperBusy(actor.id, id) ||
-                (helperClosed(actor.id, id) &&
-                  !options.unified?.()?.deleting(actor.id, { origin: 'server', nativeId: id })),
-              label: '正在核对任务或操作结果',
-            };
+      assertHistoricalProject(owner, id) {
+        const actor = accounts.profile(owner);
+        // The server holds the administrator's transcript. Other users' Pi
+        // project grants live on the retired bridge and cannot be revalidated here.
+        if (actor?.role !== 'owner')
+          throw fail(403, '无法在星屿核对旧 Pi 项目的当前访问授权。可在旧记录中核对后，手动将有权分享的文字带入 DPH。');
+        options.unified?.()?.assertProjectSelectable?.(actor, { origin: 'server', projectId: id });
       },
     },
     async manageSchedule(ctx, input, callId, computerJob) {
@@ -1466,7 +1445,6 @@ export function createCommunity(store, { token, body, options = {} }) {
       communityClosed = true;
       clearInterval(helperTimer);
       titles.close();
-      scheduled.close();
       tasks.close();
       superagent.close();
     },
@@ -1554,7 +1532,7 @@ export function createCommunity(store, { token, body, options = {} }) {
           const task = piSubagents.create(actor.id, p, (next, id, attachments) => {
             if (runtimeBindings.get(actor.id, 'server', p.id) || branches.pending(actor.id, p.id))
               throw fail(409, '委派对话编号已被使用，请另建任务。');
-            options.unified?.()?.assertWritable(actor.id, { origin: 'server', nativeId: p.id });
+            options.unified?.()?.assertWritable(actor.id, { origin: 'server', nativeId: p.id }, { specializedPi: true });
             options.unified?.()?.assertProjectSelectable?.(actor, { origin: 'server', projectId: next.projectId });
             return {
               ...messageSchema.parse({ id, conversationId: next.id, input: next.input, projectId: next.projectId, attachments }),
@@ -1665,6 +1643,8 @@ export function createCommunity(store, { token, body, options = {} }) {
       const uiRoute = path.match(/^\/api\/pi\/tasks\/([^/]+)\/ui$/);
       const questionResumeRoute = path.match(/^\/api\/pi\/tasks\/([^/]+)\/question-resume$/);
       if (questionResumeRoute && method === 'POST') {
+        const original = tasks.get(actor.id, uuid.parse(questionResumeRoute[1]));
+        assertDedicatedTask(actor.id, original);
         limit(`pi-question-resume:${actor.id}`, 30);
         const p = questionReplySchema.parse(await body(req));
         json(202, {
@@ -1684,6 +1664,7 @@ export function createCommunity(store, { token, body, options = {} }) {
           })
           .strict()
           .parse(await body(req));
+        assertDedicatedTask(actor.id, tasks.get(actor.id, id));
         limit(`pi-ui:${actor.id}`, 60);
         json(200, { task: await tasks.respond(actor.id, id, p) });
         return true;
@@ -1706,12 +1687,15 @@ export function createCommunity(store, { token, body, options = {} }) {
             .strict()
             .parse(await body(req));
           const task = tasks.get(actor.id, id);
+          assertDedicatedTask(actor.id, task);
           if (task && cleaningHelpers.has(`${actor.id}:${task.conversationId}`))
             throw fail(409, '临时对话正在清理，请重新打开后操作。');
           json(200, { task: tasks.edit(actor.id, id, p) });
           return true;
         }
         if (method === 'DELETE') {
+          const old = tasks.get(actor.id, id);
+          assertDedicatedTask(actor.id, old);
           json(200, { task: await tasks.stop(actor.id, id) });
           return true;
         }
@@ -1742,91 +1726,18 @@ export function createCommunity(store, { token, body, options = {} }) {
             return true;
           }
         }
-        if (branches.pending(actor.id, p.conversationId))
-          throw fail(409, '分支上下文正在建立，请稍候发送。');
-        if (tasks.get(actor.id, p.id)) {
-          if (auto) throw fail(409, '此编号已有任务，请查看原任务。');
-          json(200, { task: tasks.add(actor.id, p) });
+        const existing = tasks.get(actor.id, p.id);
+        if (existing && !auto) {
+          if (existing.input !== p.input || existing.conversationId !== p.conversationId ||
+            existing.projectId !== p.projectId || existing.access !== p.access ||
+            existing.mode !== p.mode || existing.parentId !== p.parentId ||
+            existing.thinkingLevel !== p.thinkingLevel ||
+            JSON.stringify(existing.attachments) !== JSON.stringify(p.attachments))
+            throw fail(409, '此任务编号已用于其他内容。');
+          json(200, { task: existing });
           return true;
         }
-        options
-          .unified?.()
-          ?.assertWritable(actor.id, { origin: 'server', nativeId: p.conversationId });
-        options
-          .unified?.()
-          ?.assertProjectSelectable?.(actor, { origin: 'server', projectId: p.projectId });
-        if (!piReady) throw fail(503, '远程 Pi 尚未配置。');
-        if (accounts.piTurn(actor.id, p.id) || accounts.piJob(actor.id, p.id))
-          throw fail(409, '此请求已执行过，请查看历史。');
-        if (p.projectId) await projectFor(actor, p.projectId, p.access);
-        if (!p.projectId && p.access === 'edit') throw fail(400, '请先选择项目。');
-        const scope =
-          accounts.piScope(actor.id, p.conversationId) ||
-          tasks.scope(actor.id, p.conversationId) ||
-          conversationMetadata.get(actor.id, p.conversationId);
-        if (scope && scope.projectId !== p.projectId)
-          throw fail(409, '此对话已绑定其他项目，请建立新对话。');
-        const pendingTask = tasks.live(actor.id, p.conversationId).find((t) => !t.parentId);
-        if (
-          (pendingTask && pendingTask.access !== p.access) ||
-          (!pendingTask &&
-            scope &&
-            scope.access !== p.access &&
-            activePi.has(`${actor.id}:${p.conversationId}`))
-        )
-          throw fail(409, '当前任务和队列结束后可切换模式。');
-        const attachmentFiles = chatFiles.selected(actor.id, p.conversationId, p.attachments);
-        if (auto) {
-          const current = tasks
-            .live(actor.id, p.conversationId)
-            .find((t) => !t.parentId && t.status === 'running');
-          p = {
-            ...p,
-            mode:
-              (deliveryPreference === 'steer' ||
-                (!p.attachments.length && longGoalControl(p.input))) &&
-              current
-                ? 'steer'
-                : 'queue',
-            parentId:
-              (deliveryPreference === 'steer' ||
-                (!p.attachments.length && longGoalControl(p.input))) &&
-              current
-                ? current.id
-                : null,
-          };
-        }
-        if (p.mode === 'steer') {
-          const parent = tasks.get(actor.id, p.parentId);
-          if (!parent || parent.conversationId !== p.conversationId || parent.status !== 'running')
-            throw fail(409, '当前任务已经结束，请排到下一条。');
-          if (parent.access !== p.access) throw fail(409, '任务补充必须沿用当前任务的模式。');
-        } else if (p.parentId) throw fail(400, '排队消息不应绑定补充任务。');
-        options
-          .unified?.()
-          ?.assertWritable(actor.id, { origin: 'server', nativeId: p.conversationId });
-        limit(`pi-task:${actor.id}`, 30);
-        if (cleaningHelpers.has(`${actor.id}:${p.conversationId}`))
-          throw fail(409, '临时对话正在清理，请重新打开后发送。');
-        options
-          .unified?.()
-          ?.assertProjectSelectable?.(actor, { origin: 'server', projectId: p.projectId });
-        if (auto) {
-          let task;
-          store.db.exec('BEGIN IMMEDIATE');
-          try {
-            task = tasks.add(actor.id, { ...p, attachmentFiles });
-            store.db
-              .prepare('INSERT INTO pi_submission_receipts VALUES(?,?,?)')
-              .run(actor.id, p.id, signature);
-            store.db.exec('COMMIT');
-          } catch (e) {
-            store.db.exec('ROLLBACK');
-            throw e;
-          }
-          json(202, { task });
-        } else json(202, { task: tasks.add(actor.id, { ...p, attachmentFiles }) });
-        return true;
+        rejectPiWork();
       }
       if (path === '/api/pi/skills') {
         if (method === 'GET') {
@@ -1863,6 +1774,7 @@ export function createCommunity(store, { token, body, options = {} }) {
       const contextRoute = path.match(/^\/api\/pi\/conversations\/([^/]+)\/context$/);
       if (contextRoute && ['GET', 'POST'].includes(method)) {
         const id = uuid.parse(contextRoute[1]);
+        assertDedicatedConversation(actor.id, id);
         const p =
           method === 'POST'
             ? z
@@ -1892,6 +1804,7 @@ export function createCommunity(store, { token, body, options = {} }) {
       if (nativeRoute && method === 'POST') {
         const id = uuid.parse(nativeRoute[1]),
           action = nativeRoute[2];
+        assertDedicatedConversation(actor.id, id);
         const p = z
           .object({
             projectId: projectIdSchema.nullable().optional(),
@@ -2240,120 +2153,17 @@ export function createCommunity(store, { token, body, options = {} }) {
         }
       }
       if (path === '/api/pi/status' && method === 'GET') {
-        if (!piReady) {
-          json(200, {
-            available: false,
-            agent: {
-              backend: 'pi',
-              transport: 'server',
-              capabilities: agentCapabilities({}, '服务器 Pi 尚未配置。'),
-            },
-            dsh: { enabled: false, available: false, reason: 'DSH 接入尚未启用。' },
-          });
-          return true;
-        }
-        try {
-          const response = await (pi.fetch ?? fetch)(`${pi.url}/health`, {
-            headers: { Authorization: `Bearer ${pi.token}` },
-            signal: AbortSignal.timeout(5000),
-            redirect: 'error',
-          });
-          if (!response.ok) throw new Error();
-          const p = await response.json();
-          json(200, {
-            available: !!p.ready,
-            version: p.version,
-            model: p.model,
-            tools: !!p.projectFiles && actor.role === 'owner',
-            nativeSessions: !!p.nativeSessions,
-            streaming: !!p.streaming,
-            vision: !!p.vision,
-            webSearch: !!p.webSearch,
-            attachments: !!p.attachments,
-            agent: {
-              backend: 'pi',
-              transport: 'server',
-              capabilities: agentCapabilities(
-                {
-                  streaming: p.streaming === true,
-                  attachments: p.attachments === true,
-                  ...Object.fromEntries(
-                    Object.entries(p.agentCapabilities || {}).filter(
-                      ([name]) => !['terminal', '__proto__', 'constructor'].includes(name),
-                    ),
-                  ),
-                },
-                p.ready ? '' : '服务器 Pi 尚未就绪。',
-              ),
-            },
-            dsh: { enabled: false, available: false, reason: 'DSH 接入尚未启用。' },
-            concurrency: {
-              maxConcurrent: Math.min(concurrency, Number(p.maxConcurrent) || concurrency),
-              maxConcurrentPerUser: Math.min(
-                limits.maxConcurrentPerUser,
-                Number(p.maxConcurrentPerUser) || limits.maxConcurrentPerUser,
-              ),
-              running: activeFor(actor.id),
-            },
-            ...(actor.role === 'owner' && p.pluginActivation
-              ? {
-                  pluginActivation: {
-                    ready: !!p.pluginActivation.ready,
-                    checking: !!p.pluginActivation.checking,
-                    fallback: !!p.pluginActivation.fallback,
-                    checkedAt: p.pluginActivation.checkedAt,
-                    ...(p.pluginActivation.diagnostic
-                      ? { diagnostic: diagnosticSchema.parse(p.pluginActivation.diagnostic) }
-                      : {}),
-                  },
-                }
-              : {}),
-          });
-        } catch {
-          json(200, {
-            available: false,
-            agent: {
-              backend: 'pi',
-              transport: 'server',
-              capabilities: agentCapabilities({}, '服务器 Pi 连接中断。'),
-            },
-            dsh: { enabled: false, available: false, reason: 'DSH 接入尚未启用。' },
-          });
-        }
+        json(200, {
+          available: false,
+          reason: piWorkRetired,
+          agent: { backend: 'pi', transport: 'server', capabilities: agentCapabilities({}, piWorkRetired) },
+        });
         return true;
       }
       if (path === '/api/pi/preferences') {
+        if (method === 'PATCH') rejectPiWork();
         if (method === 'GET') {
-          let preferences = conversationMetadata.preferences(actor.id);
-          if (!preferences.configured && piReady) {
-            const { projects = [] } = await projectsFor(actor);
-            const project =
-              projects.find((p) =>
-                actor.role === 'owner'
-                  ? p.id === 'workspace'
-                  : p.userRoot && p.ownerId === actor.id,
-              ) || projects.find((p) => !p.readOnly);
-            preferences = { defaultProjectId: project?.id || null, configured: false };
-          }
-          json(200, { preferences });
-          return true;
-        }
-        if (method === 'PATCH') {
-          limit(`pi-preferences:${actor.id}`, 30);
-          const p = z
-            .object({ defaultProjectId: projectIdSchema.nullable() })
-            .strict()
-            .parse(await body(req));
-          if (p.defaultProjectId) {
-            await projectFor(actor, p.defaultProjectId);
-            options.unified?.()?.assertProjectSelectable?.(actor, {
-              origin: 'server',
-              projectId: p.defaultProjectId,
-            });
-          }
-          json(200, {
-            preferences: conversationMetadata.setPreferences(actor.id, p.defaultProjectId),
-          });
+          json(200, { preferences: conversationMetadata.preferences(actor.id) });
           return true;
         }
       }
@@ -2370,6 +2180,7 @@ export function createCommunity(store, { token, body, options = {} }) {
       const forkRoute = path.match(/^\/api\/pi\/conversations\/([^/]+)\/fork$/);
       if (forkRoute && method === 'POST') {
         const source = uuid.parse(forkRoute[1]);
+        assertDedicatedConversation(actor.id, source);
         const p = z
           .object({ id: uuid, turnId: uuid, position: z.enum(['before', 'after']) })
           .strict()
@@ -2412,59 +2223,16 @@ export function createCommunity(store, { token, body, options = {} }) {
         return true;
       }
       if (path === '/api/pi/conversations' && method === 'POST') {
-        const p = z
-          .object({
-            id: uuid,
-            projectId: projectIdSchema.nullable().optional(),
-            access: z.enum(['read', 'edit']).default('read'),
-          })
-          .strict()
-          .parse(await body(req));
-        if (
-          store.db
-            .prepare('SELECT 1 FROM pi_closed_conversations WHERE owner=? AND conversation_id=?')
-            .get(actor.id, p.id)
-        )
-          throw fail(409, '此对话已删除，请建立新对话。');
-        const existing = listConversations().find((c) => c.id === p.id);
-        let projectId = p.projectId;
-        if (projectId === undefined && existing) projectId = existing.projectId || null;
-        if (projectId === undefined && !piReady)
-          projectId = conversationMetadata.preferences(actor.id).defaultProjectId;
-        if (projectId === undefined || projectId) {
-          const { projects = [] } = await projectsFor(actor);
-          if (projectId === undefined) {
-            const preferences = conversationMetadata.preferences(actor.id);
-            projectId = preferences.configured
-              ? preferences.defaultProjectId
-              : (
-                  projects.find((project) =>
-                    actor.role === 'owner'
-                      ? project.id === 'workspace'
-                      : project.userRoot && project.ownerId === actor.id,
-                  ) || projects.find((project) => !project.readOnly)
-                )?.id || null;
-          }
-          const project = projects.find((project) => project.id === projectId);
-          if (projectId && !project)
-            throw fail(
-              actor.role === 'owner' ? 404 : 403,
-              '工作目录不存在或尚未授权，请重新选择默认工作目录。',
-            );
-          if (project?.readOnly && p.access === 'edit') throw fail(403, '所选项目为只读。');
-        }
-        projectId ||= null;
-        if (!existing)
-          options.unified?.()?.assertProjectSelectable?.(actor, { origin: 'server', projectId });
-        if (existing && (existing.projectId || null) !== projectId)
-          throw fail(409, '此对话已绑定其他项目，请建立新对话。');
-        if (!projectId && p.access === 'edit') throw fail(400, '请先选择工作目录。');
-        limit(`pi-conversation:${actor.id}`, 30);
-        conversationMetadata.create(actor.id, p.id, {
-          projectId,
-          access: existing?.access || p.access,
-        });
-        json(201, { conversation: listConversations().find((c) => c.id === p.id) });
+        const p = z.object({
+          id: uuid,
+          projectId: projectIdSchema.nullable().optional(),
+          access: z.enum(['read', 'edit']).default('read'),
+        }).strict().parse(await body(req));
+        const existing = listConversations().find((conversation) => conversation.id === p.id);
+        if (!existing) rejectPiWork();
+        if (p.projectId !== undefined && (existing.projectId || null) !== p.projectId)
+          throw fail(409, '此对话已绑定其他项目。');
+        json(200, { conversation: existing });
         return true;
       }
       const fileRoute = path.match(/^\/api\/pi\/conversations\/([^/]+)\/files(?:\/([^/]+))?$/);
@@ -2475,6 +2243,7 @@ export function createCommunity(store, { token, body, options = {} }) {
           return true;
         }
         if (fileRoute[2] && method === 'DELETE') {
+          assertDedicatedConversation(actor.id, conversationId);
           if (
             activePi.has(`${actor.id}:${conversationId}`) ||
             tasks.live(actor.id, conversationId).length
@@ -2489,6 +2258,9 @@ export function createCommunity(store, { token, body, options = {} }) {
           return true;
         }
         if (!fileRoute[2] && method === 'POST') {
+          if (accounts.piScope(actor.id, conversationId) || tasks.scope(actor.id, conversationId) ||
+            conversationMetadata.get(actor.id, conversationId))
+            assertDedicatedConversation(actor.id, conversationId);
           limit(`upload:${actor.id}`, 20);
           const name = z.string().min(1).max(160).parse(url.searchParams.get('name'));
           json(
@@ -2548,15 +2320,11 @@ export function createCommunity(store, { token, body, options = {} }) {
           return true;
         }
         if (method === 'DELETE') {
+          assertDedicatedConversation(actor.id, id);
           if (cleaningHelpers.has(`${actor.id}:${id}`))
             throw fail(409, '临时对话正在清理，请稍后再操作。');
           const manager = options.unified?.(),
             ref = { origin: 'server', nativeId: id };
-          const managed = manager?.forNative(actor.id, ref);
-          if (managed && !manager.deleting(actor.id, ref)) {
-            json(200, await manager.remove(actor, managed.id));
-            return true;
-          }
           manager?.assertNativeDelete(actor.id, ref);
           if (
             store.db
@@ -2596,21 +2364,6 @@ export function createCommunity(store, { token, body, options = {} }) {
             .get(actor.id, p.conversationId)
         )
           throw fail(409, '临时对话已关闭或正在清理，请重新打开后发送。');
-        const runtime = runtimeBindings.assert(
-          actor.id,
-          'server',
-          p.conversationId,
-          serverPiRuntime(actor.id, p.conversationId, p.projectId),
-        );
-        if (tasks.get(actor.id, p.id)) throw fail(409, '此请求已交给后台任务，请查看任务状态。');
-        if (p.projectId) await projectFor(actor, p.projectId, p.access);
-        if (!p.projectId && p.access === 'edit') throw fail(400, '请先选择项目。');
-        const scope =
-          accounts.piScope(actor.id, p.conversationId) ||
-          tasks.scope(actor.id, p.conversationId) ||
-          conversationMetadata.get(actor.id, p.conversationId);
-        if (scope && scope.projectId !== (p.projectId || null))
-          throw fail(409, '此对话已绑定其他项目，请建立新对话。');
         const old = accounts.piTurn(actor.id, p.id);
         if (old) {
           if (
@@ -2625,137 +2378,7 @@ export function createCommunity(store, { token, body, options = {} }) {
           json(200, { turns: accounts.piHistory(actor.id, p.conversationId) });
           return true;
         }
-        options
-          .unified?.()
-          ?.assertWritable(actor.id, { origin: 'server', nativeId: p.conversationId });
-        options
-          .unified?.()
-          ?.assertProjectSelectable?.(actor, { origin: 'server', projectId: p.projectId || null });
-        if (!piReady) throw fail(503, '远程 Pi 尚未配置。');
-        if (tasks.live(actor.id, p.conversationId).length)
-          throw fail(409, '请等待当前任务和队列完成。');
-        if (
-          activePi.has(`${actor.id}:${p.conversationId}`) ||
-          activePi.size >= concurrency ||
-          activeFor(actor.id) >= limits.maxConcurrentPerUser
-        )
-          throw fail(429, '此对话正在执行或并发名额已满，请使用任务队列。');
-        const previous = accounts.piJob(actor.id, p.id);
-        if (previous)
-          throw fail(409, '此项目任务已经执行或中断，不会自动重复修改；请查看记录后发起新任务。');
-        if (p.projectId) {
-          const configured = await bridge('/projects');
-          const project = configured.projects?.find((x) => x.id === p.projectId);
-          if (!project) throw fail(404, '项目不存在。');
-          if (project.readOnly && p.access === 'edit') throw fail(403, '所选项目为只读。');
-        }
-        limit(`pi:${actor.id}`, 5);
-        limit('pi:global', 10);
-        const history = [
-          ...((await options
-            .unified?.()
-            ?.handoff(actor.id, { origin: 'server', nativeId: p.conversationId })) || []),
-          ...accounts.piTranscript(actor.id, p.conversationId),
-        ];
-        const attachments = chatFiles.selected(actor.id, p.conversationId, p.attachments);
-        const availableFiles = chatFiles.modelFiles(actor.id, p.conversationId, p.attachments);
-        if (
-          cleaningHelpers.has(`${actor.id}:${p.conversationId}`) ||
-          store.db
-            .prepare('SELECT 1 FROM pi_closed_conversations WHERE owner=? AND conversation_id=?')
-            .get(actor.id, p.conversationId)
-        )
-          throw fail(409, '临时对话已关闭或正在清理，请重新打开后发送。');
-        if (
-          activePi.has(`${actor.id}:${p.conversationId}`) ||
-          activePi.size >= concurrency ||
-          activeFor(actor.id) >= limits.maxConcurrentPerUser
-        )
-          throw fail(429, '此对话正在执行或并发名额已满，请使用任务队列。');
-        options
-          .unified?.()
-          ?.assertWritable(actor.id, { origin: 'server', nativeId: p.conversationId });
-        options
-          .unified?.()
-          ?.assertProjectSelectable?.(actor, { origin: 'server', projectId: p.projectId || null });
-        runtimeBindings.bind(actor.id, 'server', p.conversationId, runtime);
-        activePi.add(`${actor.id}:${p.conversationId}`);
-        if (p.projectId) accounts.reservePiJob(actor.id, p);
-        try {
-          const payload = {
-            canManageSkills: actor.role === 'owner',
-            projectPrincipal: principalFor(actor),
-            sessionKey: sessionKey(p.conversationId),
-            ownerId: actor.id,
-            conversationId: p.conversationId,
-            requestId: p.id,
-            input: p.input,
-            history,
-            messages: [...history, { role: 'user', content: p.input }],
-            thinking: !!p.thinking,
-            thinkingLevel: p.thinkingLevel ?? (p.thinking ? 'high' : 'off'),
-            files: availableFiles,
-            attachmentIds: p.attachments,
-            ...(p.projectId ? { projectId: p.projectId, access: p.access } : {}),
-          };
-          const result = p.stream
-            ? await streamBridge(payload, res)
-            : await bridge('/run', payload, 200000);
-          const output = z.string().trim().min(1).max(48000).parse(result.output);
-          const tools = toolsSchema.parse(result.tools || []);
-          p.attachments = attachments;
-          p.artifacts = [];
-          for (const [i, file] of decodeExportFiles(result.exports).entries()) {
-            const hex = createHash('sha256').update(`${actor.id}:${p.id}:${i}`).digest('hex');
-            const fileId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-            p.artifacts.push(
-              await chatFiles.save(actor.id, p.conversationId, file.name, file.bytes, fileId),
-            );
-          }
-          accounts.savePiTurn(
-            actor.id,
-            {
-              ...p,
-              execution: {
-                runtimeWarnings: z
-                  .array(diagnosticSchema)
-                  .max(4)
-                  .parse(result.runtimeWarnings || []),
-              },
-            },
-            output,
-            tools,
-            typeof result.thinking === 'string' ? result.thinking.slice(0, 48000) : '',
-          );
-          sessionContext.task(actor.id, p.conversationId, result.context);
-          conversationMetadata.create(actor.id, p.conversationId, p);
-          titles.consider(actor.id, p, output);
-          if (p.projectId) accounts.finishPiJob(actor.id, p.id, 'done', tools);
-          const completed = {
-            turns: accounts.piHistory(actor.id, p.conversationId),
-            context: result.context,
-          };
-          if (p.stream) {
-            res.write(JSON.stringify({ type: 'done', ...completed }) + '\n');
-            res.end();
-          } else json(200, completed);
-        } catch (e) {
-          if (p.projectId) accounts.finishPiJob(actor.id, p.id, 'error', e.tools || [], e.message);
-          if (p.stream && res.headersSent) {
-            res.write(
-              JSON.stringify({
-                type: 'error',
-                error: e.status ? e.message : 'Pi 执行失败或中断，请查看记录。',
-                ...(e.diagnostic ? { diagnostic: e.diagnostic } : {}),
-                tools: e.tools || [],
-              }) + '\n',
-            );
-            res.end();
-          } else throw e;
-        } finally {
-          activePi.delete(`${actor.id}:${p.conversationId}`);
-        }
-        return true;
+        rejectPiWork();
       }
       return false;
     },

@@ -236,13 +236,6 @@ body,
   border-color: var(--border);
   color: var(--text);
 }
-:root[data-theme='dark'] .pi-terminal .message .pi-markdown,
-:root[data-theme='dark'] .pi-terminal .message .pi-markdown p,
-:root[data-theme='dark'] .pi-terminal .message .pi-markdown pre,
-:root[data-theme='dark'] .pi-terminal .message.mine p {
-  background: none;
-  border: 0;
-}
 :root[data-theme='dark'] .pi-markdown code {
   background: var(--surface-active);
   color: var(--text);
@@ -586,13 +579,6 @@ body,
     font-size: var(--text-xs);
     margin: 8px 0 12px;
   }
-  .assistant-layout .pi-suggestions {
-    gap: 6px;
-  }
-  .assistant-layout .pi-suggestions button {
-    font-size: var(--text-xs);
-    padding: 8px 10px;
-  }
   .assistant-composer textarea {
     min-height: 44px;
     max-height: 110px;
@@ -663,33 +649,6 @@ body,
 }
 
 /* Pending messages stay beside the composer; task execution belongs to the server. */
-.background-task-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 18px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-soft);
-  font-size: 12px;
-}
-.background-task-bar .text-link {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  text-align: left;
-}
-.background-task-bar small {
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-.conversation-task-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--accent);
-}
 .composer-send-actions {
   display: flex;
   align-items: center;
@@ -724,12 +683,6 @@ body,
   font-size: 12px;
 }
 @media (max-width: 700px) {
-  .background-task-bar {
-    padding: 7px 12px;
-  }
-  .background-task-bar > small {
-    display: none;
-  }
   .composer-send-actions {
     gap: 4px;
   }

@@ -39,6 +39,7 @@ import { ProjectConversationList } from './ProjectConversationList';
 import { ManagementSummary, ProjectSummary } from './ProjectSummary';
 import { ComputerProjectSetup, type ProjectSetupComputer } from './ComputerProjectSetup';
 import { NativeSegmentHistory } from './ConversationSegmentHistory';
+import { WorkLegacyRecovery } from './WorkLegacyRecovery';
 import { serverIdentity } from './session';
 import {
   readUnifiedSelection,
@@ -107,7 +108,6 @@ type ProjectManagement = { projects: ManagedProject[]; computers: ManagedCompute
 type ConversationCatalogue = {
   conversations: UnifiedConversation[];
   targets?: ConversationTarget[];
-  preferences?: { defaultBackend: 'pi' | 'dsh' };
 };
 export type ConversationPreparation = {
   id: string;
@@ -121,7 +121,7 @@ export type ConversationPreparation = {
   message?: { id: string; text: string };
   notice?: ComposerNoticeState;
 };
-export type BroughtText = { text: string; notice: ComposerNoticeState };
+export type BroughtText = { text: string; notice?: ComposerNoticeState };
 type Model = {
   preparations: ConversationPreparation[];
   preparing: ConversationPreparation | null;
@@ -140,7 +140,6 @@ type Model = {
   conversations: UnifiedConversation[];
   targets: ConversationTarget[];
   selected: Selection | null;
-  defaultBackend: 'pi' | 'dsh';
   ready: boolean;
   targetsLoading: boolean;
   targetsError: string;
@@ -149,7 +148,6 @@ type Model = {
   busy: boolean;
   select: (value: Selection) => void;
   refresh: () => Promise<void>;
-  setDefault: (backend: 'pi' | 'dsh') => Promise<void>;
   // With brought text, it waits in the new conversation's composer until the account sends it.
   create: (target: ConversationTarget, brought?: BroughtText) => Promise<void>;
   preparationBring: (id: string, brought: BroughtText) => void;
@@ -158,7 +156,6 @@ type Model = {
     c: UnifiedConversation,
     value: { title?: string; pinned?: boolean; archived?: boolean },
   ) => Promise<void>;
-  remove: (c: UnifiedConversation) => Promise<void>;
   projectName: (target: ConversationTarget) => string;
   renameProject: (target: ConversationTarget, name: string | null) => Promise<void>;
   management: ProjectManagement;
@@ -279,20 +276,10 @@ export function UnifiedConversationsProvider({
   const [initialCache] = useState(() => {
     const catalogue = peekAPI<ConversationCatalogue>(settings, endpoint + '?targets=deferred');
     const directory = peekAPI<{ targets: ConversationTarget[] }>(settings, '/assistant/targets');
-    const piDirectory = peekAPI<{ targets: ConversationTarget[] }>(
-      settings,
-      '/assistant/targets?backend=pi',
-    );
     return {
       management: peekAPI<ProjectManagement>(settings, '/assistant/project-management'),
       catalogue,
-      targets: [
-        ...(piDirectory?.targets || directory?.targets || catalogue?.targets || []).filter(
-          (t) => t.origin !== 'remote',
-        ),
-        ...(directory?.targets || []).filter((t) => t.origin === 'remote'),
-      ],
-      directoryReady: !!(piDirectory || directory),
+      targets: (directory?.targets || []).filter((target) => target.origin === 'remote'),
     };
   });
   const [management, setManagement] = useState<ProjectManagement>(
@@ -340,9 +327,6 @@ export function UnifiedConversationsProvider({
     })),
   );
   const [targets, setTargets] = useState<ConversationTarget[]>(() => initialCache.targets);
-  const [defaultBackend, setDefaultBackend] = useState<'pi' | 'dsh'>(
-    () => initialCache.catalogue?.preferences?.defaultBackend || 'pi',
-  );
   const [ready, setReady] = useState(!!initialCache.catalogue),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
@@ -351,7 +335,6 @@ export function UnifiedConversationsProvider({
   const generation = useRef(0),
     historyRead = useRef(0),
     targetGeneration = useRef(0),
-    piDirectoryReady = useRef(initialCache.directoryReady),
     mutationLock = useRef(false);
   const operationIds = useRef(createUnifiedOperationJournal(localStorage, storageKey));
   const refresh = useCallback(async () => {
@@ -383,17 +366,6 @@ export function UnifiedConversationsProvider({
       }
       return old;
     });
-    // Deferred history contains only a partial server directory on a cold server.
-    // Once a directory read completes, polling must not erase those Pi projects.
-    if (result.targets)
-      setTargets((old) => [
-        ...(piDirectoryReady.current
-          ? old.filter((t) => t.origin === 'server')
-          : result.targets!.filter((t) => t.origin === 'server')),
-        ...result.targets!.filter((t) => t.origin === 'computer'),
-        ...old.filter((t) => t.origin === 'remote'),
-      ]);
-    if (result.preferences) setDefaultBackend(result.preferences.defaultBackend);
     setReady(true);
     setError('');
   }, [settings, storageKey]);
@@ -402,39 +374,22 @@ export function UnifiedConversationsProvider({
     if (targetRead.current) return targetRead.current;
     const born = targetGeneration.current;
     setTargetsLoading(true);
-    let piApplied = false;
-    const readDirectory = (pi: boolean) =>
-      api<{ targets: ConversationTarget[] }>(
-        settings,
-        '/assistant/targets' + (pi ? '?backend=pi' : ''),
-        undefined,
-        undefined,
-        false,
-        { fresh: true, timeout: pi ? 8000 : 25000 },
-      ).then((result) => {
-        if (targetGeneration.current !== born) return;
-        piDirectoryReady.current = true;
-        if (pi) {
-          piApplied = true;
-          setTargets((old) => [
-            ...result.targets.filter((t) => t.origin !== 'remote'),
-            ...old.filter((t) => t.origin === 'remote'),
-          ]);
-        } else {
-          setTargets((old) => [
-            ...(piApplied ? old : result.targets).filter((t) => t.origin !== 'remote'),
-            ...result.targets.filter((t) => t.origin === 'remote'),
-          ]);
-        }
-      });
-    // Pi projects become selectable as soon as their own read finishes, even
-    // when an unrelated DPH host is still loading or times out.
-    const read = Promise.allSettled([readDirectory(true), readDirectory(false)])
-      .then((outcomes) => {
-        if (targetGeneration.current !== born) return;
-        const failure = outcomes.find((r) => r.status === 'rejected');
-        setTargetsError(failure?.status === 'rejected' ? failure.reason.message : '');
-      })
+    const read = api<{ targets: ConversationTarget[] }>(
+      settings,
+      '/assistant/targets',
+      undefined,
+      undefined,
+      false,
+      { fresh: true, timeout: 25000 },
+    ).then((result) => {
+      if (targetGeneration.current !== born) return;
+      setTargets(result.targets.filter((target) => target.origin === 'remote' && target.online !== false));
+      setTargetsError('');
+    }).catch((error: Error) => {
+      if (targetGeneration.current !== born) return;
+      setTargets([]);
+      setTargetsError(error.message);
+    })
       .finally(() => {
         if (targetRead.current === read) {
           targetRead.current = null;
@@ -454,7 +409,6 @@ export function UnifiedConversationsProvider({
     window.addEventListener('astral:computer-changed', reloadTargets);
     return () => {
       targetGeneration.current++;
-      piDirectoryReady.current = false;
       targetRead.current = null;
       clearInterval(timer);
       window.removeEventListener('focus', reloadTargets);
@@ -535,7 +489,7 @@ export function UnifiedConversationsProvider({
     const value = preparationJournal.current
       .list()
       .find((v: ConversationPreparation) => v.id === id) as ConversationPreparation | undefined;
-    if (!value || value.state === 'handed') return;
+    if (!value || value.state === 'handed' || value.target.origin !== 'remote') return;
     preparationRequests.current.add(id);
     generation.current++;
     try {
@@ -574,6 +528,9 @@ export function UnifiedConversationsProvider({
     } finally {
       preparationRequests.current.delete(id);
     }
+  }
+  function validTarget(target: ConversationTarget) {
+    return target.origin === 'remote' && targets.some((item) => projectKey(item) === projectKey(target));
   }
   return (
     <Context.Provider
@@ -682,7 +639,6 @@ export function UnifiedConversationsProvider({
         management,
         refreshManagement,
         selected,
-        defaultBackend,
         ready: ready && managementReady,
         targetsLoading,
         targetsError,
@@ -691,26 +647,24 @@ export function UnifiedConversationsProvider({
         busy,
         select,
         refresh,
-        setDefault: async (backend) => {
-          try {
-            await api(settings, '/assistant/preferences', { defaultBackend: backend }, 'PATCH');
-            setDefaultBackend(backend);
-          } catch (e) {
-            setError((e as Error).message);
-            throw e;
-          }
-        },
         create: async (target, brought) => {
+          if (!validTarget(target)) throw Error('这个 DPH 工作区当前不可用，请重新读取连接与授权。');
           const key = 'create:' + JSON.stringify(targetBody(target));
           const id = operationIds.current.id(key);
           preparationJournal.current.begin(id, target);
-          if (brought) preparationJournal.current.bring(id, brought);
+          if (brought?.notice) preparationJournal.current.bring(id, brought);
+          else if (brought?.text) {
+            const existing = preparationJournal.current.list().find((item: ConversationPreparation) => item.id === id);
+            preparationJournal.current.draft(id, [existing?.draft, brought.text].filter(Boolean).join('\n\n'));
+          }
           updatePreparations();
           showPreparation(id);
           void createPreparedConversation(id);
         },
         switchEngine: async (c, target) =>
           mutate(async () => {
+            if (c.active.runtime.backend !== 'pi' || !validTarget(target))
+              throw Error('请选择当前可用的 DPH 工作区。');
             const key = JSON.stringify([
               c.id,
               c.active.origin,
@@ -743,26 +697,6 @@ export function UnifiedConversationsProvider({
             );
           });
         },
-        remove: async (c) =>
-          mutate(async () => {
-            await api(settings, `${endpoint}/${c.id}`, undefined, 'DELETE');
-            setConversations((old) => old.filter((item) => item.id !== c.id));
-            if (
-              selected &&
-              c.segments.some(
-                (s) => s.origin === selected.origin && s.nativeId === selected.nativeId,
-              )
-            ) {
-              // Move away from the deleted native view immediately. If it was the
-              // final chat, show a fresh local draft without creating a model task.
-              select(
-                conversations.find((other) => other.id !== c.id && !other.archivedAt)?.active || {
-                  origin: 'server',
-                  nativeId: crypto.randomUUID(),
-                },
-              );
-            }
-          }),
         projectName: (target) =>
           management.projects.find((p) => projectKey(p.target) === projectKey(target))?.name ||
           (target.origin === 'remote'
@@ -864,42 +798,9 @@ export function findUnifiedConversation(
   );
 }
 
-export function ConversationEngineSettings({ origin, nativeId }: Selection) {
+export function ConversationEngineSettings({ origin }: Selection) {
   const model = useUnifiedConversations();
-  const c = findUnifiedConversation(model, origin, nativeId);
-  const [choice, setChoice] = useState<'pi' | 'dsh' | null>(null);
-  if (!model) return null;
-  const activeBackend = c?.active.runtime.backend || (origin === 'remote' ? 'dsh' : 'pi');
-  return (
-    <div className="conversation-engine-setting">
-      <span>本对话引擎</span>
-      <div className="conversation-backend-buttons" role="group" aria-label="本对话执行引擎">
-        {(['pi', 'dsh'] as const).map((value) => (
-          <button
-            key={value}
-            type="button"
-            className="secondary"
-            aria-pressed={activeBackend === value}
-            disabled={model.busy || !!c?.runState?.busy || (activeBackend === value && !!c)}
-            onClick={() => setChoice(value)}
-          >
-            {value === 'pi' ? 'Pi' : 'DPH'}
-          </button>
-        ))}
-      </div>
-      {c?.runState?.busy && <small>{c.runState.label}，结束并核定后可切换。</small>}
-      {!c && <small>选择本对话的引擎和实际执行位置，当前草稿会保留。</small>}
-      {choice && (
-        <ConversationTargetDialog
-          title="选择本对话引擎与位置"
-          close={() => setChoice(null)}
-          current={c?.active}
-          backend={choice}
-          submit={(target) => (c ? model.switchEngine(c, target) : model.create(target))}
-        />
-      )}
-    </div>
-  );
+  return model && origin !== 'remote' ? <p className="field-help">Pi 历史 · 只读</p> : null;
 }
 
 export function ConversationTargetDialog({
@@ -908,127 +809,92 @@ export function ConversationTargetDialog({
   submit,
   current,
   preferred,
-  backend,
+  manage,
+  children,
 }: {
   title: string;
   close: () => void;
   submit: (target: ConversationTarget) => Promise<void>;
   current?: NativeConversationRef;
   preferred?: ConversationTarget;
-  backend?: 'pi' | 'dsh';
+  manage?: () => void;
+  children?: ReactNode;
 }) {
   const model = useUnifiedConversations()!;
-  const [error, setError] = useState(''),
-    [pending, setPending] = useState(false);
-  const [engine, setEngine] = useState<'pi' | 'dsh'>(
-    () =>
-      backend ||
-      (preferred
-        ? preferred.origin === 'remote'
-          ? 'dsh'
-          : 'pi'
-        : current
-          ? current.runtime.backend === 'pi'
-            ? 'dsh'
-            : 'pi'
-          : model.defaultBackend),
-  );
-  const targets = model.targets.filter((t) => (t.origin === 'remote' ? 'dsh' : 'pi') === engine);
-  const orderedTargets = preferred
-    ? [...targets].sort(
-        (a, b) =>
-          Number(projectKey(b) === projectKey(preferred)) -
-          Number(projectKey(a) === projectKey(preferred)),
-      )
-    : targets;
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const [choice, setChoice] = useState(preferred ? projectKey(preferred) : '');
+  const chosen = model.targets.find((target) => projectKey(target) === choice);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
+  useEffect(() => {
+    // A target error can remove the last focused retry control during a refresh.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented &&
+        document.activeElement === document.body && !pendingRef.current) {
+        event.preventDefault();
+        closeRef.current();
+      }
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, []);
+
   return (
-    <ConversationDialog
-      title={title}
-      close={() => {
-        if (!pending) close();
-      }}
-    >
+    <ConversationDialog title={title} className="work-target-dialog" close={() => { if (!pending) close(); }}>
       <p className="field-help">
         {current
-          ? '原记录会保留；目标引擎使用可见交流内容续聊，权限需要按目标重新设置。请选择实际执行位置。'
-          : '为本对话选择引擎与实际执行位置，不会更改新对话的默认设置。'}
+          ? '只带入可见的交流内容。附件、工具权限和审批需在 DPH 重新确认。'
+          : '选择执行这段对话的 DPH 工作区。'}
       </p>
-      <div className="conversation-backend-buttons" role="group" aria-label="选择执行引擎">
-        {(['pi', 'dsh'] as const).map((value) => (
-          <button
-            key={value}
-            type="button"
-            className="secondary"
-            aria-pressed={engine === value}
-            disabled={pending || (!!current && current.runtime.backend === value)}
-            onClick={() => {
-              setEngine(value);
-              setError('');
-            }}
-          >
-            {value === 'pi' ? 'Pi' : 'DPH'}
-          </button>
-        ))}
-      </div>
-      <div className="conversation-targets">
-        {orderedTargets.map((target, index) => (
-          <button
-            type="button"
-            className="secondary"
-            key={JSON.stringify(targetBody(target))}
-            disabled={pending || model.busy}
-            onClick={() => {
-              setPending(true);
-              setError('');
-              void submit(target)
-                .then(close)
-                .catch((e) => setError(e.message))
-                .finally(() => setPending(false));
-            }}
-          >
-            <b>
-              {target.origin === 'remote' ? 'DPH' : 'Pi'} ·{' '}
-              {model.projectName(target) || `项目 ${index + 1}`}
-            </b>
-            <small>
-              {target.locationName || (target.origin === 'server' ? '服务器' : '指定主机')}
-              {preferred && projectKey(target) === projectKey(preferred) ? ' · 当前目录' : ''}
-            </small>
-          </button>
-        ))}
-      </div>
-      {!targets.length && (
-        <p className="field-help" role="status">
-          {engine === 'dsh' && model.targetsLoading
-            ? '正在读取 DPH 工作区，Pi 项目可直接选择。'
-            : engine === 'dsh'
-              ? '尚无可用的 DPH 工作区。已配对的 Pi 电脑不会自动变成 DPH；需在连接设置中关联该电脑的 DPH Remote。'
-              : '没有可用的 Pi 项目，请检查原电脑连接与项目授权。'}
-        </p>
+      {children}
+      <fieldset className="conversation-targets" aria-label="DPH 工作区" disabled={pending || model.busy}>
+        {model.targets.map((target) => {
+          const key = projectKey(target);
+          return (
+            <label key={key} className="work-target-choice">
+              <input type="radio" name="work-assistant-target" checked={key === choice} onChange={() => {
+                setChoice(key);
+                setError('');
+              }} />
+              <span><b>{model.projectName(target)}</b><small>{target.locationName || 'DPH 主机'}</small></span>
+            </label>
+          );
+        })}
+      </fieldset>
+      {!model.targets.length && (
+        <div className="work-target-status">
+          <p className={model.targetsError ? 'error' : 'field-help'} role={model.targetsError ? 'alert' : 'status'}>
+            {model.targetsLoading ? '正在读取 DPH 工作区…'
+              : model.targetsError ? '工作区读取失败，请检查连接和授权后重试。'
+              : '暂无可用的 DPH 工作区。请关联主机，或恢复已有连接和工作区授权。'}
+          </p>
+          {!model.targetsLoading && (
+            <>
+              {manage && <button type="button" className="secondary" onClick={() => { close(); manage(); }}>管理 DPH 连接</button>}
+              <button type="button" className="secondary" onClick={() => void model.refreshTargets()}>
+                重新读取工作区
+              </button>
+            </>
+          )}
+        </div>
       )}
-      {model.targetsError && (
-        <p className="field-help" role="status">
-          部分工作区暂未读取完成。
-          <button
-            type="button"
-            className="text-link"
-            disabled={model.targetsLoading}
-            onClick={() => void model.refreshTargets()}
-          >
-            重新读取工作区
-          </button>
-        </p>
-      )}
-      {pending && (
-        <p className="field-help" role="status">
-          正在建立所选对话…
-        </p>
-      )}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
+      {pending && <p className="field-help" role="status">正在建立 DPH 对话…</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <footer className="work-target-footer">
+        <button type="button" className="secondary" onClick={close} disabled={pending}>取消</button>
+        <button type="button" className="primary" disabled={!chosen || pending || model.busy}
+          onClick={() => {
+            if (!chosen) return;
+            setPending(true);
+            setError('');
+            void submit(chosen).then(close).catch((cause: Error) => setError(cause.message))
+              .finally(() => setPending(false));
+          }}
+        >{current ? '建立并带入' : '建立对话'}</button>
+      </footer>
     </ConversationDialog>
   );
 }
@@ -1057,7 +923,6 @@ export function UnifiedConversationNavigation({
   } | null>(null);
   const [menu, setMenu] = useState<MenuAnchor | null>(null),
     [editing, setEditing] = useState<UnifiedConversation | null>(null);
-  const [deleting, setDeleting] = useState<UnifiedConversation | null>(null);
   const [error, setError] = useState('');
   const [newTarget, setNewTarget] = useState<ConversationTarget | undefined>();
   const [projectSetup, setProjectSetup] = useState<ProjectSetupComputer[] | null>(null);
@@ -1127,7 +992,7 @@ export function UnifiedConversationNavigation({
         )
       : [];
   for (const c of visible) {
-    const first = c.segments[0] || c.active;
+    const first = c.active;
     const runtime = first.runtime;
     const target = model.targets.find((t) => matchesRuntime(t, first)) ||
       model.management.projects.find((p) => matchesRuntime(p.target, first))?.target || {
@@ -1274,12 +1139,10 @@ export function UnifiedConversationNavigation({
     return model.management.computers.filter(
       (computer) =>
         !computer.removedAt &&
+        computer.target.origin === 'remote' &&
         (JSON.stringify([
           'computer',
-          computer.hostId ||
-            (computer.target.origin === 'computer'
-              ? computer.target.deviceId
-              : computer.target.connectionId),
+          computer.hostId || computer.target.connectionId,
         ]) === locationKey ||
           groups.some((g) => {
             const t = computerFor(g.target);
@@ -1293,10 +1156,10 @@ export function UnifiedConversationNavigation({
   ) {
     const computers = new Map<string, ProjectSetupComputer>();
     for (const computer of locationComputers(locationKey, location.groups))
-      computers.set(computerKey(computer.target), computer);
+      if (computer.target.origin === 'remote') computers.set(computerKey(computer.target), computer);
     for (const group of location.groups) {
       const target = computerFor(group.target);
-      if (target && !computers.has(computerKey(target)))
+      if (target?.origin === 'remote' && !computers.has(computerKey(target)))
         computers.set(computerKey(target), { target, name: location.title });
     }
     return [...computers.values()];
@@ -1316,7 +1179,7 @@ export function UnifiedConversationNavigation({
         openMenu={setMenu}
         detail={
           <>
-            {c.active.runtime.backend === 'dsh' ? 'DPH' : 'Pi'}
+            {c.active.runtime.backend === 'dsh' ? 'DPH' : 'Pi · 只读'}
             {' · '}
             {c.runState?.busy ? c.runState.label : dateLabel(c.updatedAt)}
           </>
@@ -1339,7 +1202,7 @@ export function UnifiedConversationNavigation({
           >
             {p.message?.text.slice(0, 32) || p.draft.slice(0, 32) || '新对话'}
             <small>
-              {p.target.origin === 'remote' ? 'DPH' : 'Pi'} ·{' '}
+              {p.target.origin === 'remote' ? 'DPH' : 'Pi · 只读'} ·{' '}
               {p.state === 'creating'
                 ? '准备中'
                 : p.state === 'ready'
@@ -1390,19 +1253,14 @@ export function UnifiedConversationNavigation({
     }
   }
   function sameDirectory(c: UnifiedConversation) {
-    const first = c.segments[0] || c.active;
+    const first = c.active;
     const target = model.targets.find((t) => matchesRuntime(t, first));
-    if (!target) {
-      setError('原项目已移除或暂不可用，请先恢复项目或选择其他执行位置。');
-      return;
-    }
     setNewTarget(target);
     setNewOpen(true);
   }
   function action(kind: ConversationAction, value: Conversation) {
     const c = model.conversations.find((v) => v.id === value.id)!;
     if (kind === 'rename') setEditing(c);
-    else if (kind === 'delete') setDeleting(c);
     else if (kind === 'new') sameDirectory(c);
     else
       void model
@@ -1514,10 +1372,7 @@ export function UnifiedConversationNavigation({
                       label:
                         '删除电脑' +
                         (locationComputers(locationKey, location.groups).length > 1
-                          ? computer.target.origin === 'computer'
-                            ? '（Pi 连接）'
-                            : '（DPH 连接）'
-                          : ''),
+                          ? '（DPH 连接）' : ''),
                       icon: <Trash2 size={16} />,
                       danger: true,
                       run: () => {
@@ -1640,7 +1495,7 @@ export function UnifiedConversationNavigation({
                         })
                       }
                     >
-                      {root ? (
+                      {root?.target.origin === 'remote' ? (
                         <ProjectSummary
                           name={workspace.title}
                           detail={workspace.groups.reduce(
@@ -1680,7 +1535,7 @@ export function UnifiedConversationNavigation({
                           <FolderOpen size={14} />
                           <span>{workspace.title}</span>
                           <small>{workspace.groups.length}</small>
-                          {!archived && !removed && !search && (
+                          {!archived && !removed && !search && projectSetupComputers(locationKey, location).length > 0 && (
                             <button
                               type="button"
                               className="icon-btn workspace-folder-add"
@@ -1717,7 +1572,7 @@ export function UnifiedConversationNavigation({
                               })
                             }
                           >
-                            <ProjectSummary
+                            {group.target.origin === 'remote' ? <ProjectSummary
                               name={model.projectName(group.target)}
                               detail={group.items.length || ''}
                               saveName={(name) => model.renameProject(group.target, name)}
@@ -1741,7 +1596,14 @@ export function UnifiedConversationNavigation({
                                     }
                                   : undefined
                               }
-                            />
+                            /> : (
+                              <summary className="project-tree-heading">
+                                <ChevronRight size={14} className="project-tree-caret" aria-hidden="true" />
+                                <FolderOpen size={15} aria-hidden="true" />
+                                <span>{model.projectName(group.target)}</span>
+                                <small>{group.items.length || ''}</small>
+                              </summary>
+                            )}
                             <div className="unified-project-chats">
                               {groupConversationContent(group)}
                             </div>
@@ -1860,18 +1722,7 @@ export function UnifiedConversationNavigation({
         <ConversationMenu
           anchor={menu}
           close={() => setMenu(null)}
-          allowed={[
-            'pin',
-            'rename',
-            'archive',
-            'new',
-            ...(model.conversations.find((c) => c.id === menu.conversation.id)?.segments.length ===
-              1 &&
-            model.conversations.find((c) => c.id === menu.conversation.id)?.active.origin !==
-              'remote'
-              ? ['delete' as const]
-              : []),
-          ]}
+          allowed={['pin', 'rename', 'archive', 'new']}
           action={action}
         />
       )}
@@ -1900,19 +1751,10 @@ export function UnifiedConversationNavigation({
           submit={async (title) => model.patch(editing, { title })}
         />
       )}
-      {deleting && (
-        <ConversationEditor
-          conversation={deleting}
-          kind="delete"
-          computer={deleting.active.origin === 'computer'}
-          running={!!deleting.runState?.busy}
-          close={() => setDeleting(null)}
-          submit={async () => model.remove(deleting)}
-        />
-      )}
       {newOpen && (
         <ConversationTargetDialog
           preferred={newTarget}
+          manage={manage}
           title="新对话"
           close={() => setNewOpen(false)}
           submit={async (target) => {
@@ -2060,8 +1902,10 @@ export function ConversationSegmentHistory({
   settings,
   origin,
   nativeId,
+  manage,
 }: {
   settings: Settings;
+  manage?: () => void;
   origin: NativeConversationRef['origin'];
   nativeId: string;
 }) {
@@ -2073,7 +1917,12 @@ export function ConversationSegmentHistory({
       {c.segments
         .filter((s) => s.origin !== origin || s.nativeId !== nativeId)
         .map((s) => (
-          <NativeSegmentHistory key={s.origin + ':' + s.nativeId} settings={settings} segment={s} />
+          <div key={s.origin + ':' + s.nativeId}>
+            <NativeSegmentHistory settings={settings} segment={s} />
+            {s.runtime.backend === 'pi' && origin === 'remote' && (
+              <WorkLegacyRecovery settings={settings} segment={s} manage={manage} />
+            )}
+          </div>
         ))}
     </>
   );

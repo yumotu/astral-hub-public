@@ -2,30 +2,6 @@
   background: var(--surface-content);
 }
 
-.pi-history-retry {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  background: var(--surface-group);
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
-}
-
-.pi-history-retry > span {
-  min-width: 0;
-  max-height: 4.8em;
-  overflow-y: auto;
-}
-
-.pi-history-retry button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  min-height: 36px;
-}
-
 :is(.server-chat-panel, .dsh-workspace) .pi-message-content > .load-history {
   padding: 0;
   line-height: 1.6;
@@ -53,4 +29,96 @@
   html[data-keyboard='open'] .server-chat-panel:has(.assistant-composer:focus-within) .assistant-statusbar {
     display: none;
   }
+}
+
+.work-assistant-remote:not([hidden]) {
+  display: contents;
+}
+
+.work-assistant-empty {
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+
+.work-assistant-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.work-assistant-history-actions p {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.work-assistant-history-actions button,
+.work-target-dialog button {
+  min-height: 44px;
+}
+
+.work-assistant-legacy-draft {
+  overflow-wrap: anywhere;
+}
+.work-assistant-legacy-draft p,
+.work-assistant-draft-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.work-assistant-draft-preview {
+  max-height: 9rem;
+  overflow: auto;
+}
+
+.work-target-dialog .conversation-targets {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+.work-target-dialog .work-target-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  min-height: 44px;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+.work-target-dialog .work-target-choice input {
+  flex: none;
+  width: auto;
+  margin: 0;
+}
+.work-target-choice:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.work-target-choice span {
+  display: grid;
+  min-width: 0;
+}
+.work-target-choice small {
+  color: var(--text-secondary);
+}
+.work-target-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.work-target-status p {
+  flex-basis: 100%;
+}
+.work-target-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 14px;
 }
