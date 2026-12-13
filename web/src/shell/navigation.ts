@@ -40,7 +40,7 @@ export const nav: { id: ShellPage; label: string; rail: string; description: str
     id: 'pi',
     label: '智能助手',
     rail: '助手',
-    description: 'Pi · DSH 深度会话',
+    description: 'DPH · 长任务与电脑工作区',
     icon: MessageSquare,
   },
   {

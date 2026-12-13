@@ -104,8 +104,9 @@ export function createDemoPaChat(delivery?: string | null) {
     const room = rooms.get(String(body.conversationId));
     if (!room) return absent();
     if (!configured) return json({ error: '请先配置模型。' }, 503);
+    if(typeof body.input!=='string'||!body.input.trim())return json({error:'请输入消息。'},400);
     const key = String(body.id),
-      input = String(body.input),
+      input = body.input,
       previous = messages.get(key);
     const attachments = Array.isArray(body.attachments) ? body.attachments.map(String) : [];
     const thinkingLevel = body.thinkingLevel === 'high' ? 'high' : 'off';

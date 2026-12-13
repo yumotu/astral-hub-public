@@ -1126,6 +1126,15 @@ function DshChat({
     .find((g) => g.id === nativeModel?.provider)
     ?.models.find((m) => m.id === nativeModel?.model)?.reasoning;
   const effort = nativeModel?.reasoningEffort || nativeReasoning?.defaultEffort || '';
+  const thinkingStatus = c.connection !== 'connected'
+    ? { label: '未连接', reason: '请恢复主机连接。' }
+    : control.loading
+      ? { label: '读取中', reason: '正在核对主机设置…' }
+      : control.error
+        ? { label: '待核对', reason: control.error }
+        : !nativeReasoning?.efforts.length
+          ? { label: '不可用', reason: '主机未提供可用思考档位；请在设置中刷新主机状态。' }
+          : undefined;
   useEffect(() => {
     void control.reload();
   }, [c.model?.provider, c.model?.model, c.model?.reasoningEffort, c.permissions?.currentValue]);
@@ -1552,7 +1561,7 @@ function DshChat({
                 <p className="field-help" role="status">
                   正在同步最新状态…
                 </p>
-              ) : (
+              ) : c.status === 'done' && !c.messages.length && !c.stopPending && !c.runState.busy ? null : (
                 <RunSummary
                   backend="dsh"
                   status={c.status}
@@ -1737,23 +1746,10 @@ function DshChat({
                     )[e.id] || e.name,
                   description: e.description,
                 }))}
-                disabled={
-                  control.loading ||
-                  !nativeReasoning?.efforts.length ||
-                  c.connection !== 'connected'
-                }
-                disabledReason={
-                  control.loading
-                    ? '正在核对主机设置…'
-                    : !nativeReasoning?.efforts.length
-                      ? control.error || '主机未提供可用思考档位；请在设置中刷新主机状态。'
-                      : c.connection !== 'connected'
-                        ? '请恢复主机连接。'
-                        : undefined
-                }
-                onUnavailable={() =>
-                  setError(control.error || '主机未提供可用思考档位；请在设置中刷新主机状态。')
-                }
+                disabled={!!thinkingStatus}
+                statusLabel={thinkingStatus?.label}
+                disabledReason={thinkingStatus?.reason}
+                onUnavailable={() => thinkingStatus && setError(thinkingStatus.reason)}
                 onChange={(v) => void control.select('thinking', v)}
               />
             }

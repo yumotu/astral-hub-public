@@ -356,5 +356,5 @@ export function createDemoPi(materials?: DemoMaterials) {
     const earlier = turns.filter(turn => (turn.seq ?? 0) < before);
     return json({ conversation, turns: earlier.slice(-50), hasMore: earlier.length > 50, sessionContext: null });
   };
-  return Object.assign(route, { draftMail });
+  return Object.assign(route, { draftMail, list });
 }

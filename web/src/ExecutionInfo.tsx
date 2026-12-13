@@ -72,7 +72,7 @@ export function RunSummary({
         <CircleAlert size={13} />
       )}
       <span>
-        {backend === 'dsh' ? 'DSH' : 'Pi'} · {state.label}
+        {backend === 'dsh' ? 'DPH' : 'Pi'} · {state.label}
       </span>
       {elapsed !== null && (
         <span className="run-elapsed">

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createDemoPi} from '../web/src/full-demo-pi.ts';
 import test from 'node:test';
 import { createFullDemoRouter, DEMO_USER } from '../web/src/full-demo-runtime.ts';
 import { destinationFromNotification, destinationFromNotificationRef } from '../shared/app-entry.mjs';
@@ -346,8 +347,18 @@ test('Explore preserves selected text and lights a reusable knowledge anchor', a
   assert.equal((await session()('/explore')).data.mindNodes.length, 3);
 });
 
+// Preserve the old client protocol fixtures without exposing a send path in the app.
+function historicalPiFixture() {
+  const pi=createDemoPi();
+  return async (path,method='GET',body={})=>{
+    const url=new URL('https://legacy.invalid/api'+path);
+    const response=await pi(url.pathname,method,body,url);
+    return {status:response.status,data:await(path==='/pi/message'?response.text():response.json())};
+  };
+}
+
 test('Pi yields ordered NDJSON and stores a completed turn in the real conversation shape', async () => {
-  const ask = session();
+  const ask = historicalPiFixture();
   const { conversation } = (await ask('/assistant/conversations', 'POST', { id: crypto.randomUUID(), title: '演示消息验收' })).data;
   const id = crypto.randomUUID();
   const sent = await ask('/pi/message', 'POST', { id, conversationId: conversation.active.nativeId, input: '请给出下一步。' });
@@ -366,33 +377,34 @@ test('Pi yields ordered NDJSON and stores a completed turn in the real conversat
 test('delivery rehearsal interrupts only the first valid submission in the selected demo session', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const finish = () => {
-    t.mock.timers.tick(160); // first streamed text schedules the final chunk
-    t.mock.timers.tick(210);
+    t.mock.timers.tick(170); // first streamed text schedules the final chunk
+    t.mock.timers.tick(240);
   };
   for (const scenario of ['interrupted', 'lost-receipt', 'other', undefined]) {
     const ask = session(scenario);
     const id = crypto.randomUUID(), conversationId = crypto.randomUUID();
+    assert.equal((await ask('/personal-agent/conversations','POST',{id:conversationId})).status,201);
     const payload = { id, conversationId, input: '请整理当天的演示内容' };
-    const submit = body => ask('/pi/submissions', 'POST', body);
+    const submit = body => ask('/personal-agent/messages', 'POST', body);
     assert.equal((await submit({ ...payload, input: ' ' })).status, 400);
     const synthetic = ['interrupted', 'lost-receipt'].includes(scenario);
     assert.equal((await submit(payload)).status, synthetic ? 503 : 202);
-    assert.equal((await ask('/pi/tasks/' + id)).status, scenario === 'interrupted' ? 404 : 200);
+    assert.equal((await ask('/personal-agent/messages/' + id)).status, scenario === 'interrupted' ? 404 : 200);
     finish();
     if (scenario === 'lost-receipt')
-      assert.deepEqual((await ask('/pi/conversations/' + conversationId)).data.turns.map(t => t.id), [id]);
-    assert.equal((await submit(payload)).status, 202);
+      assert.deepEqual((await ask('/personal-agent/conversations/' + conversationId)).data.tasks.map(t => t.id), [id]);
+    assert.equal((await submit(payload)).status, scenario==='interrupted'?202:200);
     finish();
     const second = crypto.randomUUID();
     assert.equal((await submit({ ...payload, id: second })).status, 202);
     finish();
-    assert.deepEqual((await ask('/pi/conversations/' + conversationId)).data.turns.map(t => t.id), [id, second]);
+    assert.deepEqual((await ask('/personal-agent/conversations/' + conversationId)).data.tasks.map(t => t.id), [id, second]);
   }
 });
 
 test('Pi demo pages older questions independently from the last 100 completed tasks', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const ask = session();
+  const ask = historicalPiFixture();
   const conversationId = crypto.randomUUID();
   const path = '/pi/conversations/' + conversationId;
   const ids = [];
@@ -422,7 +434,7 @@ test('Pi demo pages older questions independently from the last 100 completed ta
 });
 
 test('opening Pi commands before a first message inspects the empty draft without creating a conversation', async () => {
-  const ask = session();
+  const ask = historicalPiFixture();
   const list = async () => (await ask('/pi/conversations')).data.conversations;
   const before = await list();
   const inspect = id => ask('/pi/conversations/' + id + '/inspect', 'POST', { access: 'read', projectId: null });
@@ -434,7 +446,7 @@ test('opening Pi commands before a first message inspects the empty draft withou
 });
 
 test('Pi demo forks return editable drafts, preserve the chosen history boundary and never replace an existing branch', async () => {
-  const ask = session();
+  const ask = historicalPiFixture();
   const source = (await ask('/pi/conversations')).data.conversations[0].id;
   const path = (id) => '/pi/conversations/' + id;
   const read = async id => (await ask(path(id))).data.turns;
@@ -469,7 +481,7 @@ test('Pi demo forks return editable drafts, preserve the chosen history boundary
 });
 
 test('the demo can edit a running question but cannot inherit an unfinished reply', async () => {
-  const ask = session();
+  const ask = historicalPiFixture();
   const conversationId = (await ask('/pi/conversations')).data.conversations[0].id;
   const input = '还在写回复的问题';
   const turnId = crypto.randomUUID();

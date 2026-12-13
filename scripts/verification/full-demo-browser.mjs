@@ -79,19 +79,16 @@ async function deliveryRehearsal(context, result, scenario) {
     const url = new URL(start, origin);
     url.searchParams.set('demoDelivery', scenario);
     await page.goto(url.href);
-    const mobile = result.device === 'mobile';
-    await visible(page.locator('.pa-stream'));
-    await open(page, mobile, mobile ? /^助手$/ : /^智能助手$/, true);
-    const panel = page.locator('.server-chat-panel');
-    const field = panel.getByRole('textbox', { name: '发送给 Pi 的问题' });
-    const delivery = panel.getByRole('region', { name: '消息投递' });
+    const panel = page.locator('.pa-conversation');
+    const field = panel.getByRole('textbox', { name: '给 Personal Agent 写消息' });
+    const delivery = panel.locator('.pa-pending-turn');
     await visible(field);
     await page.evaluate(() => {
       const demoFetch = window.fetch;
       window.demoSubmissions = [];
       window.fetch = async (input, init) => {
         const request = new Request(input instanceof Request ? input : new URL(input, location.href), init);
-        if (new URL(request.url).pathname !== '/api/pi/submissions' || request.method !== 'POST')
+        if (new URL(request.url).pathname !== '/api/personal-agent/messages' || request.method !== 'POST')
           return demoFetch(input, init);
         const { id, conversationId } = await request.clone().json();
         const response = await demoFetch(request);
@@ -102,17 +99,18 @@ async function deliveryRehearsal(context, result, scenario) {
     const prompt = '请整理离线投递演练。';
     const draft = '暂缓发送的下一条。';
     await field.fill(prompt);
-    await button(panel, '发送给 Pi').click();
+    await button(panel, '发送消息').click();
     if (scenario === 'interrupted') {
-      await delivery.locator('summary').click();
-      await button(delivery, '查询送达').click();
+      await button(delivery, '核对发送结果').click();
       await visible(delivery.getByText(/服务器暂无此请求的确认/));
       await field.fill(draft);
-      await button(panel, '发送给 Pi').click();
+      await button(panel, '发送消息').click();
       await visible(delivery.getByText('等待前一条消息核对送达'));
       await page.screenshot({ path: resolve(output, result.device + '-delivery-waiting.png') });
       await button(delivery, '取回到输入框').click();
       await button(delivery, '原编号重试').click();
+    } else {
+      await button(delivery, '核对发送结果').click();
     }
     await visible(panel.getByText(/如果需要深入比较/));
     await delivery.waitFor({ state: 'detached' });
@@ -120,11 +118,11 @@ async function deliveryRehearsal(context, result, scenario) {
     const snapshot = await page.evaluate(async () => {
       const posts = window.demoSubmissions;
       const first = posts[0];
-      const history = await (await fetch('/api/pi/conversations/' + first.conversationId)).json();
+      const history = await (await fetch('/api/personal-agent/conversations/' + first.conversationId)).json();
       return {
         statuses: posts.map(p => p.status),
         sameId: posts.every(p => p.id === first.id && p.conversationId === first.conversationId),
-        turns: history.turns.filter(t => t.id === first.id).length,
+        turns: history.tasks.filter(t => t.id === first.id).length,
         overflow: document.documentElement.scrollWidth > innerWidth,
       };
     });
@@ -329,17 +327,36 @@ async function walk(page, result, mobile) {
   await page.keyboard.press('Escape');
   await cycles.waitFor({ state: 'hidden' });
 
-  result.stage = 'Pi';
+  result.stage = 'DPH';
   await open(page, mobile, mobile ? /^助手$/ : /^智能助手$/, true);
-  const composer = page.getByRole('textbox', { name: '发送给 Pi 的问题' });
+  const create = page.getByRole('button', { name: '新建 DPH 对话', exact: true }).first();
+  const chooseTarget = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: '建立对话', exact: true }) });
+  await create.click();
+  await chooseTarget.getByRole('radio').check();
+  await button(chooseTarget, '建立对话').click();
+  const composer = page.locator('.assistant-composer textarea:visible');
   await composer.fill('请保留我的输入');
-  await button(page, '打开Pi命令').click();
-  await visible(page.locator('#pi-command-options'));
-  await composer.press('Escape');
+  const thinking = page.locator('.assistant-composer .thinking-picker');
+  await visible(thinking.locator('summary[aria-label="思考强度：不可用"][aria-disabled="true"]'));
+  assert.equal(await page.locator('.dsh-workspace .run-summary').count(), 0);
+  await thinking.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await thinking.evaluate(el => el.open), false);
+  await page.keyboard.press('Control+k');
+  const commands = page.getByRole('dialog', { name: '命令面板' });
+  await visible(commands);
+  await page.keyboard.press('Escape');
+  await commands.waitFor({ state: 'hidden' });
   assert.equal(await composer.inputValue(), '请保留我的输入');
+  await page.locator('input[aria-label="选择DSH附件"]').setInputFiles({
+    name: '合成附件.txt', mimeType: 'text/plain', buffer: Buffer.from('仅供离线演示'),
+  });
+  await visible(page.getByRole('button', { name: '预览 合成附件.txt' }));
   await composer.fill('请用一句话概括验收计划。');
-  await button(page, '发送给 Pi').click();
+  await button(page, '发送给DSH').click();
   await visible(page.getByText(/如果需要深入比较/));
+  await visible(page.getByText(/已附上 1 份材料/));
+  await visible(page.locator('.dsh-workspace .run-summary').filter({hasText:'DPH · 已完成'}));
   await page.waitForFunction(() => [...document.fonts].some(font => font.family.includes('KaTeX_')));
   result.mathFonts = await page.evaluate(async () => {
     const faces = [...document.fonts].filter(font => font.family.includes('KaTeX_'));
@@ -348,29 +365,33 @@ async function walk(page, result, mobile) {
   });
   assert.equal(new Set(result.mathFonts.map(face => JSON.stringify(face))).size, 20);
   assert.ok(result.mathFonts.every(face => face[3] === 'loaded'));
-  await screenshot(page, result, 'pi');
-  const piQuestion = page.locator('.server-chat-panel [data-message-id]').filter({ hasText: '请用一句话概括验收计划。' }).last();
-  await button(piQuestion, '编辑并分支').click();
-  await page.waitForFunction(() => document.querySelector('.server-chat-panel textarea')?.value === '请用一句话概括验收计划。');
-  await visible(page.getByRole('heading', { name: /^对话分支/ }));
-  assert.equal(await page.evaluate(() => window.fullDemoRequests.filter(
-    r => r.method === 'POST' && r.path.endsWith('/fork') && r.status === 201,
-  ).length), 1);
-  result.piEditBranch = 'verified';
-  await page.screenshot({ path: resolve(output, result.device + '-pi-edit-branch.png') });
-  if (mobile) await button(page, '打开项目与对话').click();
-  await button(page.locator('.unified-conversation-navigation'), /^新对话$/).click();
-  const chooseTarget = page.getByRole('dialog', { name: '新对话' });
-  await button(chooseTarget, /Pi · 星屿演示工作区/).click();
-  await chooseTarget.waitFor({ state: 'hidden' });
+  await screenshot(page, result, 'dph');
+  result.stage = 'DPH handoff';
+  await page.keyboard.press('Control+k');
+  const palette = page.getByRole('dialog', { name: '命令面板' });
+  await palette.getByRole('combobox').fill('星屿演示项目回顾');
+  await palette.getByRole('option', { name: /星屿演示项目回顾/ }).click();
+  await visible(page.getByText('用三句话介绍这个演示工作区。', { exact: true }));
+  assert.equal(await composer.count(), 0);
+  await button(page, '带到 DPH 新对话').click();
+  const handoff = page.getByRole('dialog', { name: '带到 DPH 新对话' });
+  await handoff.getByRole('radio').check();
+  await button(handoff, '建立并带入').click();
+  await visible(composer);
   assert.equal(await composer.inputValue(), '');
+  const writes = await page.evaluate(() => window.fullDemoRequests.filter(r => r.method === 'POST'));
+  assert.equal(writes.filter(r => r.path.endsWith('/switch')).length, 1);
+  assert.equal(writes.filter(r => r.path.endsWith('/prompt')).length, 1);
+  assert.equal(writes.filter(r => r.path.startsWith('/api/pi/')).length, 0);
+  result.dphHandoff = 'verified';
+  await page.screenshot({ path: resolve(output, result.device + '-dph-handoff.png') });
   await composer.fill('新对话里待续写的内容');
   await open(page, mobile, /^工作台$/, true);
   await visible(page.getByRole('region', { name: '项目进度' }));
   await open(page, mobile, mobile ? /^助手$/ : /^智能助手$/, true);
   await visible(composer);
   assert.equal(await composer.inputValue(), '新对话里待续写的内容');
-  result.newPiDraft = 'verified';
+  result.newDphDraft = 'verified';
 
   result.stage = 'Explore';
   await open(page, mobile, /^探索$/, true);

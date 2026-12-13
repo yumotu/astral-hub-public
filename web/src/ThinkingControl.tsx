@@ -14,6 +14,7 @@ export function ThinkingControl<T extends string = ThinkingLevel>({
   onChange,
   onUnavailable,
   disabledReason,
+  statusLabel,
   options,
 }: {
   value: T;
@@ -21,10 +22,13 @@ export function ThinkingControl<T extends string = ThinkingLevel>({
   onChange: (value: T) => void;
   onUnavailable?: () => void;
   disabledReason?: string;
+  statusLabel?: string;
   options?: readonly { value: T; label: string; description?: string }[];
 }) {
   const choices =
     options || (levels as unknown as readonly { value: T; label: string; description?: string }[]);
+  const selected = choices.find((l) => l.value === value);
+  const label = statusLabel || selected?.label || value || '未选择';
   const ref = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const close = (e: PointerEvent) => {
@@ -48,9 +52,9 @@ export function ThinkingControl<T extends string = ThinkingLevel>({
     if (disabled && ref.current) ref.current.open = false;
   }, [disabled]);
   return (
-    <details className={`thinking-picker ${value !== 'off' ? 'is-active' : ''}`} ref={ref}>
+    <details className={`thinking-picker ${selected && !disabled && value !== 'off' ? 'is-active' : ''}`} ref={ref}>
       <summary
-        aria-label={`思考强度：${choices.find((l) => l.value === value)?.label || value || '读取中'}`}
+        aria-label={`思考强度：${label}`}
         aria-disabled={disabled || undefined}
         aria-description={disabledReason || undefined}
         title={disabledReason || undefined}
@@ -63,7 +67,7 @@ export function ThinkingControl<T extends string = ThinkingLevel>({
       >
         <Brain size={15} />
         <span>思考</span>
-        <b>{choices.find((l) => l.value === value)?.label || value || '读取中'}</b>
+        <b>{label}</b>
         <ChevronDown size={11} />
       </summary>
       <div className="thinking-picker-options" role="radiogroup" aria-label="思考强度">
@@ -76,8 +80,11 @@ export function ThinkingControl<T extends string = ThinkingLevel>({
             key={level.value}
             disabled={disabled}
             onClick={() => {
+              if (ref.current) {
+                ref.current.open = false;
+                ref.current.querySelector('summary')?.focus();
+              }
               onChange(level.value);
-              if (ref.current) ref.current.open = false;
             }}
           >
             <span>

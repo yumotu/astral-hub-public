@@ -1,3 +1,4 @@
+import {createDemoWork} from './full-demo-work.ts';
 import { createDemoPaChat } from './full-demo-pa-chat.ts';
 import { createCaptureInbox } from '../../shared/capture-inbox.mjs';
 import { captureDemoEntry } from './capture-inbox-fixture.ts';
@@ -60,11 +61,9 @@ function delay(ms: number, signal?: AbortSignal | null): Promise<void> {
 }
 
 export function createFullDemoRouter(origin = 'http://localhost', demoDelivery?: string | null, materials?: DemoMaterials) {
-  // A single synthetic interruption per document. Never modify normal app
-  // requests, background task reads, mail drafts or later retries.
-  let firstDelivery = demoDelivery;
   const explore = createDemoExplore();
   const pi = createDemoPi(materials);
+  const work = createDemoWork(pi.list);
   const paChat = createDemoPaChat(demoDelivery);
   const modules = createDemoModules(DEMO_USER, pi.draftMail);
   const personal = createDemoPersonal(modules);
@@ -144,20 +143,15 @@ export function createFullDemoRouter(origin = 'http://localhost', demoDelivery?:
       notification.readAt ??= new Date().toISOString();
       return json({ ok: true });
     }
-    if (path === '/api/pi/submissions' && method === 'POST' &&
-        typeof body.input === 'string' && body.input.trim() &&
-        (firstDelivery === 'interrupted' || firstDelivery === 'lost-receipt')) {
-      const scenario = firstDelivery;
-      firstDelivery = null;
-      if (scenario === 'interrupted')
-        return json({ error: '演示模拟了首次投递中断。可以核对结果或按原编号重试。' }, 503);
-      const receipt = await pi(path, method, body, url, signal);
-      if (receipt && receipt.status !== 202) return receipt;
-      return json({ error: '演示模拟了回执丢失。请等待对话同步。' }, 503);
-    }
+    // Retired Work transport is read-only even though the isolated legacy
+    // fixture still models old clients. Mail task cancellation is separate.
+    if (path.startsWith('/api/pi/') && method !== 'GET' &&
+        !(method === 'DELETE' && /^\/api\/pi\/tasks\/[^/]+$/.test(path)))
+      return json({error:'旧助手对话只读，请在 DPH 工作区新建对话。'},410);
     const response = paChat(request, url, body)
       ?? explore(path, method, body, url, request.headers.get('Idempotency-Key'))
       ?? personal(path, method, body, url)
+      ?? work(request,url,body)
       ?? pi(path, method, body, url, signal)
       ?? modules(path, method, body, url);
     return response ?? json({ error: '此操作暂无演示数据。' }, 501);
