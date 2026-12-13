@@ -249,6 +249,63 @@
 .pa-resource-target svg {
   justify-self: center;
 }
+.pa-material-agenda .pa-agenda-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pa-material-agenda .pa-agenda-heading h4 {
+  margin: 0;
+}
+.pa-material-agenda .pa-resource-target {
+  margin: 0;
+  padding: 6px 3px;
+  grid-template-columns: minmax(0, 1fr) 24px;
+}
+.pa-material-agenda .pa-resource-target strong {
+  font-weight: 500;
+}
+.pa-material-agenda .pa-resource-target span {
+  line-clamp: 3;
+  -webkit-line-clamp: 3;
+}
+.pa-material-agenda .pa-agenda-next small,
+.pa-material-agenda .pa-agenda-lead {
+  color: var(--accent);
+  margin: 0;
+  font-weight: 550;
+}
+.pa-material-agenda .pa-agenda-next strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+.pa-material-agenda details.pa-agenda-group {
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  border-block-start: 1px solid var(--border);
+}
+.pa-material-agenda details.pa-agenda-group > summary {
+  margin: 0;
+  padding: 0 3px;
+  font-size: 14px;
+  min-height: 46px;
+  background: transparent;
+  border-radius: var(--radius-sm);
+}
+.pa-material-agenda details.pa-agenda-group > summary:hover {
+  background: var(--surface-state);
+}
+.pa-material-agenda .pa-agenda-group summary svg {
+  width: 15px;
+  height: 15px;
+}
+.pa-material-agenda .pa-agenda-group:not([open]) summary svg {
+  transform: none;
+}
 .pa-resources h4 {
   font-size: 14px;
   margin: 12px 0 0;

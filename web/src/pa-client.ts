@@ -1321,8 +1321,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     sourceTrigger.current = null;
   }
 
-  function openFollow(follow: NonNullable<PaProps['followRequest']>) {
-    setSheet(undefined);
+  function openFollow(follow: NonNullable<PaProps['followRequest']>, fromMaterials = false) {
+    if (!fromMaterials) setSheet(undefined);
     cancelSource();
     if (follow.tab === 'agenda') {
       setDetail({
@@ -2190,6 +2190,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           more: records.hasOlder, loading: records.loading, failed: records.failed, onOlder: records.load,
           recover: records.recover, initialReady: !records.firstUnavailable,
           settings, request, available, scheduledIds: engine.run?.receipt?.ids ?? [],
+          agendaCovered: !!detail,
           focusDrafts, backStep: resourceBack,
           planBusy: !!busy || engine.busy || engine.run?.status === 'running',
           onPlan: async (goal, focus) => {
@@ -2212,7 +2213,10 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               },
             });
           },
-          onAgenda: showAgenda,
+          onAgenda: (id?: string) => {
+            sourceTrigger.current = null;
+            openFollow({tab:'agenda', agendaItemId:id}, true);
+          },
         }),
       }),
       sheet === 'activity' && h(PaDialog, {

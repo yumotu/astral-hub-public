@@ -181,7 +181,14 @@ async function verify(width, height, theme) {
       if (++calendar === 1) return json({ error: '模拟离线' }, 503);
       return json({
         items: [
-          { id: randomUUID(), title: '河岸采风', date: '2099-06-01', time: '14:00', done: false },
+          {
+            id: randomUUID(),
+            kind: 'event',
+            title: '河岸采风',
+            date: '2099-06-01',
+            time: '14:00',
+            done: false,
+          },
         ],
       });
     }

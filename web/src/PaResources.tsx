@@ -13,6 +13,7 @@ import {
 import type { PaRequest } from './PersonalAgentPage';
 import type { PiTurn, Settings } from './types';
 import { ChatFiles } from './ChatFiles';
+import { PaMaterialAgenda } from './PaMaterialAgenda';
 import { PaMaterialFocus, type FocusProps } from './PaMaterialFocus';
 import {
   materialIndex,
@@ -25,14 +26,6 @@ import {
 import type { FindHit } from './pa-transcript';
 import type { usePaConversationHistory } from './pa-conversation-history';
 import './pa-resources.css';
-type Row = {
-  id: string;
-  date: string | null;
-  time: string | null;
-  title: string;
-  kind: string;
-  done: boolean;
-};
 const fileTime = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric',
   day: 'numeric',
@@ -138,88 +131,11 @@ type Props = FocusProps & {
   request: PaRequest;
   available: boolean;
   scheduledIds: string[];
+  agendaCovered?: boolean;
   resume?: MaterialSearch;
   onJump: (turnId: string, hit?: FindHit, search?: MaterialSearch) => void;
   onAgenda: (id?: string) => void;
 };
-function Agenda({
-  request,
-  available,
-  scheduledIds,
-  onAgenda,
-}: Pick<Props, 'request' | 'available' | 'scheduledIds' | 'onAgenda'>) {
-  const [list, setList] = useState<Row[]>();
-  const [err, setErr] = useState(false);
-  const [attempt, reload] = useState(0);
-  const load = useRef(request);
-  load.current = request;
-  useEffect(() => {
-    if (!available) return;
-    const control = new AbortController();
-    setErr(false);
-    void load
-      .current<{ items: Row[] }>('/superagent/agenda', undefined, 'GET', control.signal)
-      .then(({ items }) => {
-        if (!Array.isArray(items)) throw Error();
-        if (!control.signal.aborted) setList(items.filter((t) => !t.done));
-      })
-      .catch(() => {
-        if (!control.signal.aborted) setErr(true);
-      });
-    return () => control.abort();
-  }, [attempt, available]);
-  const byId = new Set(scheduledIds);
-  const own = list?.filter((i) => byId.has(i.id)) ?? [];
-  const today = new Intl.DateTimeFormat('sv-SE').format(new Date());
-  const upcoming =
-    list
-      ?.filter((i) => !byId.has(i.id) && i.date && i.date >= today)
-      .sort((a, b) =>
-        ((a.date ?? '') + (a.time ?? '')).localeCompare((b.date ?? '') + (b.time ?? '')),
-      )
-      .slice(0, 5) ?? [];
-  const render = (item: Row) => (
-    <button
-      key={item.id}
-      type="button"
-      className="pa-resource-target"
-      onClick={() => onAgenda(item.id)}
-    >
-      <span>
-        <small>{[item.date, item.time].filter(Boolean).join(' ')}</small>
-        {item.title}
-      </span>
-      <ChevronRight size={16} aria-hidden />
-    </button>
-  );
-  return (
-    <div>
-      {!available ? (
-        <p>连接后可查看日程。</p>
-      ) : err ? (
-        <p role="status">
-          日程暂时无法读取。<button onClick={() => reload((n) => n + 1)}>重试</button>
-        </p>
-      ) : !list ? (
-        <p role="status">正在核对日程…</p>
-      ) : (
-        <>
-          {!!own.length && (
-            <>
-              <h4>本轮已加入</h4>
-              {own.map(render)}
-            </>
-          )}
-          <h4>账号近期安排</h4>
-          {upcoming.length ? upcoming.map(render) : <p>暂无其他近期安排。</p>}
-        </>
-      )}
-      <button type="button" className="pa-resource-link" onClick={() => onAgenda()}>
-        打开日程与待办
-      </button>
-    </div>
-  );
-}
 function Passage({ hit }: { hit: FindHit }) {
   const before = Array.from(hit.before);
   const after = Array.from(hit.after);
@@ -491,7 +407,7 @@ export default function PaResources(props: Props) {
           日程<small>{props.scheduledIds.length ? '本轮与近期' : '近期安排'}</small>
           <ChevronRight />
         </summary>
-        {showCalendar && <Agenda {...props} />}
+        {showCalendar && <PaMaterialAgenda {...props} />}
       </details>
       <details
         ref={props.resume?.group === 'notes' ? resumeGroup : undefined}

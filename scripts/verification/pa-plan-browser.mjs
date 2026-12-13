@@ -81,6 +81,7 @@ async function check(width, height, theme) {
     );
   };
   let lose = false;
+  let receiptView = 'live';
   try {
     for (const title of [
       '核对集合点变更 8 分钟',
@@ -97,6 +98,18 @@ async function check(width, height, theme) {
         errors.push('external');
         return route.abort();
       }
+      if (
+        pathname === '/api/superagent/agenda' &&
+        receiptView !== 'live' &&
+        req.method() === 'GET'
+      ) {
+        if (receiptView === 'unavailable')
+          return route.fulfill({ status: 503, json: { error: '临时离线' } });
+        const items = (await rows()).filter((item) => item.title.startsWith('专注 ·'));
+        return route.fulfill({
+          json: { items: receiptView === 'missing' ? items.slice(1) : items },
+        });
+      }
       if (pathname.startsWith('/api/personal-agent/runs')) {
         if (req.method() === 'GET') reads.push(pathname);
         else {
@@ -110,7 +123,9 @@ async function check(width, height, theme) {
         }
       } else if (
         req.method() !== 'GET' &&
-        /^\/api\/(pi|assistant\/conversations|superagent\/tasks|personal-agent\/(messages|conversations))/.test(pathname)
+        /^\/api\/(pi|assistant\/conversations|superagent\/tasks|personal-agent\/(messages|conversations))/.test(
+          pathname,
+        )
       ) {
         errors.push(pathname);
         return route.abort();
@@ -140,7 +155,7 @@ async function check(width, height, theme) {
     await modelNote.waitFor();
     assert.ok(await button('发送消息').isDisabled());
     await editor.fill('');
-    await modelNote.waitFor({state: 'hidden'});
+    await modelNote.waitFor({ state: 'hidden' });
     await onScreen('returnToPlan', confirm);
     await send('改成20分钟');
     await panel.getByText('从 40 分钟调整到 20 分钟').waitFor();
@@ -198,6 +213,33 @@ async function check(width, height, theme) {
       count,
     );
     await shot('drawer');
+    const refreshAgenda = () =>
+      page.evaluate(() => window.dispatchEvent(new Event('astral:agenda-changed')));
+    receiptView = 'only';
+    await refreshAgenda();
+    await drawer.getByText('下一项已在上方显示。').waitFor();
+    assert.equal(await drawer.locator('[data-agenda-id]').count(), count);
+    const visibleIds = await drawer
+      .locator('[data-agenda-id]')
+      .evaluateAll((entries) => entries.map((el) => el.dataset.agendaId));
+    assert.equal(new Set(visibleIds).size, count);
+    await shot('agenda-receipt');
+    receiptView = 'missing';
+    await refreshAgenda();
+    await drawer.getByText('1 项已不在当前日程中，请核对。').waitFor();
+    assert.equal(await drawer.locator('[data-agenda-id]').count(), count - 1);
+    receiptView = 'unavailable';
+    await refreshAgenda();
+    await drawer.getByText('本轮已加入 ' + count + ' 项，当前状态待核对。').waitFor();
+    assert.equal(await drawer.locator('[data-agenda-id]').count(), 0);
+    await shot('agenda-unavailable');
+    receiptView = 'live';
+    await button('重试', drawer).click();
+    await drawer.getByText('本轮已加入', { exact: true }).waitFor();
+    assert.equal(
+      await drawer.locator('.pa-resource-target').filter({ hasText: '专注 ·' }).count(),
+      count,
+    );
     await page.keyboard.press('Escape');
     await page.reload();
     await panel.getByText('已加入日程 · ' + count + ' 项').waitFor();

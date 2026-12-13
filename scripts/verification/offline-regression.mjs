@@ -38,6 +38,7 @@ const suites = {
     'pa-agentcore',
     'pa-resources',
     'pa-material-focus',
+    'pa-material-agenda',
     'pa-material-recovery',
     'pa-plan',
     'pa-plan-dates',
