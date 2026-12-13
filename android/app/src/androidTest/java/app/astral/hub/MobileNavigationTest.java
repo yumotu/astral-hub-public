@@ -20,13 +20,7 @@ public class MobileNavigationTest {
     @Test public void realKeyboardKeepsMultilineComposerVisibleAndBackOnlyHidesIme() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             await(scenario, MobileTestFixture.APP_READY);
-            // Emulator-only synthetic login renders the real composer without a remote
-            // server or model. No credentials are copied and no task is submitted.
-            js(scenario, MobileTestFixture.startOnAssistant("legacy") + "localStorage.setItem('astral.settings',JSON.stringify({url:'',autoSync:false}));"
-                + "sessionStorage.setItem('astral.account',JSON.stringify({server:location.origin,"
-                + "token:'synthetic-device-qa-081-token-not-real',expiresAt:new Date(Date.now()+3600000).toISOString(),"
-                + "user:{id:'081-device-fixture',username:'deviceqa',displayName:'设备合成账号',role:'owner'}}));true");
-            scenario.onActivity(a -> a.getBridge().getWebView().reload());
+            openDph(scenario, "081-device-fixture");
             try {
                 await(scenario, "!window.__qaReloadPending&&!!document.querySelector('.assistant-composer textarea')");
                 for (int orientation : new int[]{ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE}) {
@@ -58,18 +52,23 @@ public class MobileNavigationTest {
                     scenario.onActivity(a -> assertTrue("Keyboard back finished the app", !a.isFinishing()));
                     System.out.println("Astral actual IME and multiline composer verified, orientation="+orientation);
                 }
-                js(scenario, "document.querySelector('.assistant-task-settings > button').click();true");
-                await(scenario, "!!document.querySelector('.assistant-settings-panel')");
-                js(scenario, "document.querySelector('.assistant-settings-panel .approval-trigger').click();true");
-                await(scenario, "!!document.querySelector('.approval-dialog')");
+                // DPH exposes permissions in its settings sheet. Back clears the selected
+                // permission text first, then closes the sheet without discarding the draft.
+                js(scenario, "document.querySelector('.dph-header-tools [aria-label=对话设置]').click();true");
+                await(scenario, "!!document.querySelector('dialog.dph-sheet[open] .dsh-permission-controls [aria-checked=true]')");
+                js(scenario, "window.getSelection().selectAllChildren(document.querySelector('.dsh-permission-controls .field-help'));true");
+                await(scenario, "!window.getSelection().isCollapsed");
                 back(scenario);
-                await(scenario, "!document.querySelector('.approval-dialog')&&document.querySelector('.assistant-composer textarea').value.includes('第三行')");
-                await(scenario, "!!document.querySelector('.assistant-settings-panel')");
+                await(scenario, "window.getSelection().isCollapsed&&!!document.querySelector('dialog.dph-sheet[open] .dsh-permission-controls')");
                 back(scenario);
-                await(scenario, "!document.querySelector('.assistant-settings-panel')&&document.querySelector('.assistant-composer textarea').value.includes('第三行')");
-                System.out.println("Astral native back closed approval dialog and preserved composer draft");
+                await(scenario, "!document.querySelector('dialog.dph-sheet')&&document.querySelector('.assistant-composer textarea').value.includes('第三行')");
+                js(scenario, "document.querySelector('.assistant-composer .dph-add').click();true");
+                await(scenario, "!!document.querySelector('dialog.dph-sheet[open][aria-label=添加与工具]')");
+                back(scenario);
+                await(scenario, "!document.querySelector('dialog.dph-sheet')&&document.activeElement.matches('.dph-add')&&document.querySelector('.assistant-composer textarea').value.includes('第三行')");
+                System.out.println("Astral native back closed DPH permissions and tools, preserved draft and returned focus");
             } finally {
-                js(scenario, MobileTestFixture.clearAssistantStartup("legacy") + "sessionStorage.removeItem('astral.account');localStorage.removeItem('astral.settings');true");
+                clearDph(scenario, "081-device-fixture");
                 scenario.onActivity(a -> a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
             }
         }
@@ -113,8 +112,7 @@ public class MobileNavigationTest {
     @Test public void touchDragFollowsFingerAndCancelsOrSettlesWithoutEdgeConflicts() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             await(scenario, MobileTestFixture.APP_READY);
-            js(scenario, MobileTestFixture.startOnAssistant("legacy") + "localStorage.setItem('astral.settings',JSON.stringify({url:'',autoSync:false}));sessionStorage.setItem('astral.account',JSON.stringify({server:location.origin,token:'synthetic-swipe-qa-082-token-not-real',expiresAt:new Date(Date.now()+3600000).toISOString(),user:{id:'082-swipe-fixture',username:'swipeqa',displayName:'滑动合成账号',role:'owner'}}));true");
-            scenario.onActivity(a -> a.getBridge().getWebView().reload());
+            openDph(scenario, "082-swipe-fixture");
             try {
             await(scenario, "!window.__qaReloadPending&&!!document.querySelector('.pi-message-area')");
             js(scenario, "window.__qaTouch=(type,x,y,selector='.assistant-workspace')=>{const target=document.querySelector(selector);"
@@ -142,9 +140,26 @@ public class MobileNavigationTest {
             assertTrue("Vertical content scroll opened a drawer", "true".equals(js(scenario,"!document.querySelector('.sidebar.open,.project-conversation-list.is-open')")));
             System.out.println("Astral synthetic touch integration: follow, cancel, settle, reserved OS edge");
             } finally {
-                js(scenario, MobileTestFixture.clearAssistantStartup("legacy") + "sessionStorage.removeItem('astral.account');localStorage.removeItem('astral.settings');true");
+                clearDph(scenario, "082-swipe-fixture");
             }
         }
+    }
+
+    private void openDph(ActivityScenario<MainActivity> scenario, String owner) throws Exception {
+        js(scenario, MobileTestFixture.startOnAssistant("legacy")
+            + "localStorage.setItem('astral.settings',JSON.stringify({url:'',autoSync:false}));"
+            + "sessionStorage.setItem('astral.account',JSON.stringify({server:location.origin,"
+            + "token:'synthetic-device-qa-081-token-not-real',expiresAt:new Date(Date.now()+3600000).toISOString(),"
+            + "user:{id:'"+owner+"',username:'deviceqa',displayName:'设备合成账号',role:'owner'}}));"
+            + "localStorage.setItem('astral.assistant.unified:'+JSON.stringify([location.origin,'"+owner+"']),"
+            + "JSON.stringify({origin:'remote',nativeId:'"+AssistantTestData.CHAT+"'}));true");
+        scenario.onActivity(AssistantTestData::reload);
+    }
+
+    private void clearDph(ActivityScenario<MainActivity> scenario, String owner) throws Exception {
+        js(scenario, MobileTestFixture.clearAssistantStartup("legacy")
+            + "sessionStorage.removeItem('astral.account');localStorage.removeItem('astral.settings');"
+            + "localStorage.removeItem('astral.assistant.unified:'+JSON.stringify([location.origin,'"+owner+"']));true");
     }
 
     private void back(ActivityScenario<MainActivity> scenario) {

@@ -62,6 +62,9 @@ public class ComputerFilesTest {
                         // contract and crashes the app before this test can run.
                         String data=null;
                         if(path.equals("/api/notifications"))data="{\"notifications\":[],\"unread\":0,\"cursor\":0}";
+                        if(path.equals("/api/assistant/conversations"))data=AssistantTestData.catalogue("computer",CHAT,DEVICE,PROJECT);
+                        if(path.equals("/api/assistant/targets"))data="{\"targets\":[]}";
+                        if(path.equals("/api/assistant/project-management"))data=AssistantTestData.get(path);
                         if(path.equals("/api/relay/devices"))data="{\"devices\":[{\"id\":\""+DEVICE+"\",\"name\":\"合成电脑\",\"online\":true,\"capabilities\":[\"chat_export\",\"computer_plugins\"]}]}";
                         if(path.equals("/api/relay/projects"))data="{\"projects\":[{\"id\":\""+PROJECT+"\",\"name\":\"图片验收项目\",\"readOnly\":true,\"allowExecute\":false}]}";
                         if(path.equals("/api/relay/conversations"))data="{\"conversations\":[{\"id\":\""+CHAT+"\",\"title\":\"历史图片\",\"version\":\"files-085\",\"active\":0}],\"next\":null}";
@@ -74,12 +77,14 @@ public class ComputerFilesTest {
                 a.getBridge().getWebView().reload();
             });
             try {
-                await(scenario,"!window.__qaReloadPending&&!!document.querySelector('.assistant-computer-view .chat-file-thumbnail img')");
+                await(scenario,"!window.__qaReloadPending&&!!document.querySelector('.conversation-segment-history .chat-file-thumbnail img')");
                 await(scenario,"document.querySelector('.chat-file-thumbnail img').naturalWidth===96&&!!document.querySelector('.chat-file-type.kind-text')");
                 js(scenario,"document.querySelector('[aria-label=\"预览 历史图片.png\"]').click();true");
                 await(scenario,"document.querySelector('.pi-image-preview')?.naturalWidth===96");
                 scenario.onActivity(a->a.getOnBackPressedDispatcher().onBackPressed());
                 await(scenario,"!document.querySelector('.pi-file-preview-dialog')&&!!document.querySelector('.chat-file-thumbnail img')");
+                assertTrue("Expected read-only computer history",historyRequests.get()>0 && "true".equals(js(scenario,
+                    "!!document.querySelector('.work-assistant-history-actions')&&!document.querySelector('.assistant-composer')")));
                 assertTrue("File did not use authenticated binary fetch",downloads.get()>=2);
                 assertTrue("Credential leaked to image URL","true".equals(js(scenario,"![...document.images].some(i=>i.src.includes('"+TOKEN+"'))")));
                 System.out.println("Astral bundled computer artifacts: authenticated history -> actual PNG thumbnail -> full preview -> native back; distinct document icon");
@@ -89,7 +94,7 @@ public class ComputerFilesTest {
                 try {
                     System.out.println("ASTRAL_FILE_QA DOM: "+js(scenario,"""
                       JSON.stringify({secure:isSecureContext,subtle:!!crypto.subtle,reloaded:!window.__qaReloadPending,native:!!window.Capacitor,
-                        elements:[...document.querySelectorAll('.assistant-computer-view,.computer-chat,.computer-chat .chat-history,.chat-file-thumbnail,.chat-file-thumbnail img,.chat-file-type')].slice(0,12).map(e=>{
+                        elements:[...document.querySelectorAll('.conversation-segment-history,.server-chat-panel,.server-chat-panel .message-scroll,.chat-file-thumbnail,.chat-file-thumbnail img,.chat-file-type')].slice(0,12).map(e=>{
                           const r=e.getBoundingClientRect(), s=getComputedStyle(e);
                           return {className:typeof e.className==='string'?e.className:e.tagName,top:r.top,bottom:r.bottom,width:r.width,height:r.height,
                             display:s.display,visibility:s.visibility,overflow:s.overflow,scrollTop:e.scrollTop,scrollHeight:e.scrollHeight,
@@ -102,7 +107,7 @@ public class ComputerFilesTest {
                 }
                 throw error;
             } finally {
-                js(scenario,MobileTestFixture.clearAssistantStartup("legacy") + "sessionStorage.removeItem('astral.account');localStorage.removeItem('astral.settings');sessionStorage.removeItem('astral.assistant.target:'+JSON.stringify([location.origin,'085-file-fixture']));true");
+                js(scenario,MobileTestFixture.clearAssistantStartup("legacy") + "sessionStorage.removeItem('astral.account');localStorage.removeItem('astral.settings');localStorage.removeItem('astral.assistant.unified:'+JSON.stringify([location.origin,'085-file-fixture']));localStorage.removeItem('astral.assistant.target:'+JSON.stringify([location.origin,'085-file-fixture']));sessionStorage.removeItem('astral.assistant.target:'+JSON.stringify([location.origin,'085-file-fixture']));true");
             }
         }
     }
