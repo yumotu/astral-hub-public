@@ -196,13 +196,17 @@ export default function FilePreview({
     [busy, setBusy] = useState(true),
     [error, setError] = useState(''),
     [truncated, setTruncated] = useState(false);
+  const [attempt, retry] = useState(0);
+  const [failedRead, setFailedRead] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     let imageUrl = '';
+    let received = !!blob;
     void (
       blob ? Promise.resolve(blob) : fetchChatFile(settings, conversation, file, controller.signal)
     )
       .then(async (blob) => {
+        received = true;
         const data = new Uint8Array(await blob.arrayBuffer());
         if (file.sha256 && crypto.subtle) {
           const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))]
@@ -227,7 +231,10 @@ export default function FilePreview({
         }
       })
       .catch((error) => {
-        if (!controller.signal.aborted) setError(error.message || '无法预览此文件。');
+        if (!controller.signal.aborted) {
+          setFailedRead(!received);
+          setError(error.message || '无法预览此文件。');
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false);
@@ -236,7 +243,7 @@ export default function FilePreview({
       controller.abort();
       if (imageUrl) URL.revokeObjectURL(imageUrl);
     };
-  }, [file.id, conversation, settings, blob]);
+  }, [file.id, conversation, settings, blob, attempt]);
   const sheet = office?.kind === 'spreadsheet' ? office.sheets[sheetIndex] : null;
   return (
     <ConversationDialog title={file.name} close={close} className="pi-file-preview-dialog">
@@ -260,6 +267,21 @@ export default function FilePreview({
         {error && (
           <div role="alert">
             <p className="error">{previewErrorMessage(error)}</p>
+            {failedRead && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={(e) => {
+                  e.currentTarget.closest('[role="dialog"]')?.querySelector('button')?.focus();
+                  setBusy(true);
+                  setFailedRead(false);
+                  setError('');
+                  retry((n) => n + 1);
+                }}
+              >
+                重新读取文件
+              </button>
+            )}
             {previewErrorMessage(error) !== error && (
               <details className="field-help">
                 <summary>错误详情</summary>

@@ -4,6 +4,7 @@ import {
   Bookmark,
   CalendarDays,
   Files,
+  MessageSquare,
   NotebookText,
   ChevronRight,
   Search,
@@ -32,6 +33,14 @@ type Row = {
   kind: string;
   done: boolean;
 };
+const fileTime = new Intl.DateTimeFormat('zh-CN', {
+  month: 'numeric',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+const fileKinds = { upload: '我上传的', reply: '星屿回复', supplement: '我的补充' };
 function LocalFind({
   label,
   query,
@@ -251,6 +260,11 @@ export default function PaResources(props: Props) {
     const group = resumeGroup.current;
     if (!group) return;
     group.open = true;
+    if (props.resume?.group === 'files') {
+      const drawer = group.closest('dialog');
+      if (drawer) drawer.scrollTop = props.resume.offset;
+      if (!resumeItem.current) setWarning('这份文件的来源已更新，请重新选择。');
+    }
     const item = resumeItem.current ?? group.querySelector('summary');
     item?.focus({ preventScroll: true });
     item?.scrollIntoView({ block: 'nearest' });
@@ -351,7 +365,7 @@ export default function PaResources(props: Props) {
   useEffect(() => {
     if (!selectFrom) origin.current?.focus();
   }, [selectFrom]);
-  function entry({ minute: m, hit }: (typeof shown)[number], group: MaterialSearch['group']) {
+  function entry({ minute: m, hit }: (typeof shown)[number], group: 'notes' | 'pins') {
     const added = pins.includes(m.id);
     const lookup = hit
       ? { group, query: group === 'pins' ? pinQuery : query, id: m.id }
@@ -390,7 +404,7 @@ export default function PaResources(props: Props) {
     <div className="pa-resources" hidden={!!selectFrom}>
       <p>
         {conversation
-          ? '文件与纪要来自已加载的 ' + minutes.length + ' 轮对话。'
+          ? '文件与纪要来自已加载的 ' + turns.length + ' 轮对话。'
           : props.scheduledIds.length
             ? '已加入的专注时段可在日程里核对。'
             : '选择一段对话后可查看文件与纪要。'}
@@ -410,21 +424,66 @@ export default function PaResources(props: Props) {
       )}
       {props.loading && progress !== 'reading' && <p role="status">正在读取对话资料…</p>}
       {warning && <p role="status">{warning}</p>}
-      <details>
+      <details ref={props.resume?.group === 'files' ? resumeGroup : undefined}>
         <summary>
           <Files />
           文件<small>{files.length}</small>
           <ChevronRight />
         </summary>
-        {files.length && conversation ? (
-          <ChatFiles
-            settings={settings}
-            conversation={conversation}
-            files={files.map((t) => t.file)}
-          />
-        ) : (
-          !props.failed && !props.loading && <p>已加载的消息中没有文件。</p>
-        )}
+        {files.length && conversation
+          ? files.map(({ id, turn, file, kind, topic, createdAt, duplicate, position }) => {
+              const date = Number.isFinite(Date.parse(createdAt))
+                ? fileTime.format(new Date(createdAt))
+                : '';
+              const meta = [date, duplicate && '同名 ' + duplicate].filter(Boolean).join(' · ');
+              const excerpt =
+                topic.length > 48
+                  ? topic.slice(0, 48).replace(/[\ud800-\udbff]$/u, '') + '…'
+                  : topic;
+              const source = [fileKinds[kind], position && '附件 ' + position, excerpt]
+                .filter(Boolean)
+                .join(' · ');
+              const label = [source, meta].filter(Boolean).join('，');
+              const returning =
+                props.resume?.group === 'files' &&
+                props.resume.id === id &&
+                props.resume.turn === turn &&
+                props.resume.kind === kind;
+              return (
+                <div className="pa-file-item" key={id}>
+                  <ChatFiles
+                    settings={settings}
+                    conversation={conversation}
+                    files={[file]}
+                    context={{ label, meta: date || '点击预览', duplicate }}
+                  />
+                  {turn ? (
+                    <button
+                      type="button"
+                      className="pa-file-source"
+                      ref={returning ? resumeItem : undefined}
+                      aria-label={'定位原消息，' + file.name + '，' + label}
+                      onClick={(e) =>
+                        onJump(turn, undefined, {
+                          group: 'files',
+                          id,
+                          turn,
+                          kind,
+                          offset: e.currentTarget.closest('dialog')?.scrollTop ?? 0,
+                        })
+                      }
+                    >
+                      <MessageSquare size={15} aria-hidden />
+                      <span>{source}</span>
+                      <ChevronRight size={15} aria-hidden />
+                    </button>
+                  ) : (
+                    <p>来源不完整，无法定位。</p>
+                  )}
+                </div>
+              );
+            })
+          : !props.failed && !props.loading && <p>已加载的消息中没有文件。</p>}
       </details>
       <details onToggle={(e) => show(e.currentTarget.open)}>
         <summary>

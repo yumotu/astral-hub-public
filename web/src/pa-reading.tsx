@@ -4,11 +4,13 @@ import { useBackLayer } from './back-navigation';
 import { readChatPosition, restoreChatPosition, type ChatPosition } from './chat-reading-position';
 import type { PaActivity } from './pa-agentcore';
 import type { FindHit } from './pa-transcript';
+import type { MaterialSearch } from './pa-materials';
 
 type Pointer = Pick<PaActivity, 'id' | 'target'>;
 type Place = { top: number; position: ChatPosition | null; atEnd: boolean };
-type Jump = Pointer & { hit?: FindHit };
-type BackTarget = { label: string; open: () => void };
+type FileOrigin = Extract<MaterialSearch, { group: 'files' }>;
+type Jump = Pointer & { hit?: FindHit; file?: FileOrigin };
+type BackTarget = { label: string; open: () => void; file?: FileOrigin };
 
 // A visit is one detour, even if the reader follows several links. Keep no
 // previous transcript or search history when leaving this conversation.
@@ -48,7 +50,7 @@ export function usePaReading(
     setProblem('');
     pinned.current = false;
     setHit(match);
-    setJump({ id: pointer.id, target: pointer.target, hit: match });
+    setJump({ id: pointer.id, target: pointer.target, hit: match, file: origin?.file });
   }
   function restore() {
     if (!place) return;
@@ -86,10 +88,23 @@ export function usePaReading(
       setProblem('这条记录已更新，请重新查找。');
       return;
     }
-    target.focus({ preventScroll: true });
+    const source = jump.file;
+    const role =
+      source?.kind === 'upload' ? 'user' : source?.kind === 'reply' ? 'assistant' : 'supplement';
+    const file =
+      source &&
+      target.querySelector<HTMLElement>(
+        '[data-role="' +
+          role +
+          '"] [data-chat-file="' +
+          CSS.escape(source.id) +
+          '"] .chat-file-preview',
+      );
+    if (source && !file) setProblem('文件已变化，请回到文件重新选择。');
+    (file || target).focus({ preventScroll: true });
     const line = jump.hit && target.querySelector('mark[data-pa-hit]');
     if (jump.hit && !line) setProblem('消息已变化，请重新查找。');
-    const rect = (line || target).getBoundingClientRect();
+    const rect = (file || line || target).getBoundingClientRect();
     const offset = rect.height > box.clientHeight ? 12 : (box.clientHeight - rect.height) / 2;
     box.scrollTop += rect.top - box.getBoundingClientRect().top - offset;
   }, [jump, selectedTask]);

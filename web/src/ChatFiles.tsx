@@ -153,16 +153,28 @@ function AttachmentVisual({
     </span>
   );
 }
+function FileName({ name, duplicate }: { name: string; duplicate?: number }) {
+  const suffix = /\.[\da-z]{1,10}$/i.exec(name)?.[0] ?? '';
+  return (
+    <span className="chat-file-name">
+      <span>{suffix && name !== suffix ? name.slice(0, -suffix.length) : name}</span>
+      {name !== suffix && suffix}
+      {duplicate && <span className="chat-file-copy">同名 {duplicate}</span>}
+    </span>
+  );
+}
 export function ChatFiles({
   files,
   settings,
   conversation,
   remove,
+  context,
 }: {
   files: ChatFile[];
   settings: Settings;
   conversation: string;
   remove?: (id: string) => void;
+  context?: { label: string; meta: string; duplicate?: number };
 }) {
   const [error, setError] = useState(''),
     [busy, setBusy] = useState('');
@@ -187,26 +199,30 @@ export function ChatFiles({
   return (
     <div className="chat-files">
       {files.map((file) => (
-        <div className={`chat-file attachment-${attachmentKind(file.name)}`} key={file.id}>
+        <div
+          className={`chat-file attachment-${attachmentKind(file.name)}`}
+          key={`${file.source ?? 'server'}:${file.id}`}
+          data-chat-file={`${file.source ?? 'server'}:${file.id}`}
+        >
           <button
             type="button"
             className="chat-file-preview"
-            aria-label={`预览 ${file.name}`}
+            aria-label={`预览 ${file.name}` + (context ? '，' + context.label : '')}
             onClick={() => setPreview(file)}
           >
             <AttachmentVisual file={file} settings={settings} conversation={conversation} />
             <span className="chat-file-label" title={file.name}>
-              {file.name}
+              {context ? <FileName name={file.name} duplicate={context.duplicate} /> : file.name}
               <small>
                 {Math.max(1, Math.ceil(file.bytes / 1024))} KiB ·{' '}
-                {attachmentKind(file.name) === 'image' ? '点击放大' : '点击预览'}
+                {context?.meta ?? (attachmentKind(file.name) === 'image' ? '点击放大' : '点击预览')}
               </small>
             </span>
           </button>
           <button
             type="button"
             className="icon-btn"
-            aria-label={`下载 ${file.name}`}
+            aria-label={`下载 ${file.name}` + (context ? '，' + context.label : '')}
             disabled={!!busy}
             onClick={() => void download(file)}
           >

@@ -44,6 +44,81 @@
   background: var(--surface-group);
   border-radius: var(--radius-card);
 }
+.pa-file-item {
+  min-width: 0;
+  padding-block: 4px;
+}
+.pa-file-item + .pa-file-item {
+  border-block-start: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+}
+.pa-file-item .chat-files {
+  margin: 0;
+}
+.pa-file-item .chat-file {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  box-shadow: none;
+}
+.pa-file-item .chat-file :is(.chat-file-preview, .icon-btn) {
+  min-height: 44px;
+  border-radius: var(--radius-sm);
+}
+.pa-file-item .chat-file .icon-btn {
+  min-width: 44px;
+}
+.pa-file-item .chat-file-preview > .chat-file-label {
+  max-width: none;
+}
+.pa-file-item .chat-file-name {
+  display: flex;
+  align-items: center;
+}
+.pa-file-item .chat-file-name > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pa-file-item .chat-file-copy {
+  flex: none;
+  margin-inline-start: 5px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+.pa-file-item .chat-file-label small {
+  white-space: normal;
+  font-size: 12px;
+  margin: 1px 0 0;
+}
+.pa-file-source {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 16px;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 5px;
+  gap: 6px;
+  text-align: left;
+  font-size: 13px;
+  color: var(--accent);
+  border-radius: var(--radius-sm);
+}
+.pa-file-source span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pa-file-item svg {
+  stroke-width: 1.75;
+}
+.pa-file-item button:is(:hover, :focus-visible) {
+  background: var(--surface-state);
+}
+.pa-conversation .pa-stream .chat-file .chat-file-preview:focus:not(:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 4px;
+}
 .pa-resources .pa-minute {
   border-block-start: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
 }

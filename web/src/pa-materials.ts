@@ -4,7 +4,9 @@ import type { PiHistory } from './pi-history.ts';
 import { findTranscript, type FindHit } from './pa-transcript.ts';
 
 type Minute = ReturnType<typeof materialIndex>['minutes'][number];
-export type MaterialSearch = { group: 'notes' | 'pins'; query: string; id: string };
+export type MaterialSearch =
+  | { group: 'notes' | 'pins'; query: string; id: string }
+  | { group: 'files'; id: string; turn: string; kind: MaterialFile['kind']; offset: number };
 const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 export function filterMinutes(rows: Minute[], search: string) {
   const tokens = fold(search).trim().split(/\s+/u).filter(Boolean);
@@ -72,17 +74,55 @@ export async function findPinnedPages(
   }
 }
 
+type MaterialFile = {
+  id: string;
+  file: ChatFile;
+  turn: string;
+  kind: 'upload' | 'supplement' | 'reply';
+  topic: string;
+  createdAt: string;
+  position?: number;
+  duplicate?: number;
+};
 export function materialIndex(turns: readonly PiTurn[]) {
-  const attachments = new Map<string, { file: ChatFile; turn: string }>();
-  for (const t of turns) {
-    for (const item of [
-      ...(t.attachments ?? []),
-      ...(t.supplements ?? []).flatMap((s) => s.attachments ?? []),
-      ...(t.artifacts ?? []),
-    ]) {
-      if (!item.id || !item.name) continue;
-      attachments.set([item.source ?? 'server', item.id].join(':'), { file: item, turn: t.id });
+  const attachments = new Map<string, MaterialFile>();
+  // Newest messages first. Within each message keep the on-screen attachment
+  // order, so adding an older page never renumbers an existing pair.
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    function collect(items: ChatFile[] | undefined, kind: MaterialFile['kind'], question?: string) {
+      if (!items?.length) return;
+      const topic = (question ?? '').trim().replace(/\s+/gu, ' ');
+      for (const [index, file] of items.entries()) {
+        if (!file.id || !file.name) continue;
+        const id = (file.source ?? 'server') + ':' + file.id;
+        if (attachments.has(id)) continue;
+        attachments.set(id, {
+          id,
+          file,
+          turn: t.id,
+          kind,
+          topic,
+          createdAt: t.createdAt,
+          position: items.length > 1 ? index + 1 : undefined,
+        });
+      }
     }
+    collect(t.artifacts, 'reply', t.input);
+    for (const extra of [...(t.supplements ?? [])].reverse())
+      collect(extra.attachments, 'supplement', extra.input || t.input);
+    collect(t.attachments, 'upload', t.input);
+  }
+  const files = [...attachments.values()];
+  const names = new Map<string, MaterialFile>();
+  for (const entry of files) {
+    const name = fold(entry.file.name.trim());
+    const previous = names.get(name);
+    if (previous) {
+      previous.duplicate ??= 1;
+      entry.duplicate = previous.duplicate + 1;
+    }
+    names.set(name, entry);
   }
   // Extract the user's actual question and a sentence verbatim. A partial
   // streamed task or an internal tool record cannot become a final answer.
@@ -105,7 +145,7 @@ export function materialIndex(turns: readonly PiTurn[]) {
       };
     })
     .reverse();
-  return { files: [...attachments.values()].reverse(), minutes };
+  return { files, minutes };
 }
 
 function storedPins(storage: Pick<Storage, 'getItem'>, key: string): string[] {

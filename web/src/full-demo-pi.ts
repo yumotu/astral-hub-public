@@ -81,6 +81,8 @@ export function createDemoPi(materials?: DemoMaterials) {
   // router, never in the visitor's storage or the server's file area.
   const fieldNote = '河岸观察笔记 · 合成样例\n\n06:40 木桥集合，沿北岸步行至芦苇滩。\n07:20 在观景台汇合，核对观察记录。\n如遇雨，改在桥边长廊写生。';
   const note = { id: crypto.randomUUID(), name: '河岸观察笔记.md', bytes: lines.encode(fieldNote).length };
+  const draftText = '出发前的草稿 · 合成样例\n\n想去芦苇滩，集合时间和下雨时的路线还没定。';
+  const draft = { id: crypto.randomUUID(), name: note.name, bytes: lines.encode(draftText).length };
   if (materials) {
     const room = createConversation({id: materials.room, title: '周末的河岸观察'});
     const pairs = [
@@ -96,6 +98,7 @@ export function createDemoPi(materials?: DemoMaterials) {
     histories.set(room.id, pairs.map(([input,output],i)=>({
       id: i===pairs.length-1 ? materials.bookmark : crypto.randomUUID(),
       seq: i+1, input, output, createdAt: new Date(Date.now()-(pairs.length-i)*60000).toISOString(),
+      attachments: i===1 ? [draft] : [],
       artifacts: i===6 ? [note] : [],
     })));
   }
@@ -231,9 +234,11 @@ export function createDemoPi(materials?: DemoMaterials) {
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
   const route = (path: string, method: string, body: DemoBody, url: URL, signal?: AbortSignal): Response | Promise<Response> | undefined => {
-    if (materials && path === '/api/pi/conversations/'+materials.room+'/files/'+note.id && method === 'GET') {
+    if (materials && method === 'GET' && path.startsWith('/api/pi/conversations/'+materials.room+'/files/')) {
       if (!conversations.has(materials.room)) return missing();
-      return new Response(fieldNote,{headers:{'Content-Type':'text/markdown; charset=utf-8','Cache-Control':'no-store'}});
+      const id = path.slice(('/api/pi/conversations/'+materials.room+'/files/').length);
+      if (id !== note.id && id !== draft.id) return missing();
+      return new Response(id === note.id ? fieldNote : draftText,{headers:{'Content-Type':'text/markdown; charset=utf-8','Cache-Control':'no-store'}});
     }
     if (path === '/api/pi/status') return json({ available: true, model: 'astral-demo', nativeSessions: true, streaming: true, attachments: false });
     if (path === '/api/pi/projects') return json({ projects: [workspace] });

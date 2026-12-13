@@ -683,6 +683,13 @@ test('Materials preview and its file belong only to the selected synthetic sessi
   assert.equal(turns.length,8);
   assert.equal(turns.at(-1).id,bookmark);
   const [note] = turns.flatMap(t=>t.artifacts);
+  const [draft] = turns.flatMap(t=>t.attachments ?? []);
+  assert.equal(draft.name, note.name);
+  assert.notEqual(draft.id, note.id);
+  const earlier = await router(req(room + '/files/' + draft.id));
+  assert.equal((await earlier.clone().arrayBuffer()).byteLength, draft.bytes);
+  assert.match(await earlier.text(), /出发前的草稿/);
+  assert.equal((await router(req(crypto.randomUUID() + '/files/' + draft.id))).ok,false);
   const uri = room + '/files/' + note.id;
   const file = await router(req(uri));
   assert.equal((await file.clone().arrayBuffer()).byteLength,note.bytes);

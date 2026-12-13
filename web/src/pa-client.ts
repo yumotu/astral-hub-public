@@ -1719,6 +1719,10 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               'article',
               { key: turn.id, className: 'pa-messages', 'data-turn': turn.id, tabIndex: -1 },
               message('user', reading.highlight(turn.id, 'user', turn.input), attachments(turn.attachments)),
+              turn.supplements?.map(extra => extra.attachments?.length
+                ? h('div', { key: extra.id, className: 'pa-message', 'data-role': 'supplement' },
+                    h('small', null, '我的补充'), attachments(extra.attachments))
+                : null),
               h(PaMessage, {
                 role: 'assistant',
                 text: reading.highlight(turn.id, 'assistant', turn.output),
@@ -2200,7 +2204,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             setSheet(undefined);
             setResumeSearch(undefined);
             reading.locate({ target: 'turn', id }, hit, search && {
-              label: '回到查找结果',
+              label: search.group === 'files' ? '回到文件' : '回到查找结果',
+              file: search.group === 'files' ? search : undefined,
               open: () => {
                 setResumeSearch({ room: readingScope, search });
                 setSheet('resources');

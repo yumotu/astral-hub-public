@@ -39,6 +39,47 @@ test('Files are deduplicated per transport, and minutes keep their exact source'
   );
   assert.deepEqual(materialIndex([]), { files: [], minutes: [] });
 });
+test('File sources use the last reference, with distinct keys for names, transports and supplemental attachments', () => {
+  const file = { id: 'a', name: '路线.md', bytes: 8 };
+  const other = { ...file, id: 'b' };
+  const turns = [
+    { id: 'first', input: '旧问题', attachments: [file] },
+    { id: 'next', input: '  新\n问题   摘要 ', attachments: [other], thinking: '内部' },
+    {
+      id: 'extra',
+      supplements: [{ input: '补充路线', attachments: [{ ...file, source: 'dsh' }] }],
+    },
+    { id: 'last', input: '整理一版', artifacts: [file] },
+  ];
+  const { files } = materialIndex(turns);
+  assert.deepEqual(
+    files.map(({ id, turn, kind, topic }) => [id, turn, kind, topic]),
+    [
+      ['server:a', 'last', 'reply', '整理一版'],
+      ['dsh:a', 'extra', 'supplement', '补充路线'],
+      ['server:b', 'next', 'upload', '新 问题 摘要'],
+    ],
+  );
+  assert.equal(files[0].file, file);
+  assert.deepEqual(
+    files.map((f) => f.duplicate),
+    [1, 2, 3],
+  );
+  const older = { id: 'past', attachments: [{ ...file, id: 'c', name: '路线.ＭＤ' }] };
+  const more = materialIndex([older, ...turns]).files;
+  assert.deepEqual(more.slice(0, 3), files);
+  assert.equal(more[3].duplicate, 4);
+  assert.equal(more[3].topic, '');
+  assert.equal(materialIndex([older]).files[0].duplicate, undefined);
+  const pair = materialIndex([{ id: 'pair', attachments: [other, file] }]).files;
+  assert.deepEqual(
+    pair.map((f) => [f.file.id, f.position, f.duplicate]),
+    [
+      ['b', 1, 1],
+      ['a', 2, 2],
+    ],
+  );
+});
 test('Minutes preserve decimals, version strings and complete links in a quoted decision', () => {
   const quote = '建议用 v1.2.3 核对 3.14，参见 https://example.org/doc?q=a.b。';
   const { minutes } = materialIndex([{ id: 't', output: 'Introduction. ' + quote + '后续。' }]);

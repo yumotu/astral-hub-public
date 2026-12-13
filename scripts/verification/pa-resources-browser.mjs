@@ -57,6 +57,14 @@ async function verify(width, height, theme) {
   const file = { id: randomUUID(), name: '观测记录.md', bytes: 18, source: 'server' };
   turns[1].attachments = [file];
   turns[2].artifacts = [file];
+  const otherFile = { ...file, id: randomUUID() };
+  const longName = { ...file, id: randomUUID(), name: '附加文件'.repeat(18) + '.md' };
+  const twin = { ...file, id: randomUUID() };
+  turns[3].attachments = [otherFile, twin];
+  turns[4].supplements = [
+    { id: randomUUID(), input: '补充的现场照片说明', attachments: [longName] },
+  ];
+  const reads = [];
   turns[3].output =
     '前情回顾。下一步是画出河岸路线图。' +
     '沿河岸慢慢走到北边的木桥。'.repeat(36) +
@@ -158,8 +166,17 @@ async function verify(width, height, theme) {
       return json({ turns: [oldest] });
     }
     if (path === '/api/pi/conversations/' + conversationId) return json({ turns });
-    if (path.startsWith('/api/pi/conversations/' + conversationId + '/files/'))
-      return route.fulfill({ body: '本地附件试读', contentType: 'text/plain' });
+    if (path.startsWith('/api/pi/conversations/' + conversationId + '/files/')) {
+      const id = path.split('/').at(-1);
+      reads.push(id);
+      if (reads.length === 1) return json({ error: '暂时未能读取附件' }, 503);
+      if (id === file.id || id === otherFile.id)
+        return route.fulfill({
+          body: id === file.id ? '本地附件试读' : '原稿附件试读',
+          contentType: 'text/plain',
+        });
+      return json({ error: '未找到文件' }, 404);
+    }
     if (path === '/api/superagent/agenda') {
       if (++calendar === 1) return json({ error: '模拟离线' }, 503);
       return json({
@@ -196,15 +213,94 @@ async function verify(width, height, theme) {
     await summary('对话纪要').waitFor();
     await shot('drawer');
     assert.equal(calendar, 0);
-    assert.match(await summary('文件').innerText(), /1/);
+    assert.match(await summary('文件').innerText(), /4/);
     await summary('文件').click();
-    await button('预览 观测记录.md', drawer).click();
+    const sources = drawer.locator('.pa-file-source');
+    assert.equal(await sources.count(), 4);
+    assert.match(await sources.first().innerText(), /补充的现场照片说明/);
+    assert.match(await sources.nth(1).innerText(), /附件 1.*第 4 次观察/);
+    assert.match(await sources.nth(2).innerText(), /附件 2.*第 4 次观察/);
+    assert.match(await sources.nth(3).innerText(), /第 3 次观察/);
+    const originals = drawer.getByRole('button', { name: /^预览 观测记录.md/ });
+    assert.equal(await originals.count(), 3);
+    assert.equal(
+      await originals.evaluateAll(
+        (els) => new Set(els.map((el) => el.getAttribute('aria-label'))).size,
+      ),
+      3,
+    );
+    assert.ok(
+      await drawer
+        .locator('.chat-file-copy')
+        .evaluateAll((els) =>
+          els.every(
+            (el) => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().height < 24,
+          ),
+        ),
+    );
+    assert.ok(
+      await drawer
+        .locator('.chat-file-name')
+        .first()
+        .evaluate(
+          (el) => el.lastChild.textContent === '.md' && el.scrollWidth <= el.clientWidth + 1,
+        ),
+    );
+    assert.notEqual(
+      await originals.first().getAttribute('aria-label'),
+      await originals.last().getAttribute('aria-label'),
+    );
+    assert.deepEqual(reads, []);
+    await shot('file-sources');
+    await originals.last().click();
     const preview = drawer.getByRole('dialog', { name: '观测记录.md' });
+    await preview.getByText('暂时未能读取附件').waitFor();
+    await shot('file-error');
+    await button('重新读取文件', preview).click();
     await preview.getByText('本地附件试读').waitFor();
     await shot('preview');
     await page.keyboard.press('Escape');
     await preview.waitFor({ state: 'detached' });
     assert.ok(await drawer.isVisible());
+    assert.ok(await originals.last().evaluate((el) => el === document.activeElement));
+    await originals.first().click();
+    await preview.getByText('原稿附件试读').waitFor();
+    await page.keyboard.press('Escape');
+    await preview.waitFor({ state: 'detached' });
+    assert.deepEqual(reads, [file.id, file.id, otherFile.id]);
+    for (const [i, turn, doc] of [
+      [3, turns[2], file],
+      [2, turns[3], twin],
+      [1, turns[3], otherFile],
+      [0, turns[4], longName],
+    ]) {
+      await sources.nth(i).focus();
+      await page.keyboard.press('Enter');
+      await drawer.waitFor({ state: 'hidden' });
+      const target = stream.locator('[data-turn="' + turn.id + '"] .chat-file-preview:focus');
+      await target.waitFor();
+      assert.ok((await target.getAttribute('aria-label')).includes(doc.name));
+      assert.equal(
+        await target.evaluate((el) => el.closest('[data-chat-file]').dataset.chatFile),
+        'server:' + doc.id,
+      );
+      assert.ok(
+        await target.evaluate((el) => {
+          const r = el.getBoundingClientRect(),
+            frame = el.closest('.pa-stream').getBoundingClientRect();
+          return r.top >= frame.top && r.bottom <= frame.bottom;
+        }),
+      );
+      if (i === 1) await shot('file-target');
+      if (i === 2) await page.keyboard.press('Escape');
+      else await button('回到文件').click();
+      await sources.nth(i).waitFor();
+      await page.waitForFunction(
+        (i) => document.querySelectorAll('.pa-file-source')[i] === document.activeElement,
+        i,
+      );
+    }
+    assert.deepEqual(reads, [file.id, file.id, otherFile.id]);
     await summary('文件').click();
     await summary('日程').click();
     await drawer.getByText('日程暂时无法读取。', { exact: false }).waitFor();
@@ -438,6 +534,7 @@ async function verify(width, height, theme) {
       theme,
       method: phone ? 'touch' : 'button',
       exactPassage: true,
+      fileSources: true,
       calendar,
       older,
       emptyReads,

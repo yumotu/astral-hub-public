@@ -197,6 +197,19 @@ async function exercise(width, height, theme) {
       .getByText(/观察记录.txt/)
       .first()
       .waitFor();
+    const uploaded = button(/^预览 观察记录.txt，我上传的/, materials);
+    await uploaded.click();
+    const preview = materials.getByRole('dialog', { name: '观察记录.txt' });
+    await preview.getByText(/河岸合成记录，6点40集合/).waitFor();
+    await page.keyboard.press('Escape');
+    await preview.waitFor({ state: 'detached' });
+    const source = button(/^定位原消息，观察记录.txt，我上传的/, materials);
+    await source.click();
+    await stream.locator('[data-turn] .chat-file-preview:focus').waitFor();
+    await shot('source-file');
+    await button('回到文件').click();
+    await source.waitFor();
+    await page.waitForFunction(() => document.activeElement?.classList.contains('pa-file-source'));
     await page.keyboard.press('Escape');
     await materials.waitFor({ state: 'hidden' });
     drop = true;
