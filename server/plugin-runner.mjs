@@ -140,6 +140,9 @@ export function createPluginRunner({
   }
 
   function stopWith(entry, error, graceful = true, planned = false) {
+    // A failed stop write can emit another child error before disconnect.
+    // Keep the first outcome and a single forced-exit deadline.
+    if (entry.stopping) return;
     if (entry.state === 'ready') entry.state = 'stopping';
     entry.stopping = true;
     entry.error = error;
@@ -158,6 +161,7 @@ export function createPluginRunner({
 
   function finish(entry, error) {
     clearTimeout(entry.timer);
+    if (entry.stopping) return;
     if (error) {
       entry.state = 'error';
       entry.rejectReady(error);
@@ -185,6 +189,8 @@ export function createPluginRunner({
   }
 
   async function receive(entry, message) {
+    if (message.t === 'log') return log(entry, message.level, message.message);
+    if (entry.stopping) return;
     if (message.t === 'ready') {
       entry.probe = message.probe;
       const problem = isolationProblem(message.probe);
@@ -201,7 +207,6 @@ export function createPluginRunner({
     if (message.t === 'loaded') return finish(entry, null);
     if (message.t === 'load-error')
       return finish(entry, fail(502, '插件入口加载失败：' + message.error));
-    if (message.t === 'log') return log(entry, message.level, message.message);
     if (message.t === 'api') return respond(entry, message);
     if (message.t !== 'result') return;
     const call = entry.calls.get(message.id);
@@ -304,7 +309,7 @@ export function createPluginRunner({
   async function respond(entry, message) {
     const call = entry.calls.get(message.id);
     const reply = (ok, value) => {
-      if (entry.child?.connected)
+      if (!entry.stopping && entry.child?.connected)
         entry.child.send({ t: 'api-result', rid: message.rid, ok, ...(ok ? { result: value } : { error: value }) });
     };
     if (!call) return reply(false, { message: '这次功能调用已经结束。', status: 409 });
@@ -445,7 +450,7 @@ export function createPluginRunner({
       fn.timeoutSeconds * 1000,
     );
     call.abort = () => {
-      if (entry.child?.connected) entry.child.send({ t: 'cancel', id: key });
+      if (!entry.stopping && entry.child?.connected) entry.child.send({ t: 'cancel', id: key });
     };
     signal?.addEventListener('abort', call.abort, { once: true });
     if (signal?.aborted) call.abort();

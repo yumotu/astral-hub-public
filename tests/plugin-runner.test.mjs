@@ -1,6 +1,6 @@
 import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile as execFileAsync } from 'node:child_process';
+import { ChildProcess, execFile as execFileAsync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -420,6 +420,32 @@ test('host requests started by a plugin call are cancelled when the plugin is st
   );
 });
 
+test('an IPC error during plugin shutdown cannot start a second shutdown', async (t) => {
+  const f = await fixture(t);
+  const pkg = await f.install([fn('echo', { input: object({ text }, ['text']) })], {}, echoCode);
+  const spawn = ChildProcess.prototype.spawn;
+  let stops = 0;
+  t.mock.method(ChildProcess.prototype, 'spawn', function (...args) {
+    const result = spawn.apply(this, args);
+    if (this.connected) {
+      const send = this.send.bind(this);
+      this.send = (message, ...rest) => {
+        if (message.t !== 'stop') return send(message, ...rest);
+        // An asynchronous write error can arrive before the IPC channel closes.
+        // Bound the simulation even if the host retries every failed stop.
+        if (++stops <= 3) process.nextTick(() => this.emit('error', new Error('write EPIPE')));
+        return stops === 1 ? send(message, ...rest) : false;
+      };
+    }
+    return result;
+  });
+  await f.runner.invoke(pkg, f.fnOf(pkg, 'echo'), 'execute', { text: 'hi' }, context('alice'));
+  f.runner.stop(pkg.id);
+  await waitFor(() => f.runner.status(pkg.id).state === 'stopped');
+  assert.equal(stops, 1);
+  assert.equal(f.runner.status(pkg.id).error, null);
+});
+
 const hogCode = `
 const held = [];
 export const functions = {
@@ -427,7 +453,9 @@ export const functions = {
     async execute(input) {
       for (;;) {
         // Use a dense array for V8 heap pressure: repeated strings may share backing storage.
-        // Write the buffers for the separate resident-memory test.
+        // Hold 224 MiB above the 192 MiB RSS threshold until the host samples it.
+        // A busy runner must not allocate without bound between samples.
+        if (!input.heap && held.length === 14) await new Promise(() => {});
         held.push(input.heap ? new Array(2 ** 21).fill(1) : Buffer.alloc(16 << 20).fill(1));
         await new Promise((resolve) => setImmediate(resolve));
       }
