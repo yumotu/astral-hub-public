@@ -56,6 +56,7 @@ import {
 } from './pa-unsent-drafts';
 import { useMessageOutbox } from './message-outbox';
 import { taskLabel, taskPending, usePiTasks, type PiTask } from './pi-tasks';
+import { PiReplyCaptureAction } from './CaptureInbox';
 import PaParticles, { type PaVisualState } from './PaParticles';
 import {
   MemoryRecord,
@@ -1651,6 +1652,12 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                 'assistant',
                 turn.output,
                 attachments(turn.artifacts),
+                currentNative && (!run || run.status === 'done') && h(PiReplyCaptureAction, {
+                  className: 'pa-save-reply',
+                  conversation: currentNative,
+                  turn: turn.id,
+                  text: turn.output,
+                }),
                 run && run.status !== 'done' && h('small', { role: 'status' }, taskLabel(run)),
                 run?.status === 'error' && run.error && h('small', null, run.error),
               ),

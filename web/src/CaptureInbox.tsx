@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Inbox, Search, X } from 'lucide-react';
+import { assistantCopyText } from '../../shared/assistant-artifacts.mjs';
 import {
   captureAgendaNotesLimit,
   captureDestination,
@@ -64,6 +65,26 @@ const InboxControls = createContext<{
 
 export function usePiReplyPreview() {
   return useContext(InboxControls)?.preview;
+}
+
+// Both conversation surfaces must use native IDs for the same local receipt.
+export function PiReplyCaptureAction({
+  conversation, turn, text, className = 'message-action',
+}: PiReply & { className?: string }) {
+  const preview = usePiReplyPreview();
+  if (!preview || !text?.trim()) return null;
+  return (
+    <button
+      type="button"
+      className={className}
+      aria-label="将回复保存到待整理"
+      aria-haspopup="dialog"
+      onClick={() => preview({ conversation, turn, text: assistantCopyText(text) })}
+    >
+      <Inbox size={14} aria-hidden="true" />
+      <span>待整理</span>
+    </button>
+  );
 }
 
 export function CaptureInboxButton() {

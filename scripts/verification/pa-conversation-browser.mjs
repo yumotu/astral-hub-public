@@ -288,6 +288,7 @@ try {
       await stream.getByRole('button', { name: '重试', exact: true }).click();
       await stream.getByText('合成读取故障').waitFor({ state: 'hidden' });
       await page.screenshot({ path: join(output, 'empty-' + tag + '.png') });
+      assert.equal(await stream.getByRole('button', { name: '将回复保存到待整理' }).count(), 0);
       if (width < 600)
         assert.equal(
           await page.locator('.mobile-bottom-nav .tab-label').first().innerText(),
@@ -379,6 +380,36 @@ try {
       assert.equal(tasks[0].thinkingLevel, 'high');
       assert.equal(tasks[0].mode, 'queue');
       const native = tasks[0].conversationId;
+      const saveReply = stream.getByRole('button', { name: '将回复保存到待整理' });
+      const inbox = page.getByRole('dialog', { name: '待整理' });
+      const editor = inbox.getByRole('textbox', { name: 'Pi 回复摘录' });
+      const savedReplies = () => page.evaluate(() =>
+        Object.keys(localStorage).filter(key => key.startsWith('astral.capture-inbox:'))
+          .flatMap(key => JSON.parse(localStorage.getItem(key)).items).filter(item => item.piReply),
+      );
+      const writes = [];
+      const watch = (req) => {
+        if (req.method() !== 'GET' && new URL(req.url()).pathname.startsWith('/api/')) writes.push(req.method());
+      };
+      page.on('request', watch);
+      await input.fill('保留尚未发送的内容');
+      await saveReply.click();
+      assert.equal(await editor.inputValue(), reply);
+      await page.screenshot({ path: join(output, 'reply-preview-' + tag + '.png') });
+      await page.keyboard.press('Escape');
+      await inbox.waitFor({ state: 'hidden' });
+      assert.deepEqual(await savedReplies(), []);
+      assert.ok(await saveReply.evaluate(el => document.activeElement === el));
+      await saveReply.click();
+      await inbox.getByRole('button', { name: '保存到待整理' }).click();
+      await inbox.getByText('Pi 回复 · 本机已保存', { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      await inbox.waitFor({ state: 'hidden' });
+      assert.equal(await input.inputValue(), '保留尚未发送的内容');
+      assert.deepEqual((await savedReplies()).map(item => item.text), [reply]);
+      assert.deepEqual(writes, []);
+      page.off('request', watch);
+      await input.fill('');
 
       await page.reload();
       await stream.getByText('暂时无法读取会话列表。').waitFor();
@@ -531,13 +562,46 @@ try {
       await mailButton(brief, '标记已读').waitFor();
       assert.equal(await brief.getByText(/已标记为已读/).count(), 0);
       assert.deepEqual(readCalls, ['prepare', 'confirm']);
+      // Reach the same native turn through Pi. Re-saving a reply should reuse
+      // the PA receipt, without starting a submission or writing to the server.
+      await preferences.click();
+      await modes.selectOption('conversation');
+      const interrupted = {
+        ...tasks[0],
+        id: randomUUID(),
+        status: 'interrupted',
+        createdAt: new Date().toISOString(),
+        input: '这是合成的中断任务',
+        output: '尚未确认完成的回复片段',
+      };
+      tasks.push(interrupted);
+      const incomplete = stream.locator(`[data-turn="${interrupted.id}"]`);
+      await incomplete.getByText(interrupted.output, { exact: true }).waitFor();
+      assert.equal(await incomplete.getByRole('button', { name: '将回复保存到待整理' }).count(), 0);
+      await root.getByRole('button', { name: '打开完整对话', exact: true }).click();
+      const origin = page.locator(`.server-chat-panel [data-message-id="${tasks[0].id}"]`);
+      const resave = origin.getByRole('button', { name: '将回复保存到待整理' });
+      await page.locator(`.server-chat-panel [data-assistance-source="server:${native}"]`).waitFor();
+      await resave.waitFor();
+      page.on('request', watch);
+      await resave.click();
+      assert.equal(await editor.inputValue(), reply);
+      await inbox.getByRole('button', { name: '保存到待整理' }).click();
+      await inbox.getByText('这段回复已在待整理中。', { exact: true }).waitFor();
+      await page.screenshot({ path: join(output, 'reply-existing-' + tag + '.png') });
+      assert.deepEqual((await savedReplies()).map(item => item.text), [reply]);
+      assert.deepEqual(writes, []);
+      page.off('request', watch);
       assert.deepEqual(errors, []);
       assert.deepEqual(external, []);
       evidence.push({
         viewport,
         theme,
+        savedReplies: (await savedReplies()).length,
+        replyWrites: writes,
         conversationsCreated: requests.length,
-        turns: tasks.length,
+        turns: turns.length,
+        blockedInterruptedReply: true,
         uploads,
         decisions,
         mailCalls,

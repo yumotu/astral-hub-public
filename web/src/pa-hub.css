@@ -1,3 +1,17 @@
+.pa-message > .pa-save-reply {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.pa-message > .pa-save-reply:is(:hover, :focus-visible) {
+  background: var(--surface-state);
+  color: var(--text);
+}
 .pa-chronicle .pa-ideas > .pa-recall-toggle {
   display: inline-flex;
   align-items: center;
