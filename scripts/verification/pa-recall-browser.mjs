@@ -1,4 +1,5 @@
 // Real PA, memory endpoints and timeline cursor. Only the requested pagination failures are synthetic.
+import { openPaTool } from './pa-controls.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -119,7 +120,7 @@ async function verify(width) {
   }
   try {
     await page.goto(app.server);
-    await button(pa, '回忆').click();
+    await openPaTool(pa,'回忆');
     await button(dialog, '记忆').click();
     await dialog.locator('.pa-timeline li[data-kind="memory"]').nth(19).waitFor();
     assert.equal(await rows.count(), 20);
@@ -204,7 +205,7 @@ async function verify(width) {
     assert.equal(await input.inputValue(), '星轨');
     await input.fill(marker);
     await button(dialog, '关闭详情').click();
-    await button(pa, '回忆').click();
+    await openPaTool(pa,'回忆');
     await trigger.waitFor();
     assert.equal(await input.count(), 0);
     assert.equal(

@@ -1,23 +1,13 @@
 import { useRef, type Ref, type ChangeEvent, type FormEvent } from 'react';
-import {
-  ArrowUp,
-  ChevronDown,
-  MessagesSquare,
-  Mic,
-  Paperclip,
-  Square,
-  Workflow,
-  X,
-} from 'lucide-react';
+import { ArrowUp, Mic, Plus, Square, X } from 'lucide-react';
 import './pa-composer.css';
 
 type Props = {
   editor: Ref<HTMLTextAreaElement>;
-  trigger: Ref<HTMLButtonElement>;
-  mode: 'delegate' | 'conversation';
-  open: boolean;
+  mode: 'delegate' | 'conversation' | 'planning';
   draft: string;
   files: readonly File[];
+  missing: number;
   readOnly: boolean;
   allowPicker: boolean;
   allowMic: boolean;
@@ -27,14 +17,12 @@ type Props = {
   onChange: (text: string) => void;
   onSelect: (event: ChangeEvent<HTMLInputElement>) => void;
   onRemove: (index: number) => void;
-  onPreferences: () => void;
   onVoice: () => void;
 };
 
 export function PaComposer(props: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const delegate = props.mode === 'delegate';
-  const ModeIcon = delegate ? Workflow : MessagesSquare;
   const recording = props.voice !== 'idle';
   const VoiceIcon = recording ? Square : Mic;
   const voiceLabel = recording ? '停止语音输入' : '语音输入';
@@ -58,28 +46,6 @@ export function PaComposer(props: Props) {
           ))}
         </div>
       )}
-      <textarea
-        ref={props.editor}
-        rows={1}
-        maxLength={8000}
-        autoComplete="off"
-        aria-label="给 Personal Agent 写消息"
-        placeholder="和星屿说点什么…"
-        value={props.draft}
-        readOnly={props.readOnly}
-        onChange={(event) => props.onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (
-            event.key !== 'Enter' ||
-            event.shiftKey ||
-            event.nativeEvent.isComposing ||
-            event.nativeEvent.keyCode === 229
-          )
-            return;
-          event.preventDefault();
-          if (!props.disabled) event.currentTarget.form?.requestSubmit();
-        }}
-      />
       <div className="pa-compose-row">
         <button
           type="button"
@@ -89,48 +55,59 @@ export function PaComposer(props: Props) {
           disabled={!props.allowPicker}
           onClick={() => picker.current?.click()}
         >
-          <Paperclip size={18} aria-hidden />
+          <Plus size={18} aria-hidden />
         </button>
-        <button
-          type="button"
-          className="pa-mode"
-          ref={props.trigger}
-          aria-label="偏好设置"
-          title="偏好设置"
-          aria-controls={props.open ? 'pa-preferences' : undefined}
-          aria-expanded={props.open}
-          onClick={props.onPreferences}
+        <textarea
+          ref={props.editor}
+          rows={1}
+          maxLength={8000}
+          autoComplete="off"
+          aria-label="给 Personal Agent 写消息"
+          placeholder={
+            delegate
+              ? '描述要委派的任务…'
+              : props.mode === 'planning'
+                ? '说说你想安排的事…'
+                : '和星屿说点什么…'
+          }
+          value={props.draft}
+          readOnly={props.readOnly}
+          onChange={(event) => props.onChange(event.target.value)}
           onKeyDown={(event) => {
-            if (!props.open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-              event.preventDefault();
-              props.onPreferences();
-            }
+            if (
+              event.key !== 'Enter' ||
+              event.shiftKey ||
+              event.nativeEvent.isComposing ||
+              event.nativeEvent.keyCode === 229
+            )
+              return;
+            event.preventDefault();
+            if (!props.disabled) event.currentTarget.form?.requestSubmit();
           }}
-        >
-          <ModeIcon size={15} aria-hidden />
-          {delegate ? '后台委派' : '持续对话'}
-          <ChevronDown size={13} aria-hidden />
-        </button>
-        <button
-          type="button"
-          className="pa-theme pa-voice"
-          aria-label={voiceLabel}
-          title={voiceLabel}
-          aria-pressed={props.voice === 'listening'}
-          disabled={!props.allowMic}
-          onClick={props.onVoice}
-        >
-          <VoiceIcon size={18} aria-hidden />
-        </button>
-        <button
-          type="submit"
-          className="pa-send"
-          disabled={props.disabled}
-          aria-label="发送消息"
-          title={delegate ? '发送委派' : '发送到持续对话'}
-        >
-          <ArrowUp size={19} aria-hidden />
-        </button>
+        />
+        {recording || (!props.draft.trim() && !props.files.length && !props.missing) ? (
+          <button
+            type="button"
+            className="pa-theme pa-voice"
+            aria-label={voiceLabel}
+            title={voiceLabel}
+            aria-pressed={props.voice === 'listening'}
+            disabled={!props.allowMic}
+            onClick={props.onVoice}
+          >
+            <VoiceIcon size={18} aria-hidden />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="pa-send"
+            disabled={props.disabled}
+            aria-label="发送消息"
+            title={delegate ? '发送委派' : props.mode === 'planning' ? '生成方案' : '发送消息'}
+          >
+            <ArrowUp size={19} aria-hidden />
+          </button>
+        )}
       </div>
     </form>
   );

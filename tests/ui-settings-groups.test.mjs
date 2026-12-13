@@ -36,9 +36,10 @@ test('save feedback is announced inside the card that triggered it', async () =>
 
 test('connection entries open the connection group and page entries stay at the top', async () => {
   const main = await read('main.tsx');
-  // 导航项与命令面板的页面入口打开设置页顶部，其余四处入口直接定位到「连接与服务」。
+  // 导航项与命令面板打开设置页顶部，含星屿设置在内的五处连接入口直达「连接与服务」。
   assert.equal(main.match(/navigate\('settings'\)/g)?.length, 2);
-  assert.equal(main.match(/navigate\('settings', 'connection'\)/g)?.length, 4);
+  assert.equal(main.match(/navigate\('settings', 'connection'\)/g)?.length, 5);
+  assert.match(main, /onOpenConnection: \(\) => navigate\('settings', 'connection'\)/);
   assert.match(
     main,
     /aria-label=\{status \? '个人服务器已连接，打开连接设置' : '连接个人服务器'\}\s+onClick=\{\(\) => navigate\('settings', 'connection'\)\}/,

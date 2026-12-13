@@ -217,11 +217,6 @@
     padding-inline: 3px;
   }
 }
-.pa-activity-entry + .pa-find-trigger {
-  padding: 0;
-  min-width: 38px;
-  justify-content: center;
-}
 .pa-reading-back {
   display: flex;
   align-items: center;

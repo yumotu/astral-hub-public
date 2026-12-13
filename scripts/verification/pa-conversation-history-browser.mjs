@@ -1,4 +1,5 @@
 // node scripts/verification/pa-conversation-history-browser.mjs dist <output>
+import { openPaTool, openPaSettings, paProfile } from './pa-controls.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -104,8 +105,8 @@ async function verify(browser, width, height) {
       req.url().includes('/pi/conversations/' + a.active.nativeId + '?before='),
     );
   const choose = async (item) => {
-    await button('偏好设置').click();
-    await root.getByRole('combobox', { name: '持续对话' }).selectOption(item.id);
+    await openPaSettings(root);
+    await root.getByRole('combobox', { name: '目标话题' }).selectOption(item.id);
     await page.keyboard.press('Escape');
   };
   const waitForResponse = () =>
@@ -126,13 +127,13 @@ async function verify(browser, width, height) {
     await button('重试读取对话').click();
     await turns.nth(49).waitFor();
     assert.equal(await compose.inputValue(), '未发草稿');
-    const find = button('查找对话');
+    const find = paProfile(root);
     const sheet = root.getByRole('dialog', { name: '查找对话' });
     const field = sheet.getByRole('searchbox', { name: '查找已加载的消息' });
     const mark = root.locator('.pa-stream mark[data-pa-hit]');
     const stream = root.locator('.pa-stream');
     const top = () => stream.evaluate((el) => el.scrollTop);
-    await find.click();
+    await openPaTool(root,'查找对话');
     await field.fill('api');
     await sheet.getByText('已加载的消息中没有匹配').waitFor();
     assert.equal(reads.length, 2);
@@ -177,7 +178,7 @@ async function verify(browser, width, height) {
     assert.ok(Math.abs((await top()) - beforeFind) < 2, 'jump must preserve reading position');
     assert.equal(await mark.count(), 0);
     assert.equal(await compose.inputValue(), '未发草稿');
-    await find.click();
+    await openPaTool(root,'查找对话');
     await field.fill('历史问题 1');
     await sheet.getByRole('button', { name: '查找更早消息' }).click();
     await sheet.getByText('已查至最早').waitFor();
@@ -192,7 +193,7 @@ async function verify(browser, width, height) {
     assert.equal(await compose.inputValue(), '未发草稿');
     await turns.first().scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(output, width + '-earliest.png') });
-    await find.click();
+    await openPaTool(root,'查找对话');
     await field.fill('合成回答');
     await sheet.getByRole('button', { name: '显示更多匹配' }).click();
     assert.equal(await sheet.locator('mark').count(), 60);

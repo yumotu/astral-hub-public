@@ -1,4 +1,5 @@
 // Local synthetic delivery responses, with no real messages or model calls.
+import { openPaSettings } from './pa-controls.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -184,8 +185,8 @@ async function verify(browser, width, height, scenario) {
   const lookup = button('核对发送结果');
   try {
     await page.goto(app.server);
-    await button('偏好设置').click();
-    await root.getByRole('combobox', { name: '持续对话' }).selectOption(entry.id);
+    await openPaSettings(root);
+    await root.getByRole('combobox', { name: '目标话题' }).selectOption(entry.id);
     await page.keyboard.press('Escape');
     if (full) {
       const panel = page.locator('.server-chat-panel');
@@ -193,7 +194,7 @@ async function verify(browser, width, height, scenario) {
       const field = panel.locator('.assistant-composer textarea');
       const existing = scenario === 'pi-hold-existing' ? '完整对话里未发的新稿' : '';
       if (existing) {
-        await button('偏好设置').click();
+        await openPaSettings(root);
         await button('打开完整对话').click();
         await field.fill(existing);
         await nav.getByRole('button', { name: /^星屿(?:，|$)/ }).click();
@@ -221,8 +222,8 @@ async function verify(browser, width, height, scenario) {
         await root.getByText('等待前一条消息核对送达').waitFor();
         if (reload) {
           await page.reload();
-          await button('偏好设置').click();
-          await root.getByRole('combobox', { name: '持续对话' }).selectOption(entry.id);
+          await openPaSettings(root);
+          await root.getByRole('combobox', { name: '目标话题' }).selectOption(entry.id);
           await page.keyboard.press('Escape');
           await root
             .getByText(/服务器暂无此请求的确认/)
@@ -234,7 +235,7 @@ async function verify(browser, width, height, scenario) {
         inPi = true;
         await button(reload ? '到完整对话取回' : '暂停并到完整对话取回').click();
       } else {
-        await button('偏好设置').click();
+        await openPaSettings(root);
         inPi = true;
         await button('打开完整对话').click();
       }

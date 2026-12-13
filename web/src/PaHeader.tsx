@@ -1,13 +1,25 @@
-import type { RefObject } from 'react';
-import { CalendarDays, ChevronDown, History, Search, SquarePen } from 'lucide-react';
+import type { RefObject, ReactNode } from 'react';
+import {
+  CalendarDays,
+  History,
+  PanelLeft,
+  Search,
+  SquarePen,
+  MessagesSquare,
+  FolderOpen,
+  Settings,
+  Sun,
+  Moon,
+  Network,
+} from 'lucide-react';
+import { useTheme } from './Theme';
 import { COMPACT_LAYOUT, useMediaQuery } from './use-media-query';
-import { PaActivityButton } from './PaActivity';
 import type { activityState } from './pa-agentcore';
 import PaParticles, { type PaVisualState } from './PaParticles';
 import './pa-header.css';
-
-export type PaSheet = 'activity' | 'find' | 'conversations';
+export type PaSheet = 'activity' | 'find' | 'conversations' | 'settings' | 'resources' | 'brief';
 type Props = {
+  shellActions?: ReactNode;
   visual: PaVisualState;
   status: string;
   available: boolean;
@@ -17,14 +29,10 @@ type Props = {
   recallTrigger: RefObject<HTMLButtonElement | null>;
   onNavigation?: () => void;
   onOpen: (sheet: PaSheet) => void;
-  onNew: () => void;
-  newDisabled: boolean;
-  onAgenda: (trigger: HTMLButtonElement) => void;
-  onRecall: () => void;
 };
-
 export function PaHeader({
   visual,
+  shellActions,
   status,
   available,
   activity,
@@ -33,85 +41,125 @@ export function PaHeader({
   recallTrigger,
   onNavigation,
   onOpen,
-  onNew,
-  newDisabled,
-  onAgenda,
-  onRecall,
 }: Props) {
   const compact = useMediaQuery(COMPACT_LAYOUT);
-  const identity = (
-    <>
-      <PaParticles state={visual} foreground={available} />
-      <span>星屿</span>
-    </>
-  );
   return (
     <header className="pa-header">
-      {onNavigation ? (
-        <button className="pa-identity" type="button" onClick={onNavigation} aria-label="打开导航">
-          {identity}
+      {compact && onNavigation && (
+        <button
+          className="pa-navigation"
+          aria-label="打开导航"
+          type="button"
+          onClick={onNavigation}
+        >
+          <PanelLeft size={19} aria-hidden />
         </button>
-      ) : (
-        <div className="pa-identity">{identity}</div>
       )}
       <button
-        className="pa-room-trigger"
         type="button"
-        onClick={() => onOpen('conversations')}
+        ref={recallTrigger}
+        className="pa-identity pa-activity-entry"
         aria-haspopup="dialog"
-        aria-label="切换会话"
-        aria-description={title}
+        aria-label="星屿，查看活动"
+        aria-description={[
+          title,
+          activity.open.length + ' 项未结束',
+          activity.needsAction + ' 项需要处理',
+          agendaStatus,
+        ]
+          .filter(Boolean)
+          .join('，')}
+        onClick={() => onOpen('activity')}
       >
-        <span>{title}</span>
-        <ChevronDown size={14} strokeWidth={1.75} aria-hidden />
+        <PaParticles state={visual} foreground={available} />
+        <strong>星屿</strong>
+        {activity.needsAction > 0 && <i aria-hidden />}
       </button>
       <span className="pa-status" role="status" data-state={visual}>
         {status}
       </span>
-      <nav className="pa-tabs" aria-label="个人助理栏目">
-        <PaActivityButton activity={activity} show={() => onOpen('activity')} />
-        <button
-          type="button"
-          aria-label="查找对话"
-          onClick={() => onOpen('find')}
-          aria-haspopup="dialog"
-          className="pa-find-trigger"
-        >
-          <Search size={18} strokeWidth={1.75} aria-hidden />
-        </button>
-        {!compact && (
-          <button
-            type="button"
-            aria-label="新建对话"
-            className="pa-new-trigger"
-            onClick={onNew}
-            disabled={newDisabled}
-          >
-            <SquarePen size={18} strokeWidth={1.75} aria-hidden />
-          </button>
-        )}
-        <button
-          type="button"
-          aria-label="日程"
-          aria-description={agendaStatus || undefined}
-          aria-haspopup="dialog"
-          data-has-draft={!!agendaStatus || undefined}
-          onClick={(e) => onAgenda(e.currentTarget)}
-        >
-          <CalendarDays size={18} strokeWidth={1.75} aria-hidden />
-          <span>{agendaStatus ? '日程·' + agendaStatus : '日程'}</span>
-        </button>
-        <button
-          ref={recallTrigger}
-          type="button"
-          aria-label="回忆"
-          onClick={onRecall}
-          aria-haspopup="dialog"
-        >
-          <History size={18} strokeWidth={1.75} aria-hidden />
-          <span>回忆</span>
-        </button>
-      </nav>
+      {shellActions}
+      <button
+        type="button"
+        className="pa-materials-entry"
+        aria-label="打开对话资料"
+        aria-haspopup="dialog"
+        onClick={() => onOpen('resources')}
+      >
+        <FolderOpen size={19} strokeWidth={1.75} aria-hidden />
+      </button>
     </header>
+  );
+}
+type ToolProps = {
+  onOpen: Props['onOpen'];
+  onNew: () => void;
+  newDisabled: boolean;
+  onAgenda: () => void;
+  onRecall: () => void;
+  agendaStatus?: string;
+  title: string;
+};
+export function PaTools({
+  onOpen,
+  onNew,
+  newDisabled,
+  onAgenda,
+  onRecall,
+  agendaStatus,
+  title,
+}: ToolProps) {
+  return (
+    <nav className="pa-tools" aria-label="对话工具">
+      <button type="button" onClick={() => onOpen('resources')}>
+        <FolderOpen />
+        对话资料
+      </button>
+      <button type="button" onClick={onAgenda} aria-label="日程" aria-description={agendaStatus}>
+        <CalendarDays />
+        日程{agendaStatus ? <small>{agendaStatus}</small> : null}
+      </button>
+      <button type="button" onClick={onRecall}>
+        <History />
+        回忆
+      </button>
+      <button type="button" onClick={() => onOpen('brief')}>
+        <Sun />
+        今日简报
+      </button>
+      <button type="button" onClick={() => onOpen('find')}>
+        <Search />
+        查找对话
+      </button>
+      <button type="button" onClick={() => onOpen('conversations')} aria-label="切换会话">
+        <MessagesSquare />
+        切换会话<small>{title}</small>
+      </button>
+      <button type="button" onClick={onNew} disabled={newDisabled}>
+        <SquarePen />
+        新建对话
+      </button>
+      <button type="button" onClick={() => onOpen('settings')}>
+        <Settings />
+        设置
+      </button>
+    </nav>
+  );
+}
+
+export function PaQuickSettings({ connect }: { connect: () => void }) {
+  const { appearance, toggle } = useTheme();
+  const Icon = appearance === 'dark' ? Sun : Moon;
+  return (
+    <div className="pa-small-settings">
+      <button type="button" onClick={toggle} className="global-theme-toggle">
+        <Icon size={16} aria-hidden />
+        {appearance === 'dark' ? '切换为浅色主题' : '切换为深色主题'}
+      </button>
+      <button type="button" onClick={connect}>
+        <Network size={16} aria-hidden />
+        连接设置
+      </button>
+    </div>
   );
 }

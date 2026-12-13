@@ -17,6 +17,7 @@
 //          第一个参数给基线 dist，并把它指向基线工作树，服务端与页面就来自同一提交。
 // 退出码：0 正常；1 存在页面脚本异常、外部网络请求、HTTP 5xx、横向溢出或场景未能呈现；2 启动失败。
 // 不读取 .env、不访问外网，应用与静态服务只监听 127.0.0.1；凭据全部为随机合成值。
+import { openPaSettings } from './pa-controls.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
@@ -1251,8 +1252,8 @@ async function openSuperAgent(page) {
     await page.waitForFunction(() => !document.querySelector('aside.sidebar')?.classList.contains('open'));
   }
   const conversation = page.locator('.pa-conversation');
-  await conversation.getByRole('button', { name: '偏好设置', exact: true }).click();
-  await conversation.getByRole('button', { name: '原管家与计划', exact: true }).click();
+  await openPaSettings(conversation);
+  await conversation.getByRole('button', { name: '周期计划与简报', exact: true }).click();
   await page.waitForFunction(pageLanded, SUPERAGENT_PAGE, { timeout: 15000 });
   return { path: onScreen ? 'sidebar' : directDone ? 'bottom-nav' : 'drawer', via };
 }

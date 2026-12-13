@@ -1,0 +1,210 @@
+// Real signed-in application, disposable SQLite, no remote executors or mail.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromePath, loadChromium, signInContext, startOfflineApp } from './offline-app.mjs';
+import { openPaTool, openPaSettings } from './pa-controls.mjs';
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const distDir = resolve(process.argv[2] || 'dist');
+const out = resolve(process.argv[3] || 'out/pa-planning');
+await mkdir(out, { recursive: true });
+const results = [];
+const browser = await (await loadChromium()).launch({ executablePath: chromePath });
+async function check(width, height, theme) {
+  const app = await startOfflineApp({ repoRoot, distDir, tag: 'plan' });
+  const context = await browser.newContext({
+    viewport: { width, height },
+    hasTouch: width < 700,
+    isMobile: width < 700,
+    reducedMotion: 'reduce',
+  });
+  await signInContext(context, { ...app, theme });
+  const page = await context.newPage();
+  page.setDefaultTimeout(7500);
+  const errors = [],
+    writes = [],
+    reads = [];
+  const api = async (path, body) => {
+    const r = await fetch(app.server + '/api/' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { Authorization: 'Bearer ' + app.owner.token, 'Content-Type': 'application/json' },
+      body: body && JSON.stringify(body),
+    });
+    const v = await r.json();
+    assert.ok(r.ok, path + ' ' + r.status);
+    return v;
+  };
+  const rows = async () => (await api('superagent/agenda')).items;
+  const add = (title) =>
+    api('superagent/agenda', {
+      id: randomUUID(),
+      title,
+      kind: 'todo',
+      time: null,
+      date: null,
+      notes: '',
+    });
+  const pa = page.locator('.pa-conversation');
+  const panel = pa.locator('.pa-plan');
+  const editor = pa.locator('.pa-composer textarea');
+  const button = (name, scope = pa) =>
+    scope.getByRole('button', { name, exact: typeof name === 'string' });
+  const send = async (msg) => {
+    await editor.fill(msg);
+    await button('发送消息').click();
+  };
+  const confirm = button(/^全部加入日程/, panel);
+  const shot = async (name) => {
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: join(out, width + '-' + name + '.png') });
+    assert.ok(
+      await pa.evaluate((el) =>
+        [
+          el,
+          document.documentElement,
+          ...el.querySelectorAll('.pa-stream,.pa-plan,dialog[open]'),
+        ].every((v) => v.scrollWidth <= v.clientWidth + 1),
+      ),
+      name + ' no overflow',
+    );
+  };
+  let lose = false;
+  try {
+    for (const title of [
+      '核对集合点变更 8 分钟',
+      '补齐路线图 12 分钟',
+      '标出沿途避雨点 10 分钟',
+      '查看实时公交 6 分钟',
+    ])
+      await add(title);
+    const before = await rows();
+    await context.route('**/*', async (route) => {
+      const req = route.request();
+      const { origin, pathname } = new URL(req.url());
+      if (origin !== app.server) {
+        errors.push('external');
+        return route.abort();
+      }
+      if (pathname.startsWith('/api/personal-agent/runs')) {
+        if (req.method() === 'GET') reads.push(pathname);
+        else {
+          writes.push({ pathname, ...req.postDataJSON() });
+          if (pathname.endsWith('/confirm') && lose) {
+            lose = false;
+            const actual = await route.fetch();
+            assert.equal(actual.status(), 200);
+            return route.fulfill({ status: 503, json: { error: '合成回执丢失' } });
+          }
+        }
+      } else if (
+        req.method() !== 'GET' &&
+        /^\/api\/(pi|assistant\/conversations|superagent\/tasks)/.test(pathname)
+      ) {
+        errors.push(pathname);
+        return route.abort();
+      }
+      return route.continue();
+    });
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(app.server);
+    await editor.waitFor();
+    await send('明天上午只有40分钟，帮我安排');
+    await confirm.waitFor();
+    const original = await panel.locator('.pa-plan-rows >button').count();
+    assert.ok(original >= 2);
+    assert.equal((await rows()).length, before.length);
+    await shot('plan');
+    await send('改成20分钟');
+    await panel.getByText('从 40 分钟调整到 20 分钟').waitFor();
+    assert.equal(writes[1].parentId, writes[0].id);
+    await shot('adjusted');
+    await add('临时加入的待办 5 分钟');
+    await confirm.click();
+    await panel.getByRole('alert').waitFor();
+    assert.equal((await rows()).length, before.length + 1);
+    await shot('conflict');
+    await button('重新读取', panel).click();
+    await button('重新规划', panel).click();
+    await confirm.waitFor();
+    assert.equal((await rows()).length, before.length + 1);
+    const count = await panel.locator('.pa-plan-rows >button').count();
+    assert.ok(count >= 2, 'multi slot');
+    assert.equal(await confirm.innerText(), '全部加入日程 · ' + count + ' 项');
+    lose = true;
+    await confirm.click();
+    await panel.getByText(/加入结果待核对/).waitFor();
+    await button('重新读取', panel).click();
+    await panel.getByText('已加入日程 · ' + count + ' 项').waitFor();
+    assert.equal(await confirm.count(), 0);
+    assert.equal((await rows()).length, before.length + 1 + count);
+    assert.deepEqual(
+      writes.filter((r) => r.pathname.endsWith('/confirm')).map((r) => r.count),
+      [writes[2].count, count],
+    );
+    assert.equal(writes[4].revision > 0, true);
+    await shot('receipt');
+    await button('打开对话资料').click();
+    const drawer = pa.getByRole('dialog', { name: '对话资料' });
+    await drawer.locator('summary').filter({ hasText: '日程' }).click();
+    await drawer.getByText('本轮已加入').waitFor();
+    assert.equal(
+      await drawer.locator('.pa-resource-target').filter({ hasText: '专注 ·' }).count(),
+      count,
+    );
+    await shot('drawer');
+    await page.keyboard.press('Escape');
+    await page.reload();
+    await panel.getByText('已加入日程 · ' + count + ' 项').waitFor();
+    await button('收起方案').click();
+    await pa.getByRole('button', { name: '星屿，查看活动' }).click();
+    await pa.locator('.pa-plan-history summary').click();
+    await pa.locator('.pa-plan-history button').filter({ hasText: '已加入日程' }).first().click();
+    await panel.getByText('已加入日程 · ' + count + ' 项').waitFor();
+    assert.equal(writes.length, 5);
+    await openPaSettings(pa);
+    await pa.getByRole('combobox', { name: '发送方式' }).selectOption('planning');
+    await page.keyboard.press('Escape');
+    await send('明天傍晚的准备清单');
+    await panel.getByText('明天傍晚的准备清单').waitFor();
+    await button('放弃方案').click();
+    await panel.getByText(/已停止，没有添加日程/).waitFor();
+    assert.equal((await rows()).length, before.length + 1 + count);
+    assert.deepEqual(errors, []);
+    results.push({
+      width,
+      height,
+      theme,
+      original,
+      count,
+      reads: reads.length,
+      writes: writes.map((r) => r.pathname),
+      errors,
+    });
+    console.log('PASS', width, original, count);
+  } catch (e) {
+    console.log(
+      (await pa.innerText().catch(() => '')).slice(-440),
+      writes.map((r) => r.pathname),
+      errors,
+    );
+    await page.screenshot({ path: join(out, width + '-failure.png') });
+    throw e;
+  } finally {
+    await context.close();
+    await app.close();
+  }
+}
+try {
+  for (const arr of [
+    [390, 844, 'light'],
+    [320, 640, 'dark'],
+    [1024, 640, 'light'],
+    [1360, 850, 'dark'],
+  ])
+    await check(...arr);
+} finally {
+  await browser.close();
+  await writeFile(join(out, 'results.json'), JSON.stringify(results, null, 2));
+}

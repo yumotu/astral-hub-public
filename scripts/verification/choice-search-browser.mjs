@@ -1,4 +1,5 @@
 // Actual PA tree and signed-in workspace, disposable account and synthetic choices.
+import { openPaSettings, paProfile } from './pa-controls.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -61,8 +62,8 @@ async function run(width, height, theme, reduce) {
   }));
   const root = page.locator('.pa-conversation');
   const button = (name, scope = root) => scope.getByRole('button', { name, exact: true });
-  const trigger = button('偏好设置'),
-    panel = root.locator('.pa-pref-panel');
+  const trigger = paProfile(root),
+    panel = root.getByRole('dialog',{name:'设置',exact:true});
   const finder = panel.locator('dialog.choice-search[open]');
   const search = finder.getByRole('searchbox');
   const items = finder.locator('.choice-list button');
@@ -113,7 +114,7 @@ async function run(width, height, theme, reduce) {
         ),
       ].map(ratio);
       const r = el.getBoundingClientRect();
-      const trigger = document.querySelector('.pa-mode').getBoundingClientRect();
+      const trigger = document.querySelector('.pa-preference-settings summary').getBoundingClientRect();
       return {
         x: r.left,
         y: r.top,
@@ -190,18 +191,23 @@ async function run(width, height, theme, reduce) {
       document.addEventListener(
         'animationstart',
         (e) => {
-          if (e.target.matches('.pa-pref-panel,.choice-search'))
+          if (e.target.matches('.pa-panel,.choice-search'))
             window.effects.push(e.animationName);
         },
         true,
       );
     }, reduce);
     await input.fill('请保留这段未发文字');
-    await trigger.press('ArrowUp');
+    await trigger.press('Enter');
+    await button('设置').press('Enter');
+    const summary = panel.locator('summary');
+    await summary.press('Enter');
+    await focused(summary);
+    await page.keyboard.press('Tab');
     const p = await check('preferences', panel);
     assert.equal(p.gap, 0);
     await focused(select('发送方式'));
-    const lookup = button('查找持续对话');
+    const lookup = button('查找目标话题');
     await lookup.click();
     const bounds = await check('find', finder);
     if (phone) assert.equal(bounds.side, 'sheet');
@@ -246,13 +252,14 @@ async function run(width, height, theme, reduce) {
     await search.press('Enter');
     await finder.waitFor({ state: 'detached' });
     await focused(lookup);
-    assert.equal(await select('持续对话').inputValue(), rooms[1].id);
+    assert.equal(await select('目标话题').inputValue(), rooms[1].id);
     const selected = await check('selected', panel);
-    assert.ok(
-      selected.y >=
-        (await root.locator('.pa-header').evaluate((el) => el.getBoundingClientRect().bottom)),
-      'The long choice must leave the PA header visible',
-    );
+    const heading = await panel.locator('h2').boundingBox();
+    assert.ok(heading.y >= selected.y-1 && heading.y+heading.height<=height, 'Settings heading visible');
+    assert.ok(await lookup.evaluate(el => {
+      const r=el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    }),'The long choice must leave its lookup reachable');
     await lookup.click();
     await focused(search);
     await back();
@@ -260,12 +267,12 @@ async function run(width, height, theme, reduce) {
     await focused(lookup);
     await page.keyboard.press('Escape');
     await focused(trigger);
-    await trigger.click();
-    await select('持续对话').selectOption('');
-    await input.click();
+    await openPaSettings(root);
+    await select('目标话题').selectOption('');
+    await button('关闭详情', panel).click();
     await panel.waitFor({ state: 'detached' });
     assert.equal(await input.inputValue(), '请保留这段未发文字');
-    await trigger.click();
+    await openPaSettings(root);
     await select('发送方式').selectOption('delegate');
     await select('执行器').selectOption('Remote');
     await button('查找电脑项目').click();
@@ -286,7 +293,7 @@ async function run(width, height, theme, reduce) {
     if (reduce) assert.deepEqual(motion, []);
     else
       assert.ok(
-        motion.includes('pa-pref-open') && motion.includes(phone ? 'choice-rise' : 'ui-fade-in'),
+        motion.includes('pa-panel-reveal') && motion.includes(phone ? 'choice-rise' : 'ui-fade-in'),
       );
     assert.deepEqual(errors, []);
     assert.deepEqual(writes, []);

@@ -7,6 +7,7 @@ import type { FocusRadarSnapshot } from './FocusRadarPage';
 import type { DelegatedTask } from './SuperAgentCaretaker';
 import type { PaTimelineItem } from './PersonalAgentPage';
 import type { DemoBody } from './full-demo-runtime.ts';
+import { createDemoPlanning } from './full-demo-planning.mjs';
 import { createDemoCycles } from './full-demo-cycles.mjs';
 
 type Route = (path: string, method: string, body: DemoBody, url: URL) => Response | undefined;
@@ -143,7 +144,18 @@ export function createDemoPersonal(modules: Route) {
       sourceRef: { type, id }, action: { type: `open-${type}` } };
   }
 
+  const planning = createDemoPlanning(agendaItems, () => ({
+    task: [...tasks.values()].filter(t => t.status === 'waiting_user')
+      .map(t => project('task', t.id, t.title, t.attention || '待你核对', t.updatedAt ?? startedAt, true)),
+    briefing: briefings.map(b => project('briefing', b.id, '项目简报', b.report, b.startedAt)),
+    memory: memories.map(m => project('memory', m.id, m.key, '回顾已保存印象', m.updatedAt)),
+    cycle: cycles.synchronize().map((r: typeof dataset.runs[number]) =>
+      project('cycle', r.id, r.title, r.summary || '回顾周期记录', r.scheduledAt)),
+  }));
+
   return (path: string, method: string, body: DemoBody, url: URL): Response | Promise<Response> | undefined => {
+    if (path === '/api/personal-agent/runs' || path.startsWith('/api/personal-agent/runs/'))
+      return planning(path, method, body);
     if (method === 'GET' && /^\/api\/personal-agent\/(home|timeline)$/.test(path)) {
       return (async () => {
         const asOf = now();

@@ -1,69 +1,65 @@
-.pa-dock:has(.pa-pref-panel) > .pa-ideas[aria-label='快捷句'] {
-  visibility: hidden;
+.pa-defaults {
+  min-width: 0;
+  margin-block: 8px;
 }
-.pa-conversation .pa-pref-panel {
-  width: min(368px, calc(100% - 20px));
-  right: auto;
-  left: 10px;
-  bottom: calc(100% + 8px);
-  padding: 14px 14px 8px;
-  gap: 10px;
+.pa-defaults > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  list-style: none;
+  cursor: pointer;
+  min-height: 44px;
+  font-weight: 550;
+}
+.pa-defaults > summary::-webkit-details-marker {
+  display: none;
+}
+.pa-defaults[open] > summary svg {
+  transform: rotate(180deg);
+}
+.pa-pref-content {
+  display: grid;
   grid-template-columns: minmax(0, 1fr);
-  overscroll-behavior: contain;
-  scroll-padding-block: 12px;
-  scrollbar-width: thin;
-  background: var(--surface-content);
+  gap: 14px;
+  padding: 10px 0;
+  min-width: 0;
 }
-.pa-pref-panel .choice-field {
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px;
+.pa-pref-content .choice-field {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
 }
-.pa-pref-panel .choice-field > label {
+.pa-pref-content .choice-field > label {
   display: block;
-  white-space: nowrap;
 }
-.pa-pref-panel .choice-field > small {
-  grid-column: 2;
+.pa-pref-content small {
+  line-height: 1.55;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 .pa-pref-links {
   display: flex;
-  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 4px;
-  border-top: 1px solid var(--border);
-  padding-top: 4px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
-.pa-pref-links > button {
-  min-height: 40px;
+.pa-pref-links button {
   padding: 6px 8px;
   border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-  color: var(--choice-label);
+  min-height: 44px;
+  color: var(--accent);
 }
-.pa-pref-links > button:hover {
-  color: var(--text);
+.pa-pref-links button:hover {
   background: var(--surface-group);
 }
-@media (max-width: 768px) {
-  .pa-pref-links > button {
-    min-height: 44px;
-  }
+.pa-defaults .pa-pref-links button {
+  color: color-mix(in srgb, var(--accent) 72%, var(--text));
+  font-weight: 520;
 }
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-motion='reduced']) .pa-pref-panel {
-    animation: pa-pref-open var(--dur-fast) var(--ease-out-expo);
-  }
-  :root:not([data-motion='reduced']) .pa-write .pa-mode svg:last-child {
-    transition: transform var(--dur-fast) var(--ease-standard);
-  }
+.pa-defaults .choice-search-trigger {
+  border: 1px solid var(--border);
+  background: var(--surface-content);
+  color: var(--text);
 }
-@keyframes pa-pref-open {
-  from {
-    opacity: 0.68;
-    transform: translateY(5px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+.pa-defaults .pa-pref-content small {
+  color: color-mix(in srgb, var(--text-secondary) 75%, var(--text));
 }

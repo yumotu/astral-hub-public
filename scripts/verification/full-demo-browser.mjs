@@ -1,3 +1,4 @@
+import { openPaTool } from './pa-controls.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -186,6 +187,7 @@ async function walk(page, result, mobile) {
   await visible(pa.locator('.pa-stream'));
   result.noticeBriefing = true;
   result.stage = 'PA';
+  await openPaTool(pa,'今日简报');
   const hub = pa.locator('.pa-stream [aria-label="今日简报"]');
   await button(hub, '展开今日简报').click();
   await visible(hub.getByText('项目周报等待确认', { exact: true }));
@@ -240,7 +242,16 @@ async function walk(page, result, mobile) {
   await visible(pa.locator('.pa-stream').getByText(/如果需要深入比较/));
   await screenshot(page, result, 'personal-agent');
 
-  await button(pa, /^日程$/).click();
+  await button(pa, '打开对话资料').click();
+  const materials = pa.getByRole('dialog', {name:'对话资料'});
+  await materials.locator('summary').filter({hasText:'对话纪要'}).click();
+  await button(materials, /记为重点备忘 确认对话优先模式/).click();
+  await materials.locator('summary').filter({hasText:'对话纪要'}).click();
+  await materials.locator('summary').filter({hasText:'重点备忘'}).click();
+  await visible(button(materials, /移出重点备忘 确认对话优先模式/));
+  await page.screenshot({path:resolve(output,result.device+'-pinned.png')});
+  await page.keyboard.press('Escape');
+  await openPaTool(pa, '日程');
   const agenda = page.getByRole('dialog', { name: '日程与待办' });
   await button(agenda, /^待办$/).click();
   await button(agenda, '编辑 核对项目材料').click();
@@ -274,7 +285,7 @@ async function walk(page, result, mobile) {
   await button(editor, /^取消$/).click();
   await page.keyboard.press('Escape');
   await agenda.waitFor({ state: 'hidden' });
-  await button(pa, /^回忆$/).click();
+  await openPaTool(pa,'回忆');
   const recall = page.getByRole('dialog', { name: '回忆', exact: true });
   await visible(recall.getByText('项目回顾偏好', { exact: true }));
   await page.keyboard.press('Escape');
@@ -615,6 +626,7 @@ async function walk(page, result, mobile) {
     button(page, '演示模式 · 重置仿真数据').click(),
   ]);
   await visible(pa.locator('.pa-stream'));
+  await openPaTool(pa, '今日简报');
   await button(pa, '打开原记录：整理演示项目文档').click();
   await button(current, '停止任务').click();
   await visible(current.getByText('已停止', { exact: true }));
@@ -632,7 +644,7 @@ async function walk(page, result, mobile) {
       if (response.status !== 201) throw new Error('Could not prepare demo timeline');
     }
   });
-  await button(pa, /^回忆$/).click();
+  await openPaTool(pa,'回忆');
   await button(recall, /^记忆$/).click();
   const rows = recall.locator('.pa-timeline li');
   await rows.nth(19).waitFor();

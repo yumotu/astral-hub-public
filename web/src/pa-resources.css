@@ -1,0 +1,141 @@
+.pa-page .pa-sheet.pa-resources-panel {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  height: var(--app-viewport-height, 100dvh);
+  max-height: var(--app-viewport-height, 100dvh);
+  width: min(448px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  padding: env(safe-area-inset-top) 18px max(24px, env(safe-area-inset-bottom));
+  border-radius: var(--radius-panel) 0 0 var(--radius-panel);
+}
+.pa-resources-panel.pa-sheet > .pa-source-header {
+  padding-inline: 2px 0;
+}
+.pa-resources {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.pa-resources p,
+.pa-resources small {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin: 6px 0;
+  line-height: 1.6;
+}
+.pa-resources details {
+  min-width: 0;
+  border-radius: var(--radius-card);
+  padding: 2px 12px;
+  background: var(--surface-group);
+}
+.pa-resources details[open] {
+  padding-bottom: 12px;
+}
+.pa-resources summary {
+  cursor: pointer;
+  display: flex;
+  min-height: 53px;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 560;
+  list-style: none;
+}
+.pa-resources summary::-webkit-details-marker {
+  display: none;
+}
+.pa-resources summary svg {
+  stroke-width: 1.75;
+  width: 19px;
+  height: 19px;
+  color: var(--text-secondary);
+}
+.pa-resources summary svg:last-child {
+  margin-left: auto;
+}
+.pa-resources details[open] > summary svg:last-child {
+  transform: rotate(90deg);
+}
+.pa-minute,
+.pa-resource-target {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  width: 100%;
+  margin-top: 6px;
+}
+.pa-minute button,
+.pa-resource-target {
+  min-width: 0;
+  text-align: left;
+  min-height: 44px;
+  border-radius: var(--radius-sm);
+  padding: 7px;
+}
+.pa-minute button:last-child {
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+}
+.pa-minute button[aria-pressed='true'],
+.pa-resources .pa-resource-link {
+  color: var(--accent);
+}
+.pa-minute button:hover,
+.pa-resource-target:hover {
+  background: var(--surface-state);
+}
+.pa-minute :is(strong, span),
+.pa-resource-target span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.pa-minute strong {
+  font-weight: 550;
+}
+.pa-minute span {
+  color: var(--text-secondary);
+  margin-top: 4px;
+}
+.pa-resource-target small {
+  display: block;
+  margin: 0;
+}
+.pa-resource-target svg {
+  justify-self: center;
+}
+.pa-resources h4 {
+  font-size: 14px;
+  margin: 12px 0 0;
+}
+.pa-resources .pa-resource-link {
+  min-height: 44px;
+  text-align: left;
+  padding: 4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .pa-page .pa-sheet.pa-resources-panel[open] {
+    animation: pa-resources-in 210ms var(--ease-out-expo);
+  }
+  :root:not([data-motion='reduced']) .pa-resources summary svg:last-child {
+    transition: transform 145ms ease-out;
+  }
+}
+@keyframes pa-resources-in {
+  from {
+    transform: translateX(36px);
+    opacity: 0.4;
+  }
+}

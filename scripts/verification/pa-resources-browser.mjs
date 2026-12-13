@@ -1,0 +1,282 @@
+// Local signed-in shell, synthetic progress and transcripts. No model, mailbox or external services.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromePath, loadChromium, signInContext, startOfflineApp } from './offline-app.mjs';
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const output = resolve(process.argv[3] || join(tmpdir(), 'astral-pa-agentcore'));
+await mkdir(output, { recursive: true });
+const app = await startOfflineApp({
+  repoRoot,
+  distDir: resolve(process.argv[2] || 'dist'),
+  tag: 'pa-core',
+});
+const results = [];
+let browser;
+
+async function verify(width, height, theme) {
+  const phone = width < 700;
+  const context = await browser.newContext({
+    viewport: { width, height },
+    isMobile: phone,
+    hasTouch: phone,
+    reducedMotion: 'reduce',
+  });
+  await signInContext(context, { ...app, theme });
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  const now = new Date().toISOString();
+  const conversationId = randomUUID();
+  const active = {
+    nativeId: conversationId,
+    origin: 'server',
+    runtime: { backend: 'pi', projectId: null },
+  };
+  const choice = {
+    id: '11111111-1111-4111-a111-abcd12345678',
+    title: '城市与自然的观察笔记',
+    active,
+    segments: [active],
+    updatedAt: now,
+  };
+  const turns = Array.from({ length: 50 }, (_, i) => ({
+    id: randomUUID(),
+    seq: i + 2,
+    input: '第 ' + (i + 1) + ' 次观察',
+    output: '观察记录已经放在这里。',
+    createdAt: now,
+  }));
+  Object.assign(turns.at(-1), {
+    input: '周日清晨适合去哪里观察鸟类？',
+    output: '沿河岸向东走，日出前后可以看到白鹭觅食。\n记得带上望远镜和记录本。',
+  });
+  const file = { id: randomUUID(), name: '观测记录.md', bytes: 18, source: 'server' };
+  turns[1].attachments = [file];
+  turns[2].artifacts = [file];
+  turns[3].output = '前情回顾。下一步是画出河岸路线图。细节仍要实测。';
+  const other = {
+    ...choice,
+    id: randomUUID(),
+    title: '新话题',
+    active: { ...active, nativeId: randomUUID() },
+  };
+  const errors = [],
+    writes = [];
+  let calendar = 0,
+    older = 0,
+    emptyReads = 0;
+  const oldest = {
+    id: randomUUID(),
+    seq: 1,
+    input: '最早的一次观察',
+    output: '建议用 v1.2.3。',
+    createdAt: now,
+  };
+  const root = page.locator('.pa-conversation');
+  const button = (name, container = root) => container.getByRole('button', { name, exact: true });
+  const trigger = button('星屿，查看活动');
+  const drawer = root.getByRole('dialog', { name: '对话资料' });
+  const summary = (name) => drawer.locator('summary').filter({ hasText: name });
+  const open = async (name = '对话资料') => {
+    await trigger.click();
+    await button(name, root.getByRole('dialog', { name: '活动' })).click();
+  };
+  const shot = async (name) => {
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: join(output, width + '-' + name + '.png') });
+    assert.ok(
+      await page.evaluate(
+        () =>
+          document.body.scrollWidth <= innerWidth + 1 &&
+          [...document.querySelectorAll('dialog[open],.pa-header,.pa-composer')].every(
+            (el) => el.scrollWidth <= el.clientWidth + 1,
+          ),
+      ),
+      name + ' no overflow',
+    );
+  };
+  const cdp = await context.newCDPSession(page);
+  async function swipe(x, y, dx, dy = 0) {
+    const event = (type, i) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints:
+          i === null
+            ? []
+            : [{ x: Math.round(x + (dx * i) / 6), y: Math.round(y + (dy * i) / 6), id: 3 }],
+      });
+    await event('touchStart', 0);
+    for (let i = 1; i <= 6; i++) await event('touchMove', i);
+    await event('touchEnd', null);
+    await page.waitForTimeout(120);
+  }
+  const home = async () => {
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached' });
+  };
+  page.on('pageerror', (e) => errors.push(e.message));
+  await context.route('**/*', async (route) => {
+    const req = route.request();
+    const { origin, pathname: path } = new URL(req.url());
+    if (origin !== app.server) {
+      errors.push('external');
+      return route.abort();
+    }
+    const json = (json, status = 200) => route.fulfill({ json, status });
+    if (path === '/api/assistant/conversations') return json({ conversations: [choice, other] });
+    if (path === '/api/pi/conversations/' + other.active.nativeId) {
+      if (++emptyReads === 1) return json({ error: '读取失败' }, 503);
+      return json({ turns: [] });
+    }
+    if (
+      path === '/api/pi/conversations/' + conversationId &&
+      new URL(req.url()).searchParams.has('before')
+    ) {
+      if (new URL(req.url()).searchParams.get('before') !== '2') errors.push('wrong cursor');
+      if (++older === 1) return json({ error: '读取失败' }, 503);
+      return json({ turns: [oldest] });
+    }
+    if (path === '/api/pi/conversations/' + conversationId) return json({ turns });
+    if (path.startsWith('/api/pi/conversations/' + conversationId + '/files/'))
+      return route.fulfill({ body: '本地附件试读', contentType: 'text/plain' });
+    if (path === '/api/superagent/agenda') {
+      if (++calendar === 1) return json({ error: '模拟离线' }, 503);
+      return json({
+        items: [
+          { id: randomUUID(), title: '河岸采风', date: '2099-06-01', time: '14:00', done: false },
+        ],
+      });
+    }
+    if (req.method() !== 'GET' && /^\/api\/(pi|superagent|personal-agent)\//.test(path)) {
+      writes.push(path);
+      return json({}, 409);
+    }
+    return route.continue();
+  });
+  try {
+    await page.goto(app.server);
+    await trigger.waitFor();
+    assert.equal(await root.locator('.pa-mode,.pa-preferences,.pa-quick').count(), 0);
+    await open('切换会话');
+    await root.getByRole('button', { name: /城市与自然/ }).click();
+    await root.getByText(turns.at(-1).input).waitFor();
+    await shot('home');
+    const stream = root.locator('.pa-stream');
+    const rect = await stream.boundingBox();
+    const y = Math.round(rect.y + rect.height * 0.49);
+    if (phone) {
+      await swipe(width - 4, y, -150);
+      await swipe(width - 62, y, -25);
+      await swipe(width - 62, y, -70, 119);
+      assert.equal(await drawer.count(), 0);
+      await swipe(width - 65, y, -158);
+    } else await button('打开对话资料').click();
+    await drawer.waitFor();
+    await summary('对话纪要').waitFor();
+    await shot('drawer');
+    assert.equal(calendar, 0);
+    assert.match(await summary('文件').innerText(), /1/);
+    await summary('文件').click();
+    await button('预览 观测记录.md', drawer).click();
+    const preview = drawer.getByRole('dialog', { name: '观测记录.md' });
+    await preview.getByText('本地附件试读').waitFor();
+    await shot('preview');
+    await page.keyboard.press('Escape');
+    await preview.waitFor({ state: 'detached' });
+    assert.ok(await drawer.isVisible());
+    await summary('文件').click();
+    await summary('日程').click();
+    await drawer.getByText('日程暂时无法读取。', { exact: false }).waitFor();
+    await button('重试', drawer).click();
+    await drawer.getByText('河岸采风').waitFor();
+    await shot('agenda');
+    await summary('日程').click();
+    await summary('对话纪要').click();
+    await button('记为重点备忘 第 4 次观察', drawer).click();
+    await drawer.getByText('下一步是画出河岸路线图。').first().waitFor();
+    await summary('对话纪要').click();
+    await summary('重点备忘').click();
+    await button('移出重点备忘 第 4 次观察', drawer).waitFor();
+    await shot('pinned');
+    await button('加载更早的资料', drawer).click();
+    await button('重新读取资料', drawer).waitFor();
+    await button('移出重点备忘 第 4 次观察', drawer).waitFor();
+    await button('重新读取资料', drawer).click();
+    await drawer.getByText('建议用 v1.2.3。').waitFor({ state: 'attached' });
+    assert.equal(older, 2);
+    assert.match(await summary('对话纪要').innerText(), /51/);
+    await drawer.locator('h2').scrollIntoViewIfNeeded();
+    if (phone) {
+      const r = await drawer.locator('h2').boundingBox();
+      await swipe(r.x + 12, r.y + 8, 150);
+      await drawer.waitFor({ state: 'detached' });
+    } else await home();
+    await open();
+    await summary('重点备忘').click();
+    await button('定位原文 第 4 次观察', drawer).click();
+    await drawer.waitFor({ state: 'detached' });
+    await page.waitForFunction((id) => {
+      const el = document.querySelector('[data-turn="' + id + '"]');
+      if (!el) return false;
+      const { top, bottom } = el.getBoundingClientRect();
+      return bottom > 60 && top < innerHeight - 75;
+    }, turns[3].id);
+    await open('切换会话');
+    await root.getByRole('button', { name: /新话题/ }).click();
+    await open();
+    await button('重新读取资料', drawer).click();
+    await summary('对话纪要').click();
+    await drawer.getByText('还没有可整理的对话。').waitFor();
+    assert.equal(emptyReads, 2);
+    await summary('对话纪要').click();
+    await summary('重点备忘').click();
+    await drawer.getByText(/在对话纪要里点书签/).waitFor();
+    assert.equal(await drawer.getByText(/第 4 次观察/).count(), 0);
+    await home();
+    await open('设置');
+    const settings = root.getByRole('dialog', { name: '设置' });
+    await settings.locator('summary').filter({ hasText: '星屿发送偏好' }).waitFor();
+    assert.equal(await settings.locator('details[open]').count(), 0);
+    await settings.locator('summary').filter({ hasText: '星屿发送偏好' }).click();
+    await settings.getByRole('group', { name: '发送偏好' }).waitFor();
+    await shot('settings');
+    assert.deepEqual(writes, []);
+    assert.deepEqual(errors, []);
+    results.push({
+      width,
+      height,
+      theme,
+      method: phone ? 'touch' : 'button',
+      calendar,
+      older,
+      emptyReads,
+      writes,
+      errors,
+    });
+    console.log('PASS', width);
+  } catch (error) {
+    await page.screenshot({ path: join(output, width + '-failure.png') }).catch(() => {});
+    throw error;
+  } finally {
+    await context.close();
+  }
+}
+
+try {
+  browser = await (await loadChromium()).launch({ executablePath: chromePath });
+  for (const args of [
+    [320, 640, 'dark'],
+    [390, 844, 'light'],
+    [1024, 640, 'dark'],
+    [1360, 850, 'light'],
+  ])
+    await verify(...args);
+} finally {
+  await browser?.close();
+  await app.close();
+  await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2));
+}

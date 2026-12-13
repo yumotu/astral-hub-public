@@ -1,4 +1,4 @@
-import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { lazyPage } from './shell/lazy-page';
 import {
   ArrowRight,
@@ -25,6 +25,8 @@ import './personal-agent.css';
 
 export type PersonalAgentPageProps = {
   demo?: boolean;
+  shellActions?: ReactNode;
+  onOpenConnection?: () => void;
   scope?: string;
   unsentDrafts?: PaDrafts;
   initialMemoryId?: string;

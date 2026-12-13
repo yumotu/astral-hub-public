@@ -36,24 +36,6 @@
 .pa-write svg {
   stroke-width: 1.75;
 }
-.pa-write .pa-compose-row .pa-voice {
-  margin-inline-start: auto;
-}
-.pa-write .pa-compose-row .pa-mode {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-inline: 9px;
-  width: auto;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.pa-write .pa-compose-row .pa-mode[aria-expanded='true'] svg:last-child {
-  transform: rotate(180deg);
-}
 .pa-write
   .pa-compose-row
   button:not(.pa-send):is(:enabled:hover, [aria-expanded='true'], [aria-pressed='true']) {
@@ -106,10 +88,6 @@
   .pa-write .pa-compose-row {
     gap: 2px;
   }
-  .pa-write .pa-compose-row .pa-mode {
-    gap: 4px;
-    padding-inline: 6px;
-  }
 }
 /* Leave room for a single-line draft above a software keyboard. */
 @media (max-height: 500px) {
@@ -126,5 +104,52 @@
   }
   .pa-conversation .pa-dock:focus-within .pa-ideas[aria-label='快捷句'] {
     display: none;
+  }
+}
+
+.pa-conversation .pa-dock .pa-write {
+  padding: 4px 6px;
+  border-radius: var(--radius-panel);
+}
+.pa-conversation .pa-write .pa-compose-row {
+  display: flex;
+  align-items: end;
+  gap: 4px;
+}
+.pa-conversation .pa-write .pa-compose-row textarea {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  min-height: 44px;
+  line-height: 24px;
+  padding: 10px 2px;
+  resize: none;
+}
+.pa-conversation .pa-write .pa-compose-row button {
+  flex: none;
+  min-height: 44px;
+  min-width: 44px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  margin-inline: 0;
+}
+.pa-conversation .pa-write .pa-compose-row .pa-voice[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--surface-state);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .pa-write :is(.pa-voice, .pa-send) svg {
+    animation: pa-send-symbol 140ms ease-out;
+  }
+}
+@keyframes pa-send-symbol {
+  from {
+    opacity: 0.3;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }

@@ -1,5 +1,6 @@
 // Entry routing in a real browser: launch links, notification entries and forged ids.
 // Isolated HTTP/SQLite with synthetic accounts. Native entries use a simulated Capacitor bridge.
+import { openPaTool, openPaSettings } from './pa-controls.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -179,7 +180,7 @@ try {
         page.evaluate(
           (userId) => ({
             // The assistant pages have no top bar; every other page names itself in the crumb.
-            at: document.querySelector('.topbar .crumb b')?.textContent || 'assistant',
+            at: document.querySelector('.topbar .crumb b, .pa-header .pa-identity strong')?.textContent || 'assistant',
             last: Object.entries(localStorage).find(
               ([key]) => key.startsWith('astral.pi.last:') && key.endsWith(':' + userId),
             )?.[1],
@@ -326,7 +327,7 @@ try {
   await page.waitForTimeout(900);
   const opened = await page.evaluate(
     (id) => ({
-      at: document.querySelector('.topbar .crumb b')?.textContent || 'assistant',
+      at: document.querySelector('.topbar .crumb b, .pa-header .pa-identity strong')?.textContent || 'assistant',
       stored: [...Object.values(localStorage)].includes(id),
     }),
     conversation,
@@ -409,6 +410,7 @@ try {
   await sendNative({ url: 'astralhub://page?page=superagent' });
   await nativePage.locator('.pa-page').waitFor();
   const paCard = (title) => nativePage.getByRole('button', { name: '打开原记录：' + title, exact: true });
+  await openPaTool(nativePage.locator('.pa-conversation'), '今日简报');
   await paCard(ownerAgenda).waitFor();
   assert.equal(await paCard(otherAgenda).count(), 0);
   const ownHome = await req('/personal-agent/home', owner.token);
@@ -416,12 +418,12 @@ try {
   assert.equal(agendaCard?.sourceRef.type, 'agenda');
   assert.equal(agendaCard?.action.type, 'open-agenda');
   const recall = nativePage.getByRole('dialog', { name: '回忆' });
-  await nativePage.getByRole('button', { name: '回忆', exact: true }).click();
+  await openPaTool(nativePage.locator('.pa-conversation'),'回忆');
   await recall.getByRole('button', { name: '打开原记录：' + ownerAgenda, exact: true }).waitFor();
   assert.equal(await recall.getByRole('button', { name: '打开原记录：' + otherAgenda, exact: true }).count(), 0);
   await nativePage.keyboard.press('Escape');
   await recall.waitFor({ state: 'hidden' });
-  await nativePage.getByRole('button', { name: '偏好设置' }).click();
+  await openPaSettings(nativePage.locator('.pa-conversation'));
   await nativePage.getByRole('combobox', { name: '发送方式' }).selectOption('delegate');
   await nativePage.keyboard.press('Escape');
 
@@ -482,12 +484,13 @@ try {
   await nativePage.locator('.pa-page').waitFor();
   releaseNotice.resolve();
   await finishedNotice.promise;
+  await openPaTool(nativePage.locator('.pa-conversation'), '今日简报');
   await paCard(otherAgenda).waitFor();
   assert.equal(await paCard(ownerAgenda).count(), 0);
   assert.equal(await nativePage.getByRole('dialog', { name: '简报', exact: true }).count(), 0);
   assert.equal(await nativePage.locator('nav[aria-label="主导航"] .unread-count').count(), 0);
   assert.equal(await nativePage.getByText(delegatedInput, { exact: true }).count(), 0);
-  await nativePage.getByRole('button', { name: '回忆', exact: true }).click();
+  await openPaTool(nativePage.locator('.pa-conversation'),'回忆');
   await recall.getByRole('button', { name: '打开原记录：' + otherAgenda, exact: true }).waitFor();
   assert.equal(await recall.getByRole('button', { name: '打开原记录：' + ownerAgenda, exact: true }).count(), 0);
   nativeChecks.push('live-pa-home-and-timeline-isolated-after-switch');

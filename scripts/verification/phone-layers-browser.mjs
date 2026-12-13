@@ -6,6 +6,7 @@
 //          ASTRAL_LAYERS_MATRIX=375x812:light,320x568:light 可只跑部分组合（默认 375 浅色、320 浅色、375 深色、600 浅色）。
 // 退出码：0 全部检查通过；1 有检查未通过、页面脚本异常或横向溢出；2 启动失败。
 // 不读取 .env、不访问外网，应用与静态服务只监听 127.0.0.1；凭据全部为随机合成值。
+import { openPaSettings } from './pa-controls.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -189,8 +190,8 @@ try {
     await section('个人助理：整段检查没能执行', async () => {
     await nav.getByRole('button', { name: /^星屿(?:，|$)/ }).click();
     const pa = page.locator('.pa-conversation');
-    await pa.getByRole('button', { name: '偏好设置', exact: true }).tap();
-    await pa.getByRole('button', { name: '原管家与计划', exact: true }).tap();
+    await openPaSettings(pa);
+    await pa.getByRole('button', { name: '周期计划与简报', exact: true }).tap();
     await page.locator('.superagent-caretaker.is-page').waitFor({ state: 'visible' });
     await trigger.waitFor({ state: 'attached' });
     const caretakerHeader = await hidden('.superagent-caretaker.is-page .superagent-chat-header');

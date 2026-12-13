@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { DialogHost } from './dialog-host';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Archive,
@@ -247,7 +248,8 @@ export function ConversationDialog({
   className?: string;
 }) {
   const content = useRef<HTMLElement>(null);
-  useBackLayer(true, close, 100);
+  const host = useContext(DialogHost);
+  useBackLayer(true, close, host ? 120 : 100);
   useEffect(() => {
     const origin = document.activeElement as HTMLElement | null;
     content.current?.querySelector<HTMLElement>('input,select,button')?.focus();
@@ -304,7 +306,7 @@ export function ConversationDialog({
         {children}
       </section>
     </div>,
-    document.body,
+    host?.current ?? document.body,
   );
 }
 

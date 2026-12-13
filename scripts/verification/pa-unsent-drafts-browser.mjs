@@ -1,4 +1,5 @@
 // node scripts/verification/pa-unsent-drafts-browser.mjs dist /tmp/pa-unsent
+import { openPaTool, openPaSettings } from './pa-controls.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -169,10 +170,9 @@ async function run(browser, width, height) {
   const button = (parent, name) => parent.getByRole('button', { name, exact: typeof name === 'string' });
   const input = root.getByRole('textbox', { name: '给 Personal Agent 写消息' });
   const send = button(root, '发送消息');
-  const menu = button(root, '偏好设置');
   const select = (name) => root.getByRole('combobox', { name });
   async function preferences(name, value) {
-    await menu.click();
+    await openPaSettings(root);
     await select(name).selectOption(value);
     await page.keyboard.press('Escape');
   }
@@ -202,7 +202,7 @@ async function run(browser, width, height) {
   };
   const shot = (stage) => page.screenshot({ path: join(output, stage + '-' + width + '.png') });
   async function inspectMemory(expected, edit) {
-    await button(root, '回忆').click();
+    await openPaTool(root, '回忆');
     const timeline = page.getByRole('dialog', { name: '回忆', exact: true });
     await button(timeline, '打开原记录：合成印象').click();
     const detail = page.getByRole('dialog', { name: '合成印象' });
@@ -225,7 +225,7 @@ async function run(browser, width, height) {
     await page.keyboard.press('Escape');
     await timeline.waitFor({ state: 'hidden' });
   }
-  const conversation = (index) => preferences('持续对话', index === null ? '' : conversations[index].id);
+  const conversation = (index) => preferences('目标话题', index === null ? '' : conversations[index].id);
   const mode = (value) => preferences('发送方式', value);
   const runtime = (value) => preferences('执行器', value);
   const computer = (index) => preferences('电脑项目', computers[index].deviceId + ':' + computers[index].projectId);
@@ -261,7 +261,7 @@ async function run(browser, width, height) {
     await input.fill('只委派给 DPH 的草稿');
     runtimes = ['Pi', 'Remote'];
     await refreshTargets();
-    await menu.click();
+    await openPaSettings(root);
     await shot('missing-runtime');
     assert.equal(await select('执行器').inputValue(), 'DPH', 'never fall through to the first runtime');
     assert.match(await select('执行器').locator('option:checked').innerText(), /不可用/);
@@ -299,15 +299,16 @@ async function run(browser, width, height) {
     await shot('restored');
     await input.fill('   \n ');
     await roundTrip('');
-    await button(root, '梳理今天的安排').click();
+    assert.equal(await root.locator('[aria-label="快捷句"]').count(), 0);
+    await input.fill('梳理今天的安排');
     await roundTrip('梳理今天的安排');
-    await input.fill('语音开始');
+    await input.fill('');
     await button(root, '语音输入').click();
     await page.waitForFunction(() => !!window.finishSpeech);
     await input.fill('键盘继续补充');
     await page.evaluate(() => window.finishSpeech());
     await roundTrip('键盘继续补充 语音补充');
-    checks.push('page return, whitespace, quick phrase, voice, no files or storage');
+    checks.push('page return, whitespace, manual phrase, voice, no files or storage');
 
     await input.fill('新对话草稿');
     await conversation(0);
@@ -332,9 +333,9 @@ async function run(browser, width, height) {
     await roundTrip('列表等待期间补充');
     await root.getByText(/原对话不可用/).waitFor();
     assert(await send.isDisabled());
-    await menu.click();
-    assert.equal(await select('持续对话').inputValue(), conversations[0].id);
-    assert.match(await select('持续对话').locator('option:checked').innerText(), /不可用/);
+    await openPaSettings(root);
+    assert.equal(await select('目标话题').inputValue(), conversations[0].id);
+    assert.match(await select('目标话题').locator('option:checked').innerText(), /不可用/);
     await page.keyboard.press('Escape');
     archived = false;
     await roundTrip('列表等待期间补充');
@@ -357,7 +358,7 @@ async function run(browser, width, height) {
     projects = computers.slice(1);
     await refreshTargets();
     await root.getByText(/原电脑项目不可用，/).waitFor();
-    await menu.click();
+    await openPaSettings(root);
     assert.equal(await select('电脑项目').inputValue(), computers[0].deviceId + ':' + computers[0].projectId);
     assert.match(await select('电脑项目').locator('option:checked').innerText(), /不可用/);
     assert(await send.isDisabled());

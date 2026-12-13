@@ -1,4 +1,5 @@
 // The timeline is synthetic. Memory detail is served by an isolated real account.
+import { openPaTool } from './pa-controls.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -137,10 +138,7 @@ async function verify(width) {
   };
   const pressEsc = async () => page.keyboard.press('Escape');
   const show = async () => {
-    await page
-      .locator('.pa-conversation')
-      .getByRole('button', { name: '回忆', exact: true })
-      .click();
+    await openPaTool(page.locator('.pa-conversation'),'回忆');
     await open(radar).waitFor();
   };
   const close = async () => {

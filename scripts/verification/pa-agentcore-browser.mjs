@@ -1,4 +1,5 @@
 // Local signed-in shell, synthetic progress and transcripts. No model, mailbox or external services.
+import { openPaTool, openPaSettings } from './pa-controls.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -90,7 +91,7 @@ async function verify(width, height, theme) {
     checks = [];
   const root = page.locator('.pa-conversation');
   const button = (name, container = root) => container.getByRole('button', { name, exact: true });
-  const trigger = button('查看活动');
+  const trigger = button('星屿，查看活动');
   const dialog = root.getByRole('dialog', { name: '活动' });
   const editor = root.getByRole('textbox', { name: '给 Personal Agent 写消息' });
   const shot = async (name) => {
@@ -107,11 +108,11 @@ async function verify(width, height, theme) {
           ),
         ),
         inside: [
-          ...node.querySelectorAll('.pa-header button, dialog[open] .pa-source-close'),
-        ].every((el) => {
+          ...node.querySelectorAll('.pa-header > button, .pa-header .notification-center > summary, .pa-header .notification-badge, .pa-header .topbar-actions > button, dialog[open] .pa-source-close'),
+        ].filter((el) => getComputedStyle(el).display !== 'none').every((el) => {
           const rect = el.getBoundingClientRect();
           return (
-            rect.width > 0 &&
+            rect.width > 0 && rect.top >= 0 &&
             rect.left >= 0 &&
             rect.right <= innerWidth + 1 &&
             rect.bottom <= innerHeight + 1
@@ -172,10 +173,8 @@ async function verify(width, height, theme) {
   try {
     await page.goto(app.server);
     await trigger.waitFor();
-    assert.ok(
-      (await page.locator('.global-theme-toggle:visible').count()) === 1,
-      'one usable shell theme action',
-    );
+    assert.equal(await page.locator('.global-theme-toggle:visible').count(), phone ? 0 : 1);
+    assert.ok(await button('打开对话资料').isVisible());
     await trigger.click();
     await dialog.getByText('委派进度暂时无法更新').waitFor();
     assert.equal(await dialog.getByText('暂无活动').count(), 0);
@@ -187,27 +186,20 @@ async function verify(width, height, theme) {
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
     assert.ok(await trigger.evaluate((el) => el === document.activeElement));
-    await button('偏好设置').click();
-    const options = root.locator('.pa-preferences');
-    await options.waitFor();
-    const menu = await options.boundingBox();
-    const form = await root.locator('.pa-composer').boundingBox();
-    assert.ok(
-      menu.y >= 0 &&
-        menu.x >= 0 &&
-        menu.x + menu.width <= width + 1 &&
-        menu.y + menu.height <= form.y,
-      'Preferences must stay above the composer',
-    );
+    await openPaSettings(root);
+    const menu = await root.getByRole('dialog', {name:'设置'}).boundingBox();
+    assert.ok(menu.y>=0 && menu.x>=0 && menu.x+menu.width<=width+1 && menu.y+menu.height<=height+1);
+    assert.equal(await root.getByRole('combobox',{name:'发送方式'}).inputValue(),'conversation');
+    assert.equal(await page.locator('.global-theme-toggle:visible').count(), 1);
     await shot('preferences');
-    await root.getByRole('combobox', { name: '持续对话' }).selectOption(choice.id);
+    await root.getByRole('combobox', { name: '目标话题' }).selectOption(choice.id);
     await page.keyboard.press('Escape');
     await root.getByText(turns.at(-1).input).waitFor();
     const last = root.locator('[data-turn="' + turns.at(-1).id + '"]');
     const stamp = last.locator('.pa-author time');
     assert.equal(await stamp.getAttribute('datetime'), now);
     assert.match(await stamp.getAttribute('aria-label'), /^提问时间/);
-    assert.equal(await button('偏好设置').innerText(), '持续对话');
+    assert.equal(await root.locator('.pa-composer select,.pa-mode').count(), 0);
     await shot('conversation');
     await editor.fill('观察记录草稿'.repeat(38) + '\n别漏掉河岸的声音');
     const layout = await root.locator('.pa-composer').evaluate((form) => {
@@ -218,7 +210,7 @@ async function verify(width, height, theme) {
         controls: [...form.querySelectorAll('button')].every((button) => {
           const rect = button.getBoundingClientRect();
           return (
-            rect.top >= bounds.bottom - 1 &&
+            (rect.right <= bounds.left + 1 || rect.left >= bounds.right - 1) &&
             rect.left >= 0 &&
             rect.right <= innerWidth + 1 &&
             rect.bottom <= innerHeight + 1 &&
@@ -232,10 +224,9 @@ async function verify(width, height, theme) {
     assert.deepEqual(layout, { readable: true, controls: true });
     await shot('writing');
     assert.equal(writes.length, 0);
-    const roomButton = button('切换会话');
     const rooms = root.getByRole('dialog', { name: '会话', exact: true });
     await editor.fill('不应出现在目录里的草稿正文');
-    await roomButton.click();
+    await openPaTool(root, '切换会话');
     const same = rooms.getByRole('button', { name: /城市与自然的观察笔记/ });
     await same.first().waitFor();
     assert.equal(await same.count(), 2);
@@ -263,7 +254,7 @@ async function verify(width, height, theme) {
     await rooms.waitFor({ state: 'detached' });
     assert.equal(await editor.inputValue(), '');
     await editor.fill('另一段草稿');
-    await roomButton.click();
+    await openPaTool(root, '切换会话');
     await same.first().click();
     await rooms.waitFor({ state: 'detached' });
     assert.equal(await editor.inputValue(), '不应出现在目录里的草稿正文');
@@ -271,7 +262,7 @@ async function verify(width, height, theme) {
     await root
       .locator('input[type=file]')
       .setInputFiles({ name: '合成附件.txt', mimeType: 'text/plain', buffer: Buffer.from('合成') });
-    await roomButton.click();
+    await openPaTool(root, '切换会话');
     await rooms.getByText('请先处理输入框中的附件，再切换会话。').waitFor();
     assert.ok(await same.last().isDisabled());
     await page.keyboard.press('Escape');
@@ -349,16 +340,16 @@ async function verify(width, height, theme) {
       'Status and reason require separate lines',
     );
     await shot('delivery-closed');
-    await roomButton.click();
+    await openPaTool(root, '切换会话');
     await rooms.getByText(/消息待处理/).waitFor();
     await rooms.getByRole('button', { name: /新建对话/ }).click();
     await rooms.waitFor({ state: 'detached' });
     assert.equal(await editor.inputValue(), '');
     await editor.fill('空白会话里的独立草稿');
-    await roomButton.click();
+    await openPaTool(root, '切换会话');
     await same.first().click();
     assert.equal(await editor.inputValue(), '新草稿不发送');
-    await roomButton.click();
+    await openPaTool(root, '切换会话');
     await rooms.getByRole('button', { name: /继续新对话草稿/ }).click();
     assert.equal(await editor.inputValue(), '空白会话里的独立草稿');
     assert.equal(writes.length, 1);

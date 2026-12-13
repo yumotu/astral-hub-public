@@ -1,0 +1,150 @@
+.pa-plan,
+.pa-plan-history {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.65;
+}
+.pa-plan {
+  width: min(100%, 38rem);
+  margin: 12px 0;
+  padding: 14px clamp(12px, 3vw, 22px);
+  border-radius: var(--radius-panel);
+  background: var(--surface-content);
+}
+.pa-plan header,
+.pa-plan summary,
+.pa-plan-history summary,
+.pa-plan footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.pa-plan header strong {
+  font-weight: 600;
+  font-size: 15px;
+}
+.pa-plan header button {
+  margin-inline-start: auto;
+}
+.pa-plan button,
+.pa-plan-history button {
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  text-align: left;
+  font-weight: 520;
+  background: var(--surface-group);
+  color: var(--text);
+}
+.pa-plan button:hover,
+.pa-plan-history button:hover {
+  background: var(--surface-state);
+}
+.pa-plan button:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+.pa-plan button svg,
+.pa-plan-history svg {
+  flex: none;
+  stroke-width: 1.75;
+}
+.pa-plan p,
+.pa-plan-history p,
+.pa-plan small,
+.pa-plan-history small {
+  margin: 4px 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  display: block;
+}
+.pa-plan p.pa-plan-goal {
+  font-size: 15px;
+  color: var(--text);
+}
+.pa-plan [role='status']:not(:empty) {
+  margin: 8px 0;
+  font-weight: 570;
+}
+.pa-plan summary,
+.pa-plan-history summary {
+  cursor: pointer;
+  list-style: none;
+  font-weight: 550;
+}
+.pa-plan summary::-webkit-details-marker,
+.pa-plan-history summary::-webkit-details-marker {
+  display: none;
+}
+.pa-plan summary svg:last-child,
+.pa-plan-history summary svg:last-child {
+  margin-inline-start: auto;
+}
+.pa-plan details[open] > summary svg,
+.pa-plan-history[open] > summary svg:last-child {
+  transform: rotate(180deg);
+}
+.pa-plan :is(footer, details) {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.pa-conversation .pa-plan .pa-plan-rows button,
+.pa-conversation .pa-plan-history > button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 16px;
+  gap: 12px;
+  width: 100%;
+  background: transparent;
+  padding: 10px 4px;
+  justify-content: start;
+  align-items: center;
+  border-block-end: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  border-radius: 0;
+}
+.pa-plan-history {
+  margin: 2px 18px 12px;
+}
+.pa-conversation .pa-plan-history > button {
+  grid-template-columns: minmax(0, 1fr) 16px;
+}
+.pa-plan .pa-plan-rows button:hover,
+.pa-plan-history > button:hover {
+  background: var(--surface-group);
+}
+.pa-plan .pa-plan-time {
+  font-variant-numeric: tabular-nums;
+}
+.pa-conversation .pa-plan button.pa-plan-confirm {
+  margin: 7px 0;
+  background: var(--accent);
+  color: var(--on-accent);
+  width: 100%;
+  font-weight: 600;
+}
+.pa-plan [role='alert'] {
+  color: var(--danger);
+}
+.pa-comparison {
+  padding: 10px 14px;
+  background: var(--surface-group);
+  border-radius: var(--radius-md);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .pa-plan-rows {
+    animation: pa-lineup 170ms var(--ease-out-expo);
+  }
+}
+@keyframes pa-lineup {
+  from {
+    opacity: 0.35;
+    transform: translateY(5px);
+  }
+}

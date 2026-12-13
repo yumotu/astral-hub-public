@@ -648,6 +648,7 @@ function Workspace({
   }
   const personalAgentProps = {
     unsentDrafts,
+    onOpenConnection: () => navigate('settings', 'connection'),
     initialMemoryId: recordTarget?.page === 'personal-agent' ? recordTarget.id : undefined,
     scope,
     settings,
@@ -1020,7 +1021,7 @@ function Workspace({
         <div
         className={`workspace ${isConversationPage ? 'assistant-workspace' : ''} ${page === 'mail' ? 'mail-workspace' : ''} ${page === 'workspace' ? 'mail-schedule-workspace' : ''} ${page === 'investment' ? 'investment-workspace' : ''} ${page === 'plugins' || page === 'mail' || page === 'workspace' || page === 'investment' || page === 'yushe' ? 'plugin-workspace' : ''} ${page === 'yushe' ? 'yushe-workspace' : ''}`}
         >
-          {page !== 'pi' && (
+          {page !== 'pi' && page !== 'personal-agent' && (
             <header className={`topbar${sectionTrigger ? ' has-section-trigger' : ''}`}>
               <div className="crumb">
                 <button
@@ -1166,7 +1167,7 @@ function Workspace({
                 </Suspense>
               ) : page === 'personal-agent' ? (
                 <Suspense fallback={<p role="status">正在打开 Personal Agent…</p>}>
-                  <PersonalAgentPage key={scope} {...personalAgentProps} />
+                  <PersonalAgentPage key={scope} {...personalAgentProps} shellActions={shellActions} />
                 </Suspense>
               ) : legacyCaretaker ? (
                 <SuperAgentCaretaker connected={!!status}

@@ -561,3 +561,24 @@ test('演示卡片改名和删除均检查操作起点的版本', async () => {
   assert.equal((await ask(url(next), 'DELETE')).status, 409);
   assert.equal((await ask(url(renamed), 'DELETE')).status, 200);
 });
+
+test('PA plans in the full demo use the shared calendar, reject stale batches and replay one receipt', async () => {
+  const ask = session();
+  const path = '/personal-agent/runs';
+  const input = { id: crypto.randomUUID(), goal: '明天上午有 40 分钟，帮我安排' };
+  const agenda = '/superagent/agenda';
+  const list = async () => (await ask(agenda)).data.items;
+  const first = (await ask(path, 'POST', input)).data.run;
+  assert.ok(first.plan.slots.length >= 2);
+  const confirm = run => ask(path+'/'+run.id+'/confirm','POST',{revision:run.revision,count:run.plan.slots.length});
+  await ask(agenda,'POST',{id:crypto.randomUUID(),kind:'todo',title:'补交材料 6 分钟'});
+  const before = (await list()).length;
+  assert.equal((await confirm(first)).status,409);
+  assert.equal((await list()).length,before);
+  const run = (await ask(path,'POST',{...input,id:crypto.randomUUID()})).data.run;
+  const receipt = (await confirm(run)).data.run.receipt;
+  assert.deepEqual((await confirm(run)).data.run.receipt,receipt);
+  assert.equal((await list()).length,before+run.plan.slots.length);
+  assert.equal((await ask(path+'/'+run.id)).data.run.status,'confirmed');
+  assert.deepEqual((await session()(path)).data.runs,[]);
+});

@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Wifi,
 } from 'lucide-react';
+import { PaSendSettings } from './PaSendSettings';
 import { testConfiguredAI } from './ai';
 import { validateSettings } from './data';
 import type { Settings, StartupPage, SyncStatus } from './types';
@@ -491,6 +492,7 @@ export function SettingsPage({
                   <h2 id="st-c-assistant">智能助手偏好</h2>
                   <span className="tag">当前设备 · 立即生效</span>
                 </div>
+                <PaSendSettings settings={settings} />
                 <label className="check-line">
                   <input
                     type="checkbox"

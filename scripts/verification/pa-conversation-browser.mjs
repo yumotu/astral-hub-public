@@ -1,3 +1,4 @@
+import { openPaTool, openPaSettings, paProfile } from './pa-controls.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -280,10 +281,12 @@ try {
       const root = page.locator('.pa-conversation');
       const input = root.getByRole('textbox', { name: '给 Personal Agent 写消息' });
       const send = root.getByRole('button', { name: '发送消息' });
-      const preferences = root.getByRole('button', { name: '偏好设置' });
+      const preferences = paProfile(root);
       const stream = root.getByRole('region', { name: '对话' });
       await visibleInside(root.locator('.pa-composer'), viewport);
       assert.equal(await root.locator('.pa-preferences').count(), 0);
+      assert.equal(await stream.locator('[aria-label="今日简报"]').count(),0);
+      await openPaTool(root, '今日简报');
       await stream.getByText('合成读取故障').waitFor();
       await stream.getByRole('button', { name: '重试', exact: true }).click();
       await stream.getByText('合成读取故障').waitFor({ state: 'hidden' });
@@ -297,11 +300,7 @@ try {
         );
       assert.equal(await root.locator('.pa-care, .pa-inline:not(.pa-stream *)').count(), 0);
       const brief = stream.locator('[aria-label="今日简报"]');
-      assert.ok(
-        await root
-          .locator('[aria-label="快捷句"]')
-          .evaluate((el) => el.scrollWidth <= el.clientWidth),
-      );
+      assert.equal(await root.locator('[aria-label="快捷句"]').count(),0);
       await brief.getByRole('button', { name: '展开今日简报' }).click();
       await brief.getByText('合成雷达更新').waitFor();
       await brief.getByText(/尚未连接邮箱/).waitFor();
@@ -349,19 +348,18 @@ try {
       assert.equal(tasks.length, 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.screenshot({ path: join(output, 'inline-' + tag + '.png') });
-      await preferences.click();
+      await openPaSettings(root);
       const modes = root.getByRole('combobox', { name: '发送方式' });
       assert.equal(await modes.inputValue(), 'conversation');
       await root.getByRole('combobox', { name: '执行偏好' }).selectOption('high');
-      const popoverBox = await root.locator('.pa-preferences').boundingBox();
-      const composerBox = await root.locator('.pa-composer').boundingBox();
-      assert.ok(popoverBox.y + popoverBox.height < composerBox.y);
+      const popoverBox = await root.getByRole('dialog',{name:'设置'}).boundingBox();
+      assert.ok(popoverBox.y >= -1 && popoverBox.y + popoverBox.height <= viewport.height+1 && popoverBox.x>=-1 && popoverBox.x + popoverBox.width<=viewport.width+1);
       await page.screenshot({ path: join(output, 'preferences-' + tag + '.png') });
       await page.keyboard.press('Escape');
       await preferences.evaluate((el) => {
         if (document.activeElement !== el) throw new Error('焦点未恢复');
       });
-      await root.getByRole('button', { name: '梳理今天的安排' }).click();
+      await input.fill('梳理今天的安排');
       assert.equal(await input.inputValue(), '梳理今天的安排');
       await input.fill('第一句合成消息');
       await input.evaluate((el) =>
@@ -461,12 +459,16 @@ try {
         received.map((file) => file.id),
       );
       assert.equal(requests.length, 1);
+      assert.equal(await send.count(),0);
+      await visibleInside(root.getByRole('button',{name:'语音输入',exact:true}), viewport);
+      await input.fill('检查发送位置');
       await visibleInside(send, viewport);
+      await input.fill('');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       await page.screenshot({ path: join(output, 'chat-' + tag + '.png') });
 
-      const recall = root.getByRole('button', { name: '回忆', exact: true });
-      await recall.click();
+      const recall = paProfile(root);
+      await openPaTool(root,'回忆');
       const recallPanel = page.getByRole('dialog', { name: '回忆' });
       const memoryButton = recallPanel.getByRole('button', { name: '打开原记录：合成记忆记录' });
       await memoryButton.click();
@@ -512,8 +514,8 @@ try {
         if (document.activeElement !== el) throw new Error('焦点未恢复');
       });
 
-      const agenda = root.getByRole('button', { name: '日程', exact: true });
-      await agenda.click();
+      const agenda = paProfile(root);
+      await openPaTool(root,'日程');
       const agendaPanel = page.getByRole('dialog', { name: '日程与待办' });
       await agendaPanel.getByRole('button', { name: '新增待办' }).click();
       const form = agendaPanel.getByRole('form', { name: '新增事项' });
@@ -535,7 +537,7 @@ try {
       await agenda.evaluate((el) => {
         if (document.activeElement !== el) throw new Error('焦点未恢复');
       });
-      await preferences.click();
+      await openPaSettings(root);
       await modes.selectOption('delegate');
       const executor = root.getByRole('combobox', { name: '执行器' });
       assert.equal(await executor.inputValue(), 'Remote');
@@ -559,6 +561,7 @@ try {
       await nav.getByRole('button', { name: width < 600 ? /^助手$/ : /^智能助手$/ }).click();
       await root.waitFor({ state: 'detached' });
       await nav.getByRole('button', { name: /^星屿(?:，|$)/ }).click();
+      await openPaTool(root,'今日简报');
       await mailButton(brief, '展开今日简报').click();
       await mailButton(brief, '核对回执')
         .click()
@@ -589,7 +592,7 @@ try {
       assert.deepEqual(readCalls, ['prepare', 'confirm']);
       // Reach the same native turn through Pi. Re-saving a reply should reuse
       // the PA receipt, without starting a submission or writing to the server.
-      await preferences.click();
+      await openPaSettings(root);
       await modes.selectOption('conversation');
       const interrupted = {
         ...tasks[0],

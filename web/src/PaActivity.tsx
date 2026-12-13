@@ -21,25 +21,6 @@ function moment(value: string) {
   );
 }
 
-export function PaActivityButton({ activity, show }: { activity: Snapshot; show: () => void }) {
-  const n = activity.open.length;
-  return (
-    <button
-      type="button"
-      className="pa-activity-entry"
-      aria-label="查看活动"
-      aria-haspopup="dialog"
-      aria-description={n + ' 项未结束，' + activity.needsAction + ' 项需要处理'}
-      onClick={show}
-    >
-      <Activity size={17} strokeWidth={1.75} aria-hidden />
-      <span>活动</span>
-      {n > 0 && <b>{n > 99 ? '99+' : n}</b>}
-      {activity.needsAction > 0 && <i aria-hidden />}
-    </button>
-  );
-}
-
 function ActivityRows({
   items,
   label,
