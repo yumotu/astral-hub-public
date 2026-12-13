@@ -1,0 +1,83 @@
+.pa-excerpts .pa-material-line h3 {
+  margin: 0;
+}
+.pa-excerpts .pa-material-line button {
+  color: var(--accent);
+  padding-inline: 4px;
+}
+.pa-excerpts .pa-focus-options {
+  margin-block: 6px;
+}
+.pa-excerpts summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 6px;
+  border-block-start: 1px solid var(--border);
+  cursor: pointer;
+  list-style: none;
+}
+.pa-excerpts summary::-webkit-details-marker {
+  display: none;
+}
+.pa-excerpts details[open] summary svg {
+  transform: rotate(90deg);
+}
+.pa-excerpts summary svg {
+  color: var(--text-secondary);
+}
+.pa-excerpts summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--radius-control);
+}
+.pa-excerpts summary strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-weight: 560;
+}
+.pa-excerpts .pa-focus-row {
+  padding: 8px 10px;
+}
+.pa-excerpts .pa-focus-row span,
+.pa-excerpts pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  line-height: 1.65;
+}
+.pa-excerpts pre {
+  padding: 0 6px;
+  margin: 18px 0;
+  color: var(--text);
+  font: inherit;
+  line-height: 1.8;
+  background: none;
+}
+.pa-excerpts .pa-focus-row small,
+.pa-excerpts summary small {
+  display: block;
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.pa-excerpts .pa-focus-row:has(:checked) small {
+  color: var(--accent);
+}
+.pa-excerpts .pa-focus-actions button {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 4px;
+}
+.pa-excerpts .pa-focus-actions p {
+  font-size: 13px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .pa-excerpts summary svg {
+    transition: transform 155ms var(--ease-out-expo);
+  }
+}

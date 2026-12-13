@@ -1,5 +1,6 @@
 import './pa-continue.css';
 import { AgendaDrafts } from './agenda-draft';
+import type { ExcerptSelection } from './pa-excerpts';
 import { submitComputerDecision } from './computer-decision';
 import {
   Fragment,
@@ -700,6 +701,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   );
   const task = delegation.current;
   const readingScope = JSON.stringify([mode, selected, currentNative]);
+  // Selections may survive closing the sheet, never a change of reader or room.
+  const excerptDraft = useMemo<{ current: ExcerptSelection }>(() => ({ current: new Map() }), [prefScope, readingScope]);
   useLayoutEffect(() => { setResumeSearch(undefined); }, [readingScope]);
   const [planRequests] = useState(() => drafts.planning ??= new Map());
   const [focusDrafts] = useState(() => drafts.focusDrafts ??= new Map());
@@ -2192,7 +2195,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           settings, request, available, receipt: engine.run?.receipt,
           onCheckReceipt: () => { if (engine.run?.receipt) void engine.refresh(); },
           agendaCovered: !!detail,
-          focusDrafts, backStep: resourceBack,
+          focusDrafts, excerptDraft, backStep: resourceBack,
           planBusy: !!busy || engine.busy || engine.run?.status === 'running',
           onPlan: async (goal, focus) => {
             if (!available || submitting.current || engine.busy) return false;

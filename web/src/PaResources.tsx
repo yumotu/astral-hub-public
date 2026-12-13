@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   History,
   Bookmark,
@@ -25,8 +25,10 @@ import {
   type MaterialSearch,
 } from './pa-materials';
 import type { FindHit } from './pa-transcript';
+import type { ExcerptSelection } from './pa-excerpts';
 import type { usePaConversationHistory } from './pa-conversation-history';
 import './pa-resources.css';
+const PaExcerpts = lazy(() => import('./PaExcerpts'));
 const fileTime = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric',
   day: 'numeric',
@@ -119,6 +121,7 @@ function LocalFind({
   );
 }
 type Props = FocusProps & {
+  excerptDraft: RefObject<ExcerptSelection>;
   ownerKey: string;
   conversation?: string;
   turns: PiTurn[];
@@ -264,8 +267,24 @@ export default function PaResources(props: Props) {
     !props.failed &&
     !props.loading;
   const [selectFrom, setSelectFrom] = useState<'notes' | 'pins'>();
+  const [extractFrom, setExtractFrom] = useState<'notes' | 'pins'>();
+  const [picked, setPicked] = useState(() => props.excerptDraft.current);
   const origin = useRef<HTMLButtonElement>(null);
   const amount = props.focusDrafts.get(key)?.items.length ?? 0;
+  function extract(from: 'notes' | 'pins') {
+    return (
+      <button
+        className="pa-resource-link"
+        type="button"
+        onClick={(e) => {
+          origin.current = e.currentTarget;
+          setExtractFrom(from);
+        }}
+      >
+        {picked.size ? '继续摘记 · ' + picked.size : '整理摘记'}
+      </button>
+    );
+  }
   function arrange(from: 'notes' | 'pins') {
     return (
       <button
@@ -281,8 +300,8 @@ export default function PaResources(props: Props) {
     );
   }
   useEffect(() => {
-    if (!selectFrom) origin.current?.focus();
-  }, [selectFrom]);
+    if (!selectFrom && !extractFrom) origin.current?.focus();
+  }, [selectFrom, extractFrom]);
   function entry({ minute: m, hit }: (typeof shown)[number], group: 'notes' | 'pins') {
     const added = pins.includes(m.id);
     const lookup = hit
@@ -319,7 +338,7 @@ export default function PaResources(props: Props) {
     );
   }
   const overview = (
-    <div className="pa-resources" hidden={!!selectFrom}>
+    <div className="pa-resources" hidden={!!selectFrom || !!extractFrom}>
       <p>
         {conversation
           ? '文件与纪要来自已加载的 ' + turns.length + ' 轮对话。'
@@ -421,6 +440,7 @@ export default function PaResources(props: Props) {
           <ChevronRight />
         </summary>
         {!minutes.length && amount > 0 && arrange('notes')}
+        {!minutes.length && !!picked.size && extract('notes')}
         {minutes.length ? (
           <>
             {minutes.length >= 8 && (
@@ -434,11 +454,12 @@ export default function PaResources(props: Props) {
                 onOlder={props.onOlder}
               />
             )}
-            {(!query.trim() || shown.length > 0 || amount > 0) && (
+            {!!query.trim() && !!shown.length && (
+              <small role="status">匹配 {shown.length} 条问答</small>
+            )}
+            {(!query.trim() || shown.length > 0 || amount > 0 || picked.size > 0) && (
               <div className="pa-material-line">
-                <small role="status">
-                  {query.trim() ? '匹配 ' + shown.length + ' 条问答' : '点按定位原文'}
-                </small>
+                {extract('notes')}
                 {arrange('notes')}
               </div>
             )}
@@ -542,11 +563,12 @@ export default function PaResources(props: Props) {
           <p role="status">已找回全部原文。</p>
         )}
         {!pinned.length && amount > 0 && !!pins.length && arrange('pins')}
+        {!!pinQuery.trim() && !!shownPins.length && (
+          <small role="status">匹配 {shownPins.length} 条备忘</small>
+        )}
         {!!pinned.length && (
           <div className="pa-material-line">
-            <small role="status">
-              {pinQuery.trim() ? '匹配 ' + shownPins.length + ' 条备忘' : '点按定位原文'}
-            </small>
+            {extract('pins')}
             {arrange('pins')}
           </div>
         )}
@@ -566,6 +588,29 @@ export default function PaResources(props: Props) {
   );
   return (
     <>
+      {extractFrom && (
+        <Suspense fallback={<p role="status">正在打开摘记…</p>}>
+          <PaExcerpts
+            source={extractFrom}
+            matches={
+              (extractFrom === 'notes' ? query : pinQuery).trim()
+                ? new Set(
+                    (extractFrom === 'notes' ? shown : shownPins).map(({ minute }) => minute.id),
+                  )
+                : undefined
+            }
+            turns={turns}
+            pins={pins}
+            backStep={props.backStep}
+            picked={picked}
+            change={(next) => {
+              props.excerptDraft.current = next;
+              setPicked(next);
+            }}
+            onBack={() => setExtractFrom(undefined)}
+          />
+        </Suspense>
+      )}
       {selectFrom && (
         <PaMaterialFocus
           {...props}
