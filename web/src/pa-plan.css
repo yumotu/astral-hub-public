@@ -32,6 +32,18 @@
 .pa-plan .pa-replan-items p {
   margin: 2px 0;
 }
+.pa-carry {
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.pa-carry label {
+  margin-top: 8px;
+}
+.pa-plan .pa-carry .pa-plan-confirm:disabled {
+  background: var(--surface-group);
+  color: var(--text-secondary);
+  opacity: 1;
+}
 .pa-plan {
   width: 100%;
   margin: 0;

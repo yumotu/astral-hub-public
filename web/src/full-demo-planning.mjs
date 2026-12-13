@@ -1,6 +1,9 @@
 import { maxActiveItems, agendaCapacity } from '../../shared/agenda-capacity.mjs';
 import {
   planningRequest,
+  carryRequest,
+  bookedSummary,
+  carryState,
   bindPlanDate,
   planAtTime,
   allowedReads,
@@ -31,7 +34,16 @@ const local = () => {
 export function createDemoPlanning(agenda, collect, clock = local) {
   const runs = new Map();
   const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const summary = (entry) => planAtTime(entry.run, clock(), zone(), entry.plan.slots[0]?.start);
+  const summary = (entry) =>
+    carryState(
+      planAtTime(
+        { ...entry.run, bookedMinutes: entry.run.receipt?.used },
+        clock(),
+        zone(),
+        entry.plan.slots[0]?.start,
+      ),
+      runs.get(entry.run.carryFrom)?.run,
+    );
   function observe(goal, { date, focus }) {
     const entries = focus ? {} : collect();
     return Object.fromEntries(
@@ -85,7 +97,16 @@ export function createDemoPlanning(agenda, collect, clock = local) {
       );
     if (method !== 'POST') return fail(405, '不支持此操作。');
     if (!key) {
-      const { id, goal, mode = 'local', budget, parentId } = body;
+      const { id, goal, mode = 'local', budget, parentId, carryFrom } = body;
+      if (
+        carryFrom &&
+        (!body.anchor ||
+          parentId ||
+          body.focus ||
+          mode !== 'local' ||
+          (budget !== undefined && (!Number.isInteger(budget) || budget < 5 || budget > 480)))
+      )
+        return fail(400, '续排参数无效。');
       if (!id || typeof goal !== 'string' || !goal.trim() || goal.length > 800)
         return fail(400, '请填写有效目标。');
       if (mode !== 'local') return fail(503, '演示仅支持本地规划。');
@@ -95,7 +116,7 @@ export function createDemoPlanning(agenda, collect, clock = local) {
         mode,
         budget,
         parentId,
-        { focus: body.focus, anchor: body.anchor },
+        { focus: body.focus, anchor: body.anchor, carryFrom },
       ]);
       const prior = runs.get(id);
       if (prior)
@@ -113,12 +134,16 @@ export function createDemoPlanning(agenda, collect, clock = local) {
       )
         return fail(409, '请核对原方案与时间。');
       const started = clock();
-      const title = parent?.run.goal ?? goal;
+      let title = parent?.run.goal ?? goal;
       let request;
       try {
-        request = planningRequest(body, started, parent?.run);
+        if (carryFrom) {
+          const source = runs.get(carryFrom)?.run;
+          if (!source) return fail(404, '请核对原方案。');
+          ({ goal: title, request } = carryRequest(body, source, started));
+        } else request = planningRequest(body, started, parent?.run);
       } catch (e) {
-        return fail(400, e.message);
+        return fail(carryFrom ? 409 : 400, e.message);
       }
       try {
         request = bindPlanDate(request, body, started, zone());
@@ -131,6 +156,7 @@ export function createDemoPlanning(agenda, collect, clock = local) {
         id,
         goal: title,
         parentId: parentId ?? null,
+        carryFrom: carryFrom ?? parent?.run.carryFrom,
         mode,
         model: 'off',
         request,
@@ -175,7 +201,18 @@ export function createDemoPlanning(agenda, collect, clock = local) {
       const at = new Date().toISOString();
       for (const item of items)
         agenda.set(item.id, { ...item, done: false, revision: 1, createdAt: at, updatedAt: at });
-      run.receipt = { fromRevision: run.revision, at: Date.now(), ids: items.map((i) => i.id) };
+      if (run.carryFrom) {
+        const source = runs.get(run.carryFrom).run;
+        source.receipt.continuedBy = run.id;
+        source.revision++;
+        source.updatedAt = Date.now();
+      }
+      run.receipt = {
+        fromRevision: run.revision,
+        at: Date.now(),
+        ids: items.map((i) => i.id),
+        ...bookedSummary(run.request, plan),
+      };
       run.status = 'confirmed';
     } else return fail(405, '不支持此操作。');
     run.revision++;

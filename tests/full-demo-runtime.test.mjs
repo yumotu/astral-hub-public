@@ -5,6 +5,28 @@ import test from 'node:test';
 import { createFullDemoRouter, DEMO_USER } from '../web/src/full-demo-runtime.ts';
 import { destinationFromNotification, destinationFromNotificationRef } from '../shared/app-entry.mjs';
 
+test('demo schedules only unconfirmed positions and closes competing carry previews', async () => {
+  const agenda = new Map();
+  const route = createDemoPlanning(agenda, () => ({}), () => ({ date: '2030-01-02', time: '10:00' }));
+  const path = '/api/personal-agent/runs';
+  const create = async (body) => (await route(path, 'POST', { goal: '今天下午', ...body }).json()).run;
+  const read = async (id) => (await route(path + '/' + id, 'GET').json()).run;
+  const confirm = (id) => route(path + '/' + id + '/confirm', 'POST', { revision: 1, count: 1 });
+  const initial = await create({ id: 'one', budget: 10, focus: [1,2].map(() => ({ title: '核对路线', cost: 10 })) });
+  assert.equal(confirm(initial.id).status, 200);
+  const carry = { carryFrom: initial.id, anchor: { date: '2030-01-02', zone: initial.zone } };
+  const next = await create({ ...carry, id: 'two' });
+  assert.deepEqual(next.plan.slots.map(i => i.id), ['2']);
+  await create({ ...carry, id: 'other', anchor: { ...carry.anchor, date: '2030-01-03' } });
+  assert.equal(agenda.size, 1);
+  assert.equal(confirm(next.id).status, 200);
+  assert.equal(confirm(next.id).status, 200);
+  assert.equal((await read(initial.id)).receipt.continuedBy, next.id);
+  assert.equal((await read('other')).continuedBy, next.id);
+  assert.equal(confirm('other').status, 409);
+  assert.equal(agenda.size, 2);
+});
+
 test('demo reopens expired plans without adding anything or changing the anchored date', async () => {
   let now = { date: '2030-01-02', time: '10:00' };
   const agenda = new Map();

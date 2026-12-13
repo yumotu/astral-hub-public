@@ -1,6 +1,7 @@
 import {
   calendarData,
   solveDay,
+  wallTime,
   minutes,
   timeRequest,
   tomorrow,
@@ -25,13 +26,15 @@ export function bindPlanDate(request, input, local, zone) {
 }
 
 export function planAtTime(run, local, zone, firstStart) {
-  if (!['ready', 'stale', 'partial', 'interrupted'].includes(run.status)) return run;
+  const receipt = run.status === 'confirmed' && run.request.focus;
+  if (!receipt && !['ready', 'stale', 'partial', 'interrupted'].includes(run.status)) return run;
   const calendar = {
     today: local.date,
     tomorrow: tomorrow(local.date),
     zone,
     todayOpen: nextStart(local) < run.request.end,
   };
+  if (receipt) return { ...run, calendar };
   const sameDay = run.request.date === local.date;
   let staleReason;
   if (run.zone !== zone) staleReason = 'zone';
@@ -39,6 +42,57 @@ export function planAtTime(run, local, zone, firstStart) {
   else if (sameDay && minutes(local.time) >= run.request.end) staleReason = 'ended';
   else if (sameDay && firstStart && firstStart <= local.time.slice(0, 5)) staleReason = 'started';
   return staleReason ? { ...run, calendar, status: 'stale', staleReason } : { ...run, calendar };
+}
+
+// Positions refer to the original selection, even when titles and durations
+// match. Older receipts contain only event IDs, so never guess their remainder.
+export function remainingMaterials(run) {
+  const { request, receipt } = run;
+  if (!request.focus || !receipt?.positions || receipt.continuedBy) return [];
+  return request.focus
+    .map((item, index) => ({ ...item, position: request.positions?.[index] ?? index + 1 }))
+    .filter((item) => !receipt.positions.includes(item.position));
+}
+
+export function carryRequest(input, source, started) {
+  const remaining = remainingMaterials(source);
+  if (source.status !== 'confirmed' || !remaining.length)
+    throw new RangeError('请重新读取原回执，核对已加入日程的事项。');
+  const { start, end } = source.request;
+  const goal =
+    (input.anchor.date === started.date ? '今天' : '明天') +
+    ' ' +
+    wallTime(start) +
+    '–' +
+    wallTime(end) +
+    '，续排 ' +
+    remaining.length +
+    ' 项暂缓资料';
+  const focus = remaining.map(({ title, cost }) => ({ title, cost }));
+  const request = planningRequest({ ...input, goal, focus }, started);
+  return { goal, request: { ...request, positions: remaining.map((item) => item.position) } };
+}
+
+export function bookedSummary(request, plan) {
+  return {
+    used: plan.used,
+    ...(request.focus ? { positions: plan.slots.map((s) => Number(s.id)) } : {}),
+  };
+}
+
+// A sibling can cover a different date and still spend the same remainder.
+// Project it as settled even when its own calendar is unchanged.
+export function carryState(out, source) {
+  if (!out.carryFrom || out.status === 'cancelled') return out;
+  if (!source)
+    return {
+      ...out,
+      carryExpired: true,
+      ...(out.status === 'confirmed' ? {} : { status: 'stale' }),
+    };
+  if (out.status === 'confirmed') return out;
+  const continuedBy = source.receipt?.continuedBy;
+  return continuedBy ? { ...out, status: 'stale', continuedBy } : out;
 }
 
 // Titles are the user's editable labels. Never parse dates/effort from them or
@@ -129,7 +183,7 @@ export function candidates(sources, request) {
   if (request?.focus)
     return request.focus.map(({ title, cost }, index) => ({
       kind: 'focus',
-      id: String(index + 1),
+      id: String(request.positions?.[index] ?? index + 1),
       title,
       cost,
       estimated: false,

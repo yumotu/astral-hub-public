@@ -28,6 +28,7 @@ export type RequestBody = {
   goal: string;
   mode: 'local' | 'model';
   parentId?: string;
+  carryFrom?: string;
   budget?: number;
   focus?: FocusItem[];
   anchor?: DateAnchor;
@@ -38,6 +39,9 @@ export type Run = RequestBody & {
   zone: string;
   calendar?: { today: string; tomorrow: string; todayOpen: boolean; zone: string };
   staleReason?: 'started' | 'past' | 'zone' | 'ended';
+  continuedBy?: string;
+  bookedMinutes?: number;
+  carryExpired?: boolean;
   stage: string;
   createdAt: number;
   model: string;
@@ -52,6 +56,8 @@ export type Run = RequestBody & {
     budget: number;
   };
   receipt?: {
+    positions?: number[];
+    continuedBy?: string;
     ids: string[];
     items: { id: string; title?: string; date?: string; time?: string; archived?: boolean }[];
   };
@@ -213,7 +219,7 @@ export function usePlanning(
       current?.busy ||
       current?.error ||
       !run ||
-      !['ready', 'stale', 'partial'].includes(run.status)
+      (!['ready', 'stale', 'partial'].includes(run.status) && !run.receipt?.positions)
     )
       return;
     const refresh = () => {
@@ -229,6 +235,7 @@ export function usePlanning(
     compare = false,
     focus?: FocusItem[],
     anchor?: DateAnchor,
+    carryFrom?: string,
   ) {
     const previous = attempts.get(room);
     const mode = compare && run ? run.mode : model ? 'model' : 'local';
@@ -243,6 +250,7 @@ export function usePlanning(
       previous.goal === text &&
       previous.budget === budget &&
       previous.parentId === parentId &&
+      previous.carryFrom === carryFrom &&
       JSON.stringify(previous.focus) === JSON.stringify(focus) &&
       previous.anchor?.date === anchor?.date &&
       previous.anchor?.zone === anchor?.zone &&
@@ -254,6 +262,7 @@ export function usePlanning(
           goal: text,
           mode,
           parentId,
+          carryFrom,
           budget,
           focus,
           anchor,

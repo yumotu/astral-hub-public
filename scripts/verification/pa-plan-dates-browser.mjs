@@ -25,6 +25,7 @@ async function check(width, height, theme) {
   page.setDefaultTimeout(6000);
   const errors = [],
     writes = [];
+  let dropAck = false;
   const base = '/api/personal-agent/runs';
   const pa = page.locator('.pa-conversation');
   const panel = pa.locator('.pa-plan');
@@ -65,7 +66,7 @@ async function check(width, height, theme) {
     ];
     const before = (await rows()).length;
     await api(base, { id: randomUUID(), goal: '明天上午安排两项对话资料', focus });
-    await context.route('**/*', (route) => {
+    await context.route('**/*', async (route) => {
       const req = route.request();
       const { origin, pathname } = new URL(req.url());
       if (
@@ -77,6 +78,12 @@ async function check(width, height, theme) {
         return route.abort();
       }
       if (pathname.startsWith(base) && req.method() === 'POST') writes.push(req.postDataJSON());
+      if (dropAck && pathname.endsWith('/confirm')) {
+        dropAck = false;
+        const res = await route.fetch();
+        assert.equal(res.status(), 200);
+        return route.fulfill({ status: 503, json: { error: '合成丢失回执' } });
+      }
       return route.continue();
     });
     page.on('pageerror', (e) => errors.push(e.message));
@@ -138,6 +145,81 @@ async function check(width, height, theme) {
       assert.ok(after.some((x) => x.title.includes(item.title) && x.date === '2030-01-06'));
     const attempts = writes.map((w) => w.anchor?.date ?? w.count);
     assert.deepEqual(attempts, [2, '2030-01-03', '2030-01-04', '2030-01-06', 2]);
+    // Three positions, two indistinguishable labels, only thirty minutes free.
+    const prior = await rows();
+    const id = randomUUID();
+    await api(base, {
+      id,
+      goal: '今天 13:00–13:30 安排三份记录',
+      focus: ['核对集合位置', '整理示意图', '核对集合位置'].map((title) => ({ title, cost: 15 })),
+    });
+    await btn('收起方案').click();
+    await pa.getByRole('button', { name: '星屿，查看活动' }).click();
+    await pa.locator('.pa-plan-history summary').click();
+    await pa.locator('.pa-plan-history button').filter({ hasText: '三份记录' }).click();
+    await confirm.waitFor();
+    await panel.getByText('未排入 · 第 3 项 核对集合位置').waitFor();
+    const offset = writes.length;
+    await confirm.click();
+    const carry = btn('续排暂缓项');
+    const selector = panel.getByRole('combobox', { name: '续排日期' });
+    const previewCarry = btn('预览续排');
+    await carry.waitFor();
+    assert.equal(await heading.innerText(), '2030-01-05 · 30 分钟');
+    assert.equal((await rows()).length, prior.length + 2);
+    assert.match(await panel.locator('.pa-carry').innerText(), /第 3 项 · 核对集合位置 · 15 分钟/);
+    await shot('remaining');
+    await page.reload();
+    await carry.click();
+    assert.equal(await selector.inputValue(), '');
+    assert.ok(await previewCarry.isDisabled());
+    assert.equal(await selector.evaluate((e) => e === document.activeElement), true);
+    await selector.selectOption('2030-01-05');
+    await page.keyboard.press('Escape');
+    assert.equal(await selector.count(), 0);
+    assert.equal(await carry.evaluate((e) => e === document.activeElement), true);
+    await carry.click();
+    assert.equal(await selector.inputValue(), '');
+    await shot('carry-empty');
+    await selector.selectOption('2030-01-05');
+    await previewCarry.click();
+    await panel.getByText('当前没有足够的连续空档。').waitFor();
+    assert.equal(await btn('全部加入日程 · 1 项').count(), 0);
+    await btn('改看明天').click();
+    const addOne = btn('全部加入日程 · 1 项');
+    await addOne.waitFor();
+    assert.equal(await panel.locator('.pa-plan-selected').count(), 1);
+    assert.match(await panel.locator('.pa-plan-selected').innerText(), /第 3 项 · 15 分钟/);
+    assert.match(await heading.innerText(), /2030-01-06/);
+    assert.equal((await rows()).length, prior.length + 2);
+    await shot('carry-preview');
+    dropAck = true;
+    await addOne.click();
+    await btn('重新读取').click();
+    await panel.getByText('已加入日程 · 1 项').waitFor();
+    await shot('carry-receipt');
+    await btn('返回原回执').click();
+    await btn('查看续排回执').waitFor();
+    assert.equal(await carry.count(), 0);
+    await shot('carry-linked');
+    await btn('查看续排回执').click();
+    await panel.getByText('已加入日程 · 1 项').waitFor();
+    const actions = writes.slice(offset);
+    assert.deepEqual(
+      actions.map((w) => w.count ?? w.anchor.date),
+      [2, '2030-01-05', '2030-01-06', 1],
+    );
+    for (const w of actions.filter((w) => w.anchor)) {
+      assert.equal(w.carryFrom, id);
+      assert.equal(w.focus, undefined);
+    }
+    const added = (await rows()).filter((item) => !prior.some((prev) => prev.id === item.id));
+    assert.equal(added.length, 3);
+    assert.equal(
+      added.filter((item) => item.date === '2030-01-06' && item.title.includes('核对集合位置'))
+        .length,
+      1,
+    );
     assert.deepEqual(errors, []);
     results.push({
       width,
@@ -146,6 +228,7 @@ async function check(width, height, theme) {
       attempts,
       previewHeading,
       firstAvailable: '08:05',
+      carry: { initial: 2, remaining: 1, added: added.length, lostAckRecovered: !dropAck },
       added: after.length - before,
     });
   } catch (e) {

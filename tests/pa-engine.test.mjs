@@ -130,6 +130,124 @@ async function fixture(t, model) {
   };
 }
 
+test('Remaining materials are derived from one receipt, even across days, restarts and competing previews', async (t) => {
+  const { api, startRun, restart, calls } = await fixture(t);
+  const focus = [
+    { title: '核对路线', cost: 15 },
+    { title: '整理地图', cost: 15 },
+    { title: '核对路线', cost: 15 },
+  ];
+  const first = await startRun(proposal({ focus, budget: 30 }));
+  const send = (r) =>
+    api(path + '/' + r.id + '/confirm', { revision: r.revision, count: r.plan.slots.length });
+  const read = async (r) => (await api(path + '/' + r.id)).run;
+  const carry = (date) =>
+    proposal({ goal: '续排暂缓项', anchor: { date, zone: first.zone }, carryFrom: first.id });
+  assert.equal((await api(path, carry(day))).status, 409);
+  const receipt = (await send(first)).run.receipt;
+  assert.deepEqual(receipt.positions, [1, 2]);
+  assert.equal((await api(agenda)).items.length, 2);
+  await restart();
+  const invite = await api('auth/invitations', {});
+  const other = await api(
+    'auth/register',
+    {
+      invite: invite.code,
+      username: 'otherplanner',
+      displayName: '其他用户',
+      password: 'synthetic-other-planner-pass',
+    },
+    admin,
+  );
+  assert.equal((await api(path, carry(day), other.token)).status, 404);
+  for (const invalid of [
+    { focus },
+    { mode: 'model' },
+    { anchor: undefined },
+    { parentId: first.id },
+  ]) {
+    assert.equal((await api(path, { ...carry(day), ...invalid })).status, 400);
+  }
+  const a = await startRun(carry(day));
+  const b = await startRun(carry('2030-01-03'));
+  const c = await startRun(proposal({ parentId: a.id, budget: 20 }));
+  for (const r of [a, b, c]) {
+    assert.deepEqual(r.request.focus, [focus[2]]);
+    assert.equal(r.carryFrom, first.id);
+    assert.equal(r.request.start, first.request.start);
+    assert.equal(r.request.end, first.request.end);
+    assert.deepEqual(
+      r.plan.slots.map((s) => s.id),
+      ['3'],
+    );
+  }
+  assert.equal((await api(agenda)).items.length, 2);
+  const replies = await Promise.all([send(b), send(c)]);
+  assert.deepEqual(replies.map((r) => r.status).sort(), [200, 409]);
+  const winner = replies[0].status === 200 ? b : c;
+  assert.equal((await read(first)).receipt.continuedBy, winner.id);
+  assert.equal((await read(a)).continuedBy, winner.id);
+  const history = (await api(path)).runs;
+  assert.equal(history.find((r) => r.id === a.id).continuedBy, winner.id);
+  assert.equal(history.find((r) => r.id === first.id).bookedMinutes, 30);
+  assert.equal((await read(a)).plan, undefined);
+  assert.equal((await send(a)).status, 409);
+  assert.equal((await api(path, carry(day))).status, 409);
+  assert.equal((await send(first)).status, 200);
+  assert.equal((await send(winner)).status, 200);
+  assert.equal((await api(agenda)).items.length, 3);
+  assert.deepEqual(calls, []);
+});
+
+test('A failed continuation insert rolls back its receipt link and all its new slots', async (t) => {
+  const { api, startRun, db } = await fixture(t);
+  const first = await startRun(
+    proposal({ budget: 10, focus: [1, 2, 3].map((i) => ({ title: '资料 ' + i, cost: 10 })) }),
+  );
+  const confirm = (r) =>
+    api(path + '/' + r.id + '/confirm', { revision: r.revision, count: r.plan.slots.length });
+  await confirm(first);
+  const second = await startRun(
+    proposal({ carryFrom: first.id, anchor: { date: day, zone: first.zone } }),
+  );
+  assert.equal(second.plan.slots.length, 2);
+  db.exec(
+    "CREATE TEMP TRIGGER carryFault BEFORE INSERT ON superagent_agenda_items WHEN (SELECT COUNT(*) FROM superagent_agenda_items)=2 BEGIN SELECT RAISE(ABORT,'fixture interruption'); END",
+  );
+  assert.equal((await confirm(second)).status, 500);
+  assert.equal((await api(agenda)).items.length, 1);
+  assert.equal((await api(path + '/' + first.id)).run.receipt.continuedBy, undefined);
+  db.exec('DROP TRIGGER carryFault');
+  assert.equal((await confirm(second)).status, 200);
+  assert.equal((await api(agenda)).items.length, 3);
+});
+
+test('A continuation can be split again without losing original positions or consuming a cancelled preview', async (t) => {
+  const { api, startRun } = await fixture(t);
+  const first = await startRun(
+    proposal({ budget: 10, focus: [1, 2, 3].map((i) => ({ title: '资料 ' + i, cost: 10 })) }),
+  );
+  const carry = (r) =>
+    proposal({ carryFrom: r.id, budget: 10, anchor: { date: day, zone: r.zone } });
+  const confirm = (r) => api(path + '/' + r.id + '/confirm', { revision: r.revision, count: 1 });
+  assert.equal((await confirm(first)).status, 200);
+  const discarded = await startRun(carry(first));
+  assert.equal(
+    (await api(path + '/' + discarded.id + '/cancel', { revision: discarded.revision })).status,
+    200,
+  );
+  const next = await startRun(carry(first));
+  assert.equal(
+    (await api(path + '/' + next.id + '/confirm', { revision: next.revision, count: 2 })).status,
+    409,
+  );
+  assert.deepEqual((await confirm(next)).run.receipt.positions, [2]);
+  const last = await startRun(carry(next));
+  assert.deepEqual((await confirm(last)).run.receipt.positions, [3]);
+  assert.equal((await api(path, carry(last))).status, 409);
+  assert.equal((await api(agenda)).items.length, 3);
+});
+
 test('Selected material labels stay local to the planner, obey conflicts and survive budget changes', async (t) => {
   const { api, startRun, add, calls, restart } = await fixture(t, () => ({}));
   await add(todo('不应顺带排入 5分钟'), event('13:00'));

@@ -4,6 +4,9 @@ import { digest, fail } from './accounts.mjs';
 import { briefingLocalParts, isBriefingTimezone } from '../shared/briefing-timing.mjs';
 import {
   planningRequest,
+  carryRequest,
+  bookedSummary,
+  carryState,
   bindPlanDate,
   planAtTime,
   allowedReads,
@@ -24,6 +27,7 @@ const createSchema = z
     goal: z.string().trim().min(1).max(800),
     mode: z.enum(['local', 'model']).default('local'),
     parentId: id.optional(),
+    carryFrom: id.optional(),
     anchor: z
       .object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), zone: z.string().min(1).max(100) })
       .strict()
@@ -31,7 +35,12 @@ const createSchema = z
     budget: z.number().int().min(5).max(480).optional(),
     focus: z.array(z.object({ title: z.string(), cost: z.number() }).strict()).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (input) =>
+      !input.carryFrom ||
+      (!!input.anchor && !input.parentId && !input.focus && input.mode === 'local'),
+  );
 const changeSchema = z.object({ revision }).strict();
 // The user confirms the entire displayed version. There is no per-item write.
 const confirmSchema = changeSchema.extend({ count: z.number().int().min(1).max(12) });
@@ -134,12 +143,18 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
       sources,
       model: run.model,
       parentId: run.base?.id ?? null,
+      carryFrom: run.carryFrom,
+      bookedMinutes: run.receipt?.used,
     };
   }
   function view(actor, run) {
     const current = zone(actor);
     const local = makeLocal(now(), current);
-    const out = planAtTime(summary(run), local, current, run.firstStart);
+    const source = run.carryFrom && find.get(ownerKey(actor), run.carryFrom);
+    const out = carryState(
+      planAtTime(summary(run), local, current, run.firstStart),
+      source?.data && JSON.parse(source.data),
+    );
     if (out.status === 'confirmed') {
       const active = new Map(agenda.list(actor.id).map((i) => [i.id, i]));
       return {
@@ -235,11 +250,17 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
       reads = parent.reads;
     } else if (input.mode === 'model' && !complete)
       throw fail(503, '模型辅助未启用，可以选择本地规划。');
-    const goal = parent?.goal ?? input.goal;
+    let goal = parent?.goal ?? input.goal;
     let request;
     try {
-      request = planningRequest(input, started, parent);
+      if (input.carryFrom) {
+        ({ goal, request } = carryRequest(input, get(actor, input.carryFrom), started));
+      } else request = planningRequest(input, started, parent);
     } catch (e) {
+      if (input.carryFrom) {
+        if (e.status) throw e;
+        throw fail(409, e.message);
+      }
       throw fail(400, e.message);
     }
     try {
@@ -273,6 +294,7 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
       model: parent?.model ?? (input.mode === 'model' ? 'pending' : 'off'),
       order,
       base,
+      carryFrom: input.carryFrom ?? parent?.carryFrom,
     };
     requireRoom(actor);
     insert.run(ownerKey(actor), input.id, JSON.stringify(run));
@@ -423,11 +445,23 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
     }
     // The surrounding BEGIN IMMEDIATE includes all inserts and the receipt.
     // A quota failure on even the final event rolls everything back.
+    // Claim only on confirmation. A sibling preview on a different date may
+    // see the same empty calendar, so its calendar fingerprint alone is insufficient.
+    if (run.carryFrom) {
+      const source = get(actor, run.carryFrom);
+      if (!source.receipt || source.receipt.continuedBy) throw changed();
+      save(actor, source, { receipt: { ...source.receipt, continuedBy: run.id } });
+    }
     const ids = events.map((event) => agenda.create(actor.id, event).id);
     return {
       run: save(actor, run, {
         status: 'confirmed',
-        receipt: { ids, fromRevision: args.revision, at: now() },
+        receipt: {
+          ids,
+          fromRevision: args.revision,
+          at: now(),
+          ...bookedSummary(run.request, visible.plan),
+        },
       }),
     };
   }
@@ -450,11 +484,15 @@ export function createPaEngine(db, { agenda, projection, complete, now = Date.no
             .all(ownerKey(actor));
           const current = zone(actor);
           const local = makeLocal(now(), current);
+          const history = rows.map((r) => JSON.parse(r.data));
+          const byId = new Map(history.map((run) => [run.id, run]));
           json(200, {
-            runs: rows.map((r) => {
-              const run = JSON.parse(r.data);
-              return planAtTime(summary(run), local, current, run.firstStart);
-            }),
+            runs: history.map((run) =>
+              carryState(
+                planAtTime(summary(run), local, current, run.firstStart),
+                byId.get(run.carryFrom),
+              ),
+            ),
             modelAvailable: !!complete,
           });
         }

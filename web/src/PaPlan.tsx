@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { Planning, Run, DateAnchor } from './pa-planning';
 import type { PaTimelineItem } from './PersonalAgentPage';
-import { sourceLabels } from '../../shared/pa-execution.mjs';
+import { remainingMaterials, sourceLabels } from '../../shared/pa-execution.mjs';
 import { wallTime } from '../../shared/pa-day-planner.mjs';
 import './pa-plan.css';
 
@@ -78,7 +78,12 @@ export function PlanHistory({
               <span>
                 原始请求 · {r.goal}
                 <small>
-                  {r.request.date} · {r.request.budget} 分钟 · {label[r.status]}
+                  {r.request.date} · {r.bookedMinutes ?? r.request.budget} 分钟 ·{' '}
+                  {r.continuedBy
+                    ? '已有续排回执'
+                    : r.carryExpired && !r.bookedMinutes
+                      ? '原回执已清理'
+                      : label[r.status]}
                 </small>
               </span>
               <ChevronRight size={16} aria-hidden />
@@ -99,7 +104,134 @@ const staleMessage = {
   zone: '日历时区已变化，请重新选择日期。',
 };
 
-function Replan({ run, busy, onPlan }: { run: Run; busy: boolean; onPlan: Props['onPlan'] }) {
+function planStatus(run: Run | undefined, busy?: string) {
+  if (busy) return busy === 'confirm' ? '正在核对全部时段…' : '正在处理…';
+  if (!run) return '';
+  switch (run.status) {
+    case 'running':
+      return stage[run.stage] ?? '正在规划…';
+    case 'partial':
+      return '部分来源不可用，补齐后才可加入日程。';
+    case 'confirmed':
+      return '已加入日程 · ' + run.receipt?.ids.length + ' 项';
+    case 'cancelled':
+      return '已停止，没有添加日程。';
+    case 'interrupted':
+      return '本次执行中断，可以继续核对。';
+    case 'stale':
+      if (run.continuedBy) return '这些暂缓项已有续排回执。';
+      if (run.carryExpired) return '原回执已清理，无法继续加入日程。';
+      return run.staleReason ? staleMessage[run.staleReason] : '来源或安排已变化，请重新规划。';
+  }
+  const { plan } = run;
+  if (plan?.elapsed) return '所选时段已经结束。';
+  if (plan?.allDay.length) return '有日程未标明时间，请先核对。';
+  if (plan?.slots.length) return '排入 ' + plan.used + ' 分钟 · 剩余 ' + plan.remaining + ' 分钟';
+  return plan?.deferred.length ? '当前没有足够的连续空档。' : '没有需要排入的事项。';
+}
+
+type PlanningAction = { run: Run; busy: boolean; onPlan: Props['onPlan'] };
+function TargetDate({
+  calendar,
+  target,
+  busy,
+  onPick,
+  label,
+}: {
+  calendar: NonNullable<Run['calendar']>;
+  target: string;
+  busy: boolean;
+  onPick: (value: string) => void;
+  label: string;
+}) {
+  return (
+    <label>
+      {label}
+      <select value={target} disabled={busy} onChange={(e) => onPick(e.target.value)}>
+        <option value="" disabled>
+          请选择具体日期
+        </option>
+        {calendar.todayOpen && <option value={calendar.today}>{calendar.today} · 今天</option>}
+        <option value={calendar.tomorrow}>{calendar.tomorrow} · 明天</option>
+      </select>
+    </label>
+  );
+}
+
+function Remaining({ run, busy, onPlan }: PlanningAction) {
+  const [open, setOpen] = useState(false);
+  const [date, setDate] = useState('');
+  const section = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const { calendar, request } = run;
+  const left: { title: string; cost: number; position: number }[] = remainingMaterials(run);
+  useLayoutEffect(() => {
+    if (!open) return;
+    section.current?.querySelector('select')?.focus({ preventScroll: true });
+    section.current?.scrollIntoView({ block: 'nearest' });
+  }, [open]);
+  if (!left.length || !calendar) return null;
+  const close = () => {
+    setDate('');
+    setOpen(false);
+    trigger.current?.focus();
+  };
+  return (
+    <div
+      className="pa-replan pa-carry"
+      ref={section}
+      onKeyDown={(e) => {
+        if (open && !busy && e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          close();
+        }
+      }}
+    >
+      <strong>暂缓 · {left.length} 项</strong>
+      {left.map((item) => (
+        <p key={item.position}>
+          第 {item.position} 项 · {item.title} · {item.cost} 分钟
+        </p>
+      ))}
+      <button
+        type="button"
+        ref={trigger}
+        aria-expanded={open}
+        disabled={busy}
+        onClick={() => (open ? close() : setOpen(true))}
+      >
+        <CalendarPlus size={16} aria-hidden />
+        {open ? '收起续排' : '续排暂缓项'}
+      </button>
+      {open && (
+        <>
+          <TargetDate
+            label="续排日期"
+            calendar={calendar}
+            busy={busy}
+            target={date}
+            onPick={setDate}
+          />
+          <small>
+            仅安排暂缓项 · {wall(request.start)}–{wall(request.end)}
+            {calendar.zone !== run.zone ? ' · ' + calendar.zone : ''}
+          </small>
+          <button
+            type="button"
+            className="pa-plan-confirm"
+            disabled={busy || !date}
+            onClick={() => onPlan('续排暂缓项', undefined, false, { date, zone: calendar.zone })}
+          >
+            预览续排
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Replan({ run, busy, onPlan }: PlanningAction) {
   const [picked, setPicked] = useState('');
   const { calendar, plan, request } = run;
   const stale = run.status === 'stale' || plan?.elapsed;
@@ -129,16 +261,13 @@ function Replan({ run, busy, onPlan }: { run: Run; busy: boolean; onPlan: Props[
   return (
     <div className="pa-replan">
       {choose && (
-        <label>
-          选择目标日期
-          <select value={target} disabled={busy} onChange={(e) => setPicked(e.target.value)}>
-            <option value="" disabled>
-              请选择具体日期
-            </option>
-            {todayOpen && <option value={today}>{today} · 今天</option>}
-            <option value={tomorrow}>{tomorrow} · 明天</option>
-          </select>
-        </label>
+        <TargetDate
+          label="选择目标日期"
+          calendar={calendar}
+          target={target}
+          busy={busy}
+          onPick={setPicked}
+        />
       )}
       {stale && request.focus && (
         <div className="pa-replan-items">
@@ -172,6 +301,7 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
   const [modelPrompt, showPrompt] = useState(false);
   const region = useRef<HTMLElement>(null);
   const plan = run?.plan;
+  const continuedBy = run?.receipt?.continuedBy ?? run?.continuedBy;
   const ok =
     run?.status === 'ready' && !!plan?.slots.length && !plan.allDay.length && !current?.error;
   const canCancel = run && ['partial', 'running', 'interrupted', 'ready'].includes(run.status);
@@ -213,7 +343,7 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
         <Clock3 size={17} aria-hidden />
         <strong>
           {run?.request.date ?? '时间方案'}
-          {run ? ' · ' + run.request.budget + ' 分钟' : ''}
+          {run ? ' · ' + (run.bookedMinutes ?? run.request.budget) + ' 分钟' : ''}
         </strong>
         <button type="button" disabled={busy} aria-label="收起方案" onClick={onHide}>
           <X size={17} aria-hidden />
@@ -233,50 +363,19 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
           {run.goal}
         </p>
       )}
-      {!current.error && (
-        <div role="status">
-          {current.busy
-            ? current.busy === 'confirm'
-              ? '正在核对全部时段…'
-              : '正在处理…'
-            : !run
-              ? ''
-              : run.status === 'running'
-                ? (stage[run.stage] ?? '正在规划…')
-                : run.status === 'partial'
-                  ? '部分来源不可用，补齐后才可加入日程。'
-                  : run.status === 'confirmed'
-                    ? '已加入日程 · ' + run.receipt?.ids.length + ' 项'
-                    : run.status === 'stale'
-                      ? run.staleReason
-                        ? staleMessage[run.staleReason]
-                        : '来源或安排已变化，请重新规划。'
-                      : run.status === 'cancelled'
-                        ? '已停止，没有添加日程。'
-                        : run.status === 'interrupted'
-                          ? '本次执行中断，可以继续核对。'
-                          : plan?.elapsed
-                            ? '所选时段已经结束。'
-                            : plan?.allDay.length
-                              ? '有日程未标明时间，请先核对。'
-                              : plan?.slots.length
-                                ? '排入 ' + plan.used + ' 分钟 · 剩余 ' + plan.remaining + ' 分钟'
-                                : plan?.deferred.length
-                                  ? '当前没有足够的连续空档。'
-                                  : '没有需要排入的事项。'}
-        </div>
-      )}
-      {run && !current.error && (
+      {!current.error && <div role="status">{planStatus(run, current.busy)}</div>}
+      {run && !current.error && !continuedBy && !run.carryExpired && (
         <Replan key={JSON.stringify(run.calendar)} run={run} busy={busy} onPlan={onPlan} />
       )}
       {run?.receipt && (
         <div className="pa-plan-rows">
-          {run.receipt.items.map((i) => (
+          {run.receipt.items.map((i, index) => (
             <button type="button" key={i.id} onClick={() => onAgenda(i.id)} disabled={i.archived}>
               <Check size={16} aria-hidden />
               <span>
                 {i.archived ? '已归档' : i.title}
                 <small>
+                  {run.receipt?.positions && '第 ' + run.receipt.positions[index] + ' 项 · '}
                   {i.date} {i.time}
                 </small>
               </span>
@@ -284,6 +383,20 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
             </button>
           ))}
         </div>
+      )}
+      {run?.receipt && !current.error && (
+        <Remaining key={JSON.stringify(run.calendar)} run={run} busy={busy} onPlan={onPlan} />
+      )}
+      {continuedBy && !current.error && (
+        <button type="button" disabled={busy} onClick={() => void engine.open(continuedBy)}>
+          查看续排回执
+          <ChevronRight size={16} aria-hidden />
+        </button>
+      )}
+      {run?.carryFrom && !current.error && !run.carryExpired && (
+        <button type="button" disabled={busy} onClick={() => void engine.open(run.carryFrom!)}>
+          返回原回执
+        </button>
       )}
       {run && plan && (
         <>
@@ -315,6 +428,7 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
                   <span>
                     {item.title}
                     <small>
+                      {item.kind === 'focus' && '第 ' + item.id + ' 项 · '}
                       {item.estimated ? '预计 ' : ''}
                       {item.cost} 分钟 · {item.reason}
                     </small>
@@ -347,7 +461,9 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
           {ok && (
             <>
               {run.request.focus && plan.deferred.length > 0 && (
-                <p>未排入 · {plan.deferred.map((i) => i.title).join('、')}</p>
+                <p>
+                  未排入 · {plan.deferred.map((i) => '第 ' + i.id + ' 项 ' + i.title).join('、')}
+                </p>
               )}
               <p>
                 {run.request.focus
