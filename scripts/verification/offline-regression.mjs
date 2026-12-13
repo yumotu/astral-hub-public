@@ -29,6 +29,7 @@ const suites = {
   pa: [
     'pa-conversation',
     'pa-conversation-history',
+    'pa-agentcore',
     'pa-outbox',
     'pa-links',
     'pa-recall',

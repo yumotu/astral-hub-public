@@ -1,0 +1,181 @@
+.pa-conversation .pa-tabs > button {
+  width: auto;
+  flex: none;
+}
+.pa-conversation .pa-activity-entry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 13px;
+  flex: none;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-size: 13px;
+}
+.pa-activity-entry b {
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.pa-activity-entry i {
+  width: 6px;
+  height: 6px;
+  border-radius: 100%;
+  background: var(--pa-confirm);
+}
+.pa-conversation .pa-header .pa-tabs {
+  margin-left: auto;
+}
+.pa-conversation .pa-panel.pa-sheet {
+  inset: 12px 12px 12px auto;
+  height: calc(var(--app-viewport-height, 100dvh) - 24px);
+  max-height: calc(100dvh - 24px);
+  width: min(390px, 95vw);
+  border-radius: 24px;
+  padding: 0;
+}
+.pa-sheet .pa-source-header {
+  padding: 12px 12px 10px 22px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-content);
+  margin: 0;
+}
+.pa-activity-list {
+  padding: 0 14px 18px;
+  min-width: 0;
+}
+.pa-activity-list > p,
+.pa-activity-group h3 {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  line-height: 1.6;
+  margin: 4px 8px 12px;
+}
+.pa-activity-group h3 {
+  font-size: 12px;
+  margin-block: 18px 4px;
+}
+.pa-activity-group button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 10px;
+  min-height: 52px;
+  text-align: start;
+  border-radius: 14px;
+  line-height: 1.5;
+  background: transparent;
+  color: var(--text);
+}
+.pa-activity-group button > svg {
+  flex: none;
+  color: var(--muted);
+}
+.pa-activity-group button[data-phase='attention'] > svg:first-child {
+  color: var(--pa-confirm);
+}
+.pa-activity-group button[data-phase='working'] > svg:first-child {
+  color: var(--accent);
+}
+.pa-activity-group button > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pa-activity-group strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-weight: 550;
+  font-size: 14px;
+}
+.pa-activity-group :is(small, time) {
+  font-size: 12px;
+  color: var(--muted);
+}
+.pa-activity-group time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.pa-activity-group button:is(:hover, :focus-visible),
+.pa-activity-entry:is(:hover, :focus-visible) {
+  background: var(--surface-state);
+}
+.pa-activity-empty {
+  text-align: center;
+  padding: 40px 10px;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.pa-activity-empty strong {
+  color: var(--text);
+  font-weight: 550;
+}
+.pa-stream :is([data-turn], [data-receipt], #pa-current-task) {
+  scroll-margin: 16px;
+}
+.pa-stream :is([data-turn], [data-receipt], #pa-current-task):focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 16px;
+}
+@media (max-width: 768px) {
+  .pa-conversation .pa-panel.pa-sheet {
+    inset: auto 0 0;
+    width: 100%;
+    max-width: 100%;
+    border-radius: 24px 24px 0 0;
+    height: auto;
+    max-height: min(85dvh, calc(var(--app-viewport-height, 100dvh) - 18px));
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .pa-sheet .pa-source-close {
+    width: 44px;
+    height: 44px;
+  }
+  .pa-activity-list {
+    padding-inline: 10px;
+  }
+  .pa-activity-entry {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 6px;
+    gap: 4px;
+    font-size: 12px;
+    background: transparent;
+  }
+  .pa-conversation .pa-header .pa-tabs button {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+  .pa-conversation .pa-tabs button:not(.pa-activity-entry) > span,
+  .pa-conversation .pa-header .pa-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+    padding: 0;
+  }
+}
+@media (max-width: 359px) {
+  .pa-conversation .pa-header {
+    gap: 1px;
+    padding-inline: 4px;
+  }
+  .pa-activity-entry {
+    padding-inline: 3px;
+  }
+}

@@ -36,10 +36,12 @@ import {
   resolveComputerAuthorization,
 } from '../../shared/computer-authorization.mjs';
 import { attachmentMaxBytes, attachmentSizeMessage } from '../../deploy/pi/attachment-limits.mjs';
-import { conversationState, activityState, deliveryState } from './pa-agentcore';
+import { conversationState, activityState, deliveryState, turnState } from './pa-agentcore';
 import { executionStatusLabel } from '../../shared/superagent-presentation.mjs';
 import { api } from './data';
 import { loadSession } from './session';
+import { PaActivityButton, PaActivityPanel } from './PaActivity';
+import type { PaActivity } from './pa-agentcore';
 import { DailyBrief, HubReply } from './PaHub';
 import { findRecall } from './pa-recall';
 import { hubIntent, mailJournal, type HubKind } from './pa-hub';
@@ -520,11 +522,13 @@ function PaDialog({
   children,
   onClose,
   priority = 105,
+  sheet = false,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   priority?: number;
+  sheet?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -539,7 +543,7 @@ function PaDialog({
     'dialog',
     {
       ref,
-      className: 'pa-source pa-panel',
+      className: sheet ? 'pa-source pa-panel pa-sheet' : 'pa-source pa-panel',
       'aria-label': title,
       onCancel: (event: React.SyntheticEvent) => {
         event.preventDefault();
@@ -588,6 +592,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     drafts.resume ? 'delegate' : 'conversation',
   );
   const [thinking, setThinking] = useState<'off' | 'high'>('off');
+  const [showActivity, setShowActivity] = useState(false);
+  const [activityTarget, setActivityTarget] = useState<PaActivity>();
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [editor, setEditor] = useState<{ key: string; text: string }>();
   const [files, setFiles] = useState<File[]>([]);
@@ -743,7 +749,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       : piDelegation?.output || (reply?.id === task?.id ? reply?.text || '' : '');
   const isRunning =
     mode === 'conversation'
-      ? !!currentTurn && taskPending(currentTurn)
+      ? !!currentTurn && turnState(currentTurn).phase === 'working'
       : task?.status === 'running' || task?.status === 'queued';
   const textAdvancing = useTextPulse(
     (mode === 'conversation' ? currentTurn?.id : task?.id) ?? '',
@@ -1216,6 +1222,30 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     return () => observer.disconnect();
   }, []);
 
+  function locateActivity(item: PaActivity) {
+    setShowActivity(false);
+    if (item.target === 'delegation') delegation.selectTask(item.id);
+    setActivityTarget(item);
+  }
+
+  useLayoutEffect(() => {
+    if (!activityTarget) return;
+    const container = scroll.current;
+    const target = activityTarget.target === 'delegation'
+      ? task?.id === activityTarget.id && container?.querySelector<HTMLElement>('#pa-current-task')
+      : container?.querySelector<HTMLElement>(
+          '[data-' + activityTarget.target + '="' + CSS.escape(activityTarget.id) + '"]',
+        );
+    setActivityTarget(undefined);
+    if (!target || !container) {
+      setError('这条活动已更新，请重新打开活动查看。');
+      return;
+    }
+    pinned.current = false;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: target.offsetHeight > container.clientHeight ? 'start' : 'center' });
+  }, [activityTarget, task?.id]);
+
   const latestTurn = turns.at(-1)?.turn;
   useEffect(() => {
     setMemory(null);
@@ -1249,6 +1279,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   }
 
   function openFollow(follow: NonNullable<PaProps['followRequest']>) {
+    setShowActivity(false);
     cancelSource();
     if (follow.tab === 'agenda') {
       setDetail({
@@ -1586,8 +1617,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           { className: 'pa-messages', 'aria-label': '委派记录' },
           delegation.messages.map((item) =>
             h(
-              Fragment,
-              { key: item.id },
+              'div',
+              { key: item.id, className: 'pa-messages', 'data-receipt': item.id, tabIndex: -1 },
               message(
                 item.role,
                 item.text,
@@ -1622,7 +1653,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           turns.map(({ turn, task: run }) =>
             h(
               'article',
-              { key: turn.id, className: 'pa-messages', 'data-turn': turn.id },
+              { key: turn.id, className: 'pa-messages', 'data-turn': turn.id, tabIndex: -1 },
               message('user', turn.input, attachments(turn.attachments)),
               message(
                 'assistant',
@@ -1648,7 +1679,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           remainingTasks.map((item) =>
             h(
               'article',
-              { key: item.id, className: 'pa-messages' },
+              { key: item.id, className: 'pa-messages', 'data-turn': item.id, tabIndex: -1 },
               message('user', item.input, attachments(item.attachmentFiles)),
               message('assistant', '', h('small', { role: 'status' }, taskLabel(item))),
               inlineResults(item.id),
@@ -1657,7 +1688,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           sendingRows.map((row) =>
               h(
                 'article',
-                { key: row.payload.id, className: 'pa-messages' },
+                { key: row.payload.id, className: 'pa-messages', 'data-turn': row.payload.id, tabIndex: -1 },
                 message('user', row.payload.input, attachments(row.files)),
                 message(
                   'assistant',
@@ -1870,6 +1901,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         h(
           'nav',
           { className: 'pa-tabs', 'aria-label': '个人助理栏目' },
+          h(PaActivityButton, { activity, show: () => { closePreferences(); cancelSource(); setShowActivity(true); } }),
           h(
             'button',
             {
@@ -1884,7 +1916,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               },
             },
             h(CalendarDays, { size: 15, 'aria-hidden': true }),
-            agendaStatus ? '日程·' + agendaStatus : '日程',
+            h('span', null, agendaStatus ? '日程·' + agendaStatus : '日程'),
           ),
           h(
             'button',
@@ -1895,7 +1927,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               onClick: () => changeView('chronicle'),
             },
             h(History, { size: 15, 'aria-hidden': true }),
-            '回忆',
+            h('span', null, '回忆'),
           ),
         ),
         iconButton(appearance === 'dark' ? Sun : Moon, '切换外观', toggle),
@@ -1957,8 +1989,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             .filter((item) => mode === 'conversation' && item.state === 'unknown')
             .map((item) =>
               h(
-                Fragment,
-                { key: item.id },
+                'div',
+                { key: item.id, 'data-receipt': item.id, tabIndex: -1 },
                 notice(
                   '有委派结果待核对。',
                   button('核对原回执', () => checkReceipt(item), { disabled: !!busy }),
@@ -2140,6 +2172,20 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           ),
         ),
       ),
+      showActivity && h(PaDialog, {
+        title: '活动',
+        sheet: true,
+        onClose: () => setShowActivity(false),
+        children: h(PaActivityPanel, {
+          activity, locate: locateActivity, delegated: mode === 'delegate',
+          offline: !available,
+          error: delegation.error,
+          historyFailed: records.failed && records.firstUnavailable,
+          readHistory: records.load,
+          loading: available && (!delegation.snapshot && !delegation.error || records.loading),
+          refresh: delegation.refresh,
+        }),
+      }),
       recall,
       detail &&
         h(PaDialog, {
