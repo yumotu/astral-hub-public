@@ -87,6 +87,7 @@ export function PaHeader({
         onClick={() => onOpen('resources')}
       >
         <FolderOpen size={19} strokeWidth={1.75} aria-hidden />
+        <span aria-hidden>资料</span>
       </button>
     </header>
   );

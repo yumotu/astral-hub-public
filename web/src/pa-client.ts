@@ -21,6 +21,7 @@ import {
 import { CircleStop, Search, ShieldCheck, X } from 'lucide-react';
 import { PaComposer } from './PaComposer';
 import { PaMessage } from './PaMessage';
+import { projectLabels } from './project-finder';
 import {
   computerAccess,
   computerAuthorizationActive,
@@ -1566,6 +1567,13 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       h('span', null, item.reason),
     );
 
+  const access = task?.authorizationRequest;
+  const accessLabel = access && !access.backgroundPlanId && projectLabels(
+    (snapshot?.computers ?? []).map(item => ({
+      id: item.deviceId + ':' + item.projectId,
+      name: item.deviceName + ' · ' + item.projectName,
+    })),
+  ).get(access.deviceId + ':' + access.projectId);
   const taskCard =
     visibleTask &&
     h(
@@ -1588,11 +1596,14 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           ' · ',
           task.authorizationRequest.access === 'edit' ? '允许编辑' : '只读',
           task.authorizationRequest.execute ? ' · 可执行命令' : '',
-          ' · ',
-          task.authorizationRequest.deviceId,
-          ' / ',
-          task.authorizationRequest.projectId,
         ),
+      access && !access.backgroundPlanId && h(
+        'details',
+        { className: 'pa-access-scope', key: access.deviceId + ':' + access.projectId },
+        h('summary', null, accessLabel || '请核对设备和项目编号'),
+        h('small', null, '设备编号 ', access.deviceId),
+        h('small', null, '项目编号 ', access.projectId),
+      ),
       actions(
         task.authorizationRequest?.backgroundPlanId &&
           button('前往原管家核对', props.onLegacy),
@@ -1775,7 +1786,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                   ),
                   row.status === 'unknown' &&
                     actions(
-                      button('核对发送结果', () => void outbox.reconcile(row.payload.id)),
+                      button('核对发送结果', () => void outbox.reconcile(row.payload.id), {className:'pa-verify-delivery'}),
                       !legacy && button('原编号重试', () => outbox.retry(row.payload.id)),
                     ),
                   !legacy && row.status === 'rejected' &&
@@ -2057,7 +2068,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         native && updates.offline && notice('回复暂未同步。',button('重新核对回复',updates.reconnect)),
         mode==='conversation' && !readOnly && (service==='offline'||service==='unconfigured') &&
           notice(service==='offline'?'星屿暂时不可用。草稿会保留。':'尚未配置模型，仍可查看已有对话和资料。',
-            actions(button('重新检查',retryCatalogue),button('查看已有对话',()=>openSheet('conversations')))),
+            actions(button('重新检查',retryCatalogue,{className:'pa-check-service'}),
+              button('查看已有对话',()=>openSheet('conversations')),
+              button('查看资料',()=>openSheet('resources')))),
         reading.back || follow.controls,
         readOnly? h('div',{className:'pa-continue-bar'},
           h('small',null,saved || missing?'旧草稿已保留':'旧对话 · 只读'),

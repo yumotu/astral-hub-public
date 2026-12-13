@@ -56,6 +56,38 @@
 .pa-pending-turn > .pa-message .pa-ideas {
   justify-content: end;
 }
+.pa-conversation .pa-pending-turn .pa-ideas button,
+.pa-conversation .pa-dock .pa-notice .pa-ideas button {
+  min-height: 44px;
+  font-size: 13px;
+  color: var(--text);
+  background: transparent;
+}
+.pa-conversation .pa-dock .pa-notice .pa-ideas {
+  overflow: visible;
+  flex-wrap: wrap;
+}
+.pa-conversation .pa-dock .pa-notice .pa-ideas button {
+  margin: 0;
+  padding-inline: 7px;
+  text-decoration: none;
+}
+.pa-conversation .pa-pending-turn .pa-ideas .pa-verify-delivery,
+.pa-conversation .pa-dock .pa-notice .pa-ideas .pa-check-service {
+  color: var(--surface-content);
+  background: var(--text);
+}
+.pa-access-scope summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding-block: 10px;
+  font-weight: 550;
+}
+.pa-access-scope small {
+  display: block;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
 .pa-pending-turn .pa-message > small[role='status'] {
   color: var(--text);
   font-weight: 550;

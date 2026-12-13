@@ -262,6 +262,35 @@
   border: 0;
   border-radius: 50%;
 }
+.pa-materials-entry span {
+  display: none;
+}
+/* Hint that more shortcuts are available. Keep the final row and keyboard focus clear. */
+@supports (animation-timeline: scroll(self block)) {
+  @media (min-width: 769px) and (max-width: 1100px) {
+    .deepseek-shell:has(.pa-conversation) .sidebar nav:not(:focus-within):not(:has(.is-editing)) {
+      animation: pa-rail-end 1s steps(1, end) both;
+      animation-timeline: scroll(self block);
+    }
+    @keyframes pa-rail-end {
+      from { mask-image: linear-gradient(black calc(100% - 20px), transparent); }
+      to { mask-image: none; }
+    }
+  }
+}
+@media (min-width: 375px) {
+  .pa-conversation .pa-layout .pa-header .pa-materials-entry {
+    width: auto;
+    gap: 5px;
+    border-radius: var(--radius-pill);
+    padding-inline: 8px;
+  }
+  .pa-materials-entry span {
+    display: inline;
+    font-size: 13px;
+    font-weight: 550;
+  }
+}
 .pa-conversation .pa-header .notification-badge {
   right: 1px;
   top: 2px;

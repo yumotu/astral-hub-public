@@ -537,6 +537,14 @@ try {
       await send.click();
       const taskCard = stream.getByRole('article', { name: '委派任务' });
       await taskCard.getByText(/合成授权理由/).waitFor();
+      const access = taskCard.locator('.pa-access-scope');
+      const destination = access.locator('summary');
+      assert.equal(await destination.innerText(), '合成电脑 · 合成项目');
+      await destination.click();
+      assert.ok((await access.innerText()).includes(computer.deviceId));
+      assert.ok((await access.innerText()).includes(computer.projectId));
+      await destination.click();
+      assert.ok(!(await access.innerText()).includes(computer.deviceId));
       await page.screenshot({ path: join(output, 'authorization-' + tag + '.png') });
       await taskCard.getByRole('button', { name: '授权 30 分钟' }).click();
       await taskCard.getByRole('button', { name: '撤销授权' }).click();

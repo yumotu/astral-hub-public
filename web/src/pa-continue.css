@@ -79,6 +79,19 @@
   padding-block: 8px;
   background: var(--surface-content);
 }
+.pa-quote-actions::before {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: -25px 0 100%;
+  background: linear-gradient(transparent, var(--surface-content));
+}
+.pa-quote-list {
+  padding-bottom: 16px;
+}
+.pa-quote-list label {
+  scroll-margin-block: 14px 90px;
+}
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion='reduced']) .pa-continue :is(button, label) {
     transition:

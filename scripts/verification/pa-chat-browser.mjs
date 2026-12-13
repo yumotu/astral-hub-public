@@ -84,9 +84,11 @@ async function exercise(width, height, theme) {
     await page.evaluate(() => document.fonts.ready);
     assert.ok(
       await pa.evaluate((root) =>
-        [document.documentElement, root, ...root.querySelectorAll('dialog[open],.pa-stream')].every(
-          (item) => item.scrollWidth <= item.clientWidth + 1,
-        ),
+        [
+          document.documentElement,
+          root,
+          ...root.querySelectorAll('dialog[open],.pa-stream,.pa-header,.pa-dock'),
+        ].every((item) => item.scrollWidth <= item.clientWidth + 1),
       ),
       label + ' overflow',
     );
@@ -134,6 +136,13 @@ async function exercise(width, height, theme) {
     assert.equal(await bridge.getByRole('checkbox', { checked: true }).count(), 0);
     await bridge.getByRole('checkbox').first().check();
     await shot('quote');
+    const last = bridge.locator('.pa-quote-list label').last();
+    await last.scrollIntoViewIfNeeded();
+    await last.evaluate((el) => el.scrollIntoView({ block: 'end', behavior: 'instant' }));
+    const lastBox = await last.boundingBox();
+    const bar = await bridge.locator('.pa-quote-actions').boundingBox();
+    assert.ok(lastBox.y + lastBox.height <= bar.y, 'last quote flows above the action bar');
+    await shot('quote-end');
     await button('带入 1 段原文', bridge).click();
     assert.match(await field.inputValue(), /周末想慢慢走一段/);
     assert.doesNotMatch(await field.inputValue(), /可以沿北岸/);
@@ -149,18 +158,31 @@ async function exercise(width, height, theme) {
       assert.equal(await button('发送消息').isDisabled(), true);
       await button('重新检查').click();
       assert.equal(await field.inputValue(), '这是一份保留的草稿');
+      await button('查看资料').click();
+      const panel = pa.getByRole('dialog', { name: '对话资料' });
+      await panel.locator('summary').filter({ hasText: '重点备忘' }).waitFor();
+      await page.keyboard.press('Escape');
+      await panel.waitFor({ state: 'hidden' });
+      assert.ok(
+        await button('查看资料').evaluate(
+          (el) =>
+            el === document.activeElement &&
+            getComputedStyle(el.parentElement).overflow === 'visible',
+        ),
+        'focus returns to an unclipped resource shortcut',
+      );
+      assert.equal(await field.inputValue(), '这是一份保留的草稿');
+      await field.blur();
       await shot(mode);
     }
     assert.deepEqual(posts, []);
     await page.goto(app.server);
     await field.waitFor();
-    await pa
-      .locator('.pa-write input[type=file]')
-      .setInputFiles({
-        name: '观察记录.txt',
-        mimeType: 'text/plain',
-        buffer: Buffer.from('河岸合成记录，6点40集合。'),
-      });
+    await pa.locator('.pa-write input[type=file]').setInputFiles({
+      name: '观察记录.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('河岸合成记录，6点40集合。'),
+    });
     await say('整理我的附件');
     await stream
       .getByText(/已整理第 1 次提问/)
@@ -186,6 +208,13 @@ async function exercise(width, height, theme) {
     await stream.getByText('等待前一条消息核对送达').waitFor();
     assert.equal(seen.length, 2);
     await shot('queued');
+    const primary = await button('核对发送结果').evaluate(
+      (el) => getComputedStyle(el).backgroundColor,
+    );
+    const secondary = await button('原编号重试').evaluate(
+      (el) => getComputedStyle(el).backgroundColor,
+    );
+    assert.notEqual(primary, secondary);
     await button('取回正文和附件').click();
     await pa.locator('.pa-attachments').getByText('取回.txt').waitFor();
     assert.equal(await field.inputValue(), '第三条，应当排队');
@@ -215,6 +244,9 @@ async function exercise(width, height, theme) {
       .first()
       .waitFor();
     assert.equal(await stream.locator('[data-turn]').count(), 4);
+    const stopped = stream.locator('[data-turn]').last();
+    assert.equal(await button('将回复保存到待整理', stopped).count(), 0);
+    assert.equal(await button('复制星屿回复', stopped).count(), 0);
     await say('本次对话纪要');
     await stream
       .getByText(/对话纪要（最近/)
