@@ -25,7 +25,7 @@ test('supplements leave the draft immediately, send FIFO by conversation and do 
   assert.equal(box.snapshot().length, 3);
   await tick();
   assert.deepEqual(calls, ['a', 'c']);
-  pending.get('a')({ task: { id: 'a', status: 'running' } });
+  pending.get('a')({ task: { id: 'a', conversationId: 'one', status: 'running' } });
   await tick();
   assert.deepEqual(calls, ['a', 'c', 'b']);
   assert.equal(box.snapshot()[0].status, 'accepted');
@@ -34,8 +34,8 @@ test('supplements leave the draft immediately, send FIFO by conversation and do 
     box.snapshot().some((r) => r.payload.id === 'a'),
     false,
   );
-  pending.get('b')({ task: { id: 'b', status: 'accepted' } });
-  pending.get('c')({ task: { id: 'c', status: 'running' } });
+  pending.get('b')({ task: { id: 'b', conversationId: 'one', status: 'accepted' } });
+  pending.get('c')({ task: { id: 'c', conversationId: 'two', status: 'running' } });
   await tick();
   box.close();
 });
@@ -46,7 +46,7 @@ test('unknown delivery blocks only that conversation, queries do not replay and 
     send: async (p) => {
       seen.push(p.id);
       if (p.id === 'a' && attempts++ === 0) throw Error('network lost');
-      return { task: { id: p.id } };
+      return { task: { ...p, status: 'queued' } };
     },
     lookup: async () => null,
   });
@@ -78,7 +78,7 @@ test('restored messages only query for confirmation, preserve attachments and ne
     send: async () => {
       sent++;
     },
-    lookup: async (id) => ({ task: { id, status: 'queued' } }),
+    lookup: async (id) => ({ task: { id, conversationId: 'one', status: 'queued' } }),
   });
   await tick();
   assert.equal(sent, 0);
@@ -106,7 +106,7 @@ test('known rejection does not stall later supplements and only unsubmitted mess
   assert.equal(box.snapshot()[1].payload.input, 'edited');
   box.remove('c');
   assert.throws(() => box.edit('a', 'forbidden'));
-  release({ task: { id: 'a' } });
+  release({ task: { id: 'a', conversationId: 'one', status: 'accepted' } });
   await tick();
   await tick();
   assert.equal(box.snapshot().find((r) => r.payload.id === 'b').status, 'rejected');
@@ -150,7 +150,7 @@ test('taking a waiting draft preserves text and uploaded files and never dispatc
     files: [{ id: 'f' }, { id: 'g' }],
   });
   assert.throws(() => box.takeDraft(waiting, 'one', '', []), /状态已变化/);
-  gate.resolve({ task: { id: 'A' } });
+  gate.resolve({ task: { id: 'A', conversationId: 'one', status: 'accepted' } });
   await tick();
   assert.deepEqual(sent, ['A', 'C']);
   assert.throws(() => box.takeDraft(next, 'one', '', []), /状态已变化/);
@@ -225,4 +225,78 @@ test('holding a queued attachment survives history acknowledgement, delayed edit
   assert.deepEqual(restored.snapshot(), []);
   box.close();
   restored.close();
+});
+
+test('malformed and wrong-target receipts never release the following message or leak another task', async () => {
+  const first = { ...payload('A'), deviceId: 'device', projectId: 'project' };
+  const good = { task: { ...first, status: 'queued' } };
+  for (const invalid of [
+    {},
+    { task: {} },
+    { task: { ...good.task, id: 'other' } },
+    { task: { ...good.task, conversationId: 'other' } },
+    { task: { ...good.task, projectId: 'other' } },
+    { task: { ...good.task, deviceId: 'other' } },
+    { task: { ...good.task, status: '' } },
+  ]) {
+    const sent = [];
+    let lookup = invalid;
+    const box = createMessageOutbox({
+      send: async (p) => {
+        sent.push(p.id);
+        return p.id === 'A' ? invalid : { task: { ...p, status: 'queued' } };
+      },
+      lookup: async () => lookup,
+    });
+    box.add(first);
+    box.add({ ...first, id: 'B' });
+    await tick();
+    assert.deepEqual(sent, ['A']);
+    await box.reconcile('A');
+    await tick();
+    assert.deepEqual(sent, ['A']);
+    assert.deepEqual(
+      box.snapshot().map((r) => r.status),
+      ['unknown', 'queued'],
+    );
+    assert.match(box.snapshot()[0].error, /回执与当前消息不匹配/);
+    assert.equal(box.snapshot()[0].receipt, undefined);
+    lookup = good;
+    await box.reconcile('A');
+    await tick();
+    assert.deepEqual(sent, ['A', 'B']);
+    assert.deepEqual(
+      box.snapshot().map((r) => r.status),
+      ['accepted', 'accepted'],
+    );
+    box.close();
+  }
+});
+
+test('restored accepted receipts must still match and late lookup errors cannot overwrite a retry', async () => {
+  const late = Promise.withResolvers();
+  const stored = (id, conversationId) => ({
+    payload: payload(id),
+    status: 'accepted',
+    receipt: { task: { id, conversationId, status: 'done' } },
+  });
+  const box = createMessageOutbox({
+    initial: [stored('old', 'one'), stored('wrong', 'different')],
+    send: async (p) => ({ task: { ...p, status: 'running' } }),
+    lookup: async () => late.promise,
+  });
+  assert.deepEqual(
+    box.snapshot().map((r) => r.status),
+    ['accepted', 'unknown'],
+  );
+  assert.equal(box.snapshot()[1].receipt, undefined);
+  const query = box.reconcile('wrong');
+  box.retry('wrong');
+  await tick();
+  late.resolve({ task: { id: 'unrelated' } });
+  await query;
+  assert.equal(box.snapshot()[1].status, 'accepted');
+  assert.equal(box.snapshot()[1].receipt.task.id, 'wrong');
+  assert.equal(box.snapshot()[1].error, '');
+  box.close();
 });

@@ -79,7 +79,7 @@ async function verify(browser, width, height, scenario) {
         await delayed.promise;
       }
       const turns =
-        !['retry', 'take', 'pi-take'].includes(scenario) &&
+        !['retry', 'take', 'pi-take', 'mismatch'].includes(scenario) &&
         posts.length &&
         (!full || (inPi && scenario !== 'pi-errors'))
           ? [
@@ -104,6 +104,11 @@ async function verify(browser, width, height, scenario) {
         }
         return json({ error: '合成同一错误' }, 422);
       }
+      if (scenario === 'mismatch' && posts.length === 1)
+        return json(
+          { task: { ...data, id: randomUUID(), output: '无关回执正文', status: 'done' } },
+          202,
+        );
       if (posts.length === 1) return json({ error: '合成投递回执中断' }, 503);
       return json(
         {
@@ -128,6 +133,25 @@ async function verify(browser, width, height, scenario) {
       path.endsWith(posts[0]?.id)
     ) {
       queries.push(path.split('/').at(-1));
+      if (scenario === 'mismatch') {
+        const task = {
+          ...posts[0],
+          status: 'done',
+          output: '已核实甲',
+          revision: 1,
+          attachmentFiles: [],
+          timeline: [],
+          tools: [],
+          thinking: '',
+          createdAt: new Date().toISOString(),
+        };
+        return json({
+          task:
+            queries.length === 1
+              ? { ...task, conversationId: randomUUID(), output: '无关回执正文' }
+              : task,
+        });
+      }
       return json({ error: '未检索到回执' }, 404);
     }
     return route.continue();
@@ -335,7 +359,20 @@ async function verify(browser, width, height, scenario) {
       console.log('PASS', width, scenario);
       return;
     }
-    if (scenario === 'retry') {
+    if (scenario === 'mismatch') {
+      await root.getByText(/送达回执与当前消息不匹配/).waitFor();
+      const checked = page.waitForResponse((r) => r.url().endsWith('/api/pi/tasks/' + posts[0].id));
+      await lookup.click();
+      assert.equal((await checked).status(), 200);
+      await page.waitForTimeout(100);
+      assert.equal(posts.length, 1);
+      assert.equal(await root.getByText('无关回执正文').count(), 0);
+      await root.getByText('等待前一条消息核对送达').waitFor();
+      await page.screenshot({ path: join(output, width + '-mismatch-held.png') });
+      await lookup.click();
+      await root.getByText('已核实甲').waitFor();
+      assert.deepEqual(queries, [posts[0].id, posts[0].id]);
+    } else if (scenario === 'retry') {
       for (let i = 0; i < 2; i++) {
         const checked = page.waitForResponse((r) =>
           r.url().endsWith('/api/pi/tasks/' + posts[0].id),
@@ -405,6 +442,7 @@ try {
     [1024, 640],
   ])
     for (const mode of [
+      'mismatch',
       'pi-hold-now',
       'pi-hold-delay',
       'pi-hold-retry',

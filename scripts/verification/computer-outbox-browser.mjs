@@ -65,6 +65,17 @@ async function check(browser, width, height) {
   );
   const posts = [],
     errors = [];
+  let lookups = 0;
+  const completed = (body) => ({
+    ...body,
+    status: 'done',
+    output: '已确认合成回执',
+    thinking: '',
+    tools: [],
+    createdAt: now,
+    phase: '',
+    parentId: null,
+  });
   const release = Promise.withResolvers();
   const page = await context.newPage();
   page.setDefaultTimeout(7000);
@@ -86,8 +97,21 @@ async function check(browser, width, height) {
       return reply({ conversation, next: null, jobs: [] });
     if (path === '/api/relay/submissions') {
       posts.push(request.postDataJSON());
+      if (posts.length === 2)
+        return reply(
+          { job: { ...completed(posts[1]), deviceId: randomUUID(), output: '其他电脑内容' } },
+          202,
+        );
+      if (posts.length === 3) return reply({ job: completed(posts[2]) }, 202);
       await release.promise;
       return reply({ error: '合成投递被拒绝' }, 422);
+    }
+    if (posts[1] && path === '/api/relay/jobs/' + posts[1].id) {
+      lookups++;
+      const job = completed(posts[1]);
+      return reply({
+        job: lookups === 1 ? { ...job, projectId: randomUUID(), output: '其他项目内容' } : job,
+      });
     }
     if (path.startsWith('/api/relay/') && request.method() !== 'GET') {
       errors.push(path);
@@ -146,7 +170,35 @@ async function check(browser, width, height) {
     );
     assert.deepEqual(errors, []);
     await page.screenshot({ path: resolve(out, width + '-recovered.png') });
-    results.push({ width, posts: posts.length, restored: 3, errors });
+    const recoveryPosts = posts.length;
+    await field.fill('核对回执的设备与项目');
+    await button('发送给电脑Agent').click();
+    await delivery.locator('summary').click();
+    await delivery.getByText(/送达回执与当前消息不匹配/).waitFor();
+    await field.fill('已核对后才应投递');
+    await button('发送给电脑Agent').click();
+    await delivery.getByText('等待前一条消息核对送达').waitFor();
+    const checked = page.waitForResponse((r) => r.url().endsWith('/api/relay/jobs/' + posts[1].id));
+    await button('查询送达').click();
+    assert.equal((await checked).status(), 200);
+    await page.waitForTimeout(100);
+    assert.equal(posts.length, 2);
+    assert.equal(await panel.getByText(/其他电脑内容|其他项目内容/).count(), 0);
+    await page.screenshot({ path: resolve(out, width + '-mismatch.png') });
+    await button('查询送达').click();
+    await delivery.waitFor({ state: 'detached' });
+    assert.equal(lookups, 2);
+    assert.equal(posts.length, 3);
+    assert.equal(posts[2].input, '已核对后才应投递');
+    assert.deepEqual(errors, []);
+    results.push({
+      width,
+      recoveryPosts,
+      restored: 3,
+      lookups,
+      afterCorrectReceipt: posts.length,
+      errors,
+    });
     console.log('PASS computer', width);
   } catch (error) {
     await page.screenshot({ path: resolve(out, width + '-failure.png') }).catch(() => {});

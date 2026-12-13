@@ -1,4 +1,23 @@
 // Acknowledgement is separate from task execution. Only fresh user submissions auto-send.
+function deliveryReceipt(payload, receipt) {
+  const task = receipt?.task;
+  if (
+    task?.id === payload.id &&
+    task?.conversationId === payload.conversationId &&
+    (task.deviceId ?? null) === (payload.deviceId ?? null) &&
+    (!payload.projectId || task.projectId === payload.projectId) &&
+    typeof task.status === 'string' &&
+    task.status.trim()
+  )
+    return { status: 'accepted', error: '', receipt };
+  // Never put content from a mismatched receipt into the rendered task list.
+  return {
+    status: 'unknown',
+    receipt: undefined,
+    error: '送达回执与当前消息不匹配，请核对原编号。',
+  };
+}
+
 /** @param {{initial?:any[],send:(payload:any,signal:AbortSignal)=>Promise<any>,lookup:(id:string)=>Promise<any>,persist?:(rows:any[])=>void,maxConcurrent?:number}} options */
 export function createMessageOutbox({
   initial = [],
@@ -10,13 +29,16 @@ export function createMessageOutbox({
   let closed = false,
     rows = initial
       .filter((r) => r?.payload?.id && r?.payload?.conversationId)
-      .map((r) => ({
-        ...r,
-        status: ['accepted', 'held'].includes(r.status) ? r.status : 'unknown',
-        error: ['accepted', 'held'].includes(r.status)
-          ? ''
-          : '页面曾断开，请查询送达状态或使用原编号重试。',
-      }));
+      .map((r) => {
+        if (r.status === 'accepted') return { ...r, ...deliveryReceipt(r.payload, r.receipt) };
+        const held = r.status === 'held';
+        return {
+          ...r,
+          receipt: undefined,
+          status: held ? 'held' : 'unknown',
+          error: held ? '' : '页面曾断开，请查询送达状态或使用原编号重试。',
+        };
+      });
   const listeners = new Set(),
     active = new Map(),
     controllers = new Map();
@@ -78,10 +100,11 @@ export function createMessageOutbox({
         .then(() => send(row.payload, controller.signal))
         .then(
           (result) => {
-            if (!closed) update(id, { status: 'accepted', error: '', receipt: result });
+            if (!closed && active.get(conversation) === id)
+              update(id, deliveryReceipt(row.payload, result));
           },
           (e) => {
-            if (!closed)
+            if (!closed && active.get(conversation) === id)
               update(id, {
                 status: e.status >= 400 && e.status < 500 ? 'rejected' : 'unknown',
                 error: e.message || '未确认送达，请查询后使用原编号重试。',
@@ -129,19 +152,19 @@ export function createMessageOutbox({
     },
     async reconcile(id) {
       const r = rows.find((r) => r.payload.id === id);
-      if (!r || closed) return;
+      if (!r || closed || !['unknown', 'rejected'].includes(r.status)) return;
       try {
         const receipt = await lookup(id);
-        if (closed) return;
+        if (closed || !rows.includes(r)) return;
         if (receipt) {
-          update(id, { status: 'accepted', error: '', receipt });
+          update(id, deliveryReceipt(r.payload, receipt));
           pump();
         } else
           update(id, {
             error: '服务器暂无此请求的确认。可继续查询，或用原编号重试；不会自动生成新编号。',
           });
       } catch (e) {
-        if (!closed) update(id, { error: e.message });
+        if (!closed && rows.includes(r)) update(id, { error: e.message });
       }
     },
     edit(id, input) {

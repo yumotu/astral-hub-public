@@ -27,7 +27,7 @@ test('a late first POST failure does not restore a row confirmed by history or r
     send: async ({ id }) => {
       calls.push(id);
       if (id === 'A') return first.promise;
-      return { task: { id } };
+      return { task: { id, conversationId: 'here', status: 'queued' } };
     },
     lookup: async () => null,
   });
