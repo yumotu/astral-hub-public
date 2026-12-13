@@ -62,6 +62,7 @@ import { useMessageOutbox } from './message-outbox';
 import { usePaConversationHistory } from './pa-conversation-history';
 import { taskLabel, taskPending, usePiTasks, type PiTask } from './pi-tasks';
 import { PiReplyCaptureAction } from './CaptureInbox';
+import { CopyButton } from './CopyButton';
 import PaParticles, { type PaVisualState } from './PaParticles';
 import {
   MemoryRecord,
@@ -1655,6 +1656,11 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                 'assistant',
                 turn.output,
                 attachments(turn.artifacts),
+                !!turn.output?.trim() && (!run || run.status === 'done') && h(CopyButton, {
+                  text: turn.output,
+                  label: '复制星屿回复',
+                  assistant: true,
+                }),
                 currentNative && (!run || run.status === 'done') && h(PiReplyCaptureAction, {
                   className: 'pa-save-reply',
                   conversation: currentNative,

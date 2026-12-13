@@ -289,6 +289,7 @@ try {
       await stream.getByText('合成读取故障').waitFor({ state: 'hidden' });
       await page.screenshot({ path: join(output, 'empty-' + tag + '.png') });
       assert.equal(await stream.getByRole('button', { name: '将回复保存到待整理' }).count(), 0);
+      assert.equal(await stream.getByRole('button', { name: '复制星屿回复' }).count(), 0);
       if (width < 600)
         assert.equal(
           await page.locator('.mobile-bottom-nav .tab-label').first().innerText(),
@@ -393,6 +394,30 @@ try {
       };
       page.on('request', watch);
       await input.fill('保留尚未发送的内容');
+      await page.evaluate(() => {
+        const copied = [];
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+          async writeText(text) {
+            copied.push(text);
+            if (copied.length === 1) throw new DOMException('模拟未授权', 'NotAllowedError');
+          },
+        } });
+        window.readFixtureCopies = () => copied;
+      });
+      const copy = stream.getByRole('button', {name: '复制星屿回复'});
+      await copy.focus();
+      await page.keyboard.press('Enter');
+      const failed = stream.getByRole('button', {name: '复制失败，请重试'});
+      await failed.waitFor();
+      assert.ok(await failed.evaluate(el => document.activeElement === el));
+      await page.keyboard.press('Enter');
+      await stream.getByRole('button', {name: '已复制', exact: true}).waitFor();
+      const clipboard = await page.evaluate(() => window.readFixtureCopies());
+      assert.deepEqual(clipboard, [reply, reply]);
+      assert.equal(await input.inputValue(), '保留尚未发送的内容');
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      assert.deepEqual(writes, []);
+      await page.screenshot({path:join(output,'reply-copy-'+tag+'.png')});
       await saveReply.click();
       assert.equal(await editor.inputValue(), reply);
       await page.screenshot({ path: join(output, 'reply-preview-' + tag + '.png') });
@@ -578,6 +603,7 @@ try {
       const incomplete = stream.locator(`[data-turn="${interrupted.id}"]`);
       await incomplete.getByText(interrupted.output, { exact: true }).waitFor();
       assert.equal(await incomplete.getByRole('button', { name: '将回复保存到待整理' }).count(), 0);
+      assert.equal(await incomplete.getByRole('button', { name: '复制星屿回复' }).count(), 0);
       await root.getByRole('button', { name: '打开完整对话', exact: true }).click();
       const origin = page.locator(`.server-chat-panel [data-message-id="${tasks[0].id}"]`);
       const resave = origin.getByRole('button', { name: '将回复保存到待整理' });
@@ -602,6 +628,7 @@ try {
         conversationsCreated: requests.length,
         turns: turns.length,
         blockedInterruptedReply: true,
+        clipboardAttempts: clipboard.length,
         uploads,
         decisions,
         mailCalls,

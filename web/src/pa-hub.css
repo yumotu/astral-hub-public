@@ -1,4 +1,4 @@
-.pa-message > .pa-save-reply {
+.pa-message > :is(.message-action, .pa-save-reply) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -8,7 +8,7 @@
   font-size: var(--text-xs);
   color: var(--muted);
 }
-.pa-message > .pa-save-reply:is(:hover, :focus-visible) {
+.pa-message > :is(.message-action, .pa-save-reply):is(:hover, :focus-visible) {
   background: var(--surface-state);
   color: var(--text);
 }
