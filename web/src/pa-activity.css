@@ -215,6 +215,11 @@
 .pa-reading-back button:hover {
   background: var(--surface-group);
 }
+.pa-reading-back .pa-new-replies {
+  color: var(--text);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
 @media (max-width: 768px) {
   .pa-conversation .pa-header > .pa-identity {
     flex: none;

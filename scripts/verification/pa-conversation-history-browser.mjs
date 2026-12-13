@@ -52,6 +52,8 @@ async function verify(browser, width, height) {
   const away = Promise.withResolvers();
   const released = Promise.withResolvers();
   let mismatched = 0;
+  let added = [];
+  let failResume = false;
   page.on('pageerror', (error) => errors.push(error.message));
   await context.route('**/*', async (route) => {
     const request = route.request(),
@@ -77,11 +79,17 @@ async function verify(browser, width, height) {
     const before = Number(url.searchParams.get('before')) || null;
     reads.push(before);
     if ([1, 3].includes(reads.length)) return json({ error: '合成读取中断' }, 503);
+    if (before && failResume) {
+      failResume = false;
+      return json({ error: '合成续读中断' }, 503);
+    }
     const late = reads.length === 7;
     if (reads.length === 4) await hold.promise;
     if (late) await away.promise;
     try {
-      await json({ turns: history.filter((t) => !before || t.seq < before).slice(-50) });
+      await json({
+        turns: [...history, ...added].filter((t) => !before || t.seq < before).slice(-50),
+      });
     } finally {
       if (late) released.resolve();
     }
@@ -241,13 +249,104 @@ async function verify(browser, width, height) {
     assert.equal(await compose.inputValue(), '保留会话乙草稿');
     assert.equal(await turns.count(), 0);
     assert.ok(await button('发送消息').isEnabled());
+
+    const frames = () =>
+      page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            ),
+          ),
+      );
+    await choose(a);
+    await turns.nth(49).waitFor();
+    // Intentionally start reading on the newest page instead of restoring
+    // the old page retained by the earlier search scenario.
+    await stream.focus();
+    // PageUp scrolls over several frames even with reduced motion. Wait for
+    // the native gesture to finish before measuring the exact target offset.
+    await stream.evaluate((el) => {
+      el.dataset.pageUp = 'waiting';
+      el.addEventListener(
+        'scrollend',
+        () => {
+          el.dataset.pageUp = 'settled';
+        },
+        { once: true },
+      );
+    });
+    await page.keyboard.press('PageUp');
+    await root.locator('.pa-stream[data-page-up="settled"]').waitFor();
+    await turns.nth(17).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await button('回到底部').waitFor();
+    await frames();
+    assert.equal(await button('接着读').count(), 0);
+    const resumeOffset = await offset(17);
+    await choose(b);
+    await turns.first().waitFor({ state: 'detached' });
+    assert.equal(await button('回到底部').count(), 0);
+    added = [
+      {
+        ...history.at(-1),
+        id: randomUUID(),
+        seq: history.at(-1).seq + 3,
+        input: '追加问题',
+        output: '这是一条新回复。',
+        createdAt: '2026-02-02T00:00:00Z',
+      },
+    ];
+    await choose(a);
+    await button('1 条新回复').waitFor();
+    await frames();
+    const returnDelta = (await offset(16)) - resumeOffset;
+    assert.ok(Math.abs(returnDelta) < 2, 'did not return to the same turn: ' + returnDelta);
+    await page.screenshot({ path: join(output, width + '-resume.png') });
+    await button('1 条新回复').click();
+    await frames();
+    assert.ok(await stream.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop <= 2));
+    assert.equal(await button('1 条新回复').count(), 0);
+    await earlier.click();
+    await turns.nth(99).waitFor();
+    await turns.nth(21).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await button('回到底部').waitFor();
+    await frames();
+    const olderOffset = await offset(21);
+    await choose(b);
+    await turns.first().waitFor({ state: 'detached' });
+    const beforeResume = reads.length;
+    await choose(a);
+    await button('接着读').waitFor();
+    assert.equal(reads.length, beforeResume + 1, 'no automatic backfill');
+    failResume = true;
+    await button('接着读').click();
+    await button('重试接着读').waitFor();
+    assert.equal(await turns.count(), 50);
+    await button('重试接着读').click();
+    await turns.nth(99).waitFor();
+    await frames();
+    const resumeDelta = (await offset(21)) - olderOffset;
+    assert.ok(Math.abs(resumeDelta) < 2, 'lost previous page position: ' + resumeDelta);
+    assert.equal(await compose.inputValue(), '未发草稿');
+    assert.ok(await button('回到底部').isVisible());
+    assert.equal(await button('1 条新回复').count(), 0);
+    assert.deepEqual(reads.slice(-3), [null, history[62].seq, history[62].seq]);
     assert.deepEqual(errors, []);
     assert.deepEqual(writes, []);
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       true,
     );
-    results.push({ width, reads, delta, distinct: history.length, errors, writes });
+    results.push({
+      width,
+      reads,
+      delta,
+      returnDelta,
+      resumeDelta,
+      distinct: history.length,
+      errors,
+      writes,
+    });
     console.log('PASS', width, delta);
   } catch (error) {
     console.error(width, reads, errors, writes);

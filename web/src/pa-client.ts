@@ -32,6 +32,7 @@ import { executionStatusLabel } from '../../shared/superagent-presentation.mjs';
 import { api } from './data';
 import { loadSession } from './session';
 import { usePaReading } from './pa-reading';
+import { usePaFollow } from './pa-follow';
 import { PaHeader, type PaSheet } from './PaHeader';
 import { PaActivityPanel } from './PaActivity';
 import type { PaActivity } from './pa-agentcore';
@@ -661,7 +662,15 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     [conversation, mode, delegation.tasks, delegation.messages],
   );
   const task = delegation.current;
-  const reading = usePaReading(JSON.stringify([mode, selected, currentNative]), scroll, pinned, task?.id);
+  const readingScope = JSON.stringify([mode, selected, currentNative]);
+  const reading = usePaReading(readingScope, scroll, pinned, task?.id);
+  const [marks] = useState(() => drafts.reading ??= new Map());
+  const follow = usePaFollow({
+    scope: readingScope,
+    room: available && mode === 'conversation' && currentNative ? readingScope : undefined,
+    records, entries: turns, pinned, viewport: scroll, content: stream,
+    visiting: reading.visiting, marks,
+  });
   const piDelegation =
     task?.runtime === 'Pi'
       ? piTasks.find(
@@ -995,7 +1004,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       void authorize(decision.candidates[0], input);
       return;
     }
-    pinned.current = true;
+    reading.forget();
+    follow.toEnd(false);
     if (mode === 'conversation') {
       const kind = files.length ? undefined : hubIntent(input);
       if (kind) {
@@ -1194,25 +1204,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       document.removeEventListener('keydown', escape);
     };
   }, [preferencesOpen]);
-
-  useLayoutEffect(() => {
-    pinned.current = true;
-    if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [mode, currentNative]);
-
-  useLayoutEffect(() => {
-    const viewport = scroll.current;
-    const content = stream.current;
-    if (!viewport || !content) return;
-    const keepAtEnd = () => {
-      if (pinned.current) viewport.scrollTop = viewport.scrollHeight;
-    };
-    const observer = new ResizeObserver(keepAtEnd);
-    observer.observe(viewport);
-    observer.observe(content);
-    keepAtEnd();
-    return () => observer.disconnect();
-  }, []);
 
   function locateActivity(item: PaActivity) {
     setSheet(undefined);
@@ -1898,10 +1889,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           tabIndex: 0,
           role: 'region',
           'aria-label': '对话',
-          onScroll: () => {
-            const el = scroll.current;
-            if (el) pinned.current = el.scrollHeight - el.clientHeight - el.scrollTop < 48;
-          },
+          onScroll: follow.onScroll,
         },
         h(
           'div',
@@ -2005,7 +1993,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         voice.status === 'starting' && notice('等待语音服务。识别文字会加入草稿。'),
         voice.status === 'stopping' && notice('正在等待识别结果。'),
         busy && notice('正在' + busy + '…'),
-        reading.back || (!draft && !files.length && !missing && !busy && !turns.length && h(
+        reading.back || follow.controls || (!draft && !files.length && !missing && !busy && !turns.length && h(
           'div',
           { className: 'pa-ideas', 'aria-label': '快捷句' },
           ['梳理今天的安排', '未读邮件', '最近回忆'].map((sample) =>

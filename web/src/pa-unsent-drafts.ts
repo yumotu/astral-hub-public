@@ -1,10 +1,12 @@
 import { parseComputerAuthorization } from '../../shared/computer-authorization.mjs';
 import type { Runtime } from './pa-client';
 import type { AgendaDrafts } from './agenda-draft';
+import type { ReadingMarks } from './pa-reading-ledger';
 export { paDelivery } from './pa-agentcore.ts';
 
 // Created by one signed-in Workspace. No persistent storage, files or credentials.
 export type PaDrafts = {
+  reading?: ReadingMarks;
   agenda?: AgendaDrafts;
   memories?: Map<string, { content: string; revision: number; compare: boolean }>;
   entries: Map<string, Draft>;
