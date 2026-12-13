@@ -638,12 +638,15 @@ export function ComputerChat({
           }}
           reconcile={outbox.reconcile}
           restore={(r) => {
-            setStaged((old) =>
-              [...new Map([...r.files, ...old].map((f) => [f.id, f])).values()].slice(0, 8),
-            );
-            setInput((old) => r.payload.input + (old ? '\n\n' + old : ''));
-            outbox.remove(r.payload.id);
-            area.current?.focus();
+            try {
+              const draft = outbox.takeDraft(r, id, input, staged, uploadBusy.current);
+              setInput(draft.input);
+              setStaged(draft.files);
+              setError('');
+              area.current?.focus();
+            } catch (e) {
+              setError((e as Error).message);
+            }
           }}
         />
         {error && (

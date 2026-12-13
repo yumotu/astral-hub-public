@@ -1697,11 +1697,38 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                     { role: 'status' },
                     row.status === 'unknown'
                       ? '发送结果待核对'
+                      : row.status === 'held'
+                        ? '已暂停，不会自动发送'
                       : blocked.has(row.payload.id)
                         ? '等待前一条消息核对送达'
                         : row.error || '等待回执',
                   ),
                   row.status === 'unknown' && row.error && h('small', null, row.error),
+                  (row.status === 'queued' || row.status === 'held') && !row.retrying && actions(
+                    row.payload.attachments?.length || files.length || missing || retryOnly
+                      ? button(row.status === 'held' ? '到完整对话取回' : '暂停并到完整对话取回', () => {
+                          if (!currentNative) return;
+                          try {
+                            outbox.holdForDraft(row, currentNative);
+                            openComplete();
+                          } catch (e) {
+                            setError(messageOf(e));
+                          }
+                        })
+                      : button('取回到输入框', () => {
+                          if (!currentNative || submitting.current) return;
+                          try {
+                            const recovered = outbox.takeDraft(row, currentNative, draft, []);
+                            setDraft(recovered.input);
+                            pending.current = null;
+                            preparedFiles.current = null;
+                            setError('');
+                            composer.current?.focus();
+                          } catch (e) {
+                            setError(messageOf(e));
+                          }
+                        }, { disabled: !!busy }),
+                  ),
                   row.status === 'unknown' &&
                     actions(
                       button('核对发送结果', () => void outbox.reconcile(row.payload.id)),

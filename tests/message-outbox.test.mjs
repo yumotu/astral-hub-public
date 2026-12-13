@@ -113,3 +113,116 @@ test('known rejection does not stall later supplements and only unsubmitted mess
   box.remove('b');
   box.close();
 });
+
+test('taking a waiting draft preserves text and uploaded files and never dispatches it', async () => {
+  const gate = Promise.withResolvers();
+  const sent = [];
+  const box = createMessageOutbox({
+    send: async ({ id }) => {
+      sent.push(id);
+      return gate.promise;
+    },
+    lookup: async () => null,
+  });
+  box.add(payload('A'));
+  box.add({ ...payload('B'), attachments: ['f'] }, [{ id: 'f' }]);
+  box.add(payload('C'));
+  await tick();
+  const [sending, waiting, next] = box.snapshot();
+  assert.throws(() => box.takeDraft(sending, 'one', '', []), /状态已变化/);
+  assert.throws(() => box.takeDraft(waiting, 'two', '', []), /状态已变化/);
+  assert.throws(() => box.takeDraft(waiting, 'one', '长'.repeat(7998), []), /8000/);
+  const held = box.snapshot()[1];
+  assert.equal(held.status, 'held');
+  assert.throws(
+    () =>
+      box.takeDraft(
+        held,
+        'one',
+        '',
+        Array.from({ length: 8 }, (_, id) => ({ id })),
+      ),
+    /8 个附件/,
+  );
+  assert.equal(box.snapshot().length, 3);
+  assert.deepEqual(box.takeDraft(held, 'one', '新稿', [{ id: 'f' }, { id: 'g' }]), {
+    input: 'B\n\n新稿',
+    files: [{ id: 'f' }, { id: 'g' }],
+  });
+  assert.throws(() => box.takeDraft(waiting, 'one', '', []), /状态已变化/);
+  gate.resolve({ task: { id: 'A' } });
+  await tick();
+  assert.deepEqual(sent, ['A', 'C']);
+  assert.throws(() => box.takeDraft(next, 'one', '', []), /状态已变化/);
+  box.close();
+});
+
+test('queued retries are not new drafts and persistence failure keeps the original paused', async () => {
+  const gate = Promise.withResolvers();
+  let fail = false;
+  const box = createMessageOutbox({
+    initial: [{ payload: payload('lost', 'other'), files: [] }],
+    maxConcurrent: 1,
+    persist: () => {
+      if (fail) throw new Error('quota');
+    },
+    send: async () => gate.promise,
+    lookup: async () => null,
+  });
+  box.add(payload('busy'));
+  box.add(payload('later'));
+  await tick();
+  box.retry('lost');
+  const [retry, , later] = box.snapshot();
+  assert.equal(retry.status, 'queued');
+  assert.throws(() => box.takeDraft(retry, 'other', '', []), /状态已变化/);
+  assert.throws(() => box.remove('lost'), /可能已送达/);
+  assert.throws(() => box.edit('lost', '不同正文'), /尚未投递/);
+  fail = true;
+  assert.throws(() => box.takeDraft(later, 'one', '', []), /无法保存/);
+  assert.equal(box.snapshot()[2].status, 'held');
+  assert.equal(box.snapshot()[2].payload.input, 'later');
+  fail = false;
+  box.close();
+  gate.resolve({});
+});
+
+test('holding a queued attachment survives history acknowledgement, delayed editor and reload', async () => {
+  const sent = [];
+  let disk = [];
+  const options = {
+    persist: (rows) => {
+      disk = structuredClone(rows);
+    },
+    send: async ({ id }) => {
+      sent.push(id);
+      throw Error('lost');
+    },
+    lookup: async () => null,
+  };
+  const box = createMessageOutbox(options);
+  box.add(payload('A'));
+  await tick();
+  box.add({ ...payload('B'), attachments: ['file'] }, [{ id: 'file' }]);
+  const before = box.snapshot()[1];
+  assert.throws(() => box.holdForDraft(before, 'other'), /变化/);
+  const held = box.holdForDraft(before, 'one');
+  assert.equal(held.status, 'held');
+  box.confirm(['A']);
+  await tick();
+  assert.deepEqual(sent, ['A']);
+  assert.throws(() => box.takeDraft(held, 'one', '', [], true), /上传/);
+  const restored = createMessageOutbox({ ...options, initial: disk });
+  restored.retry('B');
+  restored.confirm(['A']);
+  await tick();
+  assert.deepEqual(sent, ['A']);
+  assert.equal(restored.snapshot()[0].status, 'held');
+  assert.deepEqual(restored.takeDraft(restored.snapshot()[0], 'one', 'existing', []), {
+    input: 'B\n\nexisting',
+    files: [{ id: 'file' }],
+  });
+  assert.deepEqual(restored.snapshot(), []);
+  box.close();
+  restored.close();
+});

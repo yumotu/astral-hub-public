@@ -12,8 +12,10 @@ export function createMessageOutbox({
       .filter((r) => r?.payload?.id && r?.payload?.conversationId)
       .map((r) => ({
         ...r,
-        status: r.status === 'accepted' ? 'accepted' : 'unknown',
-        error: r.status === 'accepted' ? '' : '页面曾断开，请查询送达状态或使用原编号重试。',
+        status: ['accepted', 'held'].includes(r.status) ? r.status : 'unknown',
+        error: ['accepted', 'held'].includes(r.status)
+          ? ''
+          : '页面曾断开，请查询送达状态或使用原编号重试。',
       }));
   const listeners = new Set(),
     active = new Map(),
@@ -29,6 +31,22 @@ export function createMessageOutbox({
   };
   const update = (id, patch) =>
     publish(rows.map((r) => (r.payload.id === id ? { ...r, ...patch } : r)));
+  const unsubmitted = (row) => ['queued', 'held'].includes(row?.status) && !row.retrying;
+  // Stop dispatch synchronously, before navigating, validating an existing
+  // draft or reading history. A failed handoff must not restart delivery.
+  function holdForDraft(row, conversationId) {
+    if (
+      closed ||
+      !rows.includes(row) ||
+      row.payload.conversationId !== conversationId ||
+      (!unsubmitted(row) && row.status !== 'rejected')
+    )
+      throw Error('投递状态已变化，请核对后再操作。');
+    if (row.status !== 'queued') return row;
+    const held = { ...row, status: 'held' };
+    publish(rows.map((item) => (item === row ? held : item)));
+    return held;
+  }
   function pump() {
     if (closed) return;
     for (const row of rows) {
@@ -104,7 +122,9 @@ export function createMessageOutbox({
     retry(id) {
       const r = rows.find((r) => r.payload.id === id);
       if (!r || !['unknown', 'rejected'].includes(r.status)) return;
-      update(id, { status: 'queued', error: '' });
+      // A retried request can already exist on the server even if it is now
+      // waiting for a free slot. Never convert it into a fresh editable send.
+      update(id, { status: 'queued', error: '', retrying: true });
       pump();
     },
     async reconcile(id) {
@@ -126,7 +146,7 @@ export function createMessageOutbox({
     },
     edit(id, input) {
       const r = rows.find((r) => r.payload.id === id);
-      if (!r || r.status !== 'queued') throw Error('只有尚未投递的消息可以修改。');
+      if (!unsubmitted(r)) throw Error('只有尚未投递的消息可以修改。');
       publish(
         rows.map((r) => (r.payload.id === id ? { ...r, payload: { ...r.payload, input } } : r)),
         { required: true },
@@ -134,9 +154,30 @@ export function createMessageOutbox({
     },
     remove(id) {
       const r = rows.find((r) => r.payload.id === id);
-      if (r && !['queued', 'rejected'].includes(r.status))
+      if (r && !unsubmitted(r) && r.status !== 'rejected')
         throw Error('这条消息可能已送达，请先核对。');
-      publish(rows.filter((r) => r.payload.id !== id));
+      if (r)
+        publish(
+          rows.filter((row) => row !== r),
+          { required: true },
+        );
+    },
+    holdForDraft,
+    takeDraft(row, conversationId, text, staged, uploading = false) {
+      row = holdForDraft(row, conversationId);
+      if (uploading) throw Error('请等待附件上传完成再取回。');
+      const input = [row.payload.input, text].filter(Boolean).join('\n\n');
+      if (input.length > 8000)
+        throw Error('合并后超过 8000 字，已保留原消息和当前草稿。请先缩短草稿。');
+      const files = new Map([...(row.files || []), ...staged].map((file) => [file.id, file]));
+      if (row.payload.attachments?.some((id) => !files.has(id)))
+        throw Error('部分附件暂时无法恢复，已保留原消息。');
+      if (files.size > 8) throw Error('合计超过 8 个附件，已保留原消息和当前草稿。请先减少附件。');
+      publish(
+        rows.filter((item) => item !== row),
+        { required: true },
+      );
+      return { input, files: [...files.values()] };
     },
     confirm(ids) {
       const accepted = new Set(ids);

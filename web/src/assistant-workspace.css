@@ -542,6 +542,14 @@
 .message-delivery-recovery > * {
   padding-block: 3px;
 }
+.delivery-preview .text-link {
+  min-height: 32px;
+  margin-inline-start: 8px;
+  color: var(--accent);
+}
+.assistant-computer-view .computer-chat > .message-delivery-recovery {
+  margin-inline: 12px;
+}
 .message-delivery-recovery .delivery-preview,
 .message-delivery-recovery summary {
   color: var(--text);

@@ -2844,17 +2844,16 @@ function ServerPiPage({
             retry={(id) => outbox.retry(id)}
             reconcile={(id) => outbox.reconcile(id)}
             restore={(row) => {
-              const files = [...new Map([...row.files, ...staged].map((f) => [f.id, f])).values()];
-              if (files.length > 8) {
-                setError(
-                  '当前草稿与此消息合计超过8个附件。请先发送或移除当前草稿附件，再恢复此消息。',
-                );
-                return;
+              try {
+                const draft = outbox.takeDraft(row, conversation, input, staged, uploading);
+                setInput(draft.input);
+                setStaged(draft.files);
+                pending.current = null;
+                setError('');
+                composer.current?.focus();
+              } catch (e) {
+                setError((e as Error).message);
               }
-              setInput((old) => row.payload.input + (old ? '\n\n' + old : ''));
-              setStaged(files);
-              outbox.remove(row.payload.id);
-              composer.current?.focus();
             }}
           />
           {drafts.current.get(conversation)?.notice && (

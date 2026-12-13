@@ -37,6 +37,8 @@ async function verify(browser, width, height, scenario) {
     active: { nativeId, origin: 'server', runtime: { backend: 'pi', projectId: null } },
   };
   const full = scenario.startsWith('pi-');
+  const handoff = scenario.startsWith('pi-hold-');
+  let failHistory = scenario === 'pi-hold-retry';
   const delayed = Promise.withResolvers();
   const opened = Promise.withResolvers();
   const conversation = {
@@ -71,12 +73,15 @@ async function verify(browser, width, height, scenario) {
     if (full && path === '/api/pi/conversations/' + nativeId + '/files')
       return json({ file: { id: randomUUID(), name: '附件.txt', bytes: 4, mime: 'text/plain' } });
     if (path === '/api/pi/conversations/' + nativeId) {
-      if (inPi && scenario === 'pi-late') {
+      if (inPi && failHistory) return json({ error: '合成历史故障' }, 503);
+      if (inPi && (scenario === 'pi-late' || scenario === 'pi-hold-delay')) {
         opened.resolve();
         await delayed.promise;
       }
       const turns =
-        scenario !== 'retry' && posts.length && (!full || (inPi && scenario !== 'pi-errors'))
+        !['retry', 'take', 'pi-take'].includes(scenario) &&
+        posts.length &&
+        (!full || (inPi && scenario !== 'pi-errors'))
           ? [
               {
                 seq: 15,
@@ -144,6 +149,15 @@ async function verify(browser, width, height, scenario) {
     if (full) {
       const panel = page.locator('.server-chat-panel');
       const delivery = panel.getByRole('region', { name: '消息投递' });
+      const field = panel.locator('.assistant-composer textarea');
+      const existing = scenario === 'pi-hold-existing' ? '完整对话里未发的新稿' : '';
+      if (existing) {
+        await button('偏好设置').click();
+        await button('打开完整对话').click();
+        await field.fill(existing);
+        await nav.getByRole('button', { name: /^星屿(?:，|$)/ }).click();
+        await root.waitFor();
+      }
       const sendPi = async (text) => {
         await panel.locator('.assistant-composer textarea').fill(text);
         await panel.getByRole('button', { name: '发送给 Pi' }).click();
@@ -156,11 +170,50 @@ async function verify(browser, width, height, scenario) {
           await root.getByText('等待前一条消息核对送达').waitFor();
         }
       }
-      await button('偏好设置').click();
-      inPi = true;
-      await button('打开完整对话').click();
+      if (handoff) {
+        await root.locator('input[type=file]').setInputFiles({
+          name: '附件.txt',
+          mimeType: 'text/plain',
+          buffer: Buffer.from('demo'),
+        });
+        await send(second);
+        await root.getByText('等待前一条消息核对送达').waitFor();
+        inPi = true;
+        await button('暂停并到完整对话取回').click();
+      } else {
+        await button('偏好设置').click();
+        inPi = true;
+        await button('打开完整对话').click();
+      }
       await panel.waitFor();
-      if (scenario === 'pi-history') {
+      if (handoff) {
+        await delivery.getByText('已暂停，不会自动发送').waitFor();
+        if (failHistory) {
+          const retry = panel.getByRole('button', { name: '重试读取历史' });
+          await retry.waitFor();
+          assert.equal(posts.length, 1);
+          failHistory = false;
+          await retry.click();
+        }
+        if (scenario === 'pi-hold-delay') {
+          await delivery.getByText(/消息送达结果待核对/).waitFor();
+          assert.equal(posts.length, 1);
+          delayed.resolve();
+        }
+        await panel.getByText('回执先到历史甲').waitFor();
+        await delivery.getByText(/消息送达结果待核对/).waitFor({ state: 'detached' });
+        await delivery.getByText('已暂停，不会自动发送').waitFor();
+        assert.equal(await field.inputValue(), existing);
+        await page.screenshot({ path: join(output, width + '-' + scenario + '-held.png') });
+        await delivery.getByRole('button', { name: '取回到输入框' }).click();
+        await panel.getByRole('button', { name: '预览 附件.txt' }).waitFor();
+        await delivery.waitFor({ state: 'detached' });
+        assert.equal(await field.inputValue(), [second, existing].filter(Boolean).join('\n\n'));
+        assert.deepEqual(
+          posts.map((p) => p.input),
+          [first],
+        );
+      } else if (scenario === 'pi-history') {
         await panel.getByText('回执先到历史甲').waitFor();
         await delivery.waitFor({ state: 'detached' });
         await sendPi(second);
@@ -170,6 +223,27 @@ async function verify(browser, width, height, scenario) {
           posts.map((p) => p.input),
           [first, second],
         );
+      } else if (scenario === 'pi-take') {
+        const field = panel.locator('.assistant-composer textarea');
+        await delivery.getByText(/消息送达结果待核对/).waitFor();
+        const attach = panel.locator('input[type=file][aria-label="选择聊天附件"]');
+        await attach.setInputFiles({
+          name: '附件.txt',
+          mimeType: 'text/plain',
+          buffer: Buffer.from('demo'),
+        });
+        const file = panel.getByRole('button', { name: '预览 附件.txt' });
+        await file.waitFor();
+        await sendPi(second);
+        await file.waitFor({ state: 'detached' });
+        await delivery.getByText('等待前一条消息核对送达').waitFor();
+        await field.fill(fresh);
+        await delivery.getByRole('button', { name: '取回到输入框' }).click();
+        await file.waitFor();
+        assert.equal(await field.inputValue(), second + '\n\n' + fresh);
+        assert.equal(await delivery.getByRole('button', { name: '取回到输入框' }).count(), 0);
+        assert.equal(posts.length, 1);
+        assert.deepEqual(queries, []);
       } else if (scenario === 'pi-late') {
         await Promise.race([opened.promise, page.waitForTimeout(2500)]);
         await delivery.getByText('等待前一条消息核对送达').waitFor();
@@ -247,6 +321,20 @@ async function verify(browser, width, height, scenario) {
       await root.getByText('等待前一条消息核对送达').waitFor();
       await input.fill(fresh);
     }
+    if (scenario === 'take') {
+      await button('取回到输入框').click();
+      assert.equal(await input.inputValue(), second + '\n\n' + fresh);
+      await button('原编号重试').click();
+      await root.getByText('甲已收到').waitFor();
+      assert.deepEqual(posts, [posts[0], posts[0]]);
+      assert.deepEqual(queries, []);
+      assert.deepEqual(errors, []);
+      assert.equal(await input.inputValue(), second + '\n\n' + fresh);
+      await page.screenshot({ path: join(output, width + '-take.png') });
+      results.push({ width, scenario, sequence: ['A', 'A'], errors });
+      console.log('PASS', width, scenario);
+      return;
+    }
     if (scenario === 'retry') {
       for (let i = 0; i < 2; i++) {
         const checked = page.waitForResponse((r) =>
@@ -316,7 +404,20 @@ try {
     [320, 568],
     [1024, 640],
   ])
-    for (const mode of ['pi-history', 'pi-errors', 'pi-late', 'retry', 'history', 'alone'])
+    for (const mode of [
+      'pi-hold-now',
+      'pi-hold-delay',
+      'pi-hold-retry',
+      'pi-hold-existing',
+      'take',
+      'pi-take',
+      'pi-history',
+      'pi-errors',
+      'pi-late',
+      'retry',
+      'history',
+      'alone',
+    ])
       await verify(browser, width, height, mode);
   await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2));
 } finally {

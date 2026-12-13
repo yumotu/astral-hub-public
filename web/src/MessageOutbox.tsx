@@ -29,16 +29,23 @@ export function MessageOutbox({
       {rows.map((row, index) => {
         if (row.status !== 'rejected' && row.status !== 'unknown') {
           const status =
-            row.status === 'sending'
-              ? '发送中'
-              : row.status === 'accepted'
-                ? '已送达，等待任务同步'
-                : firstUnknown >= 0 && index > firstUnknown
-                  ? '等待前一条消息核对送达'
-                  : '本地排队';
+            row.status === 'held'
+              ? '已暂停，不会自动发送'
+              : row.status === 'sending'
+                ? '发送中'
+                : row.status === 'accepted'
+                  ? '已送达，等待任务同步'
+                  : firstUnknown >= 0 && index > firstUnknown
+                    ? '等待前一条消息核对送达'
+                    : '本地排队';
           return (
             <div key={row.payload.id} className="delivery-preview">
               <strong>{status}</strong>
+              {(row.status === 'queued' || row.status === 'held') && !row.retrying && (
+                <button type="button" className="text-link" onClick={() => restore(row)}>
+                  取回到输入框
+                </button>
+              )}
               <span>{summary(row)}</span>
             </div>
           );

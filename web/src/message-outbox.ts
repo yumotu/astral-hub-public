@@ -22,7 +22,8 @@ export type OutboxRow = {
     execute?: boolean;
   };
   files: ChatFile[];
-  status: 'queued' | 'sending' | 'accepted' | 'unknown' | 'rejected';
+  status: 'queued' | 'held' | 'sending' | 'accepted' | 'unknown' | 'rejected';
+  retrying?: boolean;
   error: string;
   createdAt: string;
   receipt?: { task: PiTask };
