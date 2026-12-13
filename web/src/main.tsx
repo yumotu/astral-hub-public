@@ -298,7 +298,9 @@ function Workspace({
     const intent = ++navigationIntent.current;
     if (entry.type === 'draft') {
       // The text belongs to the account that was signed in when it arrived.
-      setComposerPrefill({ ...entry, id: capture?.id ?? crypto.randomUUID(), owner: session?.user.id || '', server: serverIdentity(settings) });
+      const draft = { ...entry, id: capture?.id ?? crypto.randomUUID(), owner: session?.user.id || '', server: serverIdentity(settings) };
+      setComposerPrefills((queue) => queue.some((item) => item.id === draft.id) ? queue : [...queue, draft]);
+      setPausedShare('');
       if (capture && session) setIncomingCaptures((entries) => [capture, ...entries]);
       setPage('pi');
       return;
@@ -325,7 +327,9 @@ function Workspace({
   openEntryRef.current = openEntry;
   const notifications = useNotifications(settings, session?.user.id, openEntry);
   const phoneCalendar = useAgendaCalendarSync(settings, session?.user.id);
-  const [composerPrefill, setComposerPrefill] = useState<ComposerPrefill | null>(null);
+  // App is keyed by account scope. Keep unconfirmed shares in memory only.
+  const [composerPrefills, setComposerPrefills] = useState<ComposerPrefill[]>([]);
+  const [pausedShare, setPausedShare] = useState('');
   const [assistantOpenRequest, setAssistantOpenRequest] = useState<AssistantOpenRequest | null>(null);
   const [incomingCaptures, setIncomingCaptures] = useState<CaptureEntry[]>([]);
   // Lets the sign-in page say that a shared text is waiting for the account.
@@ -1154,8 +1158,12 @@ function Workspace({
                   openNavigation={() => setMobileNav(true)}
                   openRequest={assistantOpenRequest}
                   requestShown={(request) => setAssistantOpenRequest((current) => current === request ? null : current)}
-                  prefill={composerPrefill}
-                  prefillShown={() => setComposerPrefill(null)}
+                  prefills={composerPrefills}
+                  pausedShare={pausedShare}
+                  pauseShare={setPausedShare}
+                  prefillShown={(id) => setComposerPrefills((queue) => queue.filter((item) => item.id !== id))}
+                  nextShare={(id) => setComposerPrefills((queue) =>
+                    queue.length > 1 && queue[0].id === id ? [...queue.slice(1), queue[0]] : queue)}
                 />
               ) : page === EXPLORE_PAGE ? (
                 <Suspense fallback={<p role="status">正在打开探索…</p>}>

@@ -1396,7 +1396,7 @@ function DshChat({
   }
   const unresolvedPending = pending.filter((v) => !displayedRequestIds.has(v.id));
   return (
-    <div className="surface chat-panel">
+    <div className="surface chat-panel" data-assistance-source={`remote:${c.id}`}>
       {(removedComputer || removedProject) && (
         <p className="pi-archived-banner" role="status">
           {removedComputer

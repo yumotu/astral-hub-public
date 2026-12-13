@@ -47,6 +47,11 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
   assert.equal(jobs.find((j) => j.name === 'app-entry').outputOnly, true);
   assert.equal(jobs.find((j) => j.name === 'share-entry').outputOnly, true);
   assert.equal(plan(['conversations']).find((j) => j.name === 'remote-history').outputOnly, false);
+  assert.deepEqual(plan(['work']).map((j) => j.name), ['work-agentcore', 'work-share', 'remote-history']);
+  for (const job of plan(['work'])) {
+    assert.equal(job.outputOnly, false);
+    assert.ok(plan(['conversations']).some((c) => c.name === job.name));
+  }
   assert.equal(plan(['pa']).find((j) => j.name === 'pa-conversation-history').outputOnly, false);
   assert.equal(plan(['pa']).find((j) => j.name === 'pa-outbox').outputOnly, false);
   assert.equal(plan(['pa']).find((j) => j.name === 'pa-agentcore').outputOnly, false);

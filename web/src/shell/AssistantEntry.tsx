@@ -30,8 +30,8 @@ export function AssistantEntry(props: ComponentProps<typeof PiPage>) {
     return () => window.removeEventListener('online', resume);
   }, [waiting]);
   if (!waiting) return <PiPage {...props} />;
-  const draft = props.session && props.prefill?.owner === props.session.user.id &&
-    props.prefill.server === serverIdentity(props.settings) ? props.prefill : null;
+  const draft = props.session && props.prefills?.find((item) =>
+    item.owner === props.session?.user.id && item.server === serverIdentity(props.settings));
   return (
     <section className="capture-offline" aria-label="准备中的对话消息">
       <header>

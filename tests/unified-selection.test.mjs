@@ -81,3 +81,14 @@ test('pending conversation operations retain their id across refresh and remain 
   const memory = createUnifiedOperationJournal(privateStorage, scope);
   assert.equal(memory.id(key), memory.id(key));
 });
+
+test('a separate share receipt cannot clear an outstanding creation for the same target', () => {
+  const disk = storage();
+  const journal = createUnifiedOperationJournal(disk, 'owner');
+  const key = 'create:target';
+  const id = journal.id(key);
+  journal.complete(key, randomUUID());
+  assert.equal(createUnifiedOperationJournal(disk, 'owner').id(key), id);
+  journal.complete(key, id);
+  assert.notEqual(createUnifiedOperationJournal(disk, 'owner').id(key), id);
+});

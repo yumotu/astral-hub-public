@@ -90,7 +90,8 @@ export function createUnifiedOperationJournal(storage, scope) {
       }
       return entries[operation];
     },
-    complete(operation) {
+    complete(operation, expectedId) {
+      if (expectedId !== undefined && entries[operation] !== expectedId) return;
       delete entries[operation];
       persist();
     },

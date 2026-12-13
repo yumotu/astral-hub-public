@@ -73,14 +73,15 @@ export function createConversationPreparationJournal(storage, scope) {
   }
   return {
     list: () => entries,
-    begin(id, value) {
+    begin(id, value, initial) {
       const old = find(id);
       if (old) return old;
       if (entries.length >= 40) throw Error('准备中的对话较多，请先处理保留的草稿。');
       const item = entry.parse({
         id,
         target: value,
-        draft: '',
+        draft: initial?.text ?? '',
+        ...(initial?.notice ? { notice: initial.notice } : {}),
         state: 'creating',
         error: '',
         createdAt: new Date().toISOString(),

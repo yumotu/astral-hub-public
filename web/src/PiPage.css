@@ -73,14 +73,74 @@
   max-height: 9rem;
   overflow: auto;
 }
-
-.work-target-dialog .conversation-targets {
-  padding: 0;
+.work-share {
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-group);
+}
+.work-share .work-assistant-draft-preview {
   margin: 0;
+  line-height: 1.6;
+  max-height: 9.6em;
+  overscroll-behavior: contain;
+}
+.work-share > p[role='status'] {
+  margin: 4px 0 0;
+}
+.work-share:has(button) {
+  padding-bottom: 0;
+}
+.work-share .work-assistant-draft-preview[data-expanded='false'] {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.work-share > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.work-share button {
+  color: var(--accent);
+  font-size: var(--text-sm);
+  padding-inline: 0;
+}
+.work-share small {
+  margin-inline-start: auto;
+  color: var(--muted);
+}
+.work-target-choice b,
+.work-target-choice small {
+  overflow-wrap: anywhere;
+}
+
+.pi-management-dialog.work-target-dialog {
+  max-height: calc(min(var(--app-viewport-height, 100dvh), 100dvh) - 32px);
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+}
+@media (max-width: 560px), (max-height: 640px) {
+  .pi-management-dialog.work-target-dialog {
+    padding: 16px;
+  }
+  .pi-management-dialog.work-target-dialog .section-title {
+    margin-bottom: 8px;
+  }
+}
+.work-target-dialog .conversation-targets {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  margin: 12px 0 0;
   min-width: 0;
   border: 0;
 }
-.work-target-dialog .work-target-choice {
+.work-target-dialog .conversation-targets .work-target-choice {
+  margin: 0;
   display: flex;
   align-items: center;
   gap: 10px;

@@ -52,6 +52,7 @@ import { visibleConversations } from '../../shared/pi-conversation-list.mjs';
 import type { Settings } from './types';
 import './unified-conversations.css';
 import { createConversationPreparationJournal } from '../../shared/conversation-preparation.mjs';
+import { projectLabels } from './project-finder';
 import type { ComposerNoticeState } from './ComposerNotice';
 
 export type NativeConversationRef = {
@@ -507,7 +508,7 @@ export function UnifiedConversationsProvider({
       generation.current++;
       setConversations((old) => [r.conversation, ...old.filter((c) => c.id !== r.conversation.id)]);
       resolvePreparation(id, r.conversation.active);
-      operationIds.current.complete('create:' + JSON.stringify(targetBody(value.target)));
+      operationIds.current.complete('create:' + JSON.stringify(targetBody(value.target)), id);
     } catch (e) {
       if (
         !preparationAlive.current ||
@@ -603,7 +604,7 @@ export function UnifiedConversationsProvider({
           // issued create/submission or delete the actual native conversation.
           preparationJournal.current.remove(id);
           setError('');
-          operationIds.current.complete('create:' + JSON.stringify(targetBody(value.target)));
+          operationIds.current.complete('create:' + JSON.stringify(targetBody(value.target)), id);
           generation.current++;
           updatePreparations();
           if (preparationSelection.current === id) showPreparation(null);
@@ -650,13 +651,10 @@ export function UnifiedConversationsProvider({
         create: async (target, brought) => {
           if (!validTarget(target)) throw Error('这个 DPH 工作区当前不可用，请重新读取连接与授权。');
           const key = 'create:' + JSON.stringify(targetBody(target));
-          const id = operationIds.current.id(key);
-          preparationJournal.current.begin(id, target);
-          if (brought?.notice) preparationJournal.current.bring(id, brought);
-          else if (brought?.text) {
-            const existing = preparationJournal.current.list().find((item: ConversationPreparation) => item.id === id);
-            preparationJournal.current.draft(id, [existing?.draft, brought.text].filter(Boolean).join('\n\n'));
-          }
+          // Independent handoffs to the same host must never append to each other.
+          // The journal persists the draft and its retry ID in a single write.
+          const id = brought?.text ? crypto.randomUUID() : operationIds.current.id(key);
+          preparationJournal.current.begin(id, target, brought);
           updatePreparations();
           showPreparation(id);
           void createPreparedConversation(id);
@@ -804,6 +802,7 @@ export function ConversationEngineSettings({ origin }: Selection) {
 }
 
 export function ConversationTargetDialog({
+  draft,
   title,
   close,
   submit,
@@ -812,6 +811,7 @@ export function ConversationTargetDialog({
   manage,
   children,
 }: {
+  draft?: boolean;
   title: string;
   close: () => void;
   submit: (target: ConversationTarget) => Promise<void>;
@@ -825,6 +825,14 @@ export function ConversationTargetDialog({
   const [pending, setPending] = useState(false);
   const [choice, setChoice] = useState(preferred ? projectKey(preferred) : '');
   const chosen = model.targets.find((target) => projectKey(target) === choice);
+  const labelId = (target: ConversationTarget) =>
+    [target.connectionId, target.projectId].join('/');
+  const labels = projectLabels(model.targets.map((target) => ({
+    id: labelId(target), name: model.projectName(target),
+  })));
+  useEffect(() => {
+    if (choice && !chosen && !model.targetsLoading) setChoice('');
+  }, [choice, chosen, model.targetsLoading]);
   const closeRef = useRef(close);
   closeRef.current = close;
   const pendingRef = useRef(pending);
@@ -847,7 +855,7 @@ export function ConversationTargetDialog({
       <p className="field-help">
         {current
           ? '只带入可见的交流内容。附件、工具权限和审批需在 DPH 重新确认。'
-          : '选择执行这段对话的 DPH 工作区。'}
+          : draft ? '仅填入新对话，确认发送后才交给主机。' : '选择执行这段对话的 DPH 工作区。'}
       </p>
       {children}
       <fieldset className="conversation-targets" aria-label="DPH 工作区" disabled={pending || model.busy}>
@@ -859,7 +867,7 @@ export function ConversationTargetDialog({
                 setChoice(key);
                 setError('');
               }} />
-              <span><b>{model.projectName(target)}</b><small>{target.locationName || 'DPH 主机'}</small></span>
+              <span><b>{labels.get(labelId(target))}</b><small>{target.locationName || 'DPH 主机'}</small></span>
             </label>
           );
         })}
@@ -887,13 +895,14 @@ export function ConversationTargetDialog({
         <button type="button" className="secondary" onClick={close} disabled={pending}>取消</button>
         <button type="button" className="primary" disabled={!chosen || pending || model.busy}
           onClick={() => {
-            if (!chosen) return;
+            if (!chosen || pendingRef.current) return;
+            pendingRef.current = true;
             setPending(true);
             setError('');
             void submit(chosen).then(close).catch((cause: Error) => setError(cause.message))
               .finally(() => setPending(false));
           }}
-        >{current ? '建立并带入' : '建立对话'}</button>
+        >{current ? '建立并带入' : draft ? '建立对话并填入草稿' : '建立对话'}</button>
       </footer>
     </ConversationDialog>
   );

@@ -211,3 +211,30 @@ test('a reopened preparation still shows which text was brought in', () => {
   assert.equal(reopened.list()[0].draft, '重启前分享的文字');
   assert.deepEqual(reopened.list()[0].notice, { source: 'link', truncated: false });
 });
+
+test('two shares to the same workspace keep separate intent, draft and retry identities', () => {
+  const disk = storage();
+  const journal = createConversationPreparationJournal(disk, 'owner');
+  const first = { text: '第一份', notice: { source: 'share', truncated: false } };
+  const next = { text: '> 第二份\n\n', notice: { source: 'selection', truncated: true } };
+  journal.begin(id, target, first);
+  journal.begin(nativeId, target, next);
+  journal.draft(id, '第一份 · 已编辑');
+  journal.begin(id, target, first);
+  const recovered = createConversationPreparationJournal(disk, 'owner').list();
+  assert.deepEqual(recovered.map((entry) => [entry.id, entry.draft, entry.notice]), [
+    [id, '第一份 · 已编辑', first.notice],
+    [nativeId, next.text, next.notice],
+  ]);
+  assert.ok(recovered.every((entry) => entry.resumeRequired && !entry.message));
+  assert.equal(createConversationPreparationJournal(disk, 'other').list().length, 0);
+});
+
+test('a failed initial share write never leaves an empty preparation behind', () => {
+  const journal = createConversationPreparationJournal({
+    getItem: () => null,
+    setItem: () => { throw Error('full'); },
+  }, 'owner');
+  assert.throws(() => journal.begin(id, target, { text: '保留正文' }), /full/);
+  assert.deepEqual(journal.list(), []);
+});

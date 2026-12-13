@@ -1,6 +1,7 @@
 // Sharing and text selection in a real browser: a simulated Android bridge hands text to the built
 // app, which fills a new conversation and waits for the account to tap send.
 // Isolated HTTP/SQLite with synthetic accounts; headless Chrome, not a physical phone.
+import { install } from './android-share-fixture.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -26,77 +27,6 @@ const PAGE = '.assistant-layout:not(.preparing-workspace)';
 const AREA = `${PAGE} .assistant-composer textarea`;
 const NOTICE = `${PAGE} .composer-notice`;
 
-// The simulated phone. Listeners follow the Android bridge: the callback is stored under an id
-// and results arrive through window.Capacitor.fromNative.
-const install = function install() {
-  const others = {
-    AppAppearance: { setTheme: {}, openNotificationSettings: {} },
-    AstralMailLinks: { open: { opened: true } },
-    AstralSpeech: { available: { available: false } },
-    AppUpdates: { status: { state: 'idle', received: 0, total: 0 }, download: { ready: false }, install: { opened: true } },
-    LocalNotifications: {
-      checkPermissions: { display: 'prompt', sound: 'prompt' }, requestPermissions: { display: 'granted', sound: 'granted' },
-      listChannels: { channels: [] }, getDeliveredNotifications: { notifications: [] }, createChannel: {}, schedule: { notifications: [] },
-    },
-    Geolocation: { requestPermissions: { location: 'prompt', coarseLocation: 'prompt' } },
-  };
-  // Listener methods carry their callback; the others answer through a promise.
-  const header = (name, methods) => ({
-    name,
-    jsName: name,
-    methods: ['addListener', 'removeListener', ...methods].map((m) => ({
-      name: m,
-      rtype: m === 'addListener' || m === 'removeListener' ? 'callback' : 'promise',
-    })),
-  });
-  const callbacks = new Map(),
-    entryCallbacks = [],
-    calls = [];
-  let next = 0;
-  const fromNative = (result) => {
-    const callback = callbacks.get(result.callbackId);
-    if (callback) callback(result.result);
-  };
-  const nativeCallback = (plugin, method, options, callback) => {
-    const id = String(++next);
-    callbacks.set(id, callback);
-    calls.push([plugin, method, 'callback', typeof callback]);
-    if (plugin === 'AstralEntry' && method === 'addListener') {
-      entryCallbacks.push(id);
-      // What the system handed over before the app was running arrives once the app listens.
-      const kept = (window.__entryKept || []).splice(0);
-      setTimeout(
-        () => kept.forEach((event) => fromNative({ callbackId: id, success: true, result: event })),
-        0,
-      );
-    }
-    return Promise.resolve(id);
-  };
-  const nativePromise = (plugin, method, options, callback) => {
-    calls.push([plugin, method, 'promise', typeof callback]);
-    if (method === 'addListener' || method === 'removeListener') return Promise.resolve('callback-1');
-    const answer = others[plugin]?.[method];
-    return answer === undefined ? Promise.resolve({}) : Promise.resolve(structuredClone(answer));
-  };
-  window.androidBridge = {};
-  window.Capacitor = {
-    PluginHeaders: [
-      header('AstralEntry', []),
-      ...Object.entries(others).map(([name, methods]) => header(name, Object.keys(methods))),
-    ],
-    nativePromise,
-    nativeCallback,
-    fromNative,
-  };
-  window.shareBridge = {
-    calls,
-    emit: (event) => {
-      if (!entryCallbacks.length) throw new Error('the app is not listening for entries');
-      for (const id of [...entryCallbacks])
-        fromNative({ callbackId: id, success: true, result: structuredClone(event) });
-    },
-  };
-};
 // Signs the page in as `account` and installs the simulated phone. A script injected into the page
 // carries no variables from this file, so both functions travel as source text.
 const enter = function enter({ account, theme, kept, install }) {

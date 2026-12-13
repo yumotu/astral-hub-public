@@ -20,6 +20,8 @@ import { fileURLToPath } from 'node:url';
 const suites = {
   core: ['pa-conversation', 'explore', 'project-progress-live', 'full-demo'],
   conversations: [
+    'work-agentcore',
+    'work-share',
     'pi-directory',
     'pi-message-find',
     'remote-history',
@@ -27,6 +29,7 @@ const suites = {
     'share-entry',
     'conversation-ui',
   ],
+  work: ['work-agentcore', 'work-share', 'remote-history'],
   pa: [
     'pa-chat',
     'pa-archive',

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Mail, Menu, Monitor, PanelRight, Plus } from 'lucide-react';
 import { serverIdentity } from './session';
 import { useMobilePanels } from './MobilePanels';
@@ -41,8 +41,11 @@ type AssistantProps = {
   openNavigation: () => void;
   openRequest?: AssistantOpenRequest | null;
   requestShown?: (request: AssistantOpenRequest) => void;
-  prefill?: ComposerPrefill | null;
-  prefillShown?: () => void;
+  prefills?: ComposerPrefill[];
+  pausedShare?: string;
+  pauseShare?: (id: string) => void;
+  prefillShown?: (id: string) => void;
+  nextShare?: (id: string) => void;
 };
 
 export function PiPage(props: AssistantProps) {
@@ -86,12 +89,11 @@ function WorkAssistant(props: AssistantProps & { session: AuthSession }) {
   const [connections, setConnections] = useState(false);
   const [mail, setMail] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
-  const [dismissedPrefill, setDismissedPrefill] = useState('');
   const [entryError, setEntryError] = useState('');
   const { setConversationsAvailable, setPanel } = useMobilePanels();
-  const prefill =
-    props.prefill?.owner === owner && props.prefill.server === server ? props.prefill : null;
-  const waitingPrefill = prefill && prefill.id !== dismissedPrefill ? prefill : null;
+  const shares = props.prefills?.filter((v) => v.owner === owner && v.server === server) ?? [];
+  const prefill = shares[0];
+  const waitingPrefill = prefill && prefill.id !== props.pausedShare ? prefill : null;
   const legacy =
     model.selected && model.selected.origin !== 'remote'
       ? findUnifiedConversation(model, model.selected.origin, model.selected.nativeId)
@@ -171,10 +173,10 @@ function WorkAssistant(props: AssistantProps & { session: AuthSession }) {
               type="button"
               onClick={(event) => {
                 event.currentTarget.closest('details')!.open = false;
-                setDismissedPrefill('');
+                props.pauseShare?.('');
               }}
             >
-              带入待处理草稿
+              待选工作区 · {shares.length}
             </button>
           )}
           <button
@@ -245,11 +247,13 @@ function WorkAssistant(props: AssistantProps & { session: AuthSession }) {
       )}
       {(newOpen || waitingPrefill) && (
         <ConversationTargetDialog
+          key={waitingPrefill?.id ?? 'blank'}
           title={waitingPrefill ? '选择接收草稿的 DPH 工作区' : '新对话'}
+          draft={!!waitingPrefill}
           manage={manage}
           close={() => {
             setNewOpen(false);
-            if (waitingPrefill) setDismissedPrefill(waitingPrefill.id);
+            if (waitingPrefill) props.pauseShare?.(waitingPrefill.id);
           }}
           submit={async (target) => {
             await model.create(
@@ -261,11 +265,17 @@ function WorkAssistant(props: AssistantProps & { session: AuthSession }) {
                   }
                 : undefined,
             );
-            if (waitingPrefill) props.prefillShown?.();
+            if (waitingPrefill) props.prefillShown?.(waitingPrefill.id);
             setPanel(null);
           }}
         >
-          {waitingPrefill && <p className="work-assistant-draft-preview">{waitingPrefill.text}</p>}
+          {waitingPrefill && (
+            <IncomingDraft
+              draft={waitingPrefill}
+              remaining={shares.length - 1}
+              next={() => props.nextShare?.(waitingPrefill.id)}
+            />
+          )}
         </ConversationTargetDialog>
       )}
       {connections && (
@@ -287,6 +297,41 @@ function WorkAssistant(props: AssistantProps & { session: AuthSession }) {
         />
       )}
     </>
+  );
+}
+
+function IncomingDraft({ draft, remaining, next }: {
+  draft: ComposerPrefill;
+  remaining: number;
+  next: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const preview = useRef<HTMLParagraphElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const el = preview.current;
+    if (!el || expanded) return;
+    const measure = () => setClipped(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [draft.text, expanded]);
+  return (
+    <section className="work-share" aria-label="待带入的草稿">
+      <p ref={preview} tabIndex={expanded ? 0 : undefined} className="work-assistant-draft-preview" data-expanded={expanded}>{draft.text}</p>
+      {draft.truncated && <p role="status">仅收到部分内容，请先核对原文。</p>}
+      <div>
+        {(clipped || expanded) && <button type="button" aria-expanded={expanded} onClick={() => {
+          if (preview.current) preview.current.scrollTop = 0;
+          setExpanded(!expanded);
+        }}>
+          {expanded ? '收起原文' : '展开原文'}
+        </button>}
+        <small role="status">{remaining ? '另有 ' + remaining + ' 条待选' : ''}</small>
+        {remaining > 0 && <button type="button" onClick={next}>下一条</button>}
+      </div>
+    </section>
   );
 }
 

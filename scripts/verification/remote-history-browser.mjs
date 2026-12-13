@@ -165,7 +165,7 @@ try {
     try {
       await page.goto(app.server);
       await page.locator('.workspace').waitFor();
-      const panel = page.locator('[data-assistance-source^="remote:"]');
+      const panel = page.locator(`[data-assistance-source="remote:${id}"]`);
       if (!(await panel.isVisible())) {
         if (await page.locator('nav.mobile-bottom-nav').isVisible())
           await page
