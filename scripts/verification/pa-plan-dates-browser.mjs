@@ -12,6 +12,67 @@ const out = resolve(process.argv[3] || 'out/pa-plan-dates');
 await mkdir(out, { recursive: true });
 const results = [];
 const browser = await (await loadChromium()).launch({ executablePath: chromePath });
+// The demo has a real waiting-for-approval card immediately after the plan.
+// When the loading row disappears the stream must keep the date in view.
+async function carryAboveTask(page, server, pa, shot) {
+  await page.goto(server + '/?demo=full&preview=materials');
+  const byName = (scope, name) => scope.getByRole('button', { name, exact: true });
+  await byName(pa, '打开对话资料').click();
+  const drawer = pa.getByRole('dialog', { name: '对话资料' });
+  await drawer.locator('summary').filter({ hasText: '重点备忘录' }).click();
+  await byName(drawer, '安排时间').click();
+  await drawer.getByRole('checkbox').first().check();
+  await byName(drawer, '对话纪要').click();
+  for (let n = 0; n < 2; n++)
+    await drawer.getByRole('checkbox', { checked: false }).first().check();
+  await byName(drawer, '下一步 · 3/3').click();
+  for (let i = 1; i <= 3; i++)
+    await drawer.getByRole('textbox', { name: '第 ' + i + ' 项短标题' }).fill('核对资料 ' + i);
+  await byName(drawer, '预览安排').click();
+  const panel = pa.locator('.pa-plan');
+  await byName(panel, '全部加入日程 · 3 项').waitFor();
+  await byName(pa, '在星屿继续').click();
+  await byName(pa, '打开空白对话').click();
+  const editor = pa.locator('.pa-composer textarea');
+  await editor.waitFor();
+  await byName(pa, '星屿，查看活动').click();
+  await pa.locator('.pa-plan-history summary').click();
+  await pa.locator('.pa-plan-history button').filter({ hasText: '45 分钟' }).click();
+  await byName(panel, '全部加入日程 · 3 项').waitFor();
+  await editor.fill('改成30分钟');
+  await byName(pa, '发送消息').click();
+  await byName(panel, '全部加入日程 · 2 项').click();
+  await byName(panel, '续排暂缓项').click();
+  const date = panel.getByRole('combobox', { name: '续排日期' });
+  const tomorrow = await date.locator('option').last().getAttribute('value');
+  await date.selectOption(tomorrow);
+  await byName(panel, '预览续排').click();
+  await byName(panel, '全部加入日程 · 1 项').waitFor();
+  await pa.getByText('整理演示项目文档', { exact: true }).first().waitFor();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+      ),
+  );
+  const bounds = await panel.evaluate((el) => {
+    const frame = el.closest('.pa-stream').getBoundingClientRect();
+    return {
+      dateTop: el.querySelector('header').getBoundingClientRect().top - frame.top,
+      buttonBottom: el.querySelector('.pa-plan-confirm').getBoundingClientRect().bottom - frame.top,
+      height: frame.height,
+    };
+  });
+  await shot('carry-with-task');
+  assert.ok((await panel.locator('header').innerText()).includes(tomorrow));
+  assert.ok(
+    bounds.dateTop >= -1 && bounds.buttonBottom <= bounds.height + 1,
+    JSON.stringify(bounds),
+  );
+  return bounds;
+}
 async function check(width, height, theme) {
   let clock = Date.parse('2030-01-02T02:00:00Z');
   const app = await startOfflineApp({ repoRoot, distDir, tag: 'plandates', now: () => clock });
@@ -220,8 +281,10 @@ async function check(width, height, theme) {
         .length,
       1,
     );
+    const withTask = width === 390 ? await carryAboveTask(page, app.server, pa, shot) : undefined;
     assert.deepEqual(errors, []);
     results.push({
+      withTask,
       width,
       height,
       theme,

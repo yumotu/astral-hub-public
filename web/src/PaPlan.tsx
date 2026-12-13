@@ -317,8 +317,10 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
     if (!pinned.current && (card.bottom < area.top || card.top >= area.bottom)) return;
     if (card.top < area.top || card.bottom > area.bottom || card.height > area.height - 16) {
       view.scrollTop += card.top - area.top - 8;
-      pinned.current = view.scrollHeight - view.scrollTop - view.clientHeight < 3;
     }
+    // The short pending row may have fit at the very end. Recheck after
+    // expansion, before chat follow scrolls past the date to a later task.
+    pinned.current = view.scrollHeight - view.scrollTop - view.clientHeight < 3;
   }, [current?.id, current?.error, run?.status, pinned]);
   if (!current) return null;
   const open = (item: Item, trigger: HTMLButtonElement) => {
