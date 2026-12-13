@@ -14,7 +14,7 @@ const out = resolve(process.argv[3] || join(tmpdir(), 'astral-phone-sections'));
 const empty = process.env.ASTRAL_SECTIONS_EMPTY === '1';
 const specs = [
   { id: 'investment', entry: '打开插件 投资研究', title: '投资研究栏目', target: '市场态势', count: 4, tabs: '.investment-tabs' },
-  { id: 'learning', entry: '打开插件 学习', title: '学习栏目', target: '错题本', count: 2, tabs: '.learning-tabbar' },
+  { id: 'learning', entry: '打开插件 学习', title: '学习栏目', target: '错题本', count: 3, tabs: '.learning-tabs[role="tablist"]' },
   { id: 'tarot', entry: '打开插件 塔罗', title: '塔罗栏目', target: empty ? '手记' : '图鉴', count: 3, tabs: '.tarot-tabs' },
   { id: 'social', entry: /^联系人/, title: '联系人栏目', target: '联系人', count: 3, tabs: '.social-tabbar' },
   { id: 'settings', entry: '连接与设置', title: '设置分组', target: '通知', count: 6, tabs: '.st-tabs' },
@@ -64,6 +64,12 @@ try {
         await nav.getByRole('button', { name: spec.entry, exact: typeof spec.entry === 'string' }).first().click({ timeout: 10000 });
         await page.waitForTimeout(900);
         const tabs = page.locator(spec.tabs).first();
+        if (spec.id === 'learning') {
+          // The tab bar also contains filters and live job status on mobile.
+          const names = await tabs.locator('[role=tab] > span:not(.learning-tab-count)').allTextContents();
+          check(tag, '学习标签完整', names.map(item => item.trim()).join('/') === '今日复习/知识卡片/错题本', names.join('/'));
+          check(tag, '筛选学习内容入口可见', await page.getByRole('button', { name: '筛选学习内容' }).isVisible());
+        }
         if (width > 768) {
           check(tag, spec.id + ' 桌面导航可见', await (spec.id === 'settings' ? page.locator('.st-dir') : tabs).isVisible());
           check(tag, spec.id + ' 桌面栏目按钮隐藏', await page.locator('.page-section-trigger').count() === 0);
@@ -81,6 +87,11 @@ try {
         await trigger.click();
         await panel.waitFor({ state: 'visible' });
         const count = await panel.locator('.page-section-item').count();
+        if (spec.id === 'learning') {
+          for (const title of ['今日复习', '知识卡片', '错题本']) {
+            check(tag, '学习栏目可见 ' + title, await panel.getByText(title, { exact: true }).isVisible());
+          }
+        }
         check(tag, spec.id + ' 栏目数', count === spec.count, String(count));
         check(tag, spec.id + ' 面板标题', (await panel.getAttribute('aria-label')) === spec.title);
         const item = panel.locator('.page-section-item').filter({ has: page.locator('b').getByText(spec.target, { exact: true }) }).first();

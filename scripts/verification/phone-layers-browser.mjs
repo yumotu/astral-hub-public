@@ -188,7 +188,10 @@ try {
     // ── 个人助理 ──
     await section('个人助理：整段检查没能执行', async () => {
     await nav.getByRole('button', { name: /^星屿(?:，|$)/ }).click();
-    await page.getByRole('button', { name: '查看个人计划' }).click();
+    const pa = page.locator('.pa-conversation');
+    await pa.getByRole('button', { name: '偏好设置', exact: true }).tap();
+    await pa.getByRole('button', { name: '原管家与计划', exact: true }).tap();
+    await page.locator('.superagent-caretaker.is-page').waitFor({ state: 'visible' });
     await trigger.waitFor({ state: 'attached' });
     const caretakerHeader = await hidden('.superagent-caretaker.is-page .superagent-chat-header');
     const caretakerTrigger = (await state()).trigger;
@@ -197,13 +200,10 @@ try {
     const caretakerOpen = await state();
     const personalTabs = await page.locator('.page-section-panel [role="tab"]').count();
     await shot('caretaker-panel');
-    const agenda = page.locator('.page-section-panel [role="tab"]').filter({ hasText: '日程' }).first();
-    let agendaSelected = null;
-    if (await agenda.count()) {
-      await agenda.tap();
-      await page.waitForTimeout(400);
-      agendaSelected = await agenda.getAttribute('aria-selected');
-    }
+    const agenda = page.locator('.page-section-panel').getByRole('tab', { name: '日程', exact: true });
+    await agenda.tap();
+    await page.locator('.page-section-panel').getByRole('tab', { name: '日程', exact: true, selected: true }).waitFor();
+    const agendaSelected = await agenda.getAttribute('aria-selected');
     await swipe(width * 0.4, height * 0.2, width * 0.57);
     const caretakerClosed = await state();
     await trigger.tap();
@@ -216,7 +216,7 @@ try {
     check(tag, '个人助理：顶栏显示栏目按钮', !!caretakerTrigger?.includes('个人助理'), caretakerTrigger ?? '无');
     check(tag, '个人助理：左滑打开栏目面板', caretakerOpen.sections === true, `${JSON.stringify(caretakerOpen)}；起点 ${lastStart}`);
     check(tag, '个人助理：面板里是个人助理的栏目', personalTabs > 0, `${personalTabs} 个`);
-    check(tag, '个人助理：点栏目可以切换', agendaSelected === null || agendaSelected === 'true', `aria-selected = ${agendaSelected}`);
+    check(tag, '个人助理：点栏目可以切换', agendaSelected === 'true', `aria-selected = ${agendaSelected}`);
     check(tag, '个人助理：右滑收起面板', caretakerClosed.sections === false, JSON.stringify(caretakerClosed));
     check(tag, '个人助理：点顶栏按钮也能打开，点遮罩关闭', reopened === true && scrimClosed === false, `${reopened} → ${scrimClosed}`);
     });
