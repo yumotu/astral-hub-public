@@ -1,6 +1,52 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mergePiHistory } from '../web/src/pi-history.ts';
+import { mergePiHistory, piPageReceipts } from '../web/src/pi-history.ts';
+import { createMessageOutbox } from '../shared/message-outbox.mjs';
+
+test('fresh history acknowledges only matching native conversation rows, never cached gaps', () => {
+  const rows = ['A', 'B', 'C'].map((id) => ({
+    payload: { id, conversationId: id === 'C' ? 'elsewhere' : 'here' },
+  }));
+  const cached = { turns: [{ id: 'B', seq: 1 }] };
+  const page = {
+    turns: [
+      { id: 'A', seq: 2 },
+      { id: 'C', seq: 3 },
+    ],
+  };
+  assert.equal(mergePiHistory(cached, page.turns).turns.length, 3);
+  assert.deepEqual(piPageReceipts(rows, 'here', page), ['A']);
+  assert.deepEqual(piPageReceipts(rows, 'here', { ...page, conversation: { id: 'old' } }), []);
+  assert.deepEqual(piPageReceipts(rows, 'here', { turns: [] }), []);
+});
+
+test('a late first POST failure does not restore a row confirmed by history or repeat its successor', async () => {
+  const calls = [];
+  const first = Promise.withResolvers();
+  const box = createMessageOutbox({
+    send: async ({ id }) => {
+      calls.push(id);
+      if (id === 'A') return first.promise;
+      return { task: { id } };
+    },
+    lookup: async () => null,
+  });
+  for (const id of ['A', 'B']) box.add({ id, conversationId: 'here' });
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, ['A']);
+  const confirm = () =>
+    box.confirm(piPageReceipts(box.snapshot(), 'here', { turns: [{ id: 'A' }] }));
+  confirm();
+  confirm();
+  first.reject(new Error('lost response'));
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, ['A', 'B']);
+  assert.deepEqual(
+    box.snapshot().map((r) => [r.payload.id, r.status]),
+    [['B', 'accepted']],
+  );
+  box.close();
+});
 
 const rows = (first, count = 50, step = 1) =>
   Array.from({ length: count }, (_, i) => {

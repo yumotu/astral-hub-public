@@ -69,7 +69,7 @@ import { assistantTargetStorageKey } from '../../shared/assistant-target.mjs';
 import { serverIdentity } from './session';
 import { commandMenu, insertPiCommand, needsEmptyPiDraft, type PiCommand, type PiSkill } from './pi-commands';
 import { usePiTasks, taskPending, taskLabel, type PiTask } from './pi-tasks';
-import { useMessageOutbox } from './message-outbox';
+import { useMessageOutbox, type OutboxRow } from './message-outbox';
 import { MessageOutbox } from './MessageOutbox';
 import { PluginRequests } from './PluginRequests';
 import { AppFunctionRequests } from './AppFunctionRequests';
@@ -113,7 +113,7 @@ import { createPiWorkspaceDrafts, type PiWorkspaceDrafts } from './pi-workspace-
 import { useBackLayer } from './back-navigation';
 import { DshRemoteWorkspace, RemoteConnectionManager } from './DshRemote';
 import { readChatPosition, restoreChatPosition, type ChatPosition } from './chat-reading-position';
-import { mergePiHistory, type PiHistory } from './pi-history';
+import { mergePiHistory, piPageReceipts, type PiHistory } from './pi-history';
 import {
   UnifiedConversationsProvider,
   useUnifiedConversations,
@@ -806,13 +806,20 @@ function ServerPiPage({
     settings,
     session?.user.id || 'guest',
   );
-  const submitting = outboxRows.some(
-    (r) =>
-      r.payload.conversationId === conversation &&
-      ['queued', 'sending', 'unknown'].includes(r.status),
+  const deliveryRows = outboxRows.filter((row) => row.payload.conversationId === conversation);
+  const submitting = deliveryRows.some(
+    (r) => ['queued', 'sending', 'unknown'].includes(r.status),
   );
   const currentConversation = useRef(conversation);
   currentConversation.current = conversation;
+  function acknowledgePage(page: { turns: PiTurn[]; conversation?: Conversation | null }) {
+    if (currentConversation.current !== conversation) return;
+    const ids = piPageReceipts(outbox.snapshot(), conversation, page);
+    if (!ids.length) return;
+    draftProjects.current.delete(conversation);
+    setEmptyConversation(false);
+    outbox.confirm(ids);
+  }
   const branchInFlight = useRef(false);
   const [forking, setForking] = useState('');
   const allConversations = (
@@ -1251,6 +1258,9 @@ function ServerPiPage({
     if (!session) return;
     let live = true;
     const retry = lastHistoryRetry.current !== historyRetry;
+    const needReceipts = outbox.snapshot().some(
+      (row: OutboxRow) => row.payload.conversationId === conversation,
+    );
     lastHistoryRetry.current = historyRetry;
     if (retry) {
       // Re-read this conversation without resetting a draft or older loaded pages.
@@ -1277,9 +1287,10 @@ function ServerPiPage({
       turns: PiTurn[];
       conversation?: Conversation | null;
       sessionContext?: PiSessionContext | null;
-    }>(settings, `/pi/conversations/${conversation}`, undefined, 'GET', false, { fresh: retry })
+    }>(settings, `/pi/conversations/${conversation}`, undefined, 'GET', false, { fresh: retry || needReceipts })
       .then((r) => {
         if (live) {
+          if (retry || needReceipts) acknowledgePage(r);
           setHistoryError('');
           if (seenScopeRef.current === messageScopeKey) {
             for (const turn of r.turns) {
@@ -1354,6 +1365,7 @@ function ServerPiPage({
     )
       .then((r) => {
         if (!live) return;
+        if (fresh) acknowledgePage(r);
         if (!fresh && seenScopeRef.current === messageScopeKey) {
           for (const turn of r.turns) {
             if (!animatedAssistantIdsRef.current.has(turn.id))
@@ -1788,7 +1800,10 @@ function ServerPiPage({
   });
   const acknowledged = useRef(new Set<string>());
   useEffect(() => {
-    const ids = new Set(tasks.map((t) => t.id));
+    const targets = new Map(tasks.map((t) => [t.id, t.conversationId]));
+    const ids = new Set(outboxRows
+      .filter(({ payload }) => targets.get(payload.id) === payload.conversationId)
+      .map(({ payload }) => payload.id));
     for (const row of outboxRows)
       if (
         (row.status === 'accepted' || ids.has(row.payload.id)) &&
@@ -1894,6 +1909,7 @@ function ServerPiPage({
         undefined, 'GET', false, { signal: controller.signal, fresh: true },
       );
       if (controller.signal.aborted || currentConversation.current !== conversation) return;
+      acknowledgePage(r);
       for (const turn of r.turns) knownAssistantIdsRef.current?.add(turn.id);
       rememberReadingPosition(source === 'search');
       setHistory((current) => mergePiHistory(current, r.turns, historyBefore));
@@ -2554,7 +2570,7 @@ function ServerPiPage({
                 ) : historyBefore === null && turns.length >= 50 && (
                   <span className="load-history" role="status">已到最早消息</span>
                 )}
-                {!entries.length && !loadingHistory && !historyError && !busy && !generating && !queued.length && (
+                {!entries.length && !deliveryRows.length && !loadingHistory && !historyError && !busy && !generating && !queued.length && (
                   <div className="small-empty pi-welcome">
                     <div className="assistant-orb">
                       <Bot size={34} />
@@ -2824,7 +2840,7 @@ function ServerPiPage({
             </Suspense>
           )}
           <MessageOutbox
-            rows={outboxRows.filter((r) => r.payload.conversationId === conversation)}
+            rows={deliveryRows}
             retry={(id) => outbox.retry(id)}
             reconcile={(id) => outbox.reconcile(id)}
             restore={(row) => {

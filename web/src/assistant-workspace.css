@@ -528,6 +528,9 @@
 /* Routine delivery stays in the send button; only failures need recovery controls. */
 .message-delivery-recovery {
   flex: 0 0 auto;
+  min-width: 0;
+  max-height: min(24dvh, 180px);
+  overflow: auto;
   margin: 0 16px 6px;
   color: var(--muted);
   font-size: 12px;
@@ -535,6 +538,24 @@
 }
 .message-delivery-recovery summary {
   cursor: pointer;
+}
+.message-delivery-recovery > * {
+  padding-block: 3px;
+}
+.message-delivery-recovery .delivery-preview,
+.message-delivery-recovery summary {
+  color: var(--text);
+}
+.message-delivery-recovery .delivery-preview span,
+.message-delivery-recovery summary span {
+  display: block;
+  color: var(--muted);
+}
+.message-delivery-recovery .delivery-preview span,
+.message-delivery-recovery details:not([open]) summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .message-delivery-recovery p {
   margin: 6px 0;
