@@ -278,24 +278,18 @@ export function createRelayComputer(
   }
   function controls(j) {
     if (!j.project_id || j.status !== 'running') return [];
-    const rows = db
-      .prepare(
-        "SELECT id,input FROM relay_jobs WHERE parent_id=? AND status='delivering' AND delivery_sent=0 ORDER BY created_at,rowid LIMIT 20",
-      )
-      .all(j.id);
-    // Delivery is claimed before responding. Lost acknowledgements never cause an
-    // automatic repeat of a steering message with possible side effects.
-    for (const r of rows) db.prepare('UPDATE relay_jobs SET delivery_sent=1 WHERE id=?').run(r.id);
+    // A cached ordinary supplement must never become new work, even when an
+    // older copy was attached to a conversation with a valid delegation.
+    db.prepare(
+      "UPDATE relay_jobs SET status='interrupted',error=?,updated_at=? WHERE owner=? AND parent_id=? AND status='delivering' AND delivery_sent=0",
+    ).run('普通 Pi 补充已停用，未发送到电脑。', new Date(now()).toISOString(), j.owner, j.id);
     // Replies may be delivered again after a lost heartbeat. The worker consumes
     // each dialog ID once; this cannot repeat a command or steering submission.
     const state = JSON.parse(j.state || '{}');
-    return [
-      ...rows,
-      ...Object.values(state.uiReplies || {}).map((reply) => ({
-        type: 'extension_ui_response',
-        ...reply,
-      })),
-    ];
+    return Object.values(state.uiReplies || {}).map((reply) => ({
+      type: 'extension_ui_response',
+      ...reply,
+    }));
   }
   const artifacts = createRelayArtifacts(db, { chatFiles, job, allowed, ownedDevice, now, limit });
   function settleChildren(id) {
@@ -581,6 +575,7 @@ export function createRelayComputer(
             .parse(await body(req));
           const c = job(d.id, p.id);
           if (c.parent_id !== j.id) throw fail(404, '补充不存在。');
+          if (!c.delivery_sent) throw fail(409, '这条补充未发送到电脑，不能登记为已执行。');
           if (j.status === 'running' && ['delivering', 'accepted', 'applied'].includes(c.status))
             db.prepare('UPDATE relay_jobs SET status=?,error=?,updated_at=? WHERE id=?').run(
               c.status === 'applied' && p.status === 'accepted' ? 'applied' : p.status,

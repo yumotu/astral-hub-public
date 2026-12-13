@@ -9,6 +9,7 @@ import { createAccounts } from '../server/accounts.mjs';
 import { createUsage } from '../server/usage.mjs';
 import { completion } from '../shared/ai.mjs';
 import { createApp } from '../server/index.mjs';
+import { seedRelayDelegation } from './fixtures/relay-delegation.mjs';
 import { createAuxiliaryUsage } from '../deploy/pi/usage-telemetry.mjs';
 import {
   priceFor,
@@ -375,10 +376,14 @@ test('usage API attributes app requests, restricts member reports and meters spl
     input: 'synthetic',
     access: 'read',
     execute: false,
-    thinkingLevel: 'high',
+    thinkingLevel: 'off',
     deliveryPreference: 'queue',
   };
+  assert.equal((await req('/relay/submissions', job, owner.token)).status, 410);
+  seedRelayDelegation(app.store.db, owner.user.id, job, off);
   assert.equal((await req('/relay/submissions', job, owner.token)).status, 202);
+  // The provider must still forward already recorded thinking metadata.
+  app.store.db.prepare("UPDATE relay_jobs SET thinking_level='high' WHERE id=?").run(job.id);
   await req('/relay/device/workspace/jobs/poll?capacity=2', undefined, device.token);
   const response = await fetch(base + '/relay/provider/chat/completions', {
     method: 'POST',
@@ -400,25 +405,9 @@ test('usage API attributes app requests, restricts member reports and meters spl
   assert.equal(report.accounts.find((a) => a.id === owner.user.id).requests, 1);
   assert.equal(report.accounts.find((a) => a.id === member.user.id).requests, 1);
   assert.equal(report.total.input, 2000);
-  const piId = randomUUID();
-  assert.equal(
-    (
-      await req(
-        '/pi/tasks',
-        {
-          id: piId,
-          conversationId: randomUUID(),
-          input: 'synthetic meter',
-          access: 'read',
-          attachments: [],
-          thinkingLevel: 'off',
-          mode: 'queue',
-        },
-        member.token,
-      )
-    ).status,
-    202,
-  );
+  const piId = randomUUID(), helper = randomUUID();
+  assert.equal((await req('/pi/tasks', { id: piId, conversationId: helper, input: 'synthetic meter' }, member.token)).status, 410);
+  assert.equal((await req('/pi/assist', { id: piId, conversationId: helper, input: 'synthetic meter', kind: 'mail' }, member.token)).status, 202);
   for (let i = 0; i < 100; i++) {
     report = (await req('/usage', undefined, member.token)).body;
     if (report.total.requests === 2 && report.total.unknownUsage === 0) break;

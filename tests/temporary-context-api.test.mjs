@@ -468,7 +468,7 @@ test('concurrent retries return the same accepted helper rather than rejecting o
   assert.equal(f.runs.length, 1);
 });
 
-test('unified navigation keeps explicitly saved helpers and removes deleted single Pi histories', async (t) => {
+test('unified navigation keeps explicitly saved helpers and protects ordinary Pi history from deletion', async (t) => {
   const f = await fixture(t, { nativeSessions: true }),
     parent = f.parent(),
     helper = randomUUID(),
@@ -505,25 +505,36 @@ test('unified navigation keeps explicitly saved helpers and removes deleted sing
   assert.equal(
     (await f.req('/assistant/conversations/' + display.id, undefined, f.owner.token, 'DELETE'))
       .status,
-    200,
+    409,
   );
   directory = await f.req('/assistant/conversations', undefined, f.owner.token);
-  assert(!directory.body.conversations.some((c) => c.segments.some((s) => s.nativeId === parent)));
+  assert(directory.body.conversations.some((c) => c.segments.some((s) => s.nativeId === parent)));
   assert.equal(
     f.app.store.db
       .prepare('SELECT count(*) n FROM pi_turns WHERE owner=? AND conversation_id=?')
       .get(f.owner.user.id, parent).n,
-    0,
+    1,
   );
   const another = f.parent();
-  await f.req('/assistant/conversations', undefined, f.owner.token);
   assert.equal(
     (await f.req('/pi/conversations/' + another, undefined, f.owner.token, 'DELETE')).status,
-    200,
+    410,
   );
   assert(
-    !(await f.req('/assistant/conversations', undefined, f.owner.token)).body.conversations.some(
+    (await f.req('/assistant/conversations', undefined, f.owner.token)).body.conversations.some(
       (c) => c.active.nativeId === another,
+    ),
+  );
+  const helperDisplay = directory.body.conversations.find((c) => c.active.nativeId === helper);
+  assert.equal(
+    (await f.req('/assistant/conversations/' + helperDisplay.id, undefined, f.owner.token, 'DELETE'))
+      .status,
+    200,
+  );
+  assert.equal(f.deletions.length, 1);
+  assert(
+    !(await f.req('/assistant/conversations', undefined, f.owner.token)).body.conversations.some(
+      (c) => c.active.nativeId === helper,
     ),
   );
 });
@@ -1733,6 +1744,8 @@ test('manual helper deletion rechecks native work started during its health requ
       setTimeout(() => reject(Error('Delete health check did not start')), 2000),
     ),
   ]);
+  const duplicate = await f.req('/pi/conversations/' + session.conversationId, undefined, f.owner.token, 'DELETE');
+  assert.equal(duplicate.status, 409);
   const operation = f.req(
     '/pi/conversations/' + session.conversationId + '/context',
     {},

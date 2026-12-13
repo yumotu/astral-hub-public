@@ -226,6 +226,8 @@ export function unifiedAdapters(db, { community, relay, dshRemote, now = Date.no
     piTargets,
     deferredTargets,
     available,
+    removeDedicated: (actor, ref) =>
+      ref.origin === 'server' && community.unified.removeDedicated(actor.id, ref.nativeId),
     cachedTargets: (owner) => cachedTargets.get(owner) || [],
     async create(actor, target, id) {
       if (target.origin !== 'remote') rejectPiWork();

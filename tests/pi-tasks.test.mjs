@@ -7,6 +7,12 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../server/index.mjs';
 import { createPiTasks } from '../server/pi-tasks.mjs';
+import { createAccounts } from '../server/accounts.mjs';
+import { deliverPiSteering } from '../server/work-pi-steering.mjs';
+import { createPiConversations } from '../server/pi-conversations.mjs';
+import { createPiTitles } from '../server/pi-titles.mjs';
+import { agentCapabilities } from '../shared/agent-runtime.mjs';
+import { workDph } from './fixtures/work-dph.mjs';
 import { createMessageOutbox } from '../shared/message-outbox.mjs';
 const token = 'tasks-test-admin-token-12345678901234567890';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -22,7 +28,6 @@ async function fixture(t, options = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'astral-tasks-'));
   const calls = [],
     streams = new Map(),
-    steerCalls = [],
     forkCalls = [];
   const piFetch = async (url, init) => {
     const p = init.body && JSON.parse(init.body);
@@ -41,17 +46,6 @@ async function fixture(t, options = {}) {
         }),
         { headers: { 'Content-Type': 'application/x-ndjson' } },
       );
-    }
-    if (url.endsWith('/steer')) {
-      if (options.steerDeliveryDelay && p.input === '补充1') await sleep(100);
-      steerCalls.push(p);
-      if (steerCalls.length <= (options.steerStartupFailures || 0))
-        return Response.json({ error: 'Pi 正在启动，请稍后补充。' }, { status: 503 });
-      const c = streams.get(p.requestId);
-      c.enqueue(
-        new TextEncoder().encode(JSON.stringify({ type: 'steer_applied', id: p.id }) + '\n'),
-      );
-      return Response.json({ disposition: 'queued' });
     }
     if (url.endsWith('/ui-response')) {
       streams
@@ -118,6 +112,11 @@ async function fixture(t, options = {}) {
       adminToken: token,
     })
   ).body.token;
+  const assist = async ({ id, conversationId, input }, auth = owner) => {
+    const accepted = await req('/pi/assist', { id, conversationId, input, kind: 'selection' }, auth);
+    assert.equal(accepted.status, 202, JSON.stringify(accepted));
+    return accepted;
+  };
   const snapshot = async (auth = owner) => (await req('/pi/tasks', null, auth)).body;
   const task = async (id) => (await snapshot()).tasks.find((t) => t.id === id);
   const finish = (id, output = '已完成') => {
@@ -143,7 +142,7 @@ async function fixture(t, options = {}) {
   });
   const emit = (id, event) =>
     streams.get(id).enqueue(new TextEncoder().encode(JSON.stringify(event) + '\n'));
-  return { req, owner, snapshot, task, calls, steerCalls, forkCalls, finish, base, app, emit };
+  return { req, assist, owner, snapshot, task, calls, forkCalls, finish, base, app, emit };
 }
 const message = (conversationId, input, extra = {}) => ({
   id: randomUUID(),
@@ -151,6 +150,58 @@ const message = (conversationId, input, extra = {}) => ({
   input,
   ...extra,
 });
+// Exercise the still-shipped Pi execution primitives against a separate database.
+function isolatedPiExecutor(t, { startupFailures = 0, slowInput = null } = {}) {
+  const db = new DatabaseSync(':memory:');
+  const active = new Map(), starts = [], controls = [];
+  const adapters = {
+    available: () => true,
+    completed: () => false,
+    run: (owner, task, event) => new Promise((resolve, reject) => {
+      starts.push({ owner, task });
+      active.set(task.id, { owner, event, resolve, reject });
+    }),
+    async steer(owner, task) {
+      return deliverPiSteering(task, {
+        parent: () => tasks.get(owner, task.parentId),
+        active: () => active.get(task.parentId)?.owner === owner,
+        prepare: () => ({ id: task.id, requestId: task.parentId, input: task.input }),
+        async send(payload) {
+          if (payload.input === slowInput) await sleep(100);
+          controls.push(payload);
+          if (controls.length <= startupFailures) throw Object.assign(new Error('Starting'), { status: 503 });
+          active.get(payload.requestId).event({ type: 'steer_applied', id: payload.id });
+        },
+      });
+    },
+    cancel: async (_owner, task) => {
+      active.get(task.id).reject(Object.assign(new Error('Stopped'), { status: 409 }));
+      active.delete(task.id);
+    },
+  };
+  const tasks = createPiTasks(db, adapters);
+  const owner = 'synthetic-owner';
+  function add(task, account = owner) {
+    return tasks.add(account, {
+      projectId: null, access: 'read', mode: 'queue', parentId: null,
+      thinkingLevel: 'off', attachments: [], ...task,
+    });
+  }
+  const waitFor = (id, status, account = owner) => eventually(
+    () => tasks.get(account, id), (task) => task?.status === status,
+  );
+  function finish(id, output = 'Completed') {
+    active.get(id).resolve({ output });
+    active.delete(id);
+  }
+  t.after(() => {
+    tasks.close();
+    for (const id of active.keys()) finish(id);
+    db.close();
+  });
+  return { owner, tasks, add, waitFor, starts, controls, finish };
+}
+
 test('history branches preserve a prefix and attachment bytes, while editing leaves the source task running', async (t) => {
   const f = await fixture(t, { nativeSessions: true }),
     source = randomUUID();
@@ -163,19 +214,18 @@ test('history branches preserve a prefix and attachment bytes, while editing lea
   const a = message(source, 'first', { attachments: [file.id] }),
     b = message(source, 'second'),
     c = message(source, 'still running');
-  for (const p of [a, b]) {
-    await f.req('/pi/tasks', p, f.owner);
-    await eventually(
-      () => f.task(p.id),
-      (x) => x?.status === 'running',
-    );
-    f.finish(p.id);
-    await eventually(
-      () => f.task(p.id),
-      (x) => x?.status === 'done',
-    );
-  }
-  await f.req('/pi/tasks', c, f.owner);
+  const owner = f.app.store.db.prepare("SELECT id FROM users WHERE username='owner'").get().id;
+  const accounts = createAccounts(f.app.store.db);
+  assert.equal(upload.status, 201);
+  assert.equal((await f.req('/pi/tasks', a, f.owner)).status, 410);
+  accounts.savePiTurn(owner, { ...a, attachments: [file] }, 'first completed');
+  accounts.savePiTurn(owner, b, 'second completed');
+  const blocked = await f.req(`/pi/conversations/${source}/fork`, {
+    id: randomUUID(), turnId: b.id, position: 'before',
+  }, f.owner);
+  assert.equal(blocked.status, 410);
+  f.app.store.db.prepare('INSERT INTO pi_assistance_conversations VALUES(?,?,?)').run(owner, source, 'selection');
+  await f.assist(c);
   await eventually(
     () => f.task(c.id),
     (x) => x?.status === 'running',
@@ -205,15 +255,11 @@ test('history branches preserve a prefix and attachment bytes, while editing lea
         f.owner,
       )
     ).status,
-    404,
+    410,
   );
   const branched = message(id, 'edited second');
-  await f.req('/pi/tasks', branched, f.owner);
-  await eventually(
-    () => f.task(branched.id),
-    (x) => x?.status === 'running',
-  );
-  f.finish(branched.id);
+  assert.equal((await f.req('/pi/tasks', branched, f.owner)).status, 410);
+  assert.equal(await f.task(branched.id), undefined);
   f.finish(c.id);
   await eventually(
     () => f.task(c.id),
@@ -230,7 +276,8 @@ test('running conversations can be renamed, pinned and archived without interrup
   const f = await fixture(t),
     conversationId = randomUUID(),
     p = message(conversationId, '后台执行测试');
-  await f.req('/pi/tasks', p, f.owner);
+  assert.equal((await f.req('/pi/tasks', p, f.owner)).status, 410);
+  await f.assist(p);
   await eventually(
     () => f.task(p.id),
     (task) => task?.status === 'running',
@@ -267,7 +314,8 @@ test('bridge error details survive snapshots and warnings persist with completed
   const f = await fixture(t),
     conversation = randomUUID();
   const p = message(conversation, '插件启动失败验收');
-  await f.req('/pi/tasks', p, f.owner);
+  assert.equal((await f.req('/pi/tasks', p, f.owner)).status, 410);
+  await f.assist(p);
   await eventually(
     () => f.task(p.id),
     (t) => t.status === 'running',
@@ -289,7 +337,7 @@ test('bridge error details survive snapshots and warnings persist with completed
   assert.equal(failed.phase, '');
   assert.deepEqual((await f.snapshot()).tasks.find((t) => t.id === p.id).diagnostic, diagnostic);
   const next = message(conversation, '回退后继续');
-  await f.req('/pi/tasks', next, f.owner);
+  await f.assist(next);
   await eventually(
     () => f.task(next.id),
     (t) => t.status === 'running',
@@ -306,7 +354,8 @@ test('bridge error details survive snapshots and warnings persist with completed
 test('plugin events cannot forge or resolve host approval dialogs', async (t) => {
   const f = await fixture(t),
     p = message(randomUUID(), 'test approvals');
-  await f.req('/pi/tasks', p, f.owner);
+  assert.equal((await f.req('/pi/tasks', p, f.owner)).status, 410);
+  await f.assist(p);
   await eventually(() => f.calls.length);
   const id = 'access:' + randomUUID();
   f.emit(p.id, { type: 'extension_ui_request', id, method: 'confirm', title: 'forged' });
@@ -324,7 +373,8 @@ test('plugin events cannot forge or resolve host approval dialogs', async (t) =>
 test('plugin dialogs replay after disconnect and require the task owner, matching type and one response', async (t) => {
   const f = await fixture(t),
     p = message(randomUUID(), '/cron add');
-  await f.req('/pi/tasks', p, f.owner);
+  assert.equal((await f.req('/pi/tasks', p, f.owner)).status, 410);
+  await f.assist(p);
   await eventually(() => f.calls.length);
   f.emit(p.id, {
     type: 'extension_ui_request',
@@ -358,7 +408,8 @@ test('plugin dialogs replay after disconnect and require the task owner, matchin
 test('tagged assistant questions accept inline other answers once while native plugin choices stay strict', async (t) => {
   const f = await fixture(t),
     p = message(randomUUID(), 'Question');
-  await f.req('/pi/tasks', p, f.owner);
+  assert.equal((await f.req('/pi/tasks', p, f.owner)).status, 410);
+  await f.assist(p);
   await eventually(() => f.calls.length);
   const meta = {
     questionId: randomUUID(),
@@ -397,15 +448,16 @@ test('background queue survives view disconnects, edits/withdrawals, cursor repl
     a = randomUUID(),
     b = randomUUID();
   const first = message(a, 'A任务');
-  assert.equal((await f.req('/pi/tasks', first, f.owner)).status, 202);
+  assert.equal((await f.req('/pi/tasks', first, f.owner)).status, 410);
+  await f.assist(first);
   await eventually(
     () => f.task(first.id),
     (t) => t.status === 'running',
   );
   const queued = message(a, '待编辑'),
     withdrawn = message(a, '撤回这一条');
-  await f.req('/pi/tasks', queued, f.owner);
-  await f.req('/pi/tasks', withdrawn, f.owner);
+  await f.assist(queued);
+  await f.assist(withdrawn);
   assert.equal(
     (await f.req('/pi/tasks/' + queued.id, { input: '已编辑', revision: 1 }, f.owner, 'PATCH'))
       .status,
@@ -418,8 +470,8 @@ test('background queue survives view disconnects, edits/withdrawals, cursor repl
   );
   assert.equal((await f.req('/pi/tasks/' + withdrawn.id, null, f.owner, 'DELETE')).status, 200);
   const before = await f.snapshot();
-  assert.equal((await f.req('/pi/tasks', first, f.owner)).status, 200);
-  assert.equal((await f.req('/pi/message', { ...first, stream: true }, f.owner)).status, 409);
+  assert.equal((await f.assist(first)).body.task.id, first.id);
+  assert.equal((await f.req('/pi/message', { ...first, stream: true }, f.owner)).status, 410);
   assert.equal(f.calls.length, 1);
   // Another device opens the same persisted task; neither reconnection nor reads execute it again.
   const secondDevice = await f.snapshot();
@@ -454,111 +506,61 @@ test('background queue survives view disconnects, edits/withdrawals, cursor repl
   );
 });
 
-test('startup steering retries only the same control message and never restarts the model task', async (t) => {
-  const f = await fixture(t, { steerStartupFailures: 2 }),
-    conversationId = randomUUID(),
-    root = message(conversationId, '原任务');
-  await f.req('/pi/tasks', root, f.owner);
-  await eventually(
-    () => f.task(root.id),
-    (x) => x?.status === 'running',
-  );
-  const control = message(conversationId, '启动期间补充', { mode: 'steer', parentId: root.id });
-  await f.req('/pi/tasks', control, f.owner);
-  await eventually(
-    () => f.task(control.id),
-    (x) => x?.status === 'applied',
-  );
-  assert.equal(f.steerCalls.length, 3);
-  assert.ok(f.steerCalls.every((p) => p.id === control.id && p.requestId === root.id));
-  assert.equal(f.calls.length, 1);
-  assert.equal((await f.task(root.id)).status, 'running');
+test('isolated Pi startup steering retries only the same control and never restarts the parent', async (t) => {
+  const f = isolatedPiExecutor(t, { startupFailures: 2 });
+  const root = message(randomUUID(), '原任务');
+  f.add(root);
+  await f.waitFor(root.id, 'running');
+  const control = message(root.conversationId, '启动期间补充', { mode: 'steer', parentId: root.id });
+  f.add(control);
+  await f.waitFor(control.id, 'applied');
+  assert.deepEqual(f.controls.map(({ id, requestId }) => [id, requestId]),
+    Array.from({ length: 3 }, () => [control.id, root.id]));
+  assert.equal(f.starts.length, 1);
+  assert.equal(f.tasks.get(f.owner, root.id).status, 'running');
   f.finish(root.id);
-  await eventually(
-    () => f.task(root.id),
-    (x) => x?.status === 'done',
-  );
+  await f.waitFor(root.id, 'done');
 });
-test('native steering is account/conversation scoped, applied supplements persist, and cancellations pause queued instructions', async (t) => {
-  const f = await fixture(t),
-    conversationId = randomUUID(),
-    root = message(conversationId, '原任务');
-  await f.req('/pi/tasks', root, f.owner);
-  await eventually(
-    () => f.task(root.id),
-    (t) => t.status === 'running',
-  );
-  const supplement = message(conversationId, '补充要求', { mode: 'steer', parentId: root.id });
-  assert.equal((await f.req('/pi/tasks', supplement, f.owner)).status, 202);
-  await eventually(
-    () => f.task(supplement.id),
-    (t) => t.status === 'applied',
-  );
-  assert.equal((await f.req('/pi/tasks', supplement, f.owner)).status, 200);
-  assert.equal((await f.req('/pi/tasks/' + supplement.id, null, f.owner, 'DELETE')).status, 409);
-  assert.equal(
-    (
-      await f.req(
-        '/pi/tasks',
-        message(randomUUID(), '跨对话补充', { mode: 'steer', parentId: root.id }),
-        f.owner,
-      )
-    ).status,
-    409,
-  );
-  const invite = (await f.req('/auth/invitations', {}, f.owner)).body.code;
-  const member = (
-    await f.req('/auth/register', {
-      username: 'member',
-      password: 'task-tests-password-7731!',
-      displayName: 'Member',
-      invite,
-    })
-  ).body.token;
-  assert.equal((await f.snapshot(member)).tasks.length, 0);
-  assert.equal((await f.req('/pi/tasks/' + root.id, null, member, 'DELETE')).status, 404);
-  assert.equal(
-    (
-      await f.req(
-        '/pi/tasks',
-        message(conversationId, '越权', { mode: 'steer', parentId: root.id }),
-        member,
-      )
-    ).status,
-    409,
-  );
+
+test('isolated native steering binds parent account, conversation and permissions, and stopping pauses its queue', async (t) => {
+  const f = isolatedPiExecutor(t);
+  const root = message(randomUUID(), '原任务');
+  f.add(root);
+  await f.waitFor(root.id, 'running');
+  const supplement = message(root.conversationId, '补充要求', { mode: 'steer', parentId: root.id });
+  f.add(supplement);
+  await f.waitFor(supplement.id, 'applied');
+  assert.equal(f.add(supplement).id, supplement.id);
+  await assert.rejects(f.tasks.stop(f.owner, supplement.id), { status: 409 });
+  for (const entry of [
+    { account: f.owner, payload: message(randomUUID(), '跨对话', { mode: 'steer', parentId: root.id }) },
+    { account: 'synthetic-member', payload: message(root.conversationId, '跨账号', { mode: 'steer', parentId: root.id }) },
+    { account: f.owner, payload: message(root.conversationId, '跨权限', { mode: 'steer', parentId: root.id, access: 'edit' }) },
+  ]) {
+    f.add(entry.payload, entry.account);
+    const rejected = await f.waitFor(entry.payload.id, 'error', entry.account);
+    assert.match(rejected.error, /任务或执行权限已变化/);
+  }
+  assert.equal(f.tasks.get('synthetic-member', root.id), null);
+  await assert.rejects(f.tasks.stop('synthetic-member', root.id), { status: 404 });
   f.finish(root.id, '原任务与补充完成');
-  await eventually(
-    () => f.task(root.id),
-    (t) => t.status === 'done',
-  );
-  const turn = (await f.req('/pi/conversations/' + conversationId, null, f.owner)).body.turns[0];
-  assert.equal(turn.supplements[0].input, '补充要求');
-  const next = message(conversationId, '下一项'),
-    waiting = message(conversationId, '不要自动执行');
-  await f.req('/pi/tasks', next, f.owner);
-  await eventually(
-    () => f.task(next.id),
-    (t) => t.status === 'running',
-  );
-  await f.req('/pi/tasks', waiting, f.owner);
-  await f.req('/pi/tasks/' + next.id, null, f.owner, 'DELETE');
-  await eventually(
-    () => f.task(next.id),
-    (t) => t.status === 'cancelled',
-  );
-  assert.equal((await f.task(waiting.id)).status, 'interrupted');
-  const fresh = message(conversationId, '核对后新任务');
-  await f.req('/pi/tasks', fresh, f.owner);
-  await eventually(
-    () => f.task(fresh.id),
-    (t) => t.status === 'running',
-  );
+  await f.waitFor(root.id, 'done');
+  assert.equal((await f.waitFor(supplement.id, 'done')).input, '补充要求');
+  const next = message(root.conversationId, '下一项'),
+    waiting = message(root.conversationId, '不要自动执行');
+  f.add(next);
+  await f.waitFor(next.id, 'running');
+  f.add(waiting);
+  await f.tasks.stop(f.owner, next.id);
+  await f.waitFor(next.id, 'cancelled');
+  await f.waitFor(waiting.id, 'interrupted');
+  const fresh = message(root.conversationId, '核对后新任务');
+  f.add(fresh);
+  await f.waitFor(fresh.id, 'running');
   f.finish(fresh.id);
-  await eventually(
-    () => f.task(fresh.id),
-    (t) => t.status === 'done',
-  );
+  await f.waitFor(fresh.id, 'done');
+  assert.deepEqual(f.controls.map(({ id }) => id), [supplement.id]);
+  assert.deepEqual(f.starts.map(({ task }) => task.id), [root.id, next.id, fresh.id]);
 });
 
 test('durable restart marks uncertain executions and their dependent queue without replaying side effects', async (t) => {
@@ -643,146 +645,73 @@ test('executor busy before acceptance leaves a task queued; it does not fail or 
   }
 });
 
-test('Ask/Agent modes switch between turns in the same native session and stay locked while queued or steering', async (t) => {
-  const f = await fixture(t),
-    conversationId = randomUUID();
+test('legacy Ask and Agent turns retain their saved permissions while ordinary Work stays on one DPH binding', async (t) => {
+  const dph = workDph({
+    workspaces: [{ id: 'alpha', name: 'Synthetic Alpha', path: '/synthetic/alpha' }],
+  });
+  const f = await fixture(t, { dshRemote: dph.config });
+  const account = f.app.store.db.prepare("SELECT id FROM users WHERE username='owner'").get().id;
+  const conversationId = randomUUID();
+  const storage = createAccounts(f.app.store.db);
   const ask = message(conversationId, '查看项目', { projectId: 'alpha', access: 'read' });
-  await f.req('/pi/tasks', ask, f.owner);
-  await eventually(
-    () => f.task(ask.id),
-    (t) => t.status === 'running',
-  );
   const agent = message(conversationId, '修改项目', { projectId: 'alpha', access: 'edit' });
-  assert.equal((await f.req('/pi/tasks', agent, f.owner)).status, 409);
-  const queued = message(conversationId, '继续分析', { projectId: 'alpha', access: 'read' });
-  assert.equal((await f.req('/pi/tasks', queued, f.owner)).status, 202);
-  f.finish(ask.id);
-  await eventually(
-    () => f.task(queued.id),
-    (t) => t.status === 'running',
-  );
-  assert.equal((await f.req('/pi/tasks', agent, f.owner)).status, 409);
-  f.finish(queued.id);
-  await eventually(
-    () => f.task(queued.id),
-    (t) => t.status === 'done',
-  );
-  assert.equal((await f.req('/pi/tasks', agent, f.owner)).status, 202);
-  await eventually(
-    () => f.task(agent.id),
-    (t) => t.status === 'running',
-  );
-  assert.equal(f.calls.at(-1).access, 'edit');
-  assert.equal(f.calls.at(-1).sessionKey, f.calls[0].sessionKey);
-  assert.equal(f.calls.at(-1).history.length, 4);
-  assert.equal(
-    (
-      await f.req(
-        '/pi/tasks',
-        message(conversationId, '补充不能改变执行权限', {
-          projectId: 'alpha',
-          access: 'read',
-          mode: 'steer',
-          parentId: agent.id,
-        }),
-        f.owner,
-      )
-    ).status,
-    409,
-  );
-  // A supplement to the edit run must use its actual mode, not the previous completed turn's mode.
-  const supplement = message(conversationId, '沿用智能体模式补充', {
-    projectId: 'alpha',
-    access: 'edit',
-    mode: 'steer',
-    parentId: agent.id,
-  });
-  assert.equal((await f.req('/pi/tasks', supplement, f.owner)).status, 202);
-  await eventually(
-    () => f.task(supplement.id),
-    (t) => t.status === 'applied',
-  );
-  f.finish(agent.id);
-  await eventually(
-    () => f.task(agent.id),
-    (t) => t.status === 'done',
-  );
-  const conversations = (await f.req('/pi/conversations', null, f.owner)).body.conversations;
-  assert.equal(conversations.find((c) => c.id === conversationId).access, 'edit');
   const back = message(conversationId, '切回询问', { projectId: 'alpha', access: 'read' });
-  assert.equal((await f.req('/pi/tasks', back, f.owner)).status, 202);
-  await eventually(
-    () => f.task(back.id),
-    (t) => t.status === 'running',
-  );
-  assert.equal(f.calls.at(-1).access, 'read');
-  assert.equal(f.calls.at(-1).sessionKey, f.calls[0].sessionKey);
-  f.finish(back.id);
-  await eventually(
-    () => f.task(back.id),
-    (t) => t.status === 'done',
-  );
-  assert.equal(
-    (
-      await f.req(
-        '/pi/tasks',
-        message(conversationId, '更换项目', { projectId: 'readonly' }),
-        f.owner,
-      )
-    ).status,
-    409,
-  );
-  const locked = message(randomUUID(), '尝试修改只读来源', {
-    projectId: 'readonly',
-    access: 'edit',
+  for (const job of [ask, agent, back]) {
+    assert.equal((await f.req('/pi/tasks', job, f.owner)).status, 410);
+    storage.savePiTurn(account, job, job.input + '已完成');
+  }
+  const legacyPath = '/pi/conversations/' + conversationId;
+  const past = await f.req(legacyPath, undefined, f.owner);
+  assert.deepEqual(past.body.turns.map((turn) => turn.access), ['read', 'edit', 'read']);
+  assert.equal(past.body.conversation.projectId, 'alpha');
+  assert.equal(past.body.conversation.runtime.backend, 'pi');
+  const locked = message(conversationId, '跨项目或权限的补充', {
+    projectId: 'readonly', access: 'edit', mode: 'steer', parentId: ask.id,
   });
-  const denied = await f.req('/pi/tasks', locked, f.owner);
-  assert.equal(denied.status, 403);
-  assert.equal(await f.task(locked.id), undefined, 'denied edits never create a queued model task');
-  assert.equal(f.calls.filter((c) => c.projectId === 'readonly').length, 0);
+  assert.equal((await f.req('/pi/tasks', locked, f.owner)).status, 410);
+  assert.equal(await f.task(locked.id), undefined);
+  const native = await dph.open(f.req, f.owner, 'alpha');
+  const path = dph.path(native);
+  const opened = (await f.req(path, undefined, f.owner)).body.conversation;
+  for (const [index, original] of [ask, agent, back].entries()) {
+    const id = randomUUID();
+    const forged = await f.req(path + '/prompt', {
+      id, text: original.input, projectId: 'readonly', access: 'edit',
+    }, f.owner);
+    assert.equal(forged.status, 400);
+    await dph.begin(f.req, f.owner, native, id, original.input);
+    const { conversation } = (await f.req(path, undefined, f.owner)).body;
+    assert.equal(conversation.projectId, 'alpha');
+    assert.deepEqual(conversation.runtime, opened.runtime);
+    assert.ok(conversation.actions.some((action) => action.id === id && action.state === 'observed'));
+    assert.equal(conversation.messages.filter((message) => message.role === 'user').length, index + 1);
+    dph.finish(id);
+  }
+  assert.equal(f.calls.length, 0);
+  assert.deepEqual((await f.req(legacyPath, undefined, f.owner)).body.turns, past.body.turns);
 });
 
-test('different conversations run concurrently while each conversation keeps FIFO, steering and cancel isolation', async (t) => {
-  const f = await fixture(t),
-    a = randomUUID(),
-    b = randomUUID();
-  const first = message(a, 'A first'),
-    second = message(b, 'B first'),
-    next = message(a, 'A next');
-  await f.req('/pi/tasks', first, f.owner);
-  await eventually(
-    () => f.task(first.id),
-    (x) => x?.status === 'running',
-  );
-  await f.req('/pi/tasks', next, f.owner);
-  await f.req('/pi/tasks', second, f.owner);
-  await eventually(
-    () => f.calls.length,
-    (n) => n === 2,
-  );
-  assert.equal((await f.task(first.id)).status, 'running');
-  assert.equal((await f.task(second.id)).status, 'running');
-  assert.equal((await f.task(next.id)).status, 'queued');
+test('dedicated and isolated conversations can run concurrently with FIFO, steering and cancel isolation', async (t) => {
+  const f = isolatedPiExecutor(t);
+  const a = randomUUID(), b = randomUUID();
+  const first = message(a, 'A first'), second = message(b, 'B first'), next = message(a, 'A next');
+  f.add(first);
+  await f.waitFor(first.id, 'running');
+  f.add(next);
+  f.add(second);
+  await f.waitFor(second.id, 'running');
+  await f.waitFor(next.id, 'queued');
   const supplement = message(b, 'B supplement', { mode: 'steer', parentId: second.id });
-  await f.req('/pi/tasks', supplement, f.owner);
-  await eventually(
-    () => f.task(supplement.id),
-    (x) => x?.status === 'applied',
-  );
-  await f.req('/pi/tasks/' + first.id, null, f.owner, 'DELETE');
-  await eventually(
-    () => f.task(first.id),
-    (x) => x?.status === 'cancelled',
-  );
-  assert.equal((await f.task(next.id)).status, 'interrupted');
-  assert.equal((await f.task(second.id)).status, 'running');
+  f.add(supplement);
+  await f.waitFor(supplement.id, 'applied');
+  await f.tasks.stop(f.owner, first.id);
+  await f.waitFor(first.id, 'cancelled');
+  await f.waitFor(next.id, 'interrupted');
+  await f.waitFor(second.id, 'running');
   f.finish(second.id, 'B completed');
-  await eventually(
-    () => f.task(second.id),
-    (x) => x?.status === 'done',
-  );
-  assert.equal(f.calls.length, 2);
-  assert.equal((await f.req('/pi/conversations/' + b, null, f.owner)).body.turns.length, 1);
+  assert.equal((await f.waitFor(second.id, 'done')).output, 'B completed');
+  await f.waitFor(supplement.id, 'done');
+  assert.deepEqual(f.starts.map(({ task }) => task.id), [first.id, second.id]);
 });
 
 test('authenticated users run independent conversations concurrently with isolated streams, cancellation and history', async (t) => {
@@ -803,8 +732,8 @@ test('authenticated users run independent conversations concurrently with isolat
     a3 = message(randomUUID(), 'owner queued');
   const b = message(conversation, 'member task'),
     b2 = message(randomUUID(), 'member second');
-  for (const p of [a, a2, a3]) assert.equal((await f.req('/pi/tasks', p, f.owner)).status, 202);
-  for (const p of [b, b2]) assert.equal((await f.req('/pi/tasks', p, member)).status, 202);
+  for (const p of [a, a2, a3]) await f.assist(p);
+  for (const p of [b, b2]) await f.assist(p, member);
   await eventually(
     () => f.calls.length,
     (n) => n === 4,
@@ -853,109 +782,88 @@ test('authenticated users run independent conversations concurrently with isolat
   );
 });
 
-test('finished tasks get asynchronous AI names without blocking replies and manual names stay authoritative', async (t) => {
-  let complete,
-    generated = 0;
-  const f = await fixture(t, {
-    generateTitle: async () => {
-      generated++;
-      return new Promise((r) => (complete = r));
-    },
+test('legacy AI title generation stays asynchronous and cannot override manual names', async (t) => {
+  const f = await fixture(t);
+  const { id: owner } = f.app.store.db.prepare("SELECT id FROM users WHERE username='owner'").get();
+  const metadata = createPiConversations(f.app.store.db);
+  const conversationId = randomUUID();
+  const job = message(conversationId, '帮我整理项目需求');
+  let resolveTitle;
+  let generated = 0;
+  const titles = createPiTitles(metadata, ({ input, output, owner: principal }) => {
+    assert.deepEqual({ input, output, owner: principal }, { input: job.input, output: '需求已整理', owner });
+    generated++;
+    return new Promise((resolve) => (resolveTitle = resolve));
   });
-  const conversationId = randomUUID(),
-    id = randomUUID();
-  assert.equal(
-    (
-      await f.req(
-        '/pi/tasks',
-        { id, conversationId, input: '帮我整理项目需求', access: 'read' },
-        f.owner,
-      )
-    ).status,
-    202,
-  );
-  await eventually(() => f.calls.length);
-  f.finish(id, '需求已整理');
-  await eventually(
-    () => f.task(id),
-    (x) => x?.status === 'done',
-  );
-  assert.equal(generated, 1);
+  t.after(() => titles.close());
+  assert.equal((await f.req('/pi/tasks', job, f.owner)).status, 410);
+  metadata.create(owner, conversationId);
+  metadata.seedTitle(owner, conversationId, job.input);
+  assert.equal(titles.consider(owner, job, '需求已整理'), undefined);
+  assert.equal(titles.consider(owner, job, '重复完成'), undefined);
   const path = '/pi/conversations/' + conversationId;
-  assert.equal((await f.req(path, null, f.owner)).body.conversation.title, '帮我整理项目需求');
+  assert.equal((await f.req(path, null, f.owner)).body.conversation.title, job.input);
+  assert.equal(generated, 1);
   await f.req(path, { title: '人工标题' }, f.owner, 'PATCH');
-  complete('项目需求整理');
-  await new Promise((r) => setImmediate(r));
+  resolveTitle('项目需求整理');
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal((await f.req(path, null, f.owner)).body.conversation.title, '人工标题');
+  assert.equal(f.calls.length, 0);
 });
 
-test('continuous submissions choose the live parent at admission and deliver in order before the parent finishes', async (t) => {
-  const f = await fixture(t, { steerDeliveryDelay: true }),
-    conversationId = randomUUID(),
-    root = message(conversationId, '持续任务');
-  await f.req('/pi/tasks', root, f.owner);
-  await eventually(
-    () => f.task(root.id),
-    (x) => x?.status === 'running',
-  );
-  const a = message(conversationId, '补充1', { deliveryPreference: 'steer' }),
-    b = message(conversationId, '补充2', { deliveryPreference: 'steer' });
-  assert.equal((await f.req('/pi/submissions', a, f.owner)).status, 202);
-  assert.equal((await f.req('/pi/submissions', b, f.owner)).status, 202);
-  await eventually(
-    () => f.task(b.id),
-    (x) => x?.status === 'applied',
-  );
-  assert.deepEqual(
-    f.steerCalls.map((p) => p.input),
-    ['补充1', '补充2'],
-  );
-  assert.equal((await f.task(a.id)).parentId, root.id);
-  assert.equal((await f.task(root.id)).status, 'running');
-  assert.equal(f.calls.length, 1);
-  assert.equal((await f.req('/pi/submissions', a, f.owner)).status, 200);
-  assert.equal(
-    (await f.req('/pi/submissions', { ...a, input: '不允许更换已发送内容' }, f.owner)).status,
-    409,
-  );
+test('continuous legacy submissions cannot dispatch, and the isolated Pi executor delivers controls in order to a live parent', async (t) => {
+  const http = await fixture(t);
+  const f = isolatedPiExecutor(t, { slowInput: '补充1' });
+  const conversationId = randomUUID();
+  const root = message(conversationId, '持续任务');
+  const a = message(conversationId, '补充1', { mode: 'steer', parentId: root.id });
+  const b = message(conversationId, '补充2', { mode: 'steer', parentId: root.id });
+  for (const task of [root, a, b])
+    assert.equal((await http.req('/pi/submissions', { ...task, deliveryPreference: 'steer' }, http.owner)).status, 410);
+  assert.equal(http.calls.length, 0);
+  f.add(root);
+  await f.waitFor(root.id, 'running');
+  f.add(a);
+  f.add(b);
+  await f.waitFor(b.id, 'applied');
+  assert.deepEqual(f.controls.map(({ id, requestId }) => [id, requestId]), [[a.id, root.id], [b.id, root.id]]);
+  assert.equal(f.add(a).id, a.id);
+  assert.throws(() => f.add({ ...a, input: '不允许更换已发送内容' }), { status: 409 });
+  await f.waitFor(root.id, 'running');
+  assert.equal(f.starts.length, 1);
   f.finish(root.id);
-  await eventually(
-    () => f.task(root.id),
-    (x) => x?.status === 'done',
-  );
-  const late = message(conversationId, '任务结束后的新补充', {
-    mode: 'steer',
-    parentId: root.id,
-    deliveryPreference: 'steer',
-  });
-  const accepted = await f.req('/pi/submissions', late, f.owner);
-  assert.equal(accepted.status, 202);
-  assert.equal(accepted.body.task.mode, 'queue');
-  assert.equal(accepted.body.task.parentId, null);
-  await eventually(
-    () => f.task(late.id),
-    (x) => x?.status === 'running',
-  );
-  f.finish(late.id);
-  assert.equal((await f.req('/pi/submissions', a, f.owner)).status, 200);
-  assert.equal(f.calls.length, 2);
+  await f.waitFor(root.id, 'done');
+  const late = message(conversationId, '任务结束后的新补充', { mode: 'steer', parentId: root.id });
+  f.add(late);
+  await f.waitFor(late.id, 'error');
+  assert.equal(f.controls.length, 2);
+  const queued = message(conversationId, '明确排队的新请求');
+  f.add(queued);
+  await f.waitFor(queued.id, 'running');
+  f.finish(queued.id);
+  await f.waitFor(queued.id, 'done');
 });
 
 test('server Pi exposes immutable runtime bindings and host-reported capabilities without accepting backend overrides', async (t) => {
   const f = await fixture(t),
     id = randomUUID(),
     p = message(id, 'runtime binding', { projectId: 'alpha' });
-  const submission = await f.req('/pi/tasks', p, f.owner);
-  assert.equal(submission.status, 202);
-  const runtime = submission.body.task.runtime;
+  assert.equal((await f.req('/pi/tasks', p, f.owner)).status, 410);
+  const delegation = await f.req('/superagent/tasks', {
+    id, runtime: 'Pi', title: 'Bound project inspection', input: p.input, projectId: 'alpha',
+  }, f.owner);
+  assert.equal(delegation.status, 202, JSON.stringify(delegation));
+  await eventually(() => f.calls[0]);
+  const actual = f.calls[0].requestId;
+  const runtime = (await f.task(actual)).runtime;
   assert.equal(runtime.backend, 'pi');
   assert.equal(runtime.transport, 'server');
   assert.equal(runtime.location, 'server');
   assert.equal(runtime.projectId, 'alpha');
   assert.equal(runtime.sessionKey.length, 64);
   assert.equal(runtime.deviceId, null);
-  await eventually(() => f.calls.some((c) => c.requestId === p.id));
-  const running = await f.task(p.id);
+  await eventually(() => f.calls.some((c) => c.requestId === actual));
+  const running = await f.task(actual);
   assert.equal(running.runState.state, 'executing');
   assert.equal(f.calls.at(-1).sessionKey, runtime.sessionKey);
   const q = {
@@ -964,14 +872,14 @@ test('server Pi exposes immutable runtime bindings and host-reported capabilitie
     method: 'input',
     title: 'synthetic question',
   };
-  f.emit(p.id, q);
+  f.emit(actual, q);
   await eventually(
-    () => f.task(p.id),
+    () => f.task(actual),
     (task) => task?.runState.state === 'waiting',
   );
-  await f.req('/pi/tasks/' + p.id + '/ui', { id: q.id, value: 'answer' }, f.owner);
+  await f.req('/pi/tasks/' + actual + '/ui', { id: q.id, value: 'answer' }, f.owner);
   await eventually(
-    () => f.task(p.id),
+    () => f.task(actual),
     (task) => task?.runState.state === 'executing',
   );
   assert.equal(
@@ -982,26 +890,26 @@ test('server Pi exposes immutable runtime bindings and host-reported capabilitie
   assert.equal(
     (await f.req('/pi/tasks', message(id, 'switch project', { projectId: 'readonly' }), f.owner))
       .status,
-    409,
+    410,
   );
-  f.finish(p.id);
+  f.finish(actual);
   await eventually(
-    () => f.task(p.id),
+    () => f.task(actual),
     (task) => task?.status === 'done',
   );
   assert.deepEqual(
     (await f.req('/pi/conversations/' + id, null, f.owner)).body.conversation.runtime,
     runtime,
   );
-  assert.equal((await f.task(p.id)).runState.state, 'complete');
+  assert.equal((await f.task(actual)).runState.state, 'complete');
   const status = (await f.req('/pi/status', null, f.owner)).body;
-  assert.equal(status.dsh.enabled, false);
+  assert.equal(status.available, false);
   assert.equal(status.agent.backend, 'pi');
   assert.equal(status.agent.capabilities.attachments.supported, false);
   assert.ok(status.agent.capabilities.attachments.reason);
 });
 
-test('server capability reports require actual readiness and strict host booleans without granting a terminal', async (t) => {
+test('retired Work capability reports cannot be enabled by host flags, and capability normalization is strict', async (t) => {
   const health = {
     ready: true,
     streaming: true,
@@ -1009,17 +917,24 @@ test('server capability reports require actual readiness and strict host boolean
     agentCapabilities: { thinking: true, steer: true, stop: true, terminal: true, goal: 'true' },
   };
   const f = await fixture(t, { health });
-  const first = (await f.req('/pi/status', null, f.owner)).body;
-  assert.equal(first.agent.capabilities.streaming.supported, true);
-  assert.equal(first.agent.capabilities.thinking.supported, true);
-  assert.equal(first.agent.capabilities.attachments.supported, true);
-  assert.equal(first.agent.capabilities.goal.supported, false);
-  assert.equal(first.agent.capabilities.terminal.supported, false);
-  assert.equal(first.dsh.enabled, false);
-  health.ready = false;
-  const pending = (await f.req('/pi/status', null, f.owner)).body;
-  assert.equal(pending.agent.capabilities.streaming.supported, false);
-  assert.match(pending.agent.capabilities.thinking.reason, /就绪/);
+  const available = agentCapabilities({ ...health, ...health.agentCapabilities, terminal: false });
+  assert.equal(available.streaming.supported, true);
+  assert.equal(available.thinking.supported, true);
+  assert.equal(available.attachments.supported, true);
+  assert.equal(available.goal.supported, false);
+  assert.equal(available.terminal.supported, false);
+  const unavailable = agentCapabilities(health.agentCapabilities, '执行器尚未就绪');
+  assert.match(unavailable.thinking.reason, /就绪/);
+  for (const ready of [true, false]) {
+    health.ready = ready;
+    const status = (await f.req('/pi/status', null, f.owner)).body;
+    assert.equal(status.available, false);
+    for (const capability of Object.values(status.agent.capabilities)) {
+      assert.equal(capability.supported, false);
+      assert.match(capability.reason, /DPH/);
+    }
+  }
+  assert.equal(f.calls.length, 0);
 });
 
 test('single Pi receipt reports running and completed submissions only to their owner, without replay', async (t) => {
@@ -1038,7 +953,15 @@ test('single Pi receipt reports running and completed submissions only to their 
   const path = '/pi/tasks/' + a.id;
   const missing = await f.req('/pi/tasks/' + randomUUID(), null, f.owner);
   assert.equal(missing.status, 404);
-  assert.equal((await f.req('/pi/submissions', a, f.owner)).status, 202);
+  assert.equal((await f.req('/pi/submissions', a, f.owner)).status, 410);
+  await f.assist(a);
+  const owner = f.app.store.db.prepare("SELECT id FROM users WHERE username='owner'").get().id;
+  const legacySignature = {
+    id: a.id, conversationId: a.conversationId, input: a.input, projectId: null, access: 'read',
+    thinkingLevel: 'off', attachments: [], mode: 'queue', parentId: null, deliveryPreference: 'steer',
+  };
+  f.app.store.db.prepare('INSERT INTO pi_submission_receipts VALUES(?,?,?)')
+    .run(owner, a.id, JSON.stringify(legacySignature));
   await eventually(
     () => f.task(a.id),
     (task) => task?.status === 'running' && task.output.includes(a.input),
@@ -1064,25 +987,34 @@ test('single Pi receipt reports running and completed submissions only to their 
   assert.equal(f.calls.length, 1);
 });
 
-test('outbox resolves a dropped HTTP acknowledgement using a real Pi receipt and releases exactly one supplement', async (t) => {
-  const f = await fixture(t);
-  const a = message(randomUUID(), '合成甲');
-  const b = message(a.conversationId, '合成乙');
-  const posts = [],
-    checks = [];
+test('outbox resolves a dropped DPH acknowledgement using the actual action receipt and releases one queued supplement', async (t) => {
+  const dph = workDph();
+  const f = await fixture(t, { dshRemote: dph.config });
+  const id = await dph.open(f.req, f.owner);
+  const a = message(id, '合成甲');
+  const b = message(id, '合成乙');
+  const posts = [];
+  const checks = [];
+  const action = async (id) => {
+    const result = await f.req(dph.path(a.conversationId), null, f.owner);
+    assert.equal(result.status, 200);
+    const { conversation } = result.body;
+    const operation = conversation.actions.find((item) => item.id === id);
+    return operation && {
+      task: { id: operation.id, conversationId: conversation.id, status: operation.state },
+      operation,
+    };
+  };
   const outbox = createMessageOutbox({
     send: async (p) => {
       posts.push(p.id);
-      const reply = await f.req('/pi/submissions', p, f.owner);
-      if (reply.status !== 202) throw Error('unexpected response ' + reply.status);
+      await dph.begin(f.req, f.owner, p.conversationId, p.id, p.input);
       if (p.id === a.id) throw Error('dropped acknowledgement');
-      return reply.body;
+      return action(p.id);
     },
     lookup: async (id) => {
       checks.push(id);
-      const result = await f.req('/pi/tasks/' + id, null, f.owner);
-      if (result.status !== 200) throw Error('missing receipt');
-      return result.body;
+      return action(id);
     },
   });
   t.after(() => outbox.close());
@@ -1092,35 +1024,19 @@ test('outbox resolves a dropped HTTP acknowledgement using a real Pi receipt and
     () => outbox.snapshot()[0].status,
     (status) => status === 'unknown',
   );
-  await eventually(
-    () => f.task(a.id),
-    (task) => task?.status === 'running' && f.calls.length === 1,
-  );
-  f.finish(a.id);
-  await eventually(
-    () => f.task(a.id),
-    (task) => task?.status === 'done',
-  );
+  await eventually(() => action(a.id), (receipt) => receipt?.operation.state === 'observed');
+  dph.finish(a.id);
   assert.deepEqual(posts, [a.id]);
   await Promise.all([outbox.reconcile(a.id), outbox.reconcile(a.id)]);
-  assert.equal(outbox.snapshot()[0].receipt?.task.status, 'done');
+  assert.equal(outbox.snapshot()[0].receipt.operation.state, 'observed');
   await eventually(
     () => outbox.snapshot()[1].status,
     (status) => status === 'accepted',
   );
-  await eventually(
-    () => f.calls.length,
-    (n) => n === 2,
-  );
   assert.deepEqual(checks, [a.id, a.id]);
   assert.deepEqual(posts, [a.id, b.id]);
-  assert.deepEqual(
-    f.calls.map((call) => call.requestId),
-    [a.id, b.id],
-  );
-  f.finish(b.id);
-  await eventually(
-    () => f.task(b.id),
-    (task) => task?.status === 'done',
-  );
+  await eventually(() => action(b.id), (receipt) => receipt?.operation.state === 'observed');
+  dph.finish(b.id);
+  assert.equal((await f.req('/pi/submissions', a, f.owner)).status, 410);
+  assert.equal(f.calls.length, 0);
 });

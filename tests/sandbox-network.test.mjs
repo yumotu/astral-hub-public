@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { EventEmitter } from 'node:events';
+import { createServer } from 'node:http';
 import { createSandboxNetwork } from '../server/sandbox-network.mjs';
 import { readSandboxNetwork } from '../deploy/pi/bash-network.mjs';
 import { createSandboxOperations, sandboxArgs } from '../deploy/pi/bash-sandbox.mjs';
@@ -220,33 +221,16 @@ test('late policy responses cannot kill a process after the original command end
 test('HTTP network policy uses login identity and only the live task capability can read execution policy', async (t) => {
   const { createApp } = await import('../server/index.mjs'),
     root = await mkdtemp(join(tmpdir(), 'astral-network-http-'));
-  let controller, payload;
+  let bridgeCalls = 0;
   const token = 'synthetic-network-admin-'.repeat(3);
   const app = await createApp({
     token,
     dataDir: root,
     notifications: { start: false },
     piConfig: {
-      url: 'http://pi',
+      url: 'http://synthetic-retired-pi',
       token: 'private-test',
-      fetch: async (url, options) => {
-        if (url.endsWith('/health')) return Response.json({ ready: true, nativeSessions: true });
-        if (url.endsWith('/run/stream')) {
-          payload = JSON.parse(options.body);
-          return new Response(
-            new ReadableStream({
-              start(c) {
-                controller = c;
-                c.enqueue(
-                  new TextEncoder().encode(JSON.stringify({ type: 'response_start' }) + '\n'),
-                );
-              },
-            }),
-            { headers: { 'Content-Type': 'application/x-ndjson' } },
-          );
-        }
-        return Response.json({});
-      },
+      fetch: () => { bridgeCalls++; throw Error('The ordinary Pi bridge must not be contacted'); },
     },
   });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
@@ -284,51 +268,42 @@ test('HTTP network policy uses login identity and only the live task capability 
     200,
   );
   const id = randomUUID();
-  assert.equal(
-    (
-      await call(
-        '/pi/tasks',
-        { id, conversationId: conversation, input: 'Synthetic task only' },
-        owner.token,
-      )
-    ).status,
-    202,
-  );
-  for (let i = 0; i < 50 && !payload; i++) await pause(5);
-  assert.ok(payload.sandboxAccess.token);
+  assert.equal((await call('/pi/tasks', { id, conversationId: conversation, input: 'Synthetic task only' }, owner.token)).status, 410);
   assert.equal((await call('/pi/sandbox-access/network', null, owner.token)).status, 403);
-  assert.equal(
-    (await call('/pi/sandbox-access/network', null, payload.sandboxAccess.token)).body.enabled,
-    true,
+  assert.equal(bridgeCalls, 0);
+  // Exercise the same native capability service in isolation using a fixture
+  // task lease. Nothing publishes this capability on the retired HTTP route.
+  const policy = createSandboxNetwork(app.store.db, {});
+  const executor = createServer(async (req, res) => {
+    const uri = new URL(req.url, 'http://127.0.0.1');
+    const json = (status, value) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(value));
+    };
+    try {
+      if (!(await policy.before(req, uri, json))) json(404, {});
+    } catch (error) {
+      json(error.status || 500, { error: error.message });
+    }
+  });
+  await new Promise((r) => executor.listen(0, '127.0.0.1', r));
+  t.after(async () => {
+    executor.closeAllConnections();
+    await new Promise((r) => executor.close(r));
+    policy.close();
+  });
+  const lease = policy.scope(owner.user.id, { id, conversationId: conversation });
+  const capability = (auth, method = 'GET') => fetch(
+    'http://127.0.0.1:' + executor.address().port + '/api/pi/sandbox-access/network',
+    { method, headers: { Authorization: 'Bearer ' + auth } },
   );
-  assert.equal(
-    (
-      await call(
-        '/pi/tasks',
-        {
-          id: randomUUID(),
-          conversationId: randomUUID(),
-          input: 'forged',
-          sandboxAccess: payload.sandboxAccess,
-        },
-        owner.token,
-      )
-    ).status,
-    400,
-  );
-  controller.enqueue(
-    new TextEncoder().encode(
-      JSON.stringify({ type: 'done', output: 'No model invoked.', tools: [] }) + '\n',
-    ),
-  );
-  controller.close();
-  for (let i = 0; i < 50; i++) {
-    const s = await call('/pi/tasks', null, owner.token);
-    if (s.body.tasks.find((t) => t.id === id)?.status === 'done') break;
-    await pause(5);
-  }
-  assert.equal(
-    (await call('/pi/sandbox-access/network', null, payload.sandboxAccess.token)).status,
-    403,
-  );
+  assert.equal((await capability(owner.token)).status, 403);
+  assert.equal((await capability(lease.token, 'POST')).status, 403);
+  assert.equal((await (await capability(lease.token)).json()).enabled, true);
+  assert.equal((await call('/pi/tasks', {
+    id: randomUUID(), conversationId: randomUUID(), input: 'forged', sandboxAccess: lease,
+  }, owner.token)).status, 400);
+  policy.revokeTask(owner.user.id, id);
+  assert.equal((await capability(lease.token)).status, 403);
+  assert.equal(bridgeCalls, 0);
 });

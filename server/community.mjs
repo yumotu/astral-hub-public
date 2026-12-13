@@ -18,6 +18,7 @@ import { activityDeadline } from '../deploy/pi/activity-deadline.mjs';
 import { createAgentBindings, serverPiRuntime } from './agent-bindings.mjs';
 import { agentRunState, agentCapabilities } from '../shared/agent-runtime.mjs';
 import { piWorkRetired, rejectPiWork } from './work-execution-policy.mjs';
+import { deliverPiSteering } from './work-pi-steering.mjs';
 import { createSuperAgent } from './superagent.mjs';
 import { createSubagentDispatcher } from './subagent-dispatcher.mjs';
 import { createSuperAgentPi } from './superagent-pi.mjs';
@@ -47,6 +48,7 @@ const diagnosticSchema = z
 export function createCommunity(store, { token, body, options = {} }) {
   const now = options.now || Date.now;
   const cleaningHelpers = new Map();
+  const manualHelperDeletions = new Map();
   const helperOperations = new Map();
   let communityClosed = false;
   let helperLifetimesReady = false;
@@ -94,11 +96,19 @@ export function createCommunity(store, { token, body, options = {} }) {
   function assertDedicatedTask(owner, task) {
     if (task && !dedicatedTask(owner, task)) rejectPiWork();
   }
+  function isDedicatedConversation(owner, id, { includeExpired = false } = {}) {
+    // The first native request can precede the first prompt. Only reservations
+    // allocated by the server for this account qualify as helper conversations.
+    const bound = store.db.prepare(
+      'SELECT 1 FROM pi_assistance_conversations WHERE owner=? AND id=? UNION ALL ' +
+      'SELECT 1 FROM pi_assistance_parents WHERE owner=? AND id=? LIMIT 1',
+    ).get(owner, id, owner, id);
+    return Boolean(bound || piSubagents?.owns(owner, id) || (includeExpired && store.db.prepare(
+      'SELECT 1 FROM pi_assistance_expirations WHERE owner=? AND id=? LIMIT 1',
+    ).get(owner, id)));
+  }
   function assertDedicatedConversation(owner, id) {
-    const helper = store.db.prepare(
-      'SELECT 1 FROM pi_assistance_conversations WHERE owner=? AND id=?',
-    ).get(owner, id);
-    if (!helper && !piSubagents?.owns(owner, id)) rejectPiWork();
+    if (!isDedicatedConversation(owner, id, { includeExpired: true })) rejectPiWork();
   }
   const assistanceContext = createAssistanceContext(store.db, {
     now: options.now,
@@ -513,36 +523,19 @@ export function createCommunity(store, { token, body, options = {} }) {
     },
     async steer(owner, task) {
       assertDedicatedTask(owner, task);
-      const parent = tasks.get(owner, task.parentId);
-      if (
-        !parent ||
-        parent.status !== 'running' ||
-        !activePi.has(`${owner}:${task.conversationId}`)
-      )
-        throw fail(409, '当前任务已经结束，请将补充作为下一条消息发送。');
-      const payload = {
-        sessionKey: keyFor(owner, task.conversationId),
-        requestId: task.parentId,
-        id: task.id,
-        input: task.input,
-        attachmentIds: task.attachments,
-        files: chatFiles.modelFiles(owner, task.conversationId, task.attachments),
-      };
-      const until = Date.now() + 60000;
-      while (true) {
-        try {
-          await bridge('/steer', payload, 20000);
-          return;
-        } catch (e) {
-          if (
-            e.status !== 503 ||
-            Date.now() >= until ||
-            tasks.get(owner, task.parentId)?.status !== 'running'
-          )
-            throw e;
-          await new Promise((resolve) => setTimeout(resolve, 250));
-        }
-      }
+      return deliverPiSteering(task, {
+        parent: () => tasks.get(owner, task.parentId),
+        active: () => activePi.has(`${owner}:${task.conversationId}`),
+        prepare: () => ({
+          sessionKey: keyFor(owner, task.conversationId),
+          requestId: task.parentId,
+          id: task.id,
+          input: task.input,
+          attachmentIds: task.attachments,
+          files: chatFiles.modelFiles(owner, task.conversationId, task.attachments),
+        }),
+        send: (payload) => bridge('/steer', payload, 20000),
+      });
     },
     async run(owner, p, event) {
       assertDedicatedTask(owner, p);
@@ -894,6 +887,7 @@ export function createCommunity(store, { token, body, options = {} }) {
   }
   function expireHelper(owner, id) {
     const key = `${owner}:${id}`;
+    if (manualHelperDeletions.has(key)) return Promise.resolve(false);
     if (cleaningHelpers.has(key)) return cleaningHelpers.get(key);
     const work = (async () => {
       // Always recheck after asynchronous calls. Retaining a record while the
@@ -1027,6 +1021,21 @@ export function createCommunity(store, { token, body, options = {} }) {
     }
     options.sandboxNetwork?.revokeConversation(owner, id);
   }
+  async function removeDedicatedHistory(owner, id, { join = false } = {}) {
+    const key = `${owner}:${id}`;
+    const pending = manualHelperDeletions.get(key) ?? cleaningHelpers.get(key);
+    if (pending) {
+      if (join) return pending;
+      throw fail(409, '临时对话正在清理，请稍后再操作。');
+    }
+    const work = deletePiHistory(owner, id);
+    manualHelperDeletions.set(key, work);
+    try {
+      await work;
+    } finally {
+      if (manualHelperDeletions.get(key) === work) manualHelperDeletions.delete(key);
+    }
+  }
   async function cleanupHelper(owner, input) {
     const p = z.object({ source: assistanceSourceSchema }).strict().parse(input);
     limit(`pi-assist-cleanup:${owner}`, 30);
@@ -1041,17 +1050,7 @@ export function createCommunity(store, { token, body, options = {} }) {
       .find(Boolean);
     if (bound) {
       if (!helperClosed(owner, bound.id)) throw fail(409, '当前临时对话无需恢复清理。');
-      const key = `${owner}:${bound.id}`;
-      if (cleaningHelpers.has(key)) await cleaningHelpers.get(key);
-      else {
-        const work = deletePiHistory(owner, bound.id);
-        cleaningHelpers.set(key, work);
-        try {
-          await work;
-        } finally {
-          if (cleaningHelpers.get(key) === work) cleaningHelpers.delete(key);
-        }
-      }
+      await removeDedicatedHistory(owner, bound.id, { join: true });
     }
     return lifetimeStatus(owner, p);
   }
@@ -1401,6 +1400,11 @@ export function createCommunity(store, { token, body, options = {} }) {
       projects: projectsFor,
       visible: (owner, ref) =>
         assistanceContext.read(owner, { origin: ref.origin, id: ref.nativeId }),
+      async removeDedicated(owner, id) {
+        if (!isDedicatedConversation(owner, id)) return false;
+        await removeDedicatedHistory(owner, id);
+        return true;
+      },
       assertHistoricalProject(owner, id) {
         const actor = accounts.profile(owner);
         // The server holds the administrator's transcript. Other users' Pi
@@ -2337,7 +2341,7 @@ export function createCommunity(store, { token, body, options = {} }) {
               .get(id, actor.id)
           )
             throw fail(409, '请在电脑对话中管理这段历史。');
-          await deletePiHistory(actor.id, id);
+          await removeDedicatedHistory(actor.id, id);
           json(200, { ok: true });
           return true;
         }

@@ -453,6 +453,9 @@ export function createUnifiedConversations(db, adapters) {
     async remove(actor, id) {
       uuid.parse(id);
       row(actor.id, id);
+      const [ref, ...rest] = refs(actor.id, id);
+      if (ref && rest.length === 0 && await adapters.removeDedicated?.(actor, ref))
+        return { ok: true };
       throw fail(409, '历史记录只读，可以归档对话。');
     },
     async list(actor, { targets = 'full' } = {}) {

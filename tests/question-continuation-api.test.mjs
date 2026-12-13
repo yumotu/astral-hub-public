@@ -87,7 +87,7 @@ test('server HTTP question continuation preserves scope, rechecks authorization 
     message: 'Choose the required scope',
     status: 'pending',
   });
-  function original(extra = {}, question = q()) {
+  function original(extra = {}, question = q(), dedicated = true) {
     const p = {
       id: randomUUID(),
       conversationId: randomUUID(),
@@ -108,11 +108,26 @@ test('server HTTP question continuation preserves scope, rechecks authorization 
       tools: [],
       uiRequests: [question],
     };
+    if (dedicated) {
+      const stamp = new Date().toISOString();
+      app.store.db.prepare(
+        "INSERT INTO superagent_tasks(owner,id,title,input,runtime,conversation_id,project_id,status,created_at,updated_at) VALUES(?,?,?,?,'Pi',?,?,'unknown',?,?)",
+      ).run(owner.user.id, p.conversationId, 'Synthetic Pi delegation', p.input, p.conversationId, p.projectId, stamp, stamp);
+      app.store.db.prepare('INSERT INTO superagent_pi_tasks(owner,task_id,pi_id,signature) VALUES(?,?,?,?)')
+        .run(owner.user.id, p.conversationId, p.id, JSON.stringify([p.projectId, p.attachments]));
+      p.subagent = true;
+    }
     app.store.db
       .prepare('INSERT INTO pi_tasks(owner,id,conversation_id,payload,state) VALUES(?,?,?,?,?)')
       .run(owner.user.id, p.id, p.conversationId, JSON.stringify(p), JSON.stringify(state));
     return { ...p, q: question };
   }
+  const ordinary = original({}, q(), false);
+  assert.equal((await req('/pi/tasks/' + ordinary.id + '/question-resume',
+    { id: ordinary.q.id, value: 'Must remain read-only' }, owner.token)).status, 410);
+  assert.equal((await req('/pi/tasks/' + ordinary.id, undefined, owner.token)).body.task.status, 'interrupted');
+  assert.deepEqual(runs, []);
+  assert.deepEqual(cancels, []);
   const a = original(),
     path = '/pi/tasks/' + a.id + '/question-resume',
     answer = { id: a.q.id, value: 'Only the README' };

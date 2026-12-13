@@ -37,7 +37,7 @@ export function createDshFiles(db, { files, task, active, sessionActive = () => 
   const list = (owner, conversation) => storage().list(owner, dshFileScope(owner, conversation)).map(fileView);
   function taskFiles(ctx) {
     requireTask(ctx);
-    return db.prepare('SELECT file_id FROM dsh_task_files WHERE owner=? AND conversation_id=? AND task_id=?')
+    return db.prepare('SELECT file_id FROM dsh_task_files WHERE owner=? AND conversation_id=? AND task_id=? ORDER BY rowid')
       .all(ctx.owner, ctx.conversation, ctx.task).map((v) => v.file_id);
   }
   return {
@@ -48,7 +48,7 @@ export function createDshFiles(db, { files, task, active, sessionActive = () => 
         .run(owner, conversation, taskId, id, 'input', now());
     },
     messages(owner, conversation) {
-      const rows = db.prepare('SELECT task_id,file_id,kind FROM dsh_task_files WHERE owner=? AND conversation_id=? ORDER BY created')
+      const rows = db.prepare('SELECT task_id,file_id,kind FROM dsh_task_files WHERE owner=? AND conversation_id=? ORDER BY created,rowid')
         .all(owner, conversation);
       const inputs = {}, artifacts = [];
       for (const r of rows) {
