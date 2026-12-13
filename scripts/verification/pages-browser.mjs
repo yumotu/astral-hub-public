@@ -894,6 +894,8 @@ async function mockMail(page, mode) {
         return reply({ mailboxes: [
           { path: 'INBOX', name: '收件箱', unread: rows.length / 2 },
           { path: 'Archive', name: '归档', unread: 0 },
+          { path: '海边读书会/资料', name: '资料', unread: 0 },
+          { path: '森林观察小组/资料', name: '资料', unread: 0 },
         ] });
       case 'messages': {
         if (fail && url.searchParams.get('limit') === '50') {
@@ -938,6 +940,11 @@ async function checkMail(page, ctx) {
   ), '邮件工具栏换行或超出屏幕');
   await shot('list');
   const folder = page.getByLabel('选择邮件文件夹');
+  if (mode === 'normal') {
+    const names = await folder.locator('option').allTextContents();
+    for (const path of ['海边读书会/资料', '森林观察小组/资料'])
+      expect(names.some(text => text.includes(path)), '切换文件夹缺少完整路径 ' + path);
+  }
   if (mode === 'normal' && await folder.isVisible()) {
     await folder.selectOption('Archive');
     await page.locator('.mail-empty-list').waitFor();
@@ -971,9 +978,65 @@ async function checkMail(page, ctx) {
   await page.waitForFunction(() => document.querySelectorAll('.mail-row').length > 0 && !document.querySelector('.mail-row:not(.unread)'));
   await button('筛选邮件').click();
   await button('清除筛选').click();
+  // Select a batch destination, then open a different message without moving anything.
+  const batch = page.locator('.mail-list-panel');
+  const other = batch.locator('[data-mail-uid="2"] input[type=checkbox]');
+  await other.check();
+  const batchTarget = batch.getByLabel('移动到文件夹', { exact: true });
+  await batchTarget.selectOption('Archive');
   await page.locator('[data-mail-uid="1"]').click();
   const body = page.locator('.mail-detail-panel .mail-body');
   await body.waitFor();
+  const detail = page.locator('.mail-detail-panel');
+  const target = detail.getByLabel('移动到文件夹', { exact: true });
+  expect(await target.inputValue() === '', '单封邮件沿用了批量移动的目标');
+  const preview = detail.getByLabel('预览移动邮件');
+  expect(await preview.isDisabled(), '没有为这封邮件选择目标就允许移动');
+  const moves = [];
+  let confirmed = false;
+  await page.route('**/api/mail/actions/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/confirm')) {
+      confirmed = true;
+      return route.fulfill({ status: 409, json: { error: '仿真仅预览' } });
+    }
+    if (!path.endsWith('/prepare')) return route.fallback();
+    const body = route.request().postDataJSON();
+    if (body.action !== 'move') return route.fallback();
+    moves.push(body);
+    return route.fulfill({ json: {
+      id: '11111111-1111-4111-a111-111111111111', action: 'move', title: '移动邮件', mailbox: body.mailbox,
+      destination: moves.length === 1 ? '海边读书会/资料' : body.destination,
+      state: 'prepared', expiresAt: new Date(Date.now() + 60000).toISOString(),
+      messages: body.uids.map((uid) => ({ uid, subject: '阅读安排', from: '资料组' })),
+    } });
+  });
+  await detail.getByRole('button', { name: '查找目标文件夹' }).click();
+  const chooser = page.getByRole('dialog', { name: '查找目标文件夹' });
+  const search = chooser.getByRole('searchbox');
+  await search.fill('资料');
+  expect(await chooser.locator('.choice-list button').count() === 2, '同名目录未能通过完整路径区分');
+  await chooser.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+  await shot('folders');
+  await search.fill('森林 资料');
+  await search.press('Enter');
+  expect(await target.inputValue() === '森林观察小组/资料', '没有选中查找命中的完整路径');
+  expect(await batchTarget.inputValue() === 'Archive', '单封移动覆盖批量选择');
+  expect(moves.length === 0, '选择目标即创建移动预览');
+  await preview.scrollIntoViewIfNeeded();
+  expect(await inside(preview), '移动预览按钮不可达');
+  await shot('move');
+  await preview.click();
+  await page.getByText(/预览与选中的邮件或目录不一致/).first().waitFor();
+  expect(!await page.locator('.mail-action-dialog').count(), '收到错误目标也可确认');
+  await preview.click();
+  const confirmation = page.getByRole('dialog', { name: '确认移动邮件' });
+  await confirmation.getByText('森林观察小组/资料', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await confirmation.waitFor({ state: 'hidden' });
+  expect(moves.length === 2 && moves.every(m => m.mailbox === 'INBOX' &&
+    m.destination === '森林观察小组/资料' && m.uids.join() === '1') && !confirmed, '预览范围不一致或发生真实确认');
+  await target.selectOption('');
   await page.getByRole('button', { name: 'AI 速览' }).click();
   await page.locator('#mail-message-summary').waitFor();
   await shot('summary');

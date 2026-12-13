@@ -1,3 +1,5 @@
+import { ChoiceSearch } from './shell/ChoiceSearch';
+import { folderLabel, matchesMovePreview, moveOptions } from './mail-move';
 import { ToolbarPopover } from './shell/ToolbarPopover';
 import { useBackLayer } from './back-navigation';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -89,6 +91,57 @@ type MailMessage = {
 };
 
 type MailFilters = { since: string; before: string; unread: boolean };
+
+// Each batch and each reading pane owns a separate selector. Its key binds
+// the choice to one account, source, UID validity and exact set of messages.
+function MailMove({
+  folders, source, busy, preview,
+}: {
+  folders: Mailbox[];
+  source: string;
+  busy: boolean;
+  preview: (destination: string, current: () => boolean) => void;
+}) {
+  const [target, setTarget] = useState('');
+  const choices = moveOptions(folders, source);
+  const chosen = choices.find(item => item.value === target);
+  const valid = !!chosen && folders.some(item => item.path === source);
+  const generation = useRef(0);
+  useLayoutEffect(() => {
+    generation.current++;
+    return () => { generation.current++; };
+  }, [target, valid]);
+  return (
+    <div className="mail-move">
+      <select
+        value={target}
+        disabled={busy || !choices.length}
+        aria-label="移动到文件夹"
+        aria-invalid={!!target && !valid || undefined}
+        onChange={event => setTarget(event.target.value)}
+      >
+        <option value="">{choices.length ? '移动到…' : '无可选目录'}</option>
+        {target && !chosen && <option disabled value={target}>原目录不可用</option>}
+        {choices.map(({value, label}) => <option key={value} value={value}>{label}</option>)}
+      </select>
+      <ChoiceSearch label="目标文件夹" value={target} options={choices} disabled={busy} onChoose={setTarget} />
+      <button
+        className="secondary"
+        aria-label="预览移动邮件"
+        disabled={busy || !valid}
+        onClick={() => {
+          if (!valid || busy) return;
+          const attempt = generation.current;
+          preview(target, () => generation.current === attempt);
+        }}
+      >
+        <MoveRight size={14} />
+        预览
+      </button>
+      {target && <small role="status">{valid ? '移动到 ' + target : '原目录不可用，请重新选择。'}</small>}
+    </div>
+  );
+}
 
 function MailFilterForm({
   current,
@@ -367,7 +420,6 @@ export function MailPage({
   const [actionPreview, setActionPreview] = useState<MailActionPreview | null>(null);
   useBackLayer(!!digest, closeDigest, 100);
   useBackLayer(setup && !!account, () => setSetup(false), 40);
-  const [moveTarget, setMoveTarget] = useState('');
   const [folderEditor, setFolderEditor] = useState(false);
   const [folderAction, setFolderAction] = useState<'create-folder' | 'rename-folder'>(
     'create-folder',
@@ -663,7 +715,7 @@ export function MailPage({
       .finally(() => setBusy(''));
   }
 
-  async function previewAction(operation: MailOperation) {
+  async function previewAction(operation: MailOperation, current = () => true) {
     setBusy('manage');
     setError('');
     try {
@@ -671,10 +723,14 @@ export function MailPage({
         await changeReadFlag(operation);
         return;
       }
-      setActionPreview(await api<MailActionPreview>(settings, '/mail/actions/prepare', operation));
+      const receipt = await api<MailActionPreview>(settings, '/mail/actions/prepare', operation);
+      if (!current()) return;
+      if (operation.action === 'move' && !matchesMovePreview(operation, receipt))
+        throw new Error('预览与选中的邮件或目录不一致，请重新选择并预览。');
+      setActionPreview(receipt);
       setFolderEditor(false);
     } catch (e) {
-      setError((e as Error).message);
+      if (current()) setError((e as Error).message);
     } finally {
       setBusy('');
     }
@@ -758,7 +814,6 @@ export function MailPage({
     cache.invalidateLists();
     cache.set('account', account);
     resetSelection();
-    setMoveTarget('');
     try {
       await loadMailboxes(nextBox, true);
     } catch (e) {
@@ -802,31 +857,15 @@ export function MailPage({
           {inTrash ? <Undo2 size={14} /> : <Trash2 size={14} />}
           {inTrash ? '恢复' : '回收站'}
         </button>
-        <select
-          value={moveTarget}
-          aria-label="移动到文件夹"
-          onChange={(e) => setMoveTarget(e.target.value)}
-        >
-          <option value="">移动到…</option>
-          {mailboxes
-            .filter((b) => b.path !== mailbox)
-            .map((b) => (
-              <option key={b.path} value={b.path}>
-                {b.name}
-              </option>
-            ))}
-        </select>
-        <button
-          className="secondary"
-          aria-label="预览移动邮件"
-          disabled={!!busy || !uids.length || !moveTarget}
-          onClick={() =>
-            void previewAction({ action: 'move', mailbox, uids, destination: moveTarget })
+        <MailMove
+          key={JSON.stringify([server, owner, account?.address, mailbox, history?.uidValidity, uids])}
+          folders={mailboxes}
+          source={mailbox}
+          busy={!!busy || !uids.length}
+          preview={(destination, current) =>
+            void previewAction({ action: 'move', mailbox, uids, destination }, current)
           }
-        >
-          <MoveRight size={14} />
-          移动
-        </button>
+        />
       </div>
     );
   }
@@ -1422,9 +1461,10 @@ export function MailPage({
             value={mailbox}
             onChange={(e) => changeMailbox(e.target.value)}
           >
+            {!currentBox && <option value={mailbox} disabled>{mailbox} · 暂不可用</option>}
             {mailboxes.map((box) => (
               <option key={box.path} value={box.path}>
-                {box.path === 'INBOX' ? '收件箱' : box.name}
+                {box.path === 'INBOX' ? '收件箱' : folderLabel(box)}
                 {box.unread ? ` (${box.unread} 未读)` : ''}
               </option>
             ))}

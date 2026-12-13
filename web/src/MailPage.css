@@ -36,3 +36,37 @@
     transition: none;
   }
 }
+.mail-manage-buttons .mail-move {
+  display: grid;
+  flex: 1 1 285px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+}
+.mail-move > small {
+  grid-column: 1 / -1;
+  font-size: var(--text-sm);
+  color: var(--choice-label);
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.mail-manage-buttons .mail-move > select {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  font-size: var(--text-base);
+  border-radius: var(--radius-control);
+  border-color: var(--choice-edge);
+  text-overflow: ellipsis;
+}
+.mail-move > button.secondary {
+  min-height: 44px;
+  border-radius: var(--radius-control);
+  white-space: nowrap;
+}
+@media (max-width: 768px), (pointer: coarse) {
+  .mail-manage-buttons .mail-move > select {
+    font-size: 16px;
+  }
+}
