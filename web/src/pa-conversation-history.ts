@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { PaRequest } from './PersonalAgentPage';
 import type { PiTurn } from './types';
 import { mergePiHistory, type PiHistory } from './pi-history';
+import { findPinnedPages } from './pa-materials';
 import { readChatPosition, restoreChatPosition, type ChatPosition } from './chat-reading-position';
 
 type WindowState = { id: string; page: PiHistory; loading: boolean; failed: boolean };
@@ -19,11 +20,18 @@ export function usePaConversationHistory(
   const anchor = useRef<ChatPosition | null>(null);
   const current = state?.id === id ? state : undefined;
 
-  async function read(page: PiHistory) {
-    if (!id || active.current || page.before === null) return;
+  async function read(page: PiHistory, stop?: AbortSignal) {
+    if (!id || active.current || stop?.aborted || page.before === null) return;
     const before = page.before;
     const controller = new AbortController();
     active.current = controller;
+    const cancel = () => {
+      if (active.current !== controller) return;
+      controller.abort();
+      active.current = null;
+      setState({ id, page, loading: false, failed: false });
+    };
+    stop?.addEventListener('abort', cancel, { once: true });
     setState({ id, page, loading: true, failed: false });
     try {
       const result = await request<{ turns: PiTurn[] }>(
@@ -43,9 +51,11 @@ export function usePaConversationHistory(
         if (anchor.current) pinned.current = false;
       }
       setState({ id, page: next, loading: false, failed: false });
+      return next;
     } catch {
       if (!controller.signal.aborted) setState({ id, page, loading: false, failed: true });
     } finally {
+      stop?.removeEventListener('abort', cancel);
       if (active.current === controller) active.current = null;
     }
   }
@@ -71,6 +81,10 @@ export function usePaConversationHistory(
     loading: !!current?.loading,
     failed: !!current?.failed,
     firstUnavailable: !!id && current?.page.before === undefined,
+    recover: async (ids: readonly string[], signal: AbortSignal) => {
+      if (!current || active.current) return 'failed' as const;
+      return findPinnedPages(current.page, ids, signal, read);
+    },
     load: () => {
       if (current) void read(current.page);
     },

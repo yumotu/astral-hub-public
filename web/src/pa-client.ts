@@ -2104,6 +2104,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           conversation: mode === 'conversation' ? currentNative : undefined,
           turns: mode === 'conversation' ? turns.map(({turn, task}) => task && task.status !== 'done' ? {...turn,output:''} : turn) : [],
           more: records.hasOlder, loading: records.loading, failed: records.failed, onOlder: records.load,
+          recover: records.recover, initialReady: !records.firstUnavailable,
           settings, request, available, scheduledIds: engine.run?.receipt?.ids ?? [],
           onJump: (id: string) => {
             setSheet(undefined);

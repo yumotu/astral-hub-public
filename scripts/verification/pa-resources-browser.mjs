@@ -118,6 +118,14 @@ async function verify(width, height, theme) {
     await page.keyboard.press('Escape');
     await drawer.waitFor({ state: 'detached' });
   };
+  let resumeOlder;
+  const pendingOlder = new Promise((resolve) => {
+    resumeOlder = resolve;
+  });
+  let releaseDismissed;
+  const afterClose = new Promise((resolve) => {
+    releaseDismissed = resolve;
+  });
   page.on('pageerror', (e) => errors.push(e.message));
   await context.route('**/*', async (route) => {
     const req = route.request();
@@ -138,6 +146,10 @@ async function verify(width, height, theme) {
     ) {
       if (new URL(req.url()).searchParams.get('before') !== '2') errors.push('wrong cursor');
       if (++older === 1) return json({ error: '读取失败' }, 503);
+      if (older === 3) await pendingOlder;
+      if (older === 6) await afterClose;
+      if (older > 6) return json({ turns: [] });
+      if (older === 4) return json({ error: '暂时无法读取第一页' }, 503);
       return json({ turns: [oldest] });
     }
     if (path === '/api/pi/conversations/' + conversationId) return json({ turns });
@@ -209,6 +221,23 @@ async function verify(width, height, theme) {
     await drawer.getByText('建议用 v1.2.3。').waitFor({ state: 'attached' });
     assert.equal(older, 2);
     assert.match(await summary('对话纪要').innerText(), /51/);
+    await summary('对话纪要').click();
+    const search = drawer.getByRole('searchbox', { name: '查找已加载的纪要' });
+    await search.fill('１.２.３');
+    assert.deepEqual(
+      await search.evaluate((input) => [
+        getComputedStyle(input).outlineStyle,
+        getComputedStyle(input.parentElement).outlineStyle,
+        getComputedStyle(input.parentElement).outlineWidth,
+      ]),
+      ['none', 'solid', '2px'],
+    );
+    await shot('matched');
+    await button('记为重点备忘 最早的一次观察', drawer).click();
+    await search.fill('一个不存在的段落');
+    assert.equal(await drawer.getByRole('button', { name: /记为重点备忘/ }).count(), 0);
+    await search.fill('');
+    await summary('对话纪要').click();
     await drawer.locator('h2').scrollIntoViewIfNeeded();
     if (phone) {
       const r = await drawer.locator('h2').boundingBox();
@@ -237,6 +266,59 @@ async function verify(width, height, theme) {
     await drawer.getByText(/在对话纪要里点书签/).waitFor();
     assert.equal(await drawer.getByText(/第 4 次观察/).count(), 0);
     await home();
+    await open('切换会话');
+    await root.getByRole('button', { name: /城市与自然/ }).click();
+    await root.getByText(turns.at(-1).input).waitFor();
+    await open();
+    await summary('重点备忘').click();
+    const recover = button('找回已标记的原文', drawer);
+    await recover.waitFor();
+    assert.equal(older, 2, 'opening bookmarks never fetches more pages by itself');
+    assert.equal(await button('移除标记', drawer).count(), 0);
+    await shot('recovery');
+    const inflight = page.waitForRequest((r) => r.url().includes('before=2'));
+    await recover.click();
+    await inflight;
+    await button('停止查找', drawer).click();
+    resumeOlder();
+    await recover.click();
+    await button('重新读取资料', drawer).waitFor();
+    await button('移出重点备忘 第 4 次观察', drawer).waitFor();
+    await button('重新读取资料', drawer).click();
+    await button('定位原文 最早的一次观察', drawer).waitFor();
+    assert.equal(older, 5);
+    await shot('restored');
+    await button('定位原文 最早的一次观察', drawer).click();
+    await page.waitForFunction((id) => {
+      const r = document.querySelector('[data-turn="' + id + '"]')?.getBoundingClientRect();
+      return r && r.top >= 0 && r.bottom <= innerHeight;
+    }, oldest.id);
+    // Only a complete read can prove that a stored reference is unavailable.
+    await open('切换会话');
+    await root.getByRole('button', { name: /新话题/ }).click();
+    await open('切换会话');
+    await root.getByRole('button', { name: /城市与自然/ }).click();
+    await root.getByText(turns.at(-1).input).waitFor();
+    await open();
+    await summary('重点备忘').click();
+    const pending = page.waitForRequest((r) => r.url().includes('before=2'));
+    await recover.click();
+    await pending;
+    await home();
+    releaseDismissed();
+    await open();
+    await summary('重点备忘').click();
+    await recover.click();
+    await button('移除标记', drawer).click();
+    await button('取消', drawer).click();
+    assert.match(await summary('重点备忘录').innerText(), /2/);
+    await button('移除标记', drawer).click();
+    await shot('remove');
+    await button('确认移除', drawer).click();
+    assert.match(await summary('重点备忘录').innerText(), /1/);
+    await button('定位原文 第 4 次观察', drawer).waitFor();
+    assert.equal(older, 7);
+    await home();
     await open('设置');
     const settings = root.getByRole('dialog', { name: '设置' });
     await settings.locator('summary').filter({ hasText: '星屿发送偏好' }).waitFor();
@@ -262,6 +344,8 @@ async function verify(width, height, theme) {
     await page.screenshot({ path: join(output, width + '-failure.png') }).catch(() => {});
     throw error;
   } finally {
+    resumeOlder();
+    releaseDismissed();
     await context.close();
   }
 }

@@ -34,6 +34,35 @@
 }
 .pa-resources details[open] {
   padding-bottom: 12px;
+  background: var(--surface-content);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.pa-resources details[open] > summary {
+  padding-inline: 12px;
+  margin: -2px -12px 8px;
+  background: var(--surface-group);
+  border-radius: var(--radius-card);
+}
+.pa-resources .pa-minute {
+  border-block-start: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+}
+.pa-resources .pa-minute:has([aria-pressed='true']) strong {
+  color: var(--accent);
+}
+.pa-missing-pin {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pa-missing-pin p {
+  width: 100%;
+}
+.pa-restore-pins button.pa-resource-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .pa-resources summary {
   cursor: pointer;
@@ -124,6 +153,50 @@
   min-height: 44px;
   text-align: left;
   padding: 4px;
+}
+.pa-material-find,
+.pa-restore-pins {
+  background: var(--surface-content);
+  border-radius: var(--radius-control);
+  margin: 4px 0 8px;
+  padding: 4px 12px;
+}
+.pa-material-find {
+  box-shadow: inset 0 0 0 1px var(--border);
+  display: flex;
+  gap: 8px;
+  color: var(--text-secondary);
+  align-items: center;
+  padding: 0 0 0 12px;
+}
+.pa-material-find:has(input:focus) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.pa-material-find:has(input:focus) input:focus {
+  outline: none;
+}
+.pa-material-find input[type='search'] {
+  font-size: 16px;
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  background: transparent;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  color: var(--text);
+}
+.pa-material-find input::-webkit-search-cancel-button {
+  display: none;
+}
+.pa-material-find button,
+.pa-restore-pins button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px;
+  display: inline-grid;
+  place-items: center;
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion='reduced']) .pa-page .pa-sheet.pa-resources-panel[open] {

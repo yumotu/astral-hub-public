@@ -1,9 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bookmark, CalendarDays, Files, NotebookText, ChevronRight } from 'lucide-react';
+import {
+  History,
+  Bookmark,
+  CalendarDays,
+  Files,
+  NotebookText,
+  ChevronRight,
+  Search,
+  X,
+} from 'lucide-react';
 import type { PaRequest } from './PersonalAgentPage';
 import type { PiTurn, Settings } from './types';
 import { ChatFiles } from './ChatFiles';
-import { materialIndex, markPin, readPins } from './pa-materials';
+import {
+  materialIndex,
+  markPin,
+  readPins,
+  removeUnavailablePins,
+  filterMinutes,
+} from './pa-materials';
+import type { usePaConversationHistory } from './pa-conversation-history';
 import './pa-resources.css';
 type Row = {
   id: string;
@@ -13,14 +29,63 @@ type Row = {
   kind: string;
   done: boolean;
 };
+function LocalFind({
+  label,
+  query,
+  onChange,
+  count,
+}: {
+  label: string;
+  query: string;
+  onChange: (s: string) => void;
+  count: number;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <div className="pa-material-find">
+        <Search size={16} aria-hidden />
+        <input
+          ref={input}
+          type="search"
+          aria-label={label}
+          placeholder={label}
+          value={query}
+          autoComplete="off"
+          maxLength={120}
+          onChange={(e) => onChange(e.currentTarget.value)}
+        />
+        {query && (
+          <button
+            type="button"
+            aria-label="清空查找"
+            onClick={() => {
+              onChange('');
+              input.current?.focus();
+            }}
+          >
+            <X size={16} aria-hidden />
+          </button>
+        )}
+      </div>
+      {query.trim() && (
+        <p role="status">
+          {count ? '已加载内容中找到 ' + count + ' 条' : '已加载的内容中没有匹配。'}
+        </p>
+      )}
+    </>
+  );
+}
 type Props = {
   ownerKey: string;
   conversation?: string;
   turns: PiTurn[];
   more: boolean;
   failed: boolean;
+  initialReady: boolean;
   loading: boolean;
   onOlder: () => void;
+  recover: ReturnType<typeof usePaConversationHistory>['recover'];
   settings: Settings;
   request: PaRequest;
   available: boolean;
@@ -118,10 +183,61 @@ export default function PaResources(props: Props) {
     }
   });
   const [warning, setWarning] = useState('');
+  const [progress, setProgress] = useState<
+    'reading' | 'failed' | 'limit' | 'stopped' | 'end' | 'found'
+  >();
+  const inFlight = useRef<AbortController | null>(null);
+  const [pendingRemoval, selectUnavailable] = useState<string>();
+  const [query, setQuery] = useState('');
+  const [pinQuery, setPinQuery] = useState('');
   const pinned = useMemo(() => {
     const byId = new Map(minutes.map((m) => [m.id, m]));
     return pins.flatMap((id) => byId.get(id) ?? []);
   }, [pins, minutes]);
+  const shown = filterMinutes(minutes, query);
+  const shownPins = filterMinutes(pinned, pinQuery);
+  const visible = new Set(pinned.map((m) => m.id));
+  const missing = pins.filter((id) => !visible.has(id));
+  const allRead =
+    !props.more &&
+    !props.failed &&
+    !props.loading &&
+    !!conversation &&
+    props.available &&
+    props.initialReady;
+  const stop = () => {
+    inFlight.current?.abort();
+    inFlight.current = null;
+    setProgress('stopped');
+  };
+  useEffect(
+    () => () => {
+      inFlight.current?.abort();
+    },
+    [],
+  );
+  async function recover() {
+    if (!missing.length || inFlight.current || props.loading || !props.available) return;
+    const ctrl = new AbortController();
+    inFlight.current = ctrl;
+    setProgress('reading');
+    try {
+      const result = await props.recover(missing, ctrl.signal);
+      if (!ctrl.signal.aborted) setProgress(result);
+    } finally {
+      if (inFlight.current === ctrl) inFlight.current = null;
+    }
+  }
+  function removeMissing() {
+    if (!allRead || !pendingRemoval || !missing.includes(pendingRemoval)) return;
+    try {
+      setPins(removeUnavailablePins(localStorage, key, [pendingRemoval]));
+      setWarning('');
+    } catch {
+      setWarning('未能移除本机标记，请检查存储权限。');
+    }
+    selectUnavailable(undefined);
+  }
   function toggle(id: string) {
     try {
       setPins(markPin(localStorage, key, id, !pins.includes(id)));
@@ -179,7 +295,7 @@ export default function PaResources(props: Props) {
           </button>
         </p>
       )}
-      {props.loading && <p role="status">正在读取对话资料…</p>}
+      {props.loading && progress !== 'reading' && <p role="status">正在读取对话资料…</p>}
       {warning && <p role="status">{warning}</p>}
       <details>
         <summary>
@@ -200,7 +316,7 @@ export default function PaResources(props: Props) {
       <details onToggle={(e) => show(e.currentTarget.open)}>
         <summary>
           <CalendarDays />
-          日程<small>近期安排</small>
+          日程<small>{props.scheduledIds.length ? '本轮与近期' : '近期安排'}</small>
           <ChevronRight />
         </summary>
         {showCalendar && <Agenda {...props} />}
@@ -213,23 +329,112 @@ export default function PaResources(props: Props) {
         </summary>
         {minutes.length ? (
           <>
-            <p>从原文摘取，点按定位到对话。</p>
-            {minutes.map(entry)}
+            {minutes.length >= 8 && (
+              <LocalFind
+                label="查找已加载的纪要"
+                query={query}
+                onChange={setQuery}
+                count={shown.length}
+              />
+            )}
+            <p>仅查找本机已加载的内容，点按定位原文。</p>
+            {shown.map(entry)}
           </>
         ) : (
           !props.failed && !props.loading && <p>还没有可整理的对话。</p>
         )}
       </details>
-      <details>
+      <details
+        onToggle={(e) => {
+          if (!e.currentTarget.open) {
+            if (inFlight.current) stop();
+            selectUnavailable(undefined);
+          }
+        }}
+      >
         <summary>
           <Bookmark />
-          重点备忘录<small>{pinned.length}</small>
+          重点备忘录<small>{pins.length}</small>
           <ChevronRight />
         </summary>
-        {pinned.length ? pinned.map(entry) : <p>在对话纪要里点书签即可标记，仅保留在本机。</p>}
-        {pins.length > pinned.length && (
-          <p>另有 {pins.length - pinned.length} 条标记的原文尚未加载或已不可用。</p>
+        {!pins.length && <p>在对话纪要里点书签即可标记，仅保留在本机。</p>}
+        {!!missing.length && (
+          <div className="pa-restore-pins">
+            <p role="status">
+              {allRead
+                ? '已读到最早，仍有 ' + missing.length + ' 条标记的原文不可用。'
+                : progress === 'reading'
+                  ? '正在找回已标记的原文…'
+                  : (progress === 'limit'
+                      ? '已读取 5 页。'
+                      : progress === 'stopped'
+                        ? '已停止查找。'
+                        : '') +
+                    '还有 ' +
+                    missing.length +
+                    ' 条标记的原文未加载。'}
+            </p>
+            {progress === 'reading' ? (
+              <button type="button" className="pa-resource-link" onClick={stop}>
+                停止查找
+              </button>
+            ) : (
+              props.more &&
+              !props.failed &&
+              props.available && (
+                <button
+                  type="button"
+                  className="pa-resource-link"
+                  disabled={props.loading}
+                  onClick={recover}
+                  aria-label="找回已标记的原文"
+                >
+                  <History size={16} aria-hidden />
+                  找回原文 · 最多 5 页
+                </button>
+              )
+            )}
+            {allRead &&
+              missing.map((id) => (
+                <div key={id} className="pa-missing-pin">
+                  {pendingRemoval === id ? (
+                    <>
+                      <p>只移除本机标记，不删除对话。</p>
+                      <button type="button" onClick={() => selectUnavailable(undefined)}>
+                        取消
+                      </button>
+                      <button type="button" onClick={removeMissing}>
+                        确认移除
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span>标记 · {id.slice(-8)}</span>
+                      <button
+                        type="button"
+                        className="pa-resource-link"
+                        onClick={() => selectUnavailable(id)}
+                      >
+                        移除标记
+                      </button>
+                    </>
+                  )}
+                </div>
+              ))}
+          </div>
         )}
+        {(pinned.length >= 8 || !!pinQuery) && (
+          <LocalFind
+            label="查找已加载的备忘"
+            query={pinQuery}
+            onChange={setPinQuery}
+            count={shownPins.length}
+          />
+        )}
+        {!missing.length && !!pins.length && progress === 'found' && (
+          <p role="status">已找回全部原文。</p>
+        )}
+        {shownPins.map(entry)}
       </details>
       {props.more && !props.failed && (
         <button

@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { markPin, materialIndex, readPins } from '../web/src/pa-materials.ts';
+import {
+  markPin,
+  materialIndex,
+  readPins,
+  filterMinutes,
+  findPinnedPages,
+  removeUnavailablePins,
+} from '../web/src/pa-materials.ts';
 import { sendSettings, saveSendSettings } from '../web/src/pa-send-settings.ts';
 function inventory() {
   const entries = new Map();
@@ -40,6 +47,9 @@ test('Bookmarks remain room local, tolerate corrupted records and never evict an
   const db = inventory();
   db.setItem('A', 'bad');
   assert.deepEqual(readPins(db, 'A'), []);
+  assert.throws(() => markPin(db, 'A', 'new', true));
+  assert.equal(db.getItem('A'), 'bad');
+  db.setItem('A', '[]');
   for (let i = 0; i < 100; i++) markPin(db, 'A', String(i), true);
   assert.throws(() => markPin(db, 'A', 'new', true), /100/);
   assert.equal(readPins(db, 'A').length, 100);
@@ -72,4 +82,57 @@ test('Collapsed settings store only scoped mode and thinking choices, never the 
   assert.deepEqual(sendSettings('B'), { mode: 'conversation', thinking: 'off' });
   db.setItem('astral.pa.send.v1:A', '{"mode":"unexpected","thinking":"bad"}');
   assert.deepEqual(sendSettings('A'), sendSettings('B'));
+});
+test('Minute search matches only the displayed question and quote, across spacing and Unicode forms', () => {
+  const { minutes } = materialIndex([
+    { id: 'x', input: 'ＰＡ 资料', output: '备注。建议 3.14 发布。省略段落。' },
+    { id: 'y', input: '别的记录', output: '相同的 3.14。' },
+  ]);
+  assert.deepEqual(
+    filterMinutes(minutes, ' ３．１４  pa ').map((r) => r.id),
+    ['x'],
+  );
+  assert.deepEqual(filterMinutes(minutes, '省略段落'), []);
+  assert.equal(filterMinutes(minutes, ' '), minutes);
+});
+test('A single lookup walks at most five pages, resumes on the next explicit request, and never guesses a cursor', async () => {
+  let at = { before: 73, turns: [] };
+  const calls = [];
+  const read = async ({ before }) => {
+    calls.push(before);
+    return (at = { before: before - 9, turns: [{ id: String(before) }] });
+  };
+  const ids = ['64', '28'];
+  const ctrl = new AbortController();
+  assert.equal(await findPinnedPages(at, ids, ctrl.signal, read), 'limit');
+  assert.deepEqual(calls, [73, 64, 55, 46, 37]);
+  assert.equal(await findPinnedPages(at, ['28'], ctrl.signal, read), 'found');
+  assert.equal(calls.length, 6);
+  assert.equal(await findPinnedPages(at, ['missing'], ctrl.signal, async (p) => p), 'failed');
+  assert.equal(
+    await findPinnedPages(at, ['missing'], ctrl.signal, async () => undefined),
+    'failed',
+  );
+  assert.equal(
+    await findPinnedPages(at, ['missing'], ctrl.signal, async () => ({ turns: [], before: null })),
+    'end',
+  );
+  assert.equal(
+    await findPinnedPages(at, ['missing'], ctrl.signal, async () => {
+      ctrl.abort();
+      return at;
+    }),
+    'stopped',
+  );
+  assert.equal(await findPinnedPages(at, ['missing'], ctrl.signal, read), 'stopped');
+  assert.equal(calls.length, 6);
+});
+test('Removing an unavailable bookmark leaves another tab’s newer bookmark and other rooms alone', () => {
+  const db = inventory();
+  markPin(db, 'a', 'gone', true);
+  const selected = readPins(db, 'a');
+  markPin(db, 'a', 'new', true);
+  markPin(db, 'b', 'gone', true);
+  assert.deepEqual(removeUnavailablePins(db, 'a', selected), ['new']);
+  assert.deepEqual(readPins(db, 'b'), ['gone']);
 });
