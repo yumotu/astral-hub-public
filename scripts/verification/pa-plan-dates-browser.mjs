@@ -91,6 +91,11 @@ async function check(width, height, theme) {
   const pa = page.locator('.pa-conversation');
   const panel = pa.locator('.pa-plan');
   const heading = panel.locator('header strong');
+  const headingText = () =>
+    heading.evaluate((el) => {
+      const choice = el.closest('header').querySelector('select');
+      return choice ? el.innerText + ' · ' + choice.selectedOptions[0].textContent : el.innerText;
+    });
   const btn = (name) => panel.getByRole('button', { name, exact: true });
   const confirm = btn('全部加入日程 · 2 项');
   const choose = panel.getByRole('combobox', { name: '选择目标日期' });
@@ -166,9 +171,26 @@ async function check(width, height, theme) {
     assert.deepEqual(writes.at(-1).focus, focus);
     assert.match(writes.at(-1).goal, /08:00–12:00/);
     assert.match(await panel.innerText(), /08:05/);
-    assert.equal(await heading.innerText(), '2030-01-03 · 35 分钟');
+    assert.equal(await headingText(), '2030-01-03 · 35 分钟');
     await shot('replanned');
+    const original = writes.at(-1).id;
+    const duration = panel.getByRole('combobox', { name: '调整总时长' });
+    await duration.selectOption('25');
+    assert.equal(await confirm.count(), 0);
     clock += 22 * 3600_000;
+    const rejected = page.waitForResponse(
+      (r) => r.url() === app.server + base && r.request().method() === 'POST',
+    );
+    await btn('预览调整').click();
+    assert.equal((await rejected).status(), 409);
+    await panel.getByRole('alert').waitFor();
+    assert.equal(writes.at(-1).parentId, original);
+    assert.equal(await duration.count(), 0);
+    assert.equal(await panel.locator('.pa-plan-confirm').count(), 0);
+    assert.equal((await rows()).length, before);
+    await shot('budget-expired');
+    await btn('重新读取').click();
+    await choose.waitFor();
     await page.reload();
     await choose.waitFor();
     assert.equal(await choose.inputValue(), '');
@@ -188,13 +210,13 @@ async function check(width, height, theme) {
     await preview.click();
     await confirm.waitFor();
     assert.match(writes.at(-1).goal, /08:00–12:00/);
-    const previewHeading = await heading.innerText();
+    const previewHeading = await headingText();
     assert.equal(previewHeading, '2030-01-06 · 35 分钟');
     await shot('new-date');
     assert.equal((await rows()).length, before);
     await confirm.click();
     await panel.getByText('已加入日程 · 2 项').waitFor();
-    assert.equal(await heading.innerText(), previewHeading);
+    assert.equal(await headingText(), previewHeading);
     assert.equal(
       await panel.locator('.pa-plan-rows button').filter({ hasText: '2030-01-06' }).count(),
       2,
@@ -204,8 +226,8 @@ async function check(width, height, theme) {
     assert.equal(after.length, before + 2);
     for (const item of focus)
       assert.ok(after.some((x) => x.title.includes(item.title) && x.date === '2030-01-06'));
-    const attempts = writes.map((w) => w.anchor?.date ?? w.count);
-    assert.deepEqual(attempts, [2, '2030-01-03', '2030-01-04', '2030-01-06', 2]);
+    const attempts = writes.map((w) => w.anchor?.date ?? w.count ?? w.budget);
+    assert.deepEqual(attempts, [2, '2030-01-03', 25, '2030-01-04', '2030-01-06', 2]);
     // Three positions, two indistinguishable labels, only thirty minutes free.
     const prior = await rows();
     const id = randomUUID();
@@ -226,7 +248,7 @@ async function check(width, height, theme) {
     const selector = panel.getByRole('combobox', { name: '续排日期' });
     const previewCarry = btn('预览续排');
     await carry.waitFor();
-    assert.equal(await heading.innerText(), '2030-01-05 · 30 分钟');
+    assert.equal(await headingText(), '2030-01-05 · 30 分钟');
     assert.equal((await rows()).length, prior.length + 2);
     assert.match(await panel.locator('.pa-carry').innerText(), /第 3 项 · 核对集合位置 · 15 分钟/);
     await shot('remaining');
@@ -251,7 +273,7 @@ async function check(width, height, theme) {
     await addOne.waitFor();
     assert.equal(await panel.locator('.pa-plan-selected').count(), 1);
     assert.match(await panel.locator('.pa-plan-selected').innerText(), /第 3 项 · 15 分钟/);
-    assert.match(await heading.innerText(), /2030-01-06/);
+    assert.match(await headingText(), /2030-01-06/);
     assert.equal((await rows()).length, prior.length + 2);
     await shot('carry-preview');
     dropAck = true;

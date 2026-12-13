@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   CalendarPlus,
   ChevronDown,
@@ -14,6 +14,7 @@ import type { Planning, Run, DateAnchor } from './pa-planning';
 import type { PaTimelineItem } from './PersonalAgentPage';
 import { remainingMaterials, sourceLabels } from '../../shared/pa-execution.mjs';
 import { wallTime } from '../../shared/pa-day-planner.mjs';
+import { budgetChoices, budgetMinutes } from './pa-plan-budget';
 import './pa-plan.css';
 
 const label = {
@@ -39,6 +40,7 @@ type Props = {
   onOpen: (entry: PaTimelineItem, trigger: HTMLButtonElement) => void;
   onAgenda: (id?: string) => void;
   onPlan: (goal: string, budget?: number, model?: boolean, anchor?: DateAnchor) => void;
+  onAdjust: (minutes: number) => void;
   onHide: () => void;
 };
 
@@ -127,6 +129,10 @@ function planStatus(run: Run | undefined, busy?: string) {
   if (plan?.elapsed) return '所选时段已经结束。';
   if (plan?.allDay.length) return '有日程未标明时间，请先核对。';
   if (plan?.slots.length) return '排入 ' + plan.used + ' 分钟 · 剩余 ' + plan.remaining + ' 分钟';
+  if (plan?.deferred.length && plan.deferred.every((i) => i.cost > run.request.budget)) {
+    const min = Math.min(...plan.deferred.map((i) => i.cost));
+    return '最短一项需要 ' + min + ' 分钟，请增加总时长。';
+  }
   return plan?.deferred.length ? '当前没有足够的连续空档。' : '没有需要排入的事项。';
 }
 
@@ -296,14 +302,127 @@ function Replan({ run, busy, onPlan }: PlanningAction) {
   );
 }
 
-export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Props) {
+function BudgetEditor({
+  choice,
+  minutes,
+  busy,
+  pinned,
+  onCancel,
+  onAdjust,
+}: {
+  choice: string;
+  minutes: number;
+  busy: boolean;
+  pinned: Props['pinned'];
+  onCancel: () => void;
+  onAdjust: Props['onAdjust'];
+}) {
+  const custom = choice === 'custom';
+  const [raw, setRaw] = useState(String(minutes));
+  const hint = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const value = budgetMinutes(custom ? raw : choice);
+  const valid = value !== undefined && value !== minutes;
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!custom || !el) return;
+    el.focus({ preventScroll: true });
+    el.select();
+    const view = el.closest('.pa-stream');
+    const form = el.form;
+    const header = form?.closest('.pa-plan')?.querySelector('header');
+    if (!view || !form || !header) return;
+    // The keyboard can shrink the visible conversation after focus.
+    const fit = () => {
+      if (document.activeElement !== el) return;
+      const frame = view.getBoundingClientRect();
+      const box = form.getBoundingClientRect();
+      const top = header.getBoundingClientRect().top;
+      const target =
+        box.bottom - top + 16 <= frame.height
+          ? { top, bottom: box.bottom }
+          : box.height + 16 <= frame.height
+            ? box
+            : el.getBoundingClientRect();
+      pinned.current = false;
+      if (target.bottom > frame.bottom - 8) view.scrollTop += target.bottom - frame.bottom + 8;
+      else if (target.top < frame.top + 8) view.scrollTop += target.top - frame.top - 8;
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(view);
+    return () => observer.disconnect();
+  }, [custom, pinned]);
+  return (
+    <form
+      className="pa-budget-editor"
+      aria-label="调整方案时长"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!busy && value !== undefined && valid) onAdjust(value);
+      }}
+    >
+      {custom && (
+        <label>
+          自定义总时长（分钟）
+          <input
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            enterKeyHint="done"
+            ref={input}
+            value={raw}
+            aria-invalid={value === undefined}
+            aria-describedby={hint}
+            disabled={busy}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.repeat)) e.preventDefault();
+            }}
+            onChange={(e) => setRaw(e.target.value)}
+          />
+        </label>
+      )}
+      <small id={hint} aria-live="polite">
+        {value === undefined
+          ? '请输入 5 到 480 的整数。'
+          : value === minutes
+            ? '与当前时长相同。'
+            : '当前 ' + minutes + ' 分钟 · 预览不会加入日程。'}
+      </small>
+      <div>
+        <button type="button" disabled={busy} onClick={onCancel}>
+          取消
+        </button>
+        <button type="submit" disabled={busy || !valid}>
+          预览调整
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onAdjust, onHide }: Props) {
   const { run, current, busy } = engine;
   const [modelPrompt, showPrompt] = useState(false);
   const region = useRef<HTMLElement>(null);
   const plan = run?.plan;
+  const [choice, setChoice] = useState('');
+  const picker = useRef<HTMLSelectElement>(null);
+  const adjustable =
+    run?.status === 'ready' && !!plan && !plan.elapsed && !plan.allDay.length && !current?.error;
+  const editing = adjustable && choice !== '';
+  function cancelBudget() {
+    setChoice('');
+    picker.current?.focus();
+  }
   const continuedBy = run?.receipt?.continuedBy ?? run?.continuedBy;
-  const ok =
-    run?.status === 'ready' && !!plan?.slots.length && !plan.allDay.length && !current?.error;
+  const ok = adjustable && !editing && !!plan?.slots.length;
+  const otherDeferred = run?.request.focus
+    ? plan?.deferred.filter(
+        (item) =>
+          !run.comparison?.removed.some((prev) => prev.kind === item.kind && prev.id === item.id),
+      )
+    : undefined;
   const canCancel = run && ['partial', 'running', 'interrupted', 'ready'].includes(run.status);
   // Align the beginning of a tall response, especially its recovery actions.
   // Don't move a reader who is looking at a different part of the conversation.
@@ -315,13 +434,20 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
     const card = node.getBoundingClientRect();
     const area = view.getBoundingClientRect();
     if (!pinned.current && (card.bottom < area.top || card.top >= area.bottom)) return;
-    if (card.top < area.top || card.bottom > area.bottom || card.height > area.height - 16) {
+    // A comparison can trigger the "back to bottom" row on the next scroll
+    // event. Give it the full viewport before that row takes up space.
+    if (
+      run?.comparison ||
+      card.top < area.top ||
+      card.bottom > area.bottom ||
+      card.height > area.height - 16
+    ) {
       view.scrollTop += card.top - area.top - 8;
     }
     // The short pending row may have fit at the very end. Recheck after
     // expansion, before chat follow scrolls past the date to a later task.
     pinned.current = view.scrollHeight - view.scrollTop - view.clientHeight < 3;
-  }, [current?.id, current?.error, run?.status, pinned]);
+  }, [current?.id, current?.error, run?.status, run?.comparison?.budget, pinned]);
   if (!current) return null;
   const open = (item: Item, trigger: HTMLButtonElement) => {
     const { kind, id, title, reason } = item;
@@ -340,17 +466,60 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
     );
   };
   return (
-    <section className="pa-plan" tabIndex={-1} aria-label="时间方案" ref={region}>
+    <section
+      className="pa-plan"
+      tabIndex={-1}
+      aria-label="时间方案"
+      ref={region}
+      onKeyDown={(e) => {
+        if (editing && !busy && e.key === 'Escape' && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          e.stopPropagation();
+          cancelBudget();
+        }
+      }}
+    >
       <header>
         <Clock3 size={17} aria-hidden />
         <strong>
           {run?.request.date ?? '时间方案'}
-          {run ? ' · ' + (run.bookedMinutes ?? run.request.budget) + ' 分钟' : ''}
+          {run && !adjustable ? ' · ' + (run.bookedMinutes ?? run.request.budget) + ' 分钟' : ''}
         </strong>
+        {adjustable && (
+          <label className="pa-budget-select">
+            <select
+              aria-label="调整总时长"
+              ref={picker}
+              disabled={busy}
+              value={choice || String(run.request.budget)}
+              onChange={(e) =>
+                setChoice(e.target.value === String(run.request.budget) ? '' : e.target.value)
+              }
+            >
+              {budgetChoices(run.request.budget, run.comparison?.budget).map((minutes) => (
+                <option value={minutes} key={minutes}>
+                  {minutes} 分钟{minutes === run.comparison?.budget ? ' · 原' : ''}
+                </option>
+              ))}
+              <option value="custom">自定义</option>
+            </select>
+            <ChevronDown size={15} aria-hidden />
+          </label>
+        )}
         <button type="button" disabled={busy} aria-label="收起方案" onClick={onHide}>
           <X size={17} aria-hidden />
         </button>
       </header>
+      {editing && (
+        <BudgetEditor
+          choice={choice}
+          minutes={run.request.budget}
+          pinned={pinned}
+          busy={busy}
+          onCancel={cancelBudget}
+          onAdjust={onAdjust}
+        />
+      )}
       {!!current.error && (
         <p role="alert">
           {current.error}
@@ -359,14 +528,16 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
           </button>
         </p>
       )}
-      {run && !current.error && !run.receipt && !run.comparison && (
+      {run && !editing && !current.error && !run.receipt && !run.comparison && (
         <p className="pa-plan-goal">
           <small>原始请求</small>
           {run.goal}
         </p>
       )}
-      {!current.error && <div role="status">{planStatus(run, current.busy)}</div>}
-      {run && !current.error && !continuedBy && !run.carryExpired && (
+      {!current.error && (
+        <div role="status">{editing ? '下方仍是当前方案' : planStatus(run, current.busy)}</div>
+      )}
+      {run && !editing && !current.error && !continuedBy && !run.carryExpired && (
         <Replan key={JSON.stringify(run.calendar)} run={run} busy={busy} onPlan={onPlan} />
       )}
       {run?.receipt && (
@@ -395,14 +566,14 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
           <ChevronRight size={16} aria-hidden />
         </button>
       )}
-      {run?.carryFrom && !current.error && !run.carryExpired && (
+      {run?.carryFrom && !editing && !current.error && !run.carryExpired && (
         <button type="button" disabled={busy} onClick={() => void engine.open(run.carryFrom!)}>
           返回原回执
         </button>
       )}
       {run && plan && (
         <>
-          {run.comparison && (
+          {run.comparison && !editing && (
             <div className="pa-comparison">
               <strong>
                 从 {run.comparison.budget} 分钟调整到 {run.request.budget} 分钟
@@ -412,10 +583,16 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
                 {run.comparison.saved > 0 ? '，腾出 ' + run.comparison.saved + ' 分钟' : ''}
               </p>
               {run.comparison.added.map((i) => (
-                <p key={i.kind + i.id}>新增 · {i.title}</p>
+                <p key={i.kind + i.id}>
+                  新增 · {i.kind === 'focus' && '第 ' + i.id + ' 项 '}
+                  {i.title}
+                </p>
               ))}
               {run.comparison.removed.map((i) => (
-                <p key={i.kind + i.id}>暂缓 · {i.title}</p>
+                <p key={i.kind + i.id}>
+                  暂缓 · {i.kind === 'focus' && '第 ' + i.id + ' 项 '}
+                  {i.title}
+                </p>
               ))}
             </div>
           )}
@@ -437,7 +614,7 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
                   </span>
                 </>
               );
-              return item.kind === 'focus' ? (
+              return item.kind === 'focus' || editing ? (
                 <div key={item.id} className="pa-plan-selected">
                   {content}
                 </div>
@@ -462,9 +639,9 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
           ))}
           {ok && (
             <>
-              {run.request.focus && plan.deferred.length > 0 && (
+              {!!otherDeferred?.length && (
                 <p>
-                  未排入 · {plan.deferred.map((i) => '第 ' + i.id + ' 项 ' + i.title).join('、')}
+                  未排入 · {otherDeferred.map((i) => '第 ' + i.id + ' 项 ' + i.title).join('、')}
                 </p>
               )}
               <p>
@@ -487,7 +664,7 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
           )}
         </>
       )}
-      {run && (
+      {run && !editing && (
         <details>
           <summary>
             安排依据与暂缓事项
@@ -572,7 +749,7 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
           )}
         </details>
       )}
-      {run && !current.error && (
+      {run && !editing && !current.error && (
         <footer>
           {(run.status === 'partial' || run.status === 'interrupted') && (
             <button type="button" disabled={busy} onClick={() => void engine.change('retry')}>
@@ -580,8 +757,10 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Pro
               重试未完成步骤
             </button>
           )}
-          {run.status === 'ready' && !plan?.elapsed && (
-            <p>可以继续说「改成 {run.request.budget === 20 ? 40 : 20} 分钟」。</p>
+          {run.parentId && run.comparison && (
+            <button type="button" disabled={busy} onClick={() => void engine.open(run.parentId!)}>
+              返回原方案
+            </button>
           )}
           {canCancel && (
             <button type="button" disabled={busy} onClick={() => void engine.change('cancel')}>

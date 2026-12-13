@@ -1991,6 +1991,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           engine.current && h(Suspense,{fallback:fallback()},h(PaPlan,{
             key:engine.current.id, engine, pinned, onOpen:openSource, onAgenda:showAgenda,
             onHide: () => { engine.hide(); composer.current?.focus(); },
+            onAdjust: (minutes) => void work('规划', async () => {
+              await engine.begin('调整到' + minutes + '分钟', minutes, false, 'original');
+            }),
             onPlan: (text, budget, model, anchor) => void work('规划', async () => {
               const carry = engine.run?.receipt ? engine.run.id : engine.run?.carryFrom;
               await engine.begin(text, budget, model, false, carry ? undefined : engine.run?.request.focus, anchor, carry);

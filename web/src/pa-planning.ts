@@ -130,6 +130,9 @@ export function usePlanning(
         next.id !== id ||
         !Number.isSafeInteger(next.revision) ||
         (previous && next.revision < previous.revision) ||
+        (create &&
+          action.parentId &&
+          (next.parentId !== action.parentId || next.request.budget !== action.budget)) ||
         (action === 'confirm' &&
           (next.status !== 'confirmed' ||
             !next.receipt ||
@@ -149,7 +152,7 @@ export function usePlanning(
       const code = (e as { status?: number }).status;
       if (create && code && code >= 400 && code < 500) {
         attempts.delete(room);
-        if (action.anchor && code === 409 && current?.run) {
+        if ((action.anchor || action.parentId) && code === 409 && current?.run) {
           setState({ ...current, error: describe(e) });
           return false;
         }
@@ -232,14 +235,15 @@ export function usePlanning(
     text: string,
     budget?: number,
     model = false,
-    compare = false,
+    compare: boolean | 'original' = false,
     focus?: FocusItem[],
     anchor?: DateAnchor,
     carryFrom?: string,
   ) {
     const previous = attempts.get(room);
     const mode = compare && run ? run.mode : model ? 'model' : 'local';
-    const parentId = compare ? run?.id : undefined;
+    const parentId =
+      compare === 'original' ? (run?.parentId ?? run?.id) : compare ? run?.id : undefined;
     if (
       budget !== undefined &&
       ((compare && !parentId) || !Number.isInteger(budget) || budget < 5 || budget > 480)

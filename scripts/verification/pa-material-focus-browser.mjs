@@ -37,6 +37,13 @@ async function check(width, height, theme) {
   };
   const shot = async (name) => {
     await page.evaluate(() => document.fonts.ready);
+    // Let the resized scrollport, keyboard and reading controls finish layout.
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        ),
+    );
     await page.screenshot({ path: join(out, width + '-' + name + '.png'), animations: 'disabled' });
     assert.deepEqual(
       await page.evaluate(() =>
@@ -196,6 +203,96 @@ async function check(width, height, theme) {
     const confirm = button('全部加入日程 · 3 项', plan);
     await confirm.waitFor();
     assert.equal(posts.length, 2);
+    const picker = plan.getByRole('combobox', { name: '调整总时长' });
+    await picker.waitFor();
+    assert.equal(await picker.inputValue(), '50');
+    await picker.selectOption('120');
+    assert.equal(await picker.inputValue(), '120');
+    assert.equal(await plan.locator('.pa-plan-confirm').count(), 0);
+    await button('取消', plan).click();
+    assert.equal(await picker.inputValue(), '50');
+    assert.equal(posts.length, 2);
+    await picker.selectOption('custom');
+    const custom = plan.getByRole('textbox', { name: '自定义总时长（分钟）' });
+    const adjust = button('预览调整', plan);
+    assert.equal(await confirm.count(), 0);
+    assert.equal(await custom.evaluate((el) => document.activeElement === el), true);
+    assert.equal(await custom.getAttribute('inputmode'), 'numeric');
+    assert.equal(
+      (await custom.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))) >= 16,
+      true,
+    );
+    for (const value of ['', '4', '481', '45.5', '50', '1e2']) {
+      await custom.fill(value);
+      assert.ok(await adjust.isDisabled(), value);
+      await custom.press('Enter');
+    }
+    await shot('budget-invalid');
+    await custom.press('Escape');
+    assert.equal(await picker.inputValue(), '50');
+    assert.equal(await picker.evaluate((el) => el === document.activeElement), true);
+    assert.equal(posts.length, 2);
+    await picker.selectOption('custom');
+    await custom.fill('３７');
+    if (width === 320) await page.setViewportSize({ width, height: 372 });
+    await shot('budget-custom');
+    const clipped = await plan.evaluate((el) => {
+      const frame = el.closest('.pa-stream').getBoundingClientRect();
+      return [...el.querySelectorAll('header,select,header button,form input,form button')].flatMap(
+        (node) => {
+          const rect = node.getBoundingClientRect();
+          return rect.top >= frame.top - 1 &&
+            rect.bottom <= frame.bottom + 1 &&
+            rect.height >= 44 &&
+            rect.left >= frame.left &&
+            rect.right <= frame.right
+            ? []
+            : [{ field: node.tagName, box: rect.toJSON(), frame: frame.toJSON() }];
+        },
+      );
+    });
+    assert.deepEqual(
+      clipped,
+      [],
+      'keep date, picker, close, entry and preview fully visible above keyboard',
+    );
+    if (width === 320) await page.setViewportSize({ width, height });
+    await custom.press('Enter');
+    await plan.getByText('从 50 分钟调整到 37 分钟').waitFor();
+    assert.equal(posts.length, 3);
+    assert.equal(posts[2].budget, 37);
+    assert.equal(posts[2].parentId, posts[0].id);
+    assert.equal(posts[2].focus, undefined);
+    assert.equal(await picker.inputValue(), '37');
+    assert.equal(await picker.locator('option[value="50"]').innerText(), '50 分钟 · 原');
+    assert.equal(await plan.getByText('未排入 · 第 3 项 核对观测设备').count(), 0);
+    await plan.getByText('暂缓 · 第 3 项 核对观测设备', { exact: true }).waitFor();
+    assert.equal(await plan.locator('.pa-plan-selected').count(), 2);
+    await shot('budget-compare');
+    await picker.selectOption('custom');
+    await custom.fill('5');
+    await adjust.click();
+    await plan.getByText('从 50 分钟调整到 5 分钟').waitFor();
+    await plan.getByText('最短一项需要 15 分钟，请增加总时长。').waitFor();
+    assert.equal(posts[3].parentId, posts[0].id);
+    assert.equal(await plan.locator('.pa-plan-confirm').count(), 0);
+    await shot('budget-empty');
+    const emptyFrame = await plan.evaluate((el) => {
+      const box = el.closest('.pa-stream').getBoundingClientRect();
+      const header = el.querySelector('header').getBoundingClientRect();
+      const footer = el.querySelector('footer').getBoundingClientRect();
+      return { top: header.top - box.top, bottom: footer.bottom - box.top, height: box.height };
+    });
+    assert.ok(
+      emptyFrame.top >= -1 && emptyFrame.bottom <= emptyFrame.height + 1,
+      JSON.stringify(emptyFrame),
+    );
+    await button('返回原方案', plan).click();
+    await confirm.waitFor();
+    assert.equal(await picker.inputValue(), '50');
+    assert.equal(await plan.locator('.pa-plan-selected').count(), 3);
+    assert.equal(commits.length, 0);
+    assert.equal((await read()).length, before.length);
     assert.deepEqual(posts[0], posts[1]);
     assert.deepEqual(posts[0].focus, [
       { title: '确认河岸集合位置', cost: 20 },
@@ -211,6 +308,7 @@ async function check(width, height, theme) {
     await shot('preview');
     await confirm.click();
     await plan.getByText('已加入日程 · 3 项').waitFor();
+    assert.equal(await picker.count(), 0);
     assert.deepEqual(
       commits.map((c) => c.count),
       [3],
@@ -230,7 +328,8 @@ async function check(width, height, theme) {
     await button('放弃草稿').click();
     await button('确认放弃').click();
     await button('安排时间').waitFor();
-    assert.equal(posts.length, 2);
+    assert.equal(posts.length, 4);
+    assert.equal(commits.length, 1);
     assert.deepEqual(errors, []);
     results.push({
       width,

@@ -168,7 +168,9 @@ async function check(width, height, theme) {
     await confirm.waitFor();
     await shot('recovered');
     await panel.getByText('原始请求', { exact: true }).waitFor();
-    assert.match(await panel.locator('header').innerText(), /20 分钟/);
+    const budget = panel.getByRole('combobox', { name: '调整总时长' });
+    assert.equal(await budget.inputValue(), '20');
+    assert.equal(await budget.evaluate((el) => el.selectedOptions[0].textContent), '20 分钟');
     assert.equal((await rows()).length, before.length + 1);
     const count = await panel.locator('.pa-plan-rows >button').count();
     assert.ok(count >= 2, 'multi slot');
