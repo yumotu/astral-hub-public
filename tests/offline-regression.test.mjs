@@ -50,6 +50,7 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
   assert.equal(plan(['pa']).find((j) => j.name === 'pa-conversation-history').outputOnly, false);
   assert.equal(plan(['pa']).find((j) => j.name === 'pa-outbox').outputOnly, false);
   assert.equal(plan(['pa']).find((j) => j.name === 'pa-agentcore').outputOnly, false);
+  assert.equal(plan(['pa']).find((j) => j.name === 'choice-search').outputOnly, false);
   assert.equal(jobs.find((j) => j.name === 'explore-memory-link').outputOnly, false);
   assert.equal(plan(['plans']).find((j) => j.name === 'agenda-calendar-export').outputOnly, false);
   const workbench = plan(['workbench']);

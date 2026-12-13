@@ -97,9 +97,15 @@ export function PaComposer(props: Props) {
           ref={props.trigger}
           aria-label="偏好设置"
           title="偏好设置"
-          aria-controls="pa-preferences"
+          aria-controls={props.open ? 'pa-preferences' : undefined}
           aria-expanded={props.open}
           onClick={props.onPreferences}
+          onKeyDown={(event) => {
+            if (!props.open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+              event.preventDefault();
+              props.onPreferences();
+            }
+          }}
         >
           <ModeIcon size={15} aria-hidden />
           {delegate ? '后台委派' : '持续对话'}

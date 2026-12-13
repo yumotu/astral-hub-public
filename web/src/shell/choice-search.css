@@ -1,0 +1,172 @@
+button.choice-search-trigger,
+.choice-search header > button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: var(--radius-control);
+  background: var(--surface-group);
+  color: var(--text);
+}
+button.choice-search-trigger[aria-expanded='true'] {
+  background: var(--surface-state);
+  color: var(--accent);
+}
+dialog.choice-search[open] {
+  position: fixed;
+  inset: auto;
+  min-height: 0;
+  max-height: none;
+  max-width: none;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-content);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  padding: 6px 10px 10px;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  text-align: start;
+}
+dialog.choice-search::backdrop {
+  background: transparent;
+}
+dialog.choice-search:is([data-side='sheet'], [data-side='center'])::backdrop {
+  background: color-mix(in srgb, #0f172a 32%, transparent);
+}
+dialog.choice-search[data-side='sheet'] {
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+}
+.choice-search > header,
+.choice-query,
+.choice-list button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  padding-inline: 10px;
+}
+.choice-search > header {
+  justify-content: space-between;
+  padding-right: 0;
+  flex: none;
+}
+.choice-search > header h2 {
+  font: 600 var(--text-lg)/1.4 var(--font-sans);
+  color: var(--text);
+  margin: 0;
+}
+.choice-search > header button {
+  background: transparent;
+}
+.choice-query {
+  flex: none;
+  margin: 6px 4px;
+  border-radius: var(--radius-control);
+  background: var(--surface-group);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.choice-query:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+:root .choice-search .choice-query input[type='search'] {
+  min-width: 0;
+  height: 44px;
+  flex: 1;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+  outline: none;
+  box-shadow: none;
+}
+.choice-list {
+  overflow: auto;
+  min-height: 0;
+  padding: 4px;
+  overscroll-behavior: contain;
+  scroll-padding: 6px;
+}
+.choice-list > button {
+  width: 100%;
+  min-height: 46px;
+  text-align: start;
+  justify-content: space-between;
+  font-size: var(--text-base);
+  line-height: 1.5;
+  padding-block: 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-control);
+}
+.choice-list > button span {
+  min-width: 0;
+  font-weight: 550;
+}
+.choice-list > button small {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.choice-list > button:disabled small {
+  color: var(--warning);
+}
+.choice-list > button svg {
+  flex: none;
+}
+.choice-list > button:disabled {
+  background: var(--surface-group);
+  color: var(--muted);
+  opacity: 1;
+}
+.choice-list > p {
+  margin: 10px;
+  color: var(--muted);
+}
+.choice-list > button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--surface-state);
+}
+.choice-search[data-side='sheet'] .choice-list > button {
+  min-height: 54px;
+}
+@media (hover: hover) {
+  button.choice-search-trigger:enabled:hover,
+  .choice-search button:enabled:hover {
+    background: var(--surface-state);
+  }
+}
+@media (forced-colors: active) {
+  .choice-list > button[aria-pressed='true'] {
+    border: 1px solid SelectedItem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .choice-search[open] {
+    animation: ui-fade-in var(--dur-fast) var(--ease-standard);
+  }
+  :root:not([data-motion='reduced']) .choice-search[open][data-side='sheet'] {
+    animation: choice-rise var(--dur-normal) var(--ease-out-expo);
+  }
+}
+@keyframes choice-rise {
+  from {
+    opacity: 0.68;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

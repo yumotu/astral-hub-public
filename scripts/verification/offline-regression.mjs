@@ -30,6 +30,7 @@ const suites = {
     'pa-conversation',
     'pa-conversation-history',
     'pa-agentcore',
+    'choice-search',
     'pa-outbox',
     'pa-links',
     'pa-recall',

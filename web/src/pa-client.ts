@@ -1196,20 +1196,23 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   useBackLayer(preferencesOpen, () => closePreferences(true), 104);
   useEffect(() => {
     if (!preferencesOpen) return;
-    const outside = (event: PointerEvent) => {
+    const outside = (event: Event) => {
       const target = event.target as Node;
       if (!prefsPanel.current?.contains(target) && !prefsTrigger.current?.contains(target))
         closePreferences();
     };
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return;
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented ||
+          prefsPanel.current?.querySelector('dialog[open]')) return;
       event.preventDefault();
       closePreferences(true);
     };
     document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
     document.addEventListener('keydown', escape);
     return () => {
       document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
       document.removeEventListener('keydown', escape);
     };
   }, [preferencesOpen]);
@@ -2023,6 +2026,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             { fallback: null },
             h(Preferences, {
               panel: prefsPanel,
+              trigger: prefsTrigger,
               mode,
               thinking,
               selected,
