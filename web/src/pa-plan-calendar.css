@@ -1,0 +1,69 @@
+.pa-conversation .pa-panel:has(> .pa-plan-calendar) {
+  inset: 0;
+  margin: auto;
+  width: min(394px, calc(100vw - 24px));
+  max-height: calc(var(--app-viewport-height, 100dvh) - 28px);
+  --panel-gutter: clamp(14px, 5vw, 22px);
+  --panel-x: 0px;
+  --panel-y: 8px;
+}
+.pa-plan-calendar {
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.pa-plan-calendar p {
+  margin: 8px 0;
+}
+.pa-plan-calendar ol {
+  margin: 10px 0;
+  padding: 0 10px 0 34px;
+  background: var(--surface-group);
+  border-radius: var(--radius-md);
+  max-height: max(112px, calc(var(--app-viewport-height, 100dvh) - 320px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.pa-plan-calendar li {
+  padding: 10px 0;
+}
+.pa-plan-calendar li + li {
+  border-top: 1px solid var(--border);
+}
+.pa-plan-calendar strong,
+.pa-plan-calendar [role] {
+  display: block;
+  color: var(--text);
+}
+.pa-plan-calendar small {
+  display: block;
+}
+.pa-plan-calendar time,
+.pa-plan-calendar li > span {
+  display: inline-block;
+  max-width: 100%;
+}
+.pa-plan-calendar footer {
+  padding: 0;
+  letter-spacing: normal;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.pa-conversation .pa-plan-calendar button {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  background: var(--surface-group);
+  font-size: 14px;
+}
+.pa-conversation .pa-plan-calendar button + button {
+  color: var(--on-accent);
+  background: var(--accent);
+}

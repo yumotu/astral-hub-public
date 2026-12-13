@@ -75,38 +75,84 @@ function fold(line: string) {
   return result;
 }
 
-export async function agendaCalendarText(item: AgendaItem, includeNotes = false, now = new Date()) {
-  if (!validEvent(item)) throw new Error('请选择已保存的有效日程');
+export type CalendarEntry = Pick<AgendaItem, 'id' | 'createdAt' | 'title' | 'time' | 'revision'> & {
+  date: string;
+  focusMinutes?: number;
+};
+
+async function eventLines(item: CalendarEntry, stamp: string, notes?: string) {
   // Do not expose the internal record ID. Edits and the notes option keep the same UID.
   const seed = JSON.stringify(['astral-agenda', item.id, item.createdAt]);
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(seed));
   const uid = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(
     '',
   );
-  const stamp = now.toISOString().slice(0, 19).replace(/[-:]/g, '') + 'Z';
-  const date = item.date!.replaceAll('-', '');
+  const date = item.date.replaceAll('-', '');
   // Timed focus events have an explicit duration. Ordinary timestamps and
   // all-day dates retain their existing floating calendar semantics.
-  const duration = item.time && focusMinutes(item);
+  const duration = item.time && item.focusMinutes;
   const start = item.time
     ? 'DTSTART:' + date + 'T' + item.time.replace(':', '') + '00'
     : 'DTSTART;VALUE=DATE:' + date;
-  return (
-    [
-      'BEGIN:VCALENDAR',
-      'VERSION:2.0',
-      'PRODID:-//Astral Hub//Agenda//ZH',
-      'BEGIN:VEVENT',
-      'UID:' + uid,
-      'DTSTAMP:' + stamp,
-      start,
-      ...(duration ? ['DURATION:PT' + duration + 'M'] : []),
-      'SUMMARY:' + escapeText(item.title),
-      ...(includeNotes && item.notes ? ['DESCRIPTION:' + escapeText(displayNotes(item))] : []),
-      'END:VEVENT',
-      'END:VCALENDAR',
-    ]
-      .map(fold)
-      .join('\r\n') + '\r\n'
-  );
+  return [
+    'BEGIN:VEVENT',
+    'UID:' + uid,
+    'DTSTAMP:' + stamp,
+    start,
+    ...(duration ? ['DURATION:PT' + duration + 'M'] : []),
+    'SUMMARY:' + escapeText(item.title),
+    ...(notes ? ['DESCRIPTION:' + escapeText(notes)] : []),
+    'END:VEVENT',
+  ];
+}
+
+function calendarText(lines: string[][]) {
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Astral Hub//Agenda//ZH',
+    ...lines.flat(),
+    'END:VCALENDAR',
+    '',
+  ]
+    .map(fold)
+    .join('\r\n');
+}
+const utcStamp = (now: Date) => now.toISOString().slice(0, 19).replace(/[-:]/g, '') + 'Z';
+
+export async function agendaCalendarText(item: AgendaItem, includeNotes = false, now = new Date()) {
+  if (!validEvent(item)) throw new Error('请选择已保存的有效日程');
+  const entry = { ...item, date: item.date!, focusMinutes: focusMinutes(item) };
+  return calendarText([
+    await eventLines(entry, utcStamp(now), includeNotes ? displayNotes(item) : undefined),
+  ]);
+}
+
+// A receipt is all or nothing. Keep the same UID and floating calendar
+// semantics as a single export but never accept an option to include notes.
+export async function calendarBatchText(items: readonly CalendarEntry[], now = new Date()) {
+  if (
+    !items.length ||
+    items.length > 12 ||
+    new Set(items.map((item) => item.id)).size !== items.length ||
+    items.some(
+      (item) =>
+        !validEvent({
+          ...item,
+          kind: 'event',
+          done: false,
+          notes: '',
+          updatedAt: item.createdAt,
+        }) ||
+        !Number.isFinite(Date.parse(item.createdAt)) ||
+        (item.focusMinutes !== undefined &&
+          (!Number.isInteger(item.focusMinutes) ||
+            item.focusMinutes < 1 ||
+            item.focusMinutes > 999)),
+    )
+  ) {
+    throw new Error('请重新核对本轮日程');
+  }
+  const stamp = utcStamp(now);
+  return calendarText(await Promise.all(items.map((item) => eventLines(item, stamp))));
 }

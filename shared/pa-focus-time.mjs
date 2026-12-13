@@ -34,12 +34,13 @@ export function displayNotes(item) {
   return focusMemo(item)?.withoutEnd ?? item.notes;
 }
 
-export function focusRange(start, duration) {
+export function focusRange(start, duration, { compact = false } = {}) {
   if (!Number.isInteger(duration) || duration < 1 || duration > 999) return;
-  if (!start) return '未定时 · ' + duration + ' 分钟';
+  const suffix = compact ? '' : ' · ' + duration + ' 分钟';
+  if (!start) return '未定时' + suffix;
   const [hour, minute] = start.split(':').map(Number);
   const total = hour * 60 + minute + duration;
   const hh = String(Math.floor(total / 60) % 24).padStart(2, '0');
   const mm = String(total % 60).padStart(2, '0');
-  return start + '–' + (total >= 1440 ? '次日 ' : '') + hh + ':' + mm + ' · ' + duration + ' 分钟';
+  return start + '–' + (total >= 1440 ? '次日 ' : '') + hh + ':' + mm + suffix;
 }

@@ -95,6 +95,7 @@ export function currentReceipt(run, agenda) {
       return item
         ? {
             id,
+            createdAt: item.createdAt,
             title: item.title,
             date: item.date,
             time: item.time,

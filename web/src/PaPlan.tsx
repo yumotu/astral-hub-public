@@ -7,6 +7,7 @@ import {
   Check,
   Archive,
   CalendarDays,
+  Download,
   RefreshCw,
   ListChecks,
   X,
@@ -42,6 +43,7 @@ type Props = {
   pinned: { current: boolean };
   onOpen: (entry: PaTimelineItem, trigger: HTMLButtonElement) => void;
   onAgenda: (id?: string) => void;
+  onCalendar: (run: Run) => void;
   onPlan: (goal: string, budget?: number, model?: boolean, anchor?: DateAnchor) => void;
   onAdjust: (minutes: number) => void;
   onHide: () => void;
@@ -412,7 +414,16 @@ function BudgetEditor({
   );
 }
 
-export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onAdjust, onHide }: Props) {
+export function PaPlan({
+  engine,
+  pinned,
+  onOpen,
+  onAgenda,
+  onCalendar,
+  onPlan,
+  onAdjust,
+  onHide,
+}: Props) {
   const { run, current, busy } = engine;
   const [modelPrompt, showPrompt] = useState(false);
   const region = useRef<HTMLElement>(null);
@@ -552,7 +563,15 @@ export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onAdjust, onH
         </p>
       )}
       {!current.error && (
-        <div role="status">{editing ? '下方仍是当前方案' : planStatus(run, current.busy)}</div>
+        <div className={run?.receipt ? 'pa-plan-export' : undefined}>
+          <div role="status">{editing ? '下方仍是当前方案' : planStatus(run, current.busy)}</div>
+          {run?.receipt && (
+            <button type="button" disabled={busy} onClick={() => onCalendar(run)}>
+              <Download size={16} aria-hidden />
+              导出本轮
+            </button>
+          )}
+        </div>
       )}
       {run && !editing && !current.error && !continuedBy && !run.carryExpired && (
         <Replan key={JSON.stringify(run.calendar)} run={run} busy={busy} onPlan={onPlan} />

@@ -567,6 +567,10 @@ test('A confirmed run compares live agenda items against the original starts by 
   assert.equal((await api(agenda + '/' + three, { revision: 1 }, undefined, 'DELETE')).status, 200);
   await f.restart();
   const latest = (await api(route)).run.receipt;
+  const originalEvent = (await api(agenda)).items.find(item=>item.id===one);
+  assert.ok(originalEvent.createdAt);
+  assert.equal(latest.items[0].createdAt, originalEvent.createdAt);
+  assert.equal(first.items[0].createdAt, originalEvent.createdAt);
   assert.deepEqual(latest.ids, first.ids);
   assert.deepEqual(
     latest.items.map((i) => i.original),

@@ -1,7 +1,7 @@
 // Real signed-in application, disposable SQLite, no remote executors or mail.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromePath, loadChromium, signInContext, startOfflineApp } from './offline-app.mjs';
@@ -121,7 +121,14 @@ async function check(width, height, theme) {
               return route.fulfill({ status: 503, json: { error: '暂时无法核对日程' } });
             const response = await route.fetch();
             const data = await response.json();
-            data.run.receipt.items.reverse();
+            if (fault === 'all-archived') {
+              data.run.receipt.items = data.run.receipt.items.map(({ id, original }) => ({
+                id,
+                original,
+                archived: true,
+              }));
+            } else if (fault === 'wrong-order') data.run.receipt.items.reverse();
+            else await fault();
             return route.fulfill({ response, json: data });
           }
         } else {
@@ -231,7 +238,10 @@ async function check(width, height, theme) {
     await refreshAgenda();
     await drawer.getByText('下一项已在上方显示。').waitFor();
     await drawer.getByText('下一项 · 来自本轮', { exact: true }).waitFor();
-    assert.doesNotMatch(await drawer.locator('.pa-agenda-next small').first().innerText(), /来自本轮/);
+    assert.doesNotMatch(
+      await drawer.locator('.pa-agenda-next small').first().innerText(),
+      /来自本轮/,
+    );
     assert.equal(await drawer.locator('[data-agenda-id]').count(), count);
     const visibleIds = await drawer
       .locator('[data-agenda-id]')
@@ -278,6 +288,35 @@ async function check(width, height, theme) {
       );
     const later = new Date(Date.parse(moved.date) + 86400000).toISOString().slice(0, 10);
     const title = '改在桥西集合';
+    const downloads = [];
+    page.on('download', (file) => downloads.push(file));
+    const openExport = button('导出本轮', panel);
+    const calendar = pa.getByRole('dialog', { name: '导出本轮日程' });
+    const download = button('下载 2 项 · .ics', calendar);
+    checkFault = 'all-archived';
+    await openExport.click();
+    await calendar.getByText(/已全部归档/).waitFor();
+    assert.equal(await button(/下载/, calendar).count(), 0);
+    await button('返回回执', calendar).click();
+    await openExport.click();
+    await button('下载 3 项 · .ics', calendar).waitFor();
+    assert.equal(await calendar.locator('li').count(), 3);
+    await shot('calendar-batch');
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    checkFault = () => {
+      entered.resolve();
+      return release.promise;
+    };
+    const timeout = setTimeout(() => entered.reject(new Error('下载前未发起复核')), 8000);
+    try {
+      await Promise.all([button('下载 3 项 · .ics', calendar).click(), entered.promise]);
+      await page.keyboard.press('Escape');
+    } finally {
+      clearTimeout(timeout);
+      release.resolve();
+    }
+    assert.ok(await openExport.evaluate((node) => node === document.activeElement));
     await change(moved, { date: later, time: '09:45', title });
     await change(floating, { time: null });
     await change(removed);
@@ -317,11 +356,49 @@ async function check(width, height, theme) {
       await panel.getByText('确认时加入 3 项 · 已归档 1 项').waitFor();
       assert.ok(await linked.isEnabled());
     }
-    // Local agenda notifications also refresh ordinary (non-focus) confirmations.
+    // The independent writer may edit an item after preview but before download.
+    checkFault = 'offline';
+    await openExport.click();
+    await calendar.getByRole('alert').waitFor();
+    await button('重新核对', calendar).click();
+    await download.waitFor();
+    assert.equal(await calendar.locator('li').count(), 2);
+    assert.match(await calendar.innerText(), /09:45/);
+    assert.match(await calendar.innerText(), /全天/);
+    assert.match(await calendar.innerText(), /已归档，不导出/);
+    assert.ok(!(await calendar.innerText()).includes(removed.title));
+    await shot('calendar-revised');
+    checkFault = 'wrong-order';
+    await download.click();
+    await calendar.getByRole('alert').waitFor();
+    assert.equal(await download.count(), 0);
+    await button('重新核对', calendar).click();
+    await download.waitFor();
     await change(
       { ...moved, revision: 2 },
       { date: moved.date, time: moved.time, title: '已恢复原时刻' },
     );
+    await download.click();
+    await calendar.getByText(/日程已变化，未下载/).waitFor();
+    assert.equal(downloads.length, 0);
+    await calendar.getByText('已恢复原时刻').waitFor();
+    await shot('calendar-stale');
+    const ready = page.waitForEvent('download');
+    await download.click();
+    const file = await ready;
+    assert.equal(file.suggestedFilename(), '星屿-本轮日程.ics');
+    const text = (await readFile(await file.path(), 'utf8')).replaceAll('\r\n ', '');
+    assert.equal(downloads.length, 1);
+    assert.equal(text.match(/BEGIN:VEVENT/g).length, 2);
+    assert.equal(new Set(text.match(/^UID:.+$/gm)).size, 2);
+    assert.ok(text.includes('DTSTART;VALUE=DATE:' + floating.date.replaceAll('-', '')));
+    assert.ok(text.includes('SUMMARY:' + floating.title));
+    assert.ok(text.includes('SUMMARY:已恢复原时刻'));
+    for (const denied of [...receipt.ids, title, removed.title, 'DESCRIPTION:'])
+      assert.ok(!text.includes(denied));
+    await button('返回回执', calendar).click();
+    await calendar.waitFor({ state: 'detached' });
+    // Local agenda notifications also refresh ordinary (non-focus) confirmations.
     await refreshAgenda();
     await panel.getByText('已编辑 · 时间未变').waitFor();
     assert.equal(
@@ -349,6 +426,7 @@ async function check(width, height, theme) {
       motion,
       bounds,
       count,
+      calendar: { downloads: downloads.length, events: 2, staleStopped: true },
       changes: ['rescheduled', 'untimed', 'archived', 'unavailable', 'wrong-order', 'restored'],
       reads: reads.length,
       writes: writes.map((r) => r.pathname),

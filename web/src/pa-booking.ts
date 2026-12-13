@@ -1,5 +1,6 @@
 export type Booking = {
   id: string;
+  createdAt?: string;
   original?: { date: string; time: string };
   title?: string;
   date?: string;

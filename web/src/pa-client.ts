@@ -42,7 +42,7 @@ import { PaHeader, PaTools, PaQuickSettings, type PaSheet } from './PaHeader';
 import { sendSettings, saveSendSettings, type SendChoice } from './pa-send-settings';
 import { DialogHost } from './dialog-host';
 import { planIntent } from './pa-plan-intent';
-import { usePlanning } from './pa-planning';
+import { usePlanning, type Run } from './pa-planning';
 import { usePaSwipe } from './pa-swipe';
 import { PaActivityPanel } from './PaActivity';
 import type { PaActivity } from './pa-agentcore';
@@ -88,6 +88,7 @@ const PaConversations = lazy(() => import('./PaConversations'));
 const PaFind = lazy(() => import('./PaFind'));
 const PaResources = lazy(() => import('./PaResources'));
 const PaPlan = lazy(() => import('./PaPlan').then(({PaPlan}) => ({default:PaPlan})));
+const PaPlanCalendar = lazy(() => import('./PaPlanCalendar'));
 const PlanHistory = lazy(() => import('./PaPlan').then(({PlanHistory}) => ({default:PlanHistory})));
 const Preferences = lazy(() => import('./PaPreferences'));
 const ChatFiles = lazy(() =>
@@ -614,7 +615,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const [sendChoice, setDelivery] = useState<SendChoice>(() => drafts.resume ? 'delegate' : prefs.mode);
   const mode = sendChoice === 'delegate' ? 'delegate' : 'conversation';
   const [thinking, setThinking] = useState(prefs.thinking);
-  const [sheet, setSheet] = useState<PaSheet>();
+  const [sheet, setSheet] = useState<PaSheet | { run: Run; room: string }>();
   const resourceBack = useRef<null | (()=>void)>(null);
   const [resumeSearch, setResumeSearch] = useState<{room: string; search: MaterialSearch}>();
   const [briefRoom, setBriefRoom] = useState<string>();
@@ -708,6 +709,11 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const [focusDrafts] = useState(() => drafts.focusDrafts ??= new Map());
   const engine = usePlanning(request, JSON.stringify([prefScope, readingScope]),
     available && mode === 'conversation', planRequests);
+  const calendar = typeof sheet === 'object' ? sheet : undefined;
+  const calendarActive = calendar && calendar.room === readingScope && calendar.run.id === engine.run?.id;
+  useLayoutEffect(() => {
+    if (calendar && !calendarActive) setSheet(undefined);
+  }, [calendar, calendarActive]);
   const reading = usePaReading(readingScope, scroll, pinned, task?.id);
   const [marks] = useState(() => drafts.reading ??= new Map());
   const follow = usePaFollow({
@@ -2002,6 +2008,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           history,
           engine.current && h(Suspense,{fallback:fallback()},h(PaPlan,{
             key:engine.current.id, engine, pinned, onOpen:openSource, onAgenda:showAgenda,
+            onCalendar: (run) => setSheet({run, room:readingScope}),
             onHide: () => { engine.hide(); composer.current?.focus(); },
             onAdjust: (minutes) => void work('规划', async () => {
               await engine.begin('调整到' + minutes + '分钟', minutes, false, 'original');
@@ -2137,6 +2144,13 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             if(text){editDraft(drafts,key,text);setEditor({key,text});}
             requestAnimationFrame(()=>composer.current?.focus());
           },
+        }),
+      }),
+      calendarActive && h(PaDialog, {
+        title: '导出本轮日程', onClose: () => setSheet(undefined),
+        children: h(PaPlanCalendar, {
+          run: calendar.run, request, live, drafts: agendaDrafts,
+          onClose: () => setSheet(undefined),
         }),
       }),
       sheet === 'conversations' && h(PaDialog, {

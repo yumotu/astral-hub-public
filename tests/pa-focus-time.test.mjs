@@ -46,6 +46,7 @@ test('Only a complete generated prefix can be removed, preserving the entire han
   assert.equal(focusMemo({ ...row, kind: 'todo', notes: old }), undefined);
   assert.equal(focusRange('23:45', 15), '23:45–次日 00:00 · 15 分钟');
   assert.equal(focusRange('23:55', 15), '23:55–次日 00:10 · 15 分钟');
+  assert.equal(focusRange('23:55', 15, { compact: true }), '23:55–次日 00:10');
   assert.equal(focusRange(null, 15), '未定时 · 15 分钟');
 });
 
