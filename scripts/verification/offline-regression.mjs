@@ -29,6 +29,7 @@ const suites = {
   ],
   pa: [
     'pa-chat',
+    'pa-archive',
     'pa-conversation',
     'pa-conversation-history',
     'pa-agentcore',
@@ -173,6 +174,16 @@ function checkCoverage(job, output) {
   const bad = () => {
     throw new Error('验收组合不完整，请查看 ' + job.name + '/results.json');
   };
+  if (job.name === 'pa-archive') {
+    const screens = new Set(['320x640', '1024x640']);
+    if (!Array.isArray(data)) bad();
+    for (const row of data) {
+      if (!screens.delete(row.width + 'x' + row.height) || row.lookups !== 4 ||
+          row.mutations !== 0 || row.storageIntact !== true || !Array.isArray(row.errors) || row.errors.length) bad();
+    }
+    if (screens.size) bad();
+    return { combinations: data.length };
+  }
   if (job.name === 'pa-chat') {
     const expected = new Set(['320x640/light','390x844/dark','1024x640/light','1360x850/dark']);
     if (!Array.isArray(data)) bad();
@@ -411,7 +422,7 @@ export function run(root, groups, output, { build = false } = {}) {
           throw new Error('页面验收组合不完整，请查看 ' + job.name + '/results.json');
         row.combinations = combos.size;
       }
-      if (job.name === 'pa-chat' || suites.mobile.includes(job.name) || suites.delivery.includes(job.name))
+      if (job.name === 'pa-chat' || job.name === 'pa-archive' || suites.mobile.includes(job.name) || suites.delivery.includes(job.name))
         Object.assign(row, checkCoverage(job, folder));
       if (hashPaths(root, sourceFiles) !== sourceSha256)
         throw new Error('验收期间源码发生变化，请重新构建并验收。');

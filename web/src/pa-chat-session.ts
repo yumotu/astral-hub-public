@@ -1,9 +1,82 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { archiveReceipt, archiveRows } from './pa-archive';
+import type { PaRequest } from './PersonalAgentPage';
+import type { PiTask } from './pi-tasks';
 import type { UnifiedConversation } from './UnifiedConversations';
 import type { OutboxRow } from './message-outbox';
 import { mergePaTurns, type PaRoom, type PaTurn, type personalChats } from './pa-chat';
 
 type Client = ReturnType<typeof personalChats>;
+
+export function useArchivedOutbox(
+  server: string,
+  owner: string,
+  room: string | undefined,
+  request: PaRequest,
+) {
+  const snapshot = useMemo(
+    () =>
+      archiveRows(
+        {
+          getItem: (key) => sessionStorage.getItem(key),
+        },
+        server,
+        owner,
+        room,
+      ),
+    [server, owner, room],
+  );
+  const [entries, setEntries] = useState({ snapshot, rows: snapshot });
+  const active = useRef(new Map<string, AbortController>());
+  useLayoutEffect(() => {
+    const pending = active.current;
+    setEntries({ snapshot, rows: snapshot });
+    return () => {
+      pending.forEach((controller) => controller.abort());
+      pending.clear();
+    };
+  }, [snapshot]);
+  const rows = entries.snapshot === snapshot ? entries.rows : snapshot;
+  async function lookup(row: OutboxRow) {
+    const id = row.payload.id;
+    if (!rows.includes(row) || row.status !== 'unknown' || active.current.has(id)) return;
+    const controller = new AbortController();
+    active.current.set(id, controller);
+    const replace = (value: OutboxRow) => {
+      if (!controller.signal.aborted)
+        setEntries((prev) =>
+          prev.snapshot !== snapshot
+            ? prev
+            : {
+                snapshot,
+                rows: prev.rows.map((entry) => (entry.payload.id === id ? value : entry)),
+              },
+        );
+    };
+    replace({ ...row, error: '正在核对旧消息…' });
+    try {
+      const response = await request<{ task?: PiTask }>(
+        '/pi/tasks/' + id,
+        undefined,
+        'GET',
+        controller.signal,
+      );
+      replace(archiveReceipt(row, response?.task));
+    } catch (error) {
+      replace({
+        ...row,
+        error:
+          (error as { status?: number })?.status === 404
+            ? '暂未查到记录，可稍后再核对。'
+            : '核对失败，请稍后重试。',
+      });
+    } finally {
+      if (active.current.get(id) === controller) active.current.delete(id);
+    }
+  }
+  return { rows, lookup };
+}
+
 export type ChatEntry = UnifiedConversation | ReturnType<typeof personalEntry>;
 export function roomAccess(item: ChatEntry) {
   if (item.active.runtime.backend === 'pa') return '星屿对话';

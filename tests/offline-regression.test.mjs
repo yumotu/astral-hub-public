@@ -51,6 +51,7 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
   assert.equal(plan(['pa']).find((j) => j.name === 'pa-outbox').outputOnly, false);
   assert.equal(plan(['pa']).find((j) => j.name === 'pa-agentcore').outputOnly, false);
   assert.equal(plan(['pa']).find((j) => j.name === 'pa-chat').outputOnly, false);
+  assert.equal(plan(['pa']).find((j) => j.name === 'pa-archive').outputOnly, false);
   assert.equal(plan(['pa']).find((j) => j.name === 'choice-search').outputOnly, false);
   assert.equal(jobs.find((j) => j.name === 'explore-memory-link').outputOnly, false);
   assert.equal(plan(['plans']).find((j) => j.name === 'agenda-calendar-export').outputOnly, false);
@@ -412,19 +413,32 @@ test('native PA coverage requires four distinct screens, exact send counts and o
       width,height,theme,models:4,errors:[],
       posts:['/api/personal-agent/conversations', ...Array(5).fill('/api/personal-agent/messages')],
     }));
-  function runChat(label, report) {
-    install('pa-chat-browser.mjs', `
+  function reportFor(name, label, report) {
+    install(name + '-browser.mjs', `
       import { mkdirSync, writeFileSync } from 'node:fs';
       import { join } from 'node:path';
       mkdirSync(process.argv[3]);
       writeFileSync(join(process.argv[3], 'results.json'), ${JSON.stringify(JSON.stringify(report))});
     `);
-    return run(root, ['pa'], out+'-'+label).jobs.find(job=>job.name==='pa-chat');
+    return run(root, ['pa'], out+'-'+label).jobs.find(job=>job.name===name);
   }
+  const runChat = (label, report) => reportFor('pa-chat', label, report);
   assert.equal(runChat('valid', rows).combinations, 4);
   for (const [label, data] of [
     ['missing',rows.slice(1)], ['duplicate',[...rows,rows[0]]],
     ['legacy',[{ ...rows[0], posts:[...rows[0].posts,'/api/pi/submissions'] },...rows.slice(1)]],
     ['extra-send',[{ ...rows[0], posts:[...rows[0].posts,'/api/personal-agent/messages'] },...rows.slice(1)]],
   ]) assert.match(runChat(label, data).error,/组合不完整/);
+  runChat('chat-reset', rows);
+  const archive = [320, 1024].map(width => ({
+    width, height: 640, lookups: 4, mutations: 0, storageIntact: true, errors: [],
+  }));
+  assert.equal(reportFor('pa-archive', 'archive', archive).combinations, 2);
+  for (const [label, delta] of [
+    ['extra-query', { lookups: 5 }], ['write', { mutations: 1 }],
+    ['lost-draft', { storageIntact: false }], ['wrong-screen', { width: 1024 }],
+  ]) {
+    const result = reportFor('pa-archive', label, [{ ...archive[0], ...delta }, archive[1]]);
+    assert.match(result.error, /组合不完整/, label);
+  }
 });

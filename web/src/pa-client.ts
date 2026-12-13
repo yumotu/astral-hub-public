@@ -32,7 +32,7 @@ import { attachmentMaxBytes, attachmentSizeMessage } from '../../deploy/pi/attac
 import { conversationState, activityState, deliveryState, turnState, verifyDelegation } from './pa-agentcore';
 import { executionStatusLabel } from '../../shared/superagent-presentation.mjs';
 import { api } from './data';
-import { loadSession } from './session';
+import { loadSession, serverIdentity } from './session';
 import { usePaReading } from './pa-reading';
 import { usePaFollow } from './pa-follow';
 import { PaHeader, PaTools, PaQuickSettings, type PaSheet } from './PaHeader';
@@ -61,7 +61,7 @@ import {
 } from './pa-unsent-drafts';
 import { useMessageOutbox } from './message-outbox';
 import { personalChats, type PaTurn } from './pa-chat';
-import { personalEntry, usePaLive, type ChatEntry } from './pa-chat-session';
+import { personalEntry, useArchivedOutbox, usePaLive, type ChatEntry } from './pa-chat-session';
 import { usePaConversationHistory } from './pa-conversation-history';
 import { taskLabel, taskPending, usePiTasks, type PiTask } from './pi-tasks';
 import { PiReplyCaptureAction } from './CaptureInbox';
@@ -669,7 +669,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const projection = useProjection(request, view, kind, available, recallQuery !== null);
   const delegation = useDelegation(scope, request, live, available);
   const { tasks: piTasks } = usePiTasks(settings, available);
-  const archiveBox = useMessageOutbox(settings, owner || 'guest');
   const paBox = useMessageOutbox(settings, owner || 'guest', 'pa');
   const choice = catalogue.find((item) => item.id === selected);
   const legacy = choice?.active.origin === 'server' && choice.active.runtime.backend === 'pi';
@@ -679,7 +678,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const roomId = available && mode === 'conversation' ? currentNative : undefined;
   const records = usePaConversationHistory(roomId,request,scroll,pinned,native?chats:undefined);
   const updates = usePaLive(chats,native ? roomId : undefined,records.tasks,paBox.rows);
-  const {manager:outbox,rows} = legacy ? archiveBox : paBox;
+  const archive = useArchivedOutbox(serverIdentity(settings), owner, legacy ? roomId : undefined, request);
+  const outbox = paBox.manager;
+  const rows = legacy ? archive.rows : paBox.rows;
   const conversation = useMemo(
     () => native ? conversationState(currentNative, [], updates.feed, rows)
       : conversationState(currentNative, records.turns, piTasks, rows),
@@ -765,7 +766,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       : undefined;
   }, [draftKey, draft, editor, mode, saved, expected, executor, runtime, computer, drafts]);
 
-  useEffect(() => settleSubmissions(drafts, [...archiveBox.rows,...paBox.rows]), [drafts, archiveBox.rows,paBox.rows]);
+  useEffect(() => settleSubmissions(drafts, paBox.rows), [drafts, paBox.rows]);
 
   // Recognition can finish after a later keystroke. Append only to its original editor.
   const voice = useVoice(available && view === 'home', (text) => {
@@ -881,8 +882,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   }, [view, projection.home]);
 
   useEffect(() => {
-    if (observed.length) outbox.confirm(observed);
-  }, [observed, outbox]);
+    if (native && observed.length) outbox.confirm(observed);
+  }, [native, observed, outbox]);
 
   useEffect(() => {
     if (!available) return;
@@ -1789,7 +1790,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                   ),
                   row.status === 'unknown' &&
                     actions(
-                      button('核对发送结果', () => void outbox.reconcile(row.payload.id), {className:'pa-verify-delivery'}),
+                      button('核对发送结果', () => void (legacy ? archive.lookup(row) : outbox.reconcile(row.payload.id)), {className:'pa-verify-delivery'}),
                       !legacy && button('原编号重试', () => outbox.retry(row.payload.id)),
                     ),
                   !legacy && row.status === 'rejected' &&
