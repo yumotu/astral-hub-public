@@ -853,6 +853,16 @@ test('computer app functions reuse scoped menus, freeze delete previews and exec
   await f.req('/relay/device/workspace/jobs/' + history.id + '/result', { ...f.state, status: 'done' }, f.device.token);
   const ordinary = f.submit(undefined, 'Read-only ordinary history');
   f.saveLegacyJob(ordinary, 'done');
+  const reusedHistory = await f.req('/superagent/computer/tasks', {
+    id: ordinary.conversationId, deviceId: ordinary.deviceId, projectId: ordinary.projectId,
+    title: 'Attempted conversion of ordinary history', input: 'Synthetic read', access: 'read',
+  }, f.owner.token);
+  assert.equal(reusedHistory.status, 409, JSON.stringify(reusedHistory));
+  const staleBinding = f.submit(ordinary.conversationId, 'An old prepared grant', { deliveryPreference: 'queue' });
+  seedRelayDelegation(f.db, f.owner.user.id, staleBinding);
+  assert.equal((await f.req('/relay/submissions', staleBinding, f.owner.token)).status, 409);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM relay_jobs WHERE conversation_id=?')
+    .get(ordinary.conversationId).n, 1);
   const current = await dph.open(f.req, f.owner.token);
   const requestId = randomUUID();
   await dph.begin(f.req, f.owner.token, current, requestId, 'manage saved histories');
@@ -860,12 +870,27 @@ test('computer app functions reuse scoped menus, freeze delete previews and exec
   const invoke = async (name, input = {}) => (await dph.call(f.req, requestId, {
     action: 'invoke', name, input, callId: 'menu-' + ++n,
   })).body;
-  const blocked = await invoke('computer.conversation_delete', { conversationId: ordinary.conversationId });
-  const denied = await f.req('/app-functions/requests/' + blocked.id + '/confirm', {}, f.owner.token);
-  assert.equal(denied.status, 200);
-  assert.equal(denied.body.state, 'unknown');
-  assert.match(denied.body.error, /DPH/);
+  const blocked = await dph.call(f.req, requestId, {
+    action: 'invoke', name: 'computer.conversation_delete',
+    input: { conversationId: ordinary.conversationId }, callId: 'read-only-delete',
+  });
+  assert.equal(blocked.status, 410, JSON.stringify(blocked));
+  assert.match(blocked.body.error, /DPH/);
+  assert.equal(blocked.body.preview, undefined);
   assert.equal((await f.req('/relay/conversations/' + ordinary.conversationId, undefined, f.owner.token)).status, 200);
+  assert.equal((await f.req('/relay/conversations/' + ordinary.conversationId, undefined, f.owner.token, 'DELETE')).status, blocked.status);
+  assert.equal(f.db.prepare("SELECT count(*) n FROM app_function_calls WHERE owner=? AND name=? AND state='prepared'")
+    .get(f.owner.user.id, 'computer.conversation_delete').n, 0);
+  const active = f.submit(undefined, 'Still busy', { deliveryPreference: 'queue' });
+  await f.admitDelegation(active);
+  const busy = await dph.call(f.req, requestId, {
+    action: 'invoke', name: 'computer.conversation_delete',
+    input: { conversationId: active.conversationId }, callId: 'busy-delete',
+  });
+  assert.equal(busy.status, 409);
+  assert.match(busy.body.error, /排队/);
+  assert.equal(busy.body.preview, undefined);
+  assert.equal((await f.req('/relay/conversations/' + active.conversationId, undefined, f.owner.token, 'DELETE')).status, busy.status);
   const devices = await invoke('computer.devices');
   assert.equal(devices.result.devices[0].id, f.device.deviceId);
   const update = await invoke('computer.conversation_update', {

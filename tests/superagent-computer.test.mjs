@@ -199,6 +199,119 @@ test('remote delegation waits for explicit approval, preserves target and expire
   assert.ok(state.stop.requestedAt);
 });
 
+async function interruptAtQuestion(f, grant = '授权') {
+  await f.req('/relay/device/workspace/announce', f.device.token, {
+    version: 2, projects: f.projects,
+    capabilities: ['conversation_handoff_v1', 'cancellation', 'question_resume'],
+  });
+  const task = (await f.create()).task;
+  assert.equal((await f.approve(task, grant)).status, 200);
+  const { job } = await f.req('/relay/device/workspace/jobs/poll?capacity=2', f.device.token);
+  const question = {
+    id: randomUUID(), source: 'ask_user', questionId: randomUUID(), toolCallId: 'test-ask-user',
+    method: 'input', title: 'Which synthetic file?', message: 'Choose scope',
+    status: 'pending', createdAt: new Date().toISOString(),
+  };
+  const progress = await f.req('/relay/device/workspace/jobs/' + job.id + '/progress', f.device.token, {
+    revision: 1, output: 'Awaiting selection', thinking: '', phase: 'Waiting', tools: [], uiRequests: [question],
+  });
+  assert.equal(progress.status, 'running');
+  assert.equal((await f.get(task.id)).status, 'waiting_user');
+  f.tick(46000);
+  assert.equal((await f.req('/relay/device/workspace/jobs/poll?capacity=2', f.device.token)).job, null);
+  assert.equal((await f.get(task.id)).status, 'unknown');
+  return {
+    task, job, question,
+    path: '/relay/jobs/' + job.id + '/question-resume',
+    answer: { id: question.id, value: 'README.md' },
+  };
+}
+
+test('an interrupted Remote delegation resumes only its approved scope and binds replies across restart', async (t) => {
+  const f = await fixture(t);
+  const { task, job, path, answer } = await interruptAtQuestion(f);
+  await f.restart();
+  assert.equal((await f.get(task.id)).status, 'unknown');
+  assert.equal((await f.req(path, f.other.token, answer)).status, 404);
+  for (const override of [
+    { deviceId: randomUUID() }, { projectId: f.projects[1].id }, { access: 'read' }, { execute: false },
+  ]) {
+    assert.equal((await f.req(path, f.owner.token, { ...answer, ...override })).status, 400);
+  }
+
+  const replies = await Promise.all([
+    f.req(path, f.owner.token, answer),
+    f.req(path, f.owner.token, answer),
+  ]);
+  assert.deepEqual(replies.map((item) => item.status).sort(), [200, 202], JSON.stringify(replies));
+  const { job: continued } = replies.find((item) => item.status === 202);
+  assert.equal(replies[0].job.id, replies[1].job.id);
+  assert.notEqual(continued.id, job.id);
+  for (const key of ['deviceId', 'projectId', 'conversationId', 'access', 'execute'])
+    assert.equal(continued[key], job[key]);
+  assert.equal(continued.resumeQuestion.previousTaskId, job.id);
+  assert.equal(continued.resumeQuestion.answer, answer.value);
+  assert.equal(continued.authorization.grantId, job.authorization.grantId);
+  assert.equal(continued.authorization.active, true);
+  assert.equal(continued.canSchedule, false);
+  assert.equal((await f.get(task.id)).status, 'queued');
+  assert.equal((await f.req(path, f.owner.token, { ...answer, value: 'different' })).status, 409);
+  assert.equal((await f.req('/relay/jobs/' + continued.id, f.other.token)).status, 404);
+  const storage = f.app.store.db;
+  assert.equal(storage.prepare('SELECT count(*) n FROM superagent_computer_grants').get().n, 1);
+  assert.equal(storage.prepare('SELECT job_id FROM superagent_computer_tasks WHERE task_id=?').get(task.id).job_id, job.id);
+  assert.equal(storage.prepare('SELECT count(*) n FROM relay_jobs').get().n, 2);
+
+  await f.restart();
+  assert.equal((await f.req(path, f.owner.token, answer)).job.id, continued.id);
+  const newCode = (await f.req('/relay/pairing', f.owner.token, {})).code;
+  const otherDevice = await f.req('/relay/device/enroll', '', {
+    code: newCode, name: 'Other synthetic Mac', platform: 'darwin', rootLabel: 'unshared fixture', allowWrite: false,
+  });
+  assert.ok(otherDevice.token, JSON.stringify(otherDevice));
+  assert.equal((await f.req('/relay/device/workspace/jobs/poll?capacity=2', otherDevice.token)).job, null);
+  assert.equal((await f.req('/relay/device/heartbeat', otherDevice.token, { jobId: continued.id })).status, 404);
+  const { job: polled } = await f.req('/relay/device/workspace/jobs/poll?capacity=2', f.device.token);
+  assert.equal(polled.id, continued.id);
+  const route = '/relay/device/workspace/jobs/' + continued.id;
+  const catalog = await f.req(route + '/app-functions', f.device.token, { action: 'catalog' });
+  assert.deepEqual(catalog.functions.map((tool) => tool.name).sort(),
+    ['agenda.list', 'agenda_calendar.read', 'briefing.read', 'cycles.list']);
+  assert.equal((await f.req(route + '/app-functions', f.device.token, {
+    action: 'invoke', name: 'contacts.list', input: {}, callId: 'no-expanding-grant',
+  })).status, 404);
+  await f.req(route + '/result', f.device.token, {
+    revision: 1, output: 'Synthetic continuation complete', thinking: '', phase: '', tools: [], status: 'done',
+  });
+  const complete = await f.get(task.id);
+  assert.equal(complete.status, 'succeeded');
+  assert.equal(complete.report, 'Synthetic continuation complete');
+  assert.equal(complete.authorization.active, false);
+  assert.equal((await f.req('/relay/jobs/' + job.id, f.owner.token)).job.status, 'interrupted');
+  assert.equal((await f.req('/relay/device/workspace/jobs/poll?capacity=2', f.device.token)).job, null);
+});
+
+test('expired, revoked and stopped Remote grants cannot start or revive a continuation', async (t) => {
+  const f = await fixture(t);
+  const expiring = await interruptAtQuestion(f, '授权1分钟');
+  f.tick(15000);
+  assert.equal((await f.req(expiring.path, f.owner.token, expiring.answer)).status, 403);
+  const stopped = await interruptAtQuestion(f);
+  const receipt = await f.req(stopped.path, f.owner.token, stopped.answer);
+  assert.equal(receipt.status, 202);
+  await f.req('/superagent/tasks/' + stopped.task.id, f.owner.token,
+    { revision: (await f.get(stopped.task.id)).revision }, 'DELETE');
+  assert.equal((await f.req('/relay/jobs/' + receipt.job.id, f.owner.token)).job.status, 'cancelled');
+  assert.equal((await f.req('/relay/device/workspace/jobs/poll?capacity=2', f.device.token)).job, null);
+  const revoked = await interruptAtQuestion(f, '授权1小时');
+  const queued = await f.req(revoked.path, f.owner.token, revoked.answer);
+  assert.equal(queued.status, 202);
+  assert.equal((await f.approve(await f.get(revoked.task.id), '撤销授权')).status, 200);
+  assert.equal((await f.req('/relay/jobs/' + queued.job.id, f.owner.token)).job.status, 'cancelled');
+  assert.equal((await f.req(revoked.path, f.owner.token, revoked.answer)).status, 403);
+  assert.equal((await f.req('/relay/device/workspace/jobs/poll?capacity=2', f.device.token)).job, null);
+});
+
 test('timed grants are project-scoped, once grants are task-scoped, and revocation stops shared work', async (t) => {
   const f = await fixture(t);
   const first = (await f.create()).task;
