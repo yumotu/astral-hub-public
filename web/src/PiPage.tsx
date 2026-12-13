@@ -612,6 +612,9 @@ function ServerPiPage({
   const [loadingHistory, setLoadingHistory] = useState(
     () => !peekAPI(settings, `/pi/conversations/${conversation}`),
   );
+  const [historyError, setHistoryError] = useState('');
+  const [historyRetry, setHistoryRetry] = useState(0);
+  const lastHistoryRetry = useRef(0);
   const [draftConversations, setDraftConversations] = useState<Conversation[]>(workspace.rows);
   useLayoutEffect(() => { workspace.rows = draftConversations; }, [workspace, draftConversations]);
   const [status, setStatus] = useState<Status | null>(
@@ -756,6 +759,10 @@ function ServerPiPage({
     submittedAt: string;
     supplements: PiTask[];
   }[];
+  const historyUnavailable = !!historyError && !turns.length;
+  function retryHistory() {
+    if (historyError && !loadingHistory) setHistoryRetry((n) => n + 1);
+  }
   const entryStateKey = entries
     .map((entry) => `${entry.turn.id}:${entry.task?.status || 'done'}`)
     .join('|');
@@ -1247,29 +1254,38 @@ function ServerPiPage({
   useEffect(() => {
     if (!session) return;
     let live = true;
-    const cached = peekAPI<{ turns: PiTurn[]; sessionContext?: PiSessionContext | null }>(
-      settings,
-      `/pi/conversations/${conversation}`,
-    );
-    if (cached?.turns) {
-      for (const turn of cached.turns) knownAssistantIdsRef.current?.add(turn.id);
+    const retry = lastHistoryRetry.current !== historyRetry;
+    lastHistoryRetry.current = historyRetry;
+    if (retry) {
+      // Re-read this conversation without resetting a draft or older loaded pages.
+      setLoadingHistory(true);
+    } else {
+      const cached = peekAPI<{ turns: PiTurn[]; sessionContext?: PiSessionContext | null }>(
+        settings,
+        `/pi/conversations/${conversation}`,
+      );
+      if (cached?.turns) {
+        for (const turn of cached.turns) knownAssistantIdsRef.current?.add(turn.id);
+      }
+      historyHydratedRef.current = !!cached;
+      setHistoryError('');
+      setTurns(cached?.turns || []);
+      setLoadingHistory(!cached);
+      setVisible(12);
+      setMore(cached?.turns?.length === 50);
+      setSessionContext(cached?.sessionContext || null);
+      setCompacting(false);
+      setFailedTools([]);
+      setEmptyConversation(false);
     }
-    historyHydratedRef.current = !!cached;
-    setTurns(cached?.turns || []);
-    setLoadingHistory(!cached);
-    setVisible(12);
-    setMore(true);
-    setSessionContext(cached?.sessionContext || null);
-    setCompacting(false);
-    setFailedTools([]);
-    setEmptyConversation(false);
     api<{
       turns: PiTurn[];
       conversation?: Conversation | null;
       sessionContext?: PiSessionContext | null;
-    }>(settings, `/pi/conversations/${conversation}`)
+    }>(settings, `/pi/conversations/${conversation}`, undefined, 'GET', false, { fresh: retry })
       .then((r) => {
         if (live) {
+          setHistoryError('');
           if (seenScopeRef.current === messageScopeKey) {
             for (const turn of r.turns) {
               if (!animatedAssistantIdsRef.current.has(turn.id))
@@ -1314,7 +1330,7 @@ function ServerPiPage({
         }
       })
       .catch((e) => {
-        if (live) setError(e.message);
+        if (live) setHistoryError(e.message || '对话历史暂时无法读取');
       })
       .finally(() => {
         if (live) {
@@ -1325,7 +1341,7 @@ function ServerPiPage({
     return () => {
       live = false;
     };
-  }, [conversation, session, settings]);
+  }, [conversation, session, settings, historyRetry]);
   const settledKey = currentTasks
     .filter((t) => !taskPending(t))
     .map((t) => `${t.id}:${t.status}`)
@@ -1490,6 +1506,7 @@ function ServerPiPage({
       const cached = peekAPI<{ turns: PiTurn[] }>(settings, `/pi/conversations/${id}`);
       setTurns(cached?.turns || []);
       setLoadingHistory(!cached);
+      setHistoryError('');
     }
     setConversation(id);
     unified?.select({ origin: 'server', nativeId: id });
@@ -1702,7 +1719,12 @@ function ServerPiPage({
   async function send(prepared?: PreparedMessage, preparedSaved?: () => void) {
     const sendingInput = prepared?.text ?? input;
     const sendingFiles = prepared ? [] : staged;
-    if ((!sendingInput.trim() && !sendingFiles.length) || uploading || loadingHistory) return;
+    if (
+      (!sendingInput.trim() && !sendingFiles.length) ||
+      uploading ||
+      loadingHistory ||
+      historyUnavailable
+    ) return;
     if (removedProject) {
       setError('项目已移除，历史和草稿仍保留；请先在“更多 → 已移除”恢复项目。');
       return;
@@ -1762,6 +1784,7 @@ function ServerPiPage({
     ready:
       !!status?.available &&
       !loadingHistory &&
+      !historyUnavailable &&
       !computerTarget &&
       driver === 'pi' &&
       !removedProject &&
@@ -2168,6 +2191,9 @@ function ServerPiPage({
         {driver !== 'pi' ? null : unified ? (
           <UnifiedConversationNavigation
             manage={openComputerConnections}
+            onReselect={(active) => {
+              if (active.origin === 'server' && active.nativeId === conversation) retryHistory();
+            }}
             newProject={() => {
               setNavigationOpen(false);
               setProjectPurpose('project');
@@ -2473,12 +2499,30 @@ function ServerPiPage({
                 key={messageScopeKey}
                 entries={entries}
                 loading={loadingHistory}
+                unavailable={historyUnavailable}
                 active={findHit}
                 locate={locateMessage}
               />
             )}
           </div>
           <div className="pi-message-area" data-conversation-swipe>
+            {historyError && (
+              <div className="pi-history-retry" role="alert">
+                <span>
+                  {historyUnavailable ? '历史未取得，重试后可发送。' : '历史未更新，已保留本地记录。'}
+                  {historyError}
+                </span>
+                <button
+                  type="button"
+                  className="text-link"
+                  disabled={loadingHistory}
+                  onClick={retryHistory}
+                >
+                  <RefreshCw size={14} aria-hidden="true" />
+                  {loadingHistory ? '正在重试' : '重试读取历史'}
+                </button>
+              </div>
+            )}
             <div
               data-assistance-source={`server:${conversation}`}
               className="message-scroll pi-messages"
@@ -2515,7 +2559,7 @@ function ServerPiPage({
                 ) : turns.length >= 50 && (
                   <span className="load-history" role="status">已到最早消息</span>
                 )}
-                {!entries.length && !loadingHistory && !busy && !generating && !queued.length && (
+                {!entries.length && !loadingHistory && !historyError && !busy && !generating && !queued.length && (
                   <div className="small-empty pi-welcome">
                     <div className="assistant-orb">
                       <Bot size={34} />
@@ -3047,6 +3091,7 @@ function ServerPiPage({
                 removedProject ||
                 uploading ||
                 loadingHistory ||
+                historyUnavailable ||
                 manualCompacting ||
                 (!input.trim() && !staged.length) ||
                 !status?.available
@@ -3057,8 +3102,10 @@ function ServerPiPage({
                   ? '请先恢复已移除的项目。'
                   : uploading
                     ? '请等待附件上传完成，或取消上传后发送。'
-                    : loadingHistory
-                      ? '正在恢复当前对话历史，请稍候。'
+                    : loadingHistory || historyUnavailable
+                      ? loadingHistory
+                        ? '正在恢复当前对话历史，请稍候。'
+                        : '请先重试读取历史。'
                       : manualCompacting
                         ? '正在压缩上下文，完成后可以发送。'
                         : !status?.available

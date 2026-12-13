@@ -14,11 +14,13 @@ export type PiMessageTarget = PiMessageHit & { query: string };
 export function PiMessageFind({
   entries,
   loading,
+  unavailable,
   active,
   locate,
 }: {
   entries: PiMessageEntry[];
   loading: boolean;
+  unavailable: boolean;
   active: PiMessageHit | null;
   locate: (hit: PiMessageTarget | null) => void;
 }) {
@@ -86,7 +88,7 @@ export function PiMessageFind({
     locate({ ...hits[next], query: needle });
   }
   let status = '输入关键词';
-  if (!entries.length) status = loading ? '正在加载消息' : '暂无消息';
+  if (!entries.length) status = loading ? '正在加载消息' : unavailable ? '历史未取得' : '暂无消息';
   else if (index >= 0)
     status = `${index + 1} / ${hits.length} · ${active?.role === 'user' ? '提问' : '回复'}`;
   else if (hits.length) status = `${hits.length} 条 · 回车定位`;

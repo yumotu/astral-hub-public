@@ -2,6 +2,30 @@
   background: var(--surface-content);
 }
 
+.pi-history-retry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--surface-group);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.pi-history-retry > span {
+  min-width: 0;
+  max-height: 4.8em;
+  overflow-y: auto;
+}
+
+.pi-history-retry button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  min-height: 36px;
+}
+
 :is(.server-chat-panel, .dsh-workspace) .pi-message-content > .load-history {
   padding: 0;
   line-height: 1.6;

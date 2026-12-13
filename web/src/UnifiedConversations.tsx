@@ -1038,11 +1038,13 @@ export function UnifiedConversationNavigation({
   defaultDirectory,
   manage,
   fallbackNew,
+  onReselect,
 }: {
   newProject?: () => void;
   defaultDirectory?: ReactNode;
   manage: () => void;
   fallbackNew?: () => void;
+  onReselect?: (active: Selection) => void;
 }) {
   const model = useUnifiedConversations()!;
   const { displayPanel, setPanel } = useMobilePanels();
@@ -1307,6 +1309,7 @@ export function UnifiedConversationNavigation({
         selected={selected(c)}
         disabled={model.busy}
         choose={() => {
+          if (selected(c)) onReselect?.(c.active);
           model.select(c.active);
           setPanel(null);
         }}

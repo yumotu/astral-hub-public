@@ -96,6 +96,8 @@ async function run(width, height, paging = false) {
   await signInContext(context, { ...app, theme: width === 320 ? 'dark' : 'light' });
   await context.addInitScript(
     ({ user, target }) => {
+      const now = Date.now;
+      Date.now = () => now() + (window.historyClock || 0);
       localStorage.setItem('astral.pi.last::' + user, target);
       localStorage.setItem(
         'astral.assistant.unified:' + JSON.stringify([location.origin, user]),
@@ -119,6 +121,8 @@ async function run(width, height, paging = false) {
   let check = false,
     switched = false;
   let held;
+  let historyReads = 0;
+  const lateHistory = Promise.withResolvers();
   const release = Promise.withResolvers(),
     delta = Promise.withResolvers();
   const second = { ...app.owner.user, id: randomUUID(), username: 'second', role: 'user' };
@@ -202,8 +206,18 @@ async function run(width, height, paging = false) {
       });
       return route.fulfill({ json: { turns: earlier } }).catch(() => {});
     }
-    if (item === conversations[2])
-      return route.fulfill({ status: 503, json: { error: '合成历史读取失败' } });
+    if (item === conversations[2]) {
+      const read = ++historyReads;
+      if (read === 1 || read === 3)
+        return route.fulfill({ status: 503, json: { error: '合成历史读取失败' } });
+      if (read === 4) await lateHistory.promise;
+      const row = {
+        ...turns[0],
+        id: 'restored',
+        output: read === 4 ? '迟到的历史' : '成功恢复的原有消息',
+      };
+      return route.fulfill({ json: { conversation: item, turns: [row] } }).catch(() => {});
+    }
     if (item)
       return route.fulfill({
         json: {
@@ -547,8 +561,48 @@ async function run(width, height, paging = false) {
     await switchTo(conversations[2]);
     await page.getByText('合成历史读取失败', { exact: false }).first().waitFor();
     await screenshot('error');
+    assert.equal(await panel.locator('.pi-welcome').count(), 0, 'failed history is not empty');
+    assert.equal(await status.innerText(), '历史未取得');
     await button(page, '关闭消息查找').click();
     assert.ok(await focused(trigger));
+    await composer.fill('恢复期间也要保留这份草稿');
+    const send = button(panel, '发送给 Pi');
+    assert.ok(await send.isDisabled());
+    await composer.press('Enter');
+    const retry = button(panel, '重试读取历史');
+    await retry.click();
+    await panel.getByText('成功恢复的原有消息', { exact: true }).waitFor();
+    assert.equal(await composer.inputValue(), '恢复期间也要保留这份草稿');
+    assert.equal(await retry.count(), 0);
+    assert.equal(historyReads, 2);
+    assert.ok(await send.isEnabled());
+    await screenshot('history-restored');
+    await switchTo(conversations[2]);
+    assert.equal(historyReads, 2, 'reselecting a healthy conversation must not re-read it');
+    await switchTo(conversations[1]);
+    await page.evaluate(() => {
+      window.historyClock = 65000;
+    });
+    await switchTo(conversations[2]);
+    await retry.waitFor();
+    assert.equal(historyReads, 3);
+    await panel.getByText('成功恢复的原有消息', { exact: true }).waitFor();
+    assert.equal(await composer.inputValue(), '恢复期间也要保留这份草稿');
+    await screenshot('history-cached');
+    const historyURL = app.server + '/api/pi/conversations/' + conversations[2].id;
+    await button(page, '关闭消息查找').click();
+    const started = page.waitForRequest(historyURL);
+    const returned = page.waitForResponse(historyURL);
+    await switchTo(conversations[2]);
+    await started;
+    await switchTo(conversations[1]);
+    lateHistory.resolve();
+    await returned;
+    await status.filter({ hasText: '暂无消息' }).waitFor();
+    assert.equal(historyReads, 4);
+    assert.equal(await panel.getByText('迟到的历史').count(), 0);
+    assert.equal(await composer.inputValue(), '');
+    await button(page, '关闭消息查找').click();
     if (width === 390 || width === 1360) {
       await switchTo(conversations[0]);
       assert.equal(await composer.inputValue(), '未发送草稿');
@@ -591,6 +645,7 @@ async function run(width, height, paging = false) {
       saved: turns.length,
       stream: true,
       switched,
+      historyReads,
       metrics,
     });
     console.log(width, 'ok');
@@ -599,6 +654,7 @@ async function run(width, height, paging = false) {
     console.error({ errors, requests, actions, history, external });
     throw error;
   } finally {
+    lateHistory.resolve();
     held?.reply.resolve(null);
     release.resolve();
     delta.resolve();
