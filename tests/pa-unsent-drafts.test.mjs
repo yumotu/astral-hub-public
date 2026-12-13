@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  bindConversation, expectAttachments,
+  bindConversation, expectAttachments, paDelivery,
   clearSnapshot, confirmDelegation, conversationKey, delegateKey, editDraft, moveDraft, settleSubmissions,
 } from '../web/src/pa-unsent-drafts.ts';
 
@@ -9,6 +9,24 @@ const workspace = () => ({ entries: new Map() });
 const chat = conversationKey('A');
 const next = conversationKey('B');
 const pi = delegateKey('Pi', '');
+
+test('PA shows which messages are blocked and only accepts receipts for the selected conversation', () => {
+  const rows = ['a','b','c','d'].map((id,i) => ({
+    payload: {id,conversationId: id === 'd' ? 'another' : 'current'},
+    status: ['unknown','queued','queued','unknown'][i],
+  }));
+  const [a,b,c] = rows;
+  const waiting = paDelivery(rows,'current',[],[{id:'a',conversationId:'another'}]);
+  assert.deepEqual(waiting.pending, [a,b,c]);
+  assert.deepEqual([...waiting.blocked], ['b','c']);
+  assert.deepEqual(waiting.observed, []);
+  const restored = paDelivery(rows,'current',[{id:'a'},{id:'d'}],[{id:'a',conversationId:'current'}]);
+  assert.deepEqual(restored.observed, ['a']);
+  assert.deepEqual(restored.pending, [b,c]);
+  assert.equal(restored.blocked.size, 0);
+  assert.deepEqual(paDelivery(rows,undefined,[{id:'a'}],[]).observed, []);
+  assert.deepEqual(paDelivery(rows,'current',[],[{id:'a',conversationId:'current'}]).observed, ['a']);
+});
 
 test('file-only drafts and unconfirmed creates stay in one workspace and move to the confirmed conversation', () => {
   const store = workspace();

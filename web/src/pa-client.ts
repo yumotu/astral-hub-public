@@ -54,6 +54,7 @@ import {
   editDraft,
   expectAttachments,
   moveDraft,
+  paDelivery,
   settleSubmissions,
   type PaDrafts,
 } from './pa-unsent-drafts';
@@ -653,8 +654,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const records = usePaConversationHistory(
     available && mode === 'conversation' ? currentNative : undefined, request, scroll, pinned,
   );
-  const sendingRows = rows.filter(
-    ({ payload }) => currentNative && payload.conversationId === currentNative,
+  const { observed, pending: sendingRows, blocked } = useMemo(
+    () => paDelivery(rows, currentNative, records.turns, piTasks),
+    [rows, currentNative, records.turns, piTasks],
   );
   const taskSnapshots = new Map(
     piTasks
@@ -701,7 +703,10 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const [, refreshDraftStatus] = useReducer((value: number) => value + 1, 0);
   const expected = drafts.attachmentCounts?.get(draftKey) ?? 0;
   const missing = Math.max(0, expected - files.length);
-  const delivery = saved?.submission && rows.find((row) => row.payload.id === saved.submission);
+  // The workspace outbox is available before the conversation catalogue.
+  // Restore a rejected draft immediately, but never restore a confirmed turn.
+  const delivery = saved?.submission && !observed.includes(saved.submission) &&
+    rows.find((row) => row.payload.id === saved.submission);
   const retryOnly = delivery && (delivery.status === 'rejected' || delivery.status === 'unknown');
   const restored = saved?.submission && !retryOnly ? '' : saved?.text ?? '';
   const draft = editor?.key === draftKey ? editor.text : restored;
@@ -845,12 +850,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   }, [view, projection.home]);
 
   useEffect(() => {
-    const ids = new Set(piTasks.map((task) => task.id));
-    const observed = sendingRows
-      .filter((row) => ids.has(row.payload.id))
-      .map((row) => row.payload.id);
     if (observed.length) outbox.confirm(observed);
-  }, [rows, piTasks, currentNative]);
+  }, [observed, outbox]);
 
   useEffect(() => {
     if (!available) return;
@@ -1688,10 +1689,18 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                   h(
                     'small',
                     { role: 'status' },
-                    row.status === 'unknown' ? '发送结果待核对' : row.error || '等待回执',
+                    row.status === 'unknown'
+                      ? '发送结果待核对'
+                      : blocked.has(row.payload.id)
+                        ? '等待前一条消息核对送达'
+                        : row.error || '等待回执',
                   ),
+                  row.status === 'unknown' && row.error && h('small', null, row.error),
                   row.status === 'unknown' &&
-                    actions(button('核对发送结果', () => void outbox.reconcile(row.payload.id))),
+                    actions(
+                      button('核对发送结果', () => void outbox.reconcile(row.payload.id)),
+                      button('原编号重试', () => outbox.retry(row.payload.id)),
+                    ),
                   row.status === 'rejected' &&
                     actions(button('重试发送', () => void outbox.retry(row.payload.id))),
                 ),
