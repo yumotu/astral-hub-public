@@ -685,3 +685,61 @@
     margin-top: 32px;
   }
 }
+
+/* The browser owns option navigation and dismissal. Touch and forced colors
+   keep the platform picker. The AI mode control is the desktop pilot. */
+.page-settings .st-select select.standard-input {
+  min-height: 44px;
+  border-color: var(--choice-edge);
+  border-radius: var(--radius-control);
+  background: var(--surface-group);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.page-settings .st-select:focus-within::after { border-color: var(--focus-ring); }
+.page-settings .st-select select.standard-input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+@media (max-width:768px),(pointer:coarse) {
+  .page-settings .st-select select.standard-input { font-size:16px; }
+}
+@media (forced-colors:active) {
+  .page-settings .st-select::after { display:none; }
+  .page-settings .st-select select.standard-input { appearance:auto; padding-right:8px; }
+}
+@supports (appearance:base-select) and selector(::picker(select)) {
+  @media (min-width:769px) and (pointer:fine) and (forced-colors:none) {
+    #ai-mode, #ai-mode::picker(select) { appearance: base-select; }
+    #ai-mode { display:flex; align-items:center; }
+    #ai-mode::picker-icon { display:none; }
+    #ai-mode:open { border-color:var(--focus-ring); }
+    #ai-mode::picker(select) {
+      color:var(--text);
+      background:var(--surface-content);
+      border:1px solid var(--border-strong);
+      padding:6px;
+      border-radius:var(--radius-control);
+      box-shadow:var(--shadow-lg);
+      margin-block:5px;
+      max-height:min(260px,48dvh);
+      overflow:auto;
+      overscroll-behavior:contain;
+    }
+    #ai-mode option {
+      border-radius:var(--radius-sm);
+      padding:10px;
+      min-height:44px;
+      line-height:1.55;
+      white-space:normal;
+    }
+    #ai-mode option:checked {
+      background:var(--surface-state);
+      color:color-mix(in srgb,var(--text) 40%,var(--accent));
+    }
+    #ai-mode option:hover, #ai-mode option:focus-visible {
+      outline:2px solid var(--focus-ring);
+      outline-offset:-2px;
+    }
+  }
+}

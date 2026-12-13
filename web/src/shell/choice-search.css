@@ -70,7 +70,7 @@ dialog.choice-search[data-side='sheet'] {
   margin: 6px 4px;
   border-radius: var(--radius-control);
   background: var(--surface-group);
-  color: var(--muted);
+  color: var(--choice-label);
   font-size: var(--text-sm);
 }
 .choice-query:focus-within {
@@ -116,26 +116,26 @@ dialog.choice-search[data-side='sheet'] {
   display: block;
   margin-top: 2px;
   font-weight: 400;
-  color: var(--muted);
+  color: var(--choice-label);
   font-size: var(--text-sm);
 }
 .choice-list > button:disabled small {
-  color: var(--warning);
+  color: color-mix(in srgb, var(--text) 48%, var(--warning));
 }
 .choice-list > button svg {
   flex: none;
 }
 .choice-list > button:disabled {
   background: var(--surface-group);
-  color: var(--muted);
+  color: var(--choice-label);
   opacity: 1;
 }
 .choice-list > p {
   margin: 10px;
-  color: var(--muted);
+  color: var(--choice-label);
 }
 .choice-list > button[aria-pressed='true'] {
-  color: var(--accent);
+  color: color-mix(in srgb, var(--text) 40%, var(--accent));
   background: var(--surface-state);
 }
 .choice-search[data-side='sheet'] .choice-list > button {
@@ -168,5 +168,15 @@ dialog.choice-search[data-side='sheet'] {
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+@media (max-height: 410px) {
+  .choice-search[data-side='sheet'] .choice-list > button {
+    padding-block: 6px;
+    min-height: 44px;
+  }
+  .choice-search[data-side='sheet'] .choice-query {
+    margin-block: 1px 3px;
   }
 }

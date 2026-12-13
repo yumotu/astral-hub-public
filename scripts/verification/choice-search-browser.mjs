@@ -84,6 +84,34 @@ async function run(width, height, theme, reduce) {
     await locator.waitFor();
     const geometry = await locator.evaluate(async (el) => {
       await Promise.allSettled(el.getAnimations().map((a) => a.finished));
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const lum = (css) => {
+        ctx.fillStyle = css;
+        ctx.fillRect(0, 0, 1, 1);
+        return [...ctx.getImageData(0, 0, 1, 1).data]
+          .slice(0, 3)
+          .map((v) => v / 255)
+          .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+          .reduce((total, v, i) => total + v * [0.2126, 0.7152, 0.0722][i], 0);
+      };
+      function ratio(label) {
+        let parent = label;
+        while (
+          parent.parentElement &&
+          getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)'
+        )
+          parent = parent.parentElement;
+        const a = lum(getComputedStyle(label).color),
+          b = lum(getComputedStyle(parent).backgroundColor);
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      }
+      const ratios = [
+        ...el.querySelectorAll(
+          '.choice-field>small,.pa-pref-links button,.choice-list small,.choice-list button,.choice-query [role="status"]',
+        ),
+      ].map(ratio);
       const r = el.getBoundingClientRect();
       const trigger = document.querySelector('.pa-mode').getBoundingClientRect();
       return {
@@ -99,6 +127,7 @@ async function run(width, height, theme, reduce) {
         ),
         width: innerWidth,
         height: innerHeight,
+        contrast: Math.min(21, ...ratios),
         wrapped: [...el.querySelectorAll('.choice-field > label')]
           .filter((label) => {
             const range = document.createRange();
@@ -125,6 +154,7 @@ async function run(width, height, theme, reduce) {
     );
     assert.deepEqual(geometry.hits, []);
     assert.deepEqual(geometry.wrapped, []);
+    assert.ok(geometry.contrast >= 4.5, label + ' contrast ' + geometry.contrast);
     await page.screenshot({ path: join(output, tag + '-' + label + '.png') });
     return geometry;
   }
@@ -199,6 +229,10 @@ async function run(width, height, theme, reduce) {
           innerHeight + 1,
       );
       await check('keyboard', finder);
+      assert.ok(
+        await items.last().evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight),
+        'the second duplicate identifier should be visible above the keyboard',
+      );
       await page.setViewportSize({ width, height });
       await page.waitForFunction(
         () =>
@@ -213,7 +247,12 @@ async function run(width, height, theme, reduce) {
     await finder.waitFor({ state: 'detached' });
     await focused(lookup);
     assert.equal(await select('持续对话').inputValue(), rooms[1].id);
-    await check('selected', panel);
+    const selected = await check('selected', panel);
+    assert.ok(
+      selected.y >=
+        (await root.locator('.pa-header').evaluate((el) => el.getBoundingClientRect().bottom)),
+      'The long choice must leave the PA header visible',
+    );
     await lookup.click();
     await focused(search);
     await back();

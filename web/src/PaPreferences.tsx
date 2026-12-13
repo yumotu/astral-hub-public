@@ -88,13 +88,25 @@ export default function PaPreferences({
     const place = () => {
       const rect = parent.getBoundingClientRect();
       const x = button.getBoundingClientRect().left - rect.left;
-      const top = rect.top - (view?.offsetTop ?? 0);
+      // Cover optional suggestions without moving the transcript or hiding
+      // delivery warnings. Leave the header exposed when there is room.
+      const form = button.closest('form');
+      const edge =
+        parent.querySelector('.pa-ideas[aria-label="快捷句"]') && form
+          ? form.getBoundingClientRect().top
+          : rect.top;
+      const header =
+        parent.closest('.pa-page')?.querySelector('.pa-header')?.getBoundingClientRect().bottom ??
+        0;
+      const top = edge - Math.max(view?.offsetTop ?? 0, edge - header > 192 ? header : 0);
+      popup.style.bottom = rect.bottom - edge + 8 + 'px';
       popup.style.left = Math.max(10, Math.min(x, rect.width - popup.offsetWidth - 10)) + 'px';
       popup.style.maxHeight = Math.max(80, Math.min(420, top - 18)) + 'px';
     };
     place();
     const observer = new ResizeObserver(place);
     observer.observe(parent);
+    if (button.form) observer.observe(button.form);
     observer.observe(button);
     window.addEventListener('resize', place);
     view?.addEventListener('resize', place);

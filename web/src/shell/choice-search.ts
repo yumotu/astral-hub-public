@@ -30,14 +30,14 @@ export function pickerBounds(view: Viewport, anchor: Anchor, touch: boolean) {
       : below < 300 && above > below
         ? 'above'
         : 'below';
-  const width = sheet ? view.width : Math.min(view.width - 24, 380);
+  const width = sheet ? Math.min(560, view.width) : 380;
   const left = sheet
-    ? view.left
+    ? view.left + (view.width - width) / 2
     : Math.max(view.left + 12, Math.min(anchor.right - width, view.left + view.width - width - 12));
   const height = Math.min(
     view.height - 12,
     sheet
-      ? Math.max(228, view.height * 0.78)
+      ? Math.min(560, Math.max(320, view.height * 0.78))
       : Math.min(440, side === 'above' ? above : side === 'below' ? below : view.height - 24),
   );
   const top =

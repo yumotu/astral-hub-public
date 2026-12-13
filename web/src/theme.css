@@ -10,6 +10,8 @@
   --surface-group: #edf2f9;
   --surface-state: #e4ebf8;
   --focus-ring: #4d63e8;
+  --choice-label: color-mix(in srgb, var(--text) 32%, var(--muted));
+  --choice-edge: color-mix(in srgb, var(--text) 23%, var(--muted));
   --glow-blue: #5d85ed;
   --glow-violet: #9979eb;
   --glow-cyan: #37a9bd;

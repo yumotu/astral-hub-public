@@ -16,7 +16,7 @@
   color: var(--text);
 }
 .choice-field > small {
-  color: var(--muted);
+  color: var(--choice-label);
   font-size: var(--text-sm);
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -30,7 +30,7 @@
   display: block;
   appearance: none;
   background: var(--surface-group);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--choice-edge);
   color: var(--text);
   font: inherit;
   font-size: var(--text-md);

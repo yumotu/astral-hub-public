@@ -11,6 +11,7 @@
 // 退出码：0 正常；1 存在不符合检查项、页面脚本异常或外部请求；2 启动失败。
 // 不读取 .env、不访问外网，应用与静态服务只监听 127.0.0.1；凭据全部为随机合成值，结束时清理临时数据目录。
 import { mkdir, writeFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -209,6 +210,34 @@ try {
       await openConnectionSettings();
       await page.waitForTimeout(1800);
       record.retarget = await evaluate(`({ active: ${ACTIVE}, offset: ${offset('connection')} })`);
+
+      // Exercise the real option picker without saving the changed draft or
+      // making any model requests. The isolated profile starts on the server.
+      const callMode = page.locator('#ai-mode');
+      await callMode.evaluate(el => el.scrollIntoView({ block:'center', behavior:'instant' }));
+      const supports = await page.evaluate(() =>
+        CSS.supports('appearance:base-select') && CSS.supports('selector(::picker(select))') &&
+        matchMedia('(min-width:769px) and (pointer:fine) and (forced-colors:none)').matches);
+      const appearance = () => callMode.evaluate(el => getComputedStyle(el).appearance);
+      record.picker = await appearance();
+      assert.equal(record.picker === 'base-select', supports);
+      if (supports) {
+        const initial = await callMode.inputValue();
+        await callMode.click();
+        assert.ok(await callMode.evaluate(el => el.matches(':open')));
+        await page.screenshot({path:resolve(outputDir,'picker-'+name+'.png')});
+        await page.keyboard.press('Escape');
+        assert.equal(await callMode.inputValue(),initial);
+        assert.ok(await callMode.evaluate(el => !el.matches(':open') && document.activeElement===el));
+        await callMode.click();
+        await page.keyboard.press(initial === 'server' ? 'ArrowDown' : 'ArrowUp');
+        await page.keyboard.press('Enter');
+        assert.equal(await callMode.inputValue(),initial === 'server' ? 'local' : 'server');
+        await callMode.selectOption(initial);
+      }
+      await page.emulateMedia({forcedColors:'active'});
+      assert.equal(await appearance(),'auto');
+      await page.emulateMedia({forcedColors:'none'});
 
       // 7. 整页截图。固定定位的底部导航和桌宠只属于第一屏，整页图里隐藏。
       await evaluate('window.scrollTo(0, 0)');

@@ -39,7 +39,8 @@ test('Mobile and touch pickers meet the visible edge above the software keyboard
         width > 768,
       );
       assert.equal(bounds.side, 'sheet');
-      assert.equal(bounds.width, width);
+      assert.equal(bounds.width, Math.min(width, 560));
+      assert.equal(bounds.left * 2 + bounds.width, width);
       assert.equal(bounds.top + bounds.height, 56 + height);
       assert.ok(bounds.top >= 56 && bounds.height > 0);
     }

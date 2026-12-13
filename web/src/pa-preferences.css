@@ -1,3 +1,6 @@
+.pa-dock:has(.pa-pref-panel) > .pa-ideas[aria-label='快捷句'] {
+  visibility: hidden;
+}
 .pa-conversation .pa-pref-panel {
   width: min(368px, calc(100% - 20px));
   right: auto;
@@ -35,7 +38,7 @@
   padding: 6px 8px;
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
-  color: var(--muted);
+  color: var(--choice-label);
 }
 .pa-pref-links > button:hover {
   color: var(--text);
