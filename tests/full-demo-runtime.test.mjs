@@ -4,6 +4,30 @@ import { createDemoPlanning } from '../web/src/full-demo-planning.mjs';
 import test from 'node:test';
 import { createFullDemoRouter, DEMO_USER } from '../web/src/full-demo-runtime.ts';
 import { destinationFromNotification, destinationFromNotificationRef } from '../shared/app-entry.mjs';
+import { checkFocusMove, moveDigest, moveIdentity } from '../shared/pa-focus-overlap.mjs';
+import { focusNotes } from '../shared/pa-focus-time.mjs';
+
+test('模拟日程也只接受与改期时段和最新安排匹配的确认', async () => {
+  const ask = session();
+  const path = '/superagent/agenda';
+  const add = async (title, time) => (await ask(path, 'POST', {
+    id: crypto.randomUUID(), date: '2099-12-09', time, title, kind: 'event', notes: focusNotes(15),
+  })).data.item;
+  const original = await add('合成专注', '16:00');
+  const target = { ...original, time: '16:55' };
+  const patch = async (rows) => ask(path + '/' + original.id, 'PATCH', {
+    revision: 1, time: target.time,
+    focusOverlaps: await moveDigest(moveIdentity(target, checkFocusMove(rows, target).proof)),
+  });
+  const meeting = await add('临时会议', '17:00');
+  const stale = await patch([]);
+  assert.equal(stale.status, 409);
+  assert.equal(stale.data.code, 'AGENDA_FOCUS_CHANGED');
+  const accepted = await patch([meeting]);
+  assert.equal(accepted.data.item.time, '16:55');
+  assert.equal(accepted.data.item.revision, 2);
+  assert.equal((await patch([meeting])).status, 409);
+});
 
 test('demo schedules only unconfirmed positions and closes competing carry previews', async () => {
   const agenda = new Map();

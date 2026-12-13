@@ -89,6 +89,11 @@ export function effort(title, fallback) {
   if (value <= 0) return { cost: fallback, estimated: true };
   return { cost: Math.ceil(value), estimated: false };
 }
+export function eventEffort(entry) {
+  const duration = focusMinutes(entry);
+  return duration ? { cost: duration, estimated: false } : effort(entry.title, 60);
+}
+
 export function calendarData(entries, date) {
   const blocks = [],
     tasks = [],
@@ -102,8 +107,7 @@ export function calendarData(entries, date) {
         continue;
       }
       const start = minutes(entry.time) + (Date.parse(entry.date) - Date.parse(date)) / 60000;
-      const duration = focusMinutes(entry);
-      const { cost, estimated } = duration ? { cost: duration, estimated: false } : effort(title, 60);
+      const { cost, estimated } = eventEffort(entry);
       if (start + cost > 0)
         blocks.push({
           id,
@@ -131,7 +135,7 @@ export function calendarData(entries, date) {
   return { blocks: blocks.sort((a, b) => a.start - b.start), tasks, allDay };
 }
 
-function firstFit(from, end, length, blocks) {
+export function firstFit(from, end, length, blocks) {
   let start = from;
   for (const block of blocks) {
     if (start + length <= block.start) break;

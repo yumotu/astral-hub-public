@@ -1,6 +1,7 @@
 import dataset from '../../demo/superagent/dataset.json' with { type: 'json' };
 import { parseComputerAuthorization } from '../../shared/computer-authorization.mjs';
 import { agendaCapacity, maxActiveItems } from '../../shared/agenda-capacity.mjs';
+import { focusChanged, checkFocusMove, focusScheduleChanged, moveDigest, moveIdentity } from '../../shared/pa-focus-overlap.mjs';
 import { personalBriefingRunSchema, personalBriefingScheduleSchema } from '../../shared/briefing-input.mjs';
 import { briefingOccurrence } from '../../shared/briefing-timing.mjs';
 import type { FocusRadarSnapshot } from './FocusRadarPage';
@@ -309,6 +310,18 @@ export function createDemoPersonal(modules: Route) {
       if (!title || ((item.kind === 'event' || time) && !date)) return fail(400, '请填写有效的事项。');
       const updated = { ...item, title, date, time, notes: typeof body.notes === 'string' ? body.notes : item.notes,
         done: typeof body.done === 'boolean' ? body.done : item.done, revision: item.revision + 1, updatedAt: now() };
+      if (body.focusOverlaps !== undefined) {
+        if (!focusScheduleChanged(item, updated)) return fail(400, '当前修改不适用专注改期。');
+        const target = { ...updated, revision: item.revision };
+        const snapshot = () => moveIdentity(target, checkFocusMove(agendaItems.values(), target).proof);
+        const before = snapshot();
+        return moveDigest(before).then(digest => {
+          if (agendaItems.get(item.id) !== item) return fail(409, '此事项版本已经变化。');
+          if (digest !== body.focusOverlaps || snapshot() !== before) return json(focusChanged, 409);
+          agendaItems.set(item.id, updated);
+          return json({ item: updated });
+        });
+      }
       agendaItems.set(item.id, updated);
       return json({ item: updated });
     }

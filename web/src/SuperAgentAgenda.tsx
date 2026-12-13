@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Download, ListTodo, Plus, Search } from 'lucide-react';
 import { displayNotes, focusMemo, focusMinutes, focusRange } from '../../shared/pa-focus-time.mjs';
 import { agendaCalendarText, savedCalendarEvent } from './agenda-calendar-export';
 import { AgendaFind } from './AgendaFind';
+import { AgendaFocusMove, useFocusMove } from './AgendaFocusMove';
+import { focusChanged } from '../../shared/pa-focus-overlap.mjs';
 import { api } from './data';
 import {
   agendaFields, agendaRowEdit, forgetAgenda, itemDraft, matchesDraft, mergeAgendaDraft, rememberAgenda, resumeAgenda,
@@ -49,7 +51,8 @@ function monthBounds(month: string) {
   const days = end.getUTCDate();
   return { first: month + '-01', last: month + '-' + days, offset: (first.getUTCDay() + 6) % 7, days, year, number };
 }
-function AgendaNotes({ draft, change, disabled }: {
+function AgendaNotes({ draft, change, disabled, children }: {
+  children?: ReactNode;
   draft: AgendaDraft; change: (next: AgendaDraft) => void; disabled: boolean;
 }) {
   const previous = useRef(draft.time || draft.original?.time);
@@ -75,6 +78,7 @@ function AgendaNotes({ draft, change, disabled }: {
           change({ ...draft, time: draft.time ? '' : previous.current || '' });
         }}>{draft.time ? '撤去定时' : '恢复定时'}</button>}
     </div>}
+    {children}
     <label>备注<textarea rows={2} maxLength={limit} value={memo?.body ?? draft.notes} disabled={disabled}
       onChange={event => change({ ...draft, notes: memo ? memo.withBody(event.target.value) : event.target.value })} /></label>
     {source?.oldEnd && memo && <div className="sa-focus-legacy">
@@ -184,6 +188,9 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     if (draft) rememberAgenda(store, { draft, day, view, pending: !!review || busy });
   }, [store, draft, day, view, review, busy]);
   const signedIn = demo || !!settings.sessionToken;
+  const move = useFocusMove(settings, active && signedIn && !review ? draft : null, demo ? items : undefined);
+  const timeInput = useRef<HTMLInputElement>(null);
+  const [staleMove, setStaleMove] = useState<AgendaDraft | null>(null);
   // Mirroring into the phone calendar exists only in the signed-in Android app.
   const phoneCalendar = useAgendaCalendar();
   const calendar = demo || !settings.sessionToken || !phoneCalendar ? null : phoneCalendar;
@@ -247,6 +254,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     else setDay(first);
   }
   function openDraft(value: AgendaDraft | null) {
+    setStaleMove(null);
     forgetAgenda(store, draft);
     setFull(false);
     setReview(undefined);
@@ -346,7 +354,11 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
     } catch (cause) {
       const status = (cause as { status?: number } | null)?.status;
       const message = cause instanceof Error ? cause.message : '操作未完成，请重试。';
-      if (draft && !draft.revision && isAgendaCapacityError(cause)) {
+      if (move.target && status === 409 && (cause as {code?:string}).code === focusChanged.code) {
+        setStaleMove(draft);
+        move.recheck();
+        timeInput.current?.scrollIntoView({block:'center'});
+      } else if (draft && !draft.revision && isAgendaCapacityError(cause)) {
         setFull(true);
         setReview(undefined);
         setDiscarding(false);
@@ -364,7 +376,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
   }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft || (review && (!uncertain || review.latest))) return;
+    if (!draft || !move.ready || (review && (!uncertain || review.latest))) return;
     const { id, kind, revision } = draft;
     const fields = agendaFields(draft);
     if (!fields.title) { setError('请输入名称。'); return; }
@@ -377,7 +389,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
       }
       const path = '/superagent/agenda';
       if (revision)
-        return (await api<{ item: AgendaItem }>(settings, path + '/' + id, { ...fields, revision }, 'PATCH')).item;
+        return (await api<{ item: AgendaItem }>(settings, path + '/' + id, { ...fields, revision, ...move.fields }, 'PATCH')).item;
       const body = { ...fields, kind, id };
       try {
         return (await api<{ item: AgendaItem }>(settings, path, body, 'POST')).item;
@@ -564,9 +576,17 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
             const date = event.target.value;
             setDraft({ ...draft, date, time: date ? draft.time : '' });
           }} /></label>
-          <label>时间<input type="time" value={draft.time} disabled={busy || uncertain || !draft.date} onChange={event => setDraft({ ...draft, time: event.target.value })} /></label>
+          <label>时间<input ref={timeInput} type="time" value={draft.time} disabled={busy || uncertain || !draft.date} onChange={event => setDraft({ ...draft, time: event.target.value })} /></label>
         </div>
-        <AgendaNotes key={draft.id + ':' + draft.revision} draft={draft} change={setDraft} disabled={busy || uncertain} />
+        <AgendaNotes key={draft.id + ':' + draft.revision} draft={draft} change={setDraft} disabled={busy || uncertain}>
+          {move.target && <>
+            {staleMove === draft && <p role="alert" className="sa-move-note">{focusChanged.error}草稿已保留。</p>}
+            <AgendaFocusMove move={move} disabled={disabled} fill={time => {
+              setDraft({ ...draft, time });
+              timeInput.current?.focus();
+            }} />
+          </>}
+        </AgendaNotes>
         {full && <div className="sa-agenda-review">
           <p role="status">{agendaCapacity.error}暂存草稿后，可先归档一条再继续。</p>
           <button type="button" className="sa-personal-action" disabled={disabled} onClick={parkNewItem}>暂存并整理</button>
@@ -591,7 +611,7 @@ export function SuperAgentAgenda({ settings, active, demo = false, onDemoItems, 
         </div>}
         <div className="sa-planning-actions">
           {(!review || (uncertain && !review.latest)) &&
-            <button type="submit" className="sa-personal-action primary" disabled={disabled}>{uncertain ? '重试原请求' : '保存'}</button>}
+            <button type="submit" className="sa-personal-action primary" disabled={disabled || !move.ready}>{uncertain ? '重试原请求' : '保存'}</button>}
           <button type="button" className="sa-personal-action" disabled={busy || writing} onClick={() => {
             if (uncertain && !discarding) setDiscarding(true);
             else openDraft(null);

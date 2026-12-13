@@ -271,6 +271,118 @@ async function check(width, height, theme, timezoneId) {
       ['PATCH', '/api/superagent/agenda/' + focusId],
     ]);
     await shot('focus-export');
+    // A different year from the open month, and two same-named events with
+    // different durations. The controlled failure is a GET, never a write.
+    const day = '2098-12-31';
+    const first = await add('路线核对', '17:20', 'event', day);
+    const second = (
+      await api('POST', '', {
+        id: randomUUID(),
+        date: day,
+        kind: 'event',
+        title: '路线核对',
+        time: '17:50',
+        notes: '星屿专注时段 · 15 分钟',
+      })
+    ).item;
+    await add('夜间值班', '00:00', 'event', '2099-01-01');
+    await add('无固定时间', null, 'event', day);
+    for (let i = 0; i < 4; i++) await add('上午时段 ' + i, '10:0' + i, 'event', day);
+    const save = form.getByRole('button', { name: '保存', exact: true });
+    const keep = form.getByRole('checkbox', { name: '我确认保留重叠' });
+    const check = form.getByRole('group', { name: '核对改期' });
+    const date = form.locator('input[type=date]');
+    const nextButton = check.getByRole('button', { name: /填入下一档/ });
+    const bringIntoView = async () =>
+      check.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    offline = true;
+    await date.fill(day);
+    await form.getByText(/暂时无法核对日程/).waitFor();
+    await time.fill('17:45');
+    assert.ok(await save.isDisabled());
+    await shot('overlap-unavailable');
+    offline = false;
+    await click('重新核对');
+    await check.getByText('与 2 项日程重叠').waitFor();
+    for (const event of [first, second])
+      assert.ok((await check.innerText()).includes(event.id.slice(-8)));
+    assert.match(await check.innerText(), /时长未知的日程按 60 分钟估算/);
+    assert.match(await nextButton.innerText(), /18:20–18:35/);
+    assert.match(await check.innerText(), /1 项未定时/);
+    const animation = await check
+      .locator('strong')
+      .evaluate((el) => getComputedStyle(el).animationDuration);
+    assert.equal(animation, width === 320 ? '0s' : '0.15s');
+    await bringIntoView();
+    await shot('overlap');
+    assert.equal(await keep.isChecked(), false);
+    assert.ok(await save.isDisabled());
+    await keep.check();
+    await time.fill('17:46');
+    assert.equal(
+      await keep.isChecked(),
+      false,
+      'editing the time revokes an earlier acknowledgment',
+    );
+    assert.ok(await save.isDisabled());
+    await nextButton.click();
+    await check.getByText(/尚未保存/).waitFor();
+    assert.equal(await time.inputValue(), '18:20');
+    assert.equal(await date.inputValue(), day);
+    assert.equal((await getFocus()).time, '23:55');
+    await shot('overlap-fill');
+    await time.fill('10:00');
+    await check.getByText('与 4 项日程重叠').waitFor();
+    const expandMore = check.locator('summary');
+    assert.equal(await expandMore.innerText(), '另外 1 项重叠日程');
+    await expandMore.focus();
+    await page.keyboard.press('Enter');
+    await check.getByText('上午时段 3', { exact: true }).waitFor();
+    await expandMore.click();
+    await time.fill('23:55');
+    await check.getByText('夜间值班', { exact: true }).waitFor();
+    assert.match(await check.innerText(), /次日 00:00–01:00/);
+    assert.equal(await nextButton.count(), 0);
+    assert.ok(await save.isDisabled());
+    await bringIntoView();
+    await shot('overlap-midnight');
+    await time.fill('17:45');
+    await note.fill('改期后仍需带上望远镜');
+    await keep.focus();
+    await page.keyboard.press('Space');
+    assert.ok(await keep.isChecked());
+    assert.equal(writes.length, 3, 'suggesting, selecting and editing never submit');
+    // The other client inserts a third meeting after the user reviewed two.
+    await add('临时讨论', '17:55', 'event', day);
+    const changed = page.waitForResponse(
+      (r) => r.request().method() === 'PATCH' && r.url().endsWith(focusId),
+    );
+    await save.click();
+    const response = await changed;
+    assert.equal(response.status(), 409);
+    assert.equal((await response.json()).code, 'AGENDA_FOCUS_CHANGED');
+    await check.getByText('与 3 项日程重叠').waitFor();
+    assert.ok(await check.locator('ul').evaluate((el) => el.scrollHeight <= el.clientHeight + 1));
+    assert.equal(await keep.isChecked(), false);
+    assert.ok(await save.isDisabled());
+    assert.equal(await note.inputValue(), '改期后仍需带上望远镜');
+    assert.equal((await getFocus()).revision, 3);
+    await bringIntoView();
+    await shot('overlap-stale');
+    if (width === 390) {
+      await keep.check();
+    } else {
+      await nextButton.click();
+      assert.equal(await time.inputValue(), '18:55');
+    }
+    await save.click();
+    await form.waitFor({ state: 'detached' });
+    const moved = await getFocus();
+    assert.equal(moved.revision, 4);
+    assert.equal(moved.date, day);
+    assert.equal(moved.time, width === 390 ? '17:45' : '18:55');
+    assert.ok(moved.notes.endsWith('改期后仍需带上望远镜'));
+    assert.equal(writes.length, 5);
     assert.deepEqual(errors, []);
     results.push({
       width,
@@ -283,6 +395,13 @@ async function check(width, height, theme, timezoneId) {
       localMinute: true,
       staleTarget: true,
       focus: { end: '次日 00:10', conflictPreserved: true, icsDuration: 'PT15M' },
+      move: {
+        nameClash: true,
+        estimated: true,
+        nextYear: true,
+        staleRejected: true,
+        saved: moved.time,
+      },
       writes: writes.length,
       errors,
     });

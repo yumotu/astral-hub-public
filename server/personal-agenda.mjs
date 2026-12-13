@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { fail } from './accounts.mjs';
 import { agendaCapacity, maxActiveItems } from '../shared/agenda-capacity.mjs';
+import { focusChanged, checkFocusMove, focusScheduleChanged, moveIdentity } from '../shared/pa-focus-overlap.mjs';
 
 const idSchema = z.string().uuid();
 const dateSchema = z.iso.date().refine((date) => date >= '0001-01-01', '日期格式不正确。');
@@ -40,9 +41,10 @@ export const agendaUpdateSchema = z
     time: timeSchema.nullable().optional(),
     notes: notesSchema.optional(),
     done: z.boolean().optional(),
+    focusOverlaps: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   })
   .strict()
-  .refine(({ revision, ...fields }) => Object.keys(fields).length > 0, '请至少修改一个事项字段。');
+  .refine(({ revision, focusOverlaps, ...fields }) => Object.keys(fields).length > 0, '请至少修改一个事项字段。');
 
 export const agendaArchiveSchema = z.object({ revision: revisionSchema }).strict();
 
@@ -162,6 +164,21 @@ export function createPersonalAgenda(db, { now = Date.now } = {}) {
   function update(owner, rawId, input) {
     const id = idSchema.parse(rawId);
     const change = agendaUpdateSchema.parse(input);
+    if (change.focusOverlaps === undefined) return applyUpdate(owner, id, change);
+    // Check both the edited revision and the exact overlaps in one SQLite
+    // snapshot. A competing writer cannot slip in between check and patch.
+    db.exec('SAVEPOINT agenda_focus_move');
+    try {
+      const item = applyUpdate(owner, id, change);
+      db.exec('RELEASE agenda_focus_move');
+      return item;
+    } catch (error) {
+      db.exec('ROLLBACK TO agenda_focus_move; RELEASE agenda_focus_move');
+      throw error;
+    }
+  }
+
+  function applyUpdate(owner, id, change) {
     const row = get(owner, id);
     if (row.archived_at) throw fail(404, '事项不存在。');
     assertRevision(row, change.revision);
@@ -174,6 +191,13 @@ export function createPersonalAgenda(db, { now = Date.now } = {}) {
     if (row.kind === 'event' && date === null) throw fail(400, '日程必须指定日期。');
     if (row.kind === 'event' && done) throw fail(400, '只有待办事项可以标记为完成。');
     if (date === null && time !== null) throw fail(400, '设置时间前请先选择日期。');
+    if (change.focusOverlaps !== undefined) {
+      const target = { id, revision: row.revision, kind: row.kind, date, time, notes };
+      if (!focusScheduleChanged(row, target)) throw fail(400, '当前修改不适用专注改期。');
+      const { proof } = checkFocusMove(list(owner), target);
+      if (createHash('sha256').update(moveIdentity(target, proof)).digest('hex') !== change.focusOverlaps)
+        throw Object.assign(fail(409, focusChanged.error), { code: focusChanged.code });
+    }
     if (title === row.title && date === row.date && time === row.time && notes === row.notes && done === row.done)
       return publicItem(row);
 
@@ -279,7 +303,15 @@ export function createPersonalAgenda(db, { now = Date.now } = {}) {
     }
     else {
       const route = url.pathname.match(/^\/api\/superagent\/agenda\/([^/]+)$/);
-      if (route && req.method === 'PATCH') json(200, { item: update(owner, route[1], await read()) });
+      if (route && req.method === 'PATCH') {
+        const input = await read();
+        try {
+          json(200, { item: update(owner, route[1], input) });
+        } catch (error) {
+          if (error.code !== focusChanged.code) throw error;
+          json(409, focusChanged);
+        }
+      }
       else if (route && req.method === 'DELETE') json(200, { item: archive(owner, route[1], await read()) });
       else throw fail(404, '日历或待办接口不存在。');
     }
