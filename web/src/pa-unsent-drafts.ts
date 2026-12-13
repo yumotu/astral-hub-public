@@ -7,6 +7,8 @@ export type PaDrafts = {
   agenda?: AgendaDrafts;
   memories?: Map<string, { content: string; revision: number; compare: boolean }>;
   entries: Map<string, Draft>;
+  attachmentCounts?: Map<string, number>;
+  pendingConversation?: string;
   resume?: { runtime: Runtime | ''; computer: string };
 };
 export type Draft = {
@@ -19,6 +21,27 @@ export type Draft = {
 export const conversationKey = (id: string) => JSON.stringify(['conversation', id]);
 export const delegateKey = (runtime: string, computer: string) =>
   JSON.stringify(['delegate', runtime, runtime === 'Remote' ? computer : '']);
+
+// Keep the intent of file-only drafts too. Neither File objects nor file names
+// or temporary upload references outlive the mounted composer.
+export function expectAttachments(store: PaDrafts, key: string, count: number) {
+  if (count > 0) (store.attachmentCounts ??= new Map()).set(key, count);
+  else store.attachmentCounts?.delete(key);
+}
+
+export function bindConversation(store: PaDrafts, id: string, draft?: Draft) {
+  const source = conversationKey('');
+  const target = conversationKey(id);
+  if (
+    !id || store.pendingConversation !== id || store.entries.get(source) !== draft ||
+    store.entries.has(target) || store.attachmentCounts?.has(target)
+  ) return false;
+  moveDraft(store, draft, target);
+  expectAttachments(store, target, store.attachmentCounts?.get(source) ?? 0);
+  expectAttachments(store, source, 0);
+  delete store.pendingConversation;
+  return true;
+}
 
 // Each edit is a new snapshot, even when someone retypes exactly the same sentence.
 // Blank text and authorization commands belong only to the mounted editor.

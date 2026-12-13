@@ -8,6 +8,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -45,11 +46,13 @@ import { hubIntent, mailJournal, type HubKind } from './pa-hub';
 import { useTheme } from './Theme';
 import { useBackLayer } from './back-navigation';
 import {
+  bindConversation,
   clearSnapshot,
   confirmDelegation,
   conversationKey,
   delegateKey,
   editDraft,
+  expectAttachments,
   moveDraft,
   settleSubmissions,
   type PaDrafts,
@@ -624,7 +627,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     target: string;
   } | null>(null);
   const approval = useRef<Approval | null>(null);
-  const creating = useRef<string | null>(null);
   const addedConversations = useRef<UnifiedConversation[]>([]);
   const priorCards = useRef(new Set<string>());
   const sourceTrigger = useRef<HTMLButtonElement | null>(null);
@@ -695,6 +697,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     ? conversationKey(selected)
     : delegateKey(executor || runtime, computer);
   const saved = drafts.entries.get(draftKey);
+  const [, refreshDraftStatus] = useReducer((value: number) => value + 1, 0);
+  const expected = drafts.attachmentCounts?.get(draftKey) ?? 0;
+  const missing = Math.max(0, expected - files.length);
   const delivery = saved?.submission && rows.find((row) => row.payload.id === saved.submission);
   const retryOnly = delivery && (delivery.status === 'rejected' || delivery.status === 'unknown');
   const restored = saved?.submission && !retryOnly ? '' : saved?.text ?? '';
@@ -718,10 +723,10 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   useLayoutEffect(() => {
     latestDraft.current = { key: draftKey, text: draft };
     if (editor && editor.key !== draftKey) setEditor(undefined);
-    drafts.resume = mode === 'delegate' && saved
+    drafts.resume = mode === 'delegate' && (saved || expected)
       ? { runtime: executor || runtime, computer }
       : undefined;
-  }, [draftKey, draft, editor, mode, saved, executor, runtime, computer, drafts]);
+  }, [draftKey, draft, editor, mode, saved, expected, executor, runtime, computer, drafts]);
 
   useEffect(() => settleSubmissions(drafts, rows), [drafts, rows]);
 
@@ -876,9 +881,9 @@ export default function ConnectedPersonalAgent(props: PaProps) {
 
   useEffect(() => {
     // Never silently redirect typed text or attachments to a new conversation.
-    if (mode === 'conversation' && restoring && catalogueState === 'ready' && !draft && !files.length)
+    if (mode === 'conversation' && restoring && catalogueState === 'ready' && !draft && !files.length && !missing)
       selectConversation('');
-  }, [mode, restoring, catalogueState, draft, files.length]);
+  }, [mode, restoring, catalogueState, draft, files.length, missing]);
 
   useEffect(() => {
     if (!available || mode !== 'conversation' || !currentNative) return;
@@ -919,7 +924,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     resetComposer();
   }
 
-  function resetComposer() {
+  function resetComposer(key = draftKey) {
+    expectAttachments(drafts, key, 0);
     setEditor((current) => current === editor ? undefined : current);
     setFiles([]);
     pending.current = null;
@@ -1067,7 +1073,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           attached,
         );
         if (saved) saved.submission = attempt.id;
-        resetComposer();
+        resetComposer(conversationKey(conversation.id));
       });
       return;
     }
@@ -1175,7 +1181,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   function selectConversation(id: string, created = false) {
     if (!created && id !== selected) setLookups([]);
     setSelected(id);
-    creating.current = null;
     try {
       if (id) localStorage.setItem(selectionKey, id);
       else localStorage.removeItem(selectionKey);
@@ -1183,17 +1188,18 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   }
 
   async function ensureConversation() {
-    creating.current ??= crypto.randomUUID();
+    const id = (drafts.pendingConversation ??= crypto.randomUUID());
     const { conversation } = await request<{ conversation: UnifiedConversation }>(
       '/assistant/conversations',
-      { id: creating.current, target: { origin: 'server', projectId: null } },
+      { id, target: { origin: 'server', projectId: null } },
     );
-    if (conversation.active.origin !== 'server' || conversation.active.runtime.backend !== 'pi')
+    if (!live()) return conversation;
+    if (conversation.id !== id || conversation.active.origin !== 'server' || conversation.active.runtime.backend !== 'pi')
       throw new Error('新建对话未返回可用的服务器 Pi 会话。');
-    creating.current = null;
+    if (!bindConversation(drafts, id, saved))
+      throw new Error('目标对话已有草稿，请先在偏好设置中切换到该对话核对。');
     addedConversations.current.unshift(conversation);
     setCatalogue((old) => [conversation, ...old.filter((item) => item.id !== conversation.id)]);
-    moveDraft(drafts, saved, conversationKey(conversation.id));
     selectConversation(conversation.id, true);
     return conversation;
   }
@@ -1462,7 +1468,11 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           ? '一次最多发送 5 个附件。'
           : '',
     );
-    if (accepted.length && files.length < 5) setFiles([...files, ...accepted].slice(0, 5));
+    if (accepted.length && files.length < 5) {
+      const next = [...files, ...accepted].slice(0, 5);
+      expectAttachments(drafts, draftKey, Math.max(expected, next.length));
+      setFiles(next);
+    }
   }
 
   const openCurrent =
@@ -1488,6 +1498,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const label = mode === 'delegate' ? '发送委派' : '发送到持续对话';
   const sendDisabled =
     !available ||
+    missing > 0 ||
     !!busy ||
     voice.status !== 'idle' ||
     (!draft.trim() && !files.length) ||
@@ -1917,7 +1928,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             ),
           mode === 'conversation' &&
             ((restoring && catalogueState === 'loading' && notice('正在恢复对话…')) ||
-              (restoring && catalogueState === 'ready' && (draft || files.length > 0) &&
+              (restoring && catalogueState === 'ready' && (draft || files.length > 0 || missing > 0) &&
                 notice('原对话不可用。已保留输入，请复制后切换对话。')) ||
               (catalogueState === 'error' &&
                 notice(
@@ -1982,6 +1993,22 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         { className: 'pa-dock' },
         view === 'home' && sourceFeedback,
         error && notice(error),
+        missing > 0 && notice(
+          '附件未保留，请重新选择 ' + missing + ' 个文件。',
+          button(files.length ? '只用已选附件' : draft.trim() ? '仅保留正文' : '放弃附件', () => {
+            expectAttachments(drafts, draftKey, files.length);
+            refreshDraftStatus();
+            composer.current?.focus();
+          }),
+        ),
+        mode === 'conversation' && !selected && !!drafts.pendingConversation && !busy && notice(
+          '新对话创建结果待核对。再次发送将复用原编号。',
+          button('放弃原编号', () => {
+            delete drafts.pendingConversation;
+            setError('');
+            refreshDraftStatus();
+          }),
+        ),
         isAuthorization && !!files.length && notice('授权指令不能附带文件。'),
         voice.error && notice(voice.error),
         voice.status === 'starting' && notice('等待语音服务。识别文字会加入草稿。'),
@@ -2047,7 +2074,11 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               files.map((file, index) =>
                 button(
                   file.name + ' ×',
-                  () => setFiles((list) => list.filter((_, i) => index !== i)),
+                  () => {
+                    const next = files.filter((_, i) => index !== i);
+                    expectAttachments(drafts, draftKey, next.length + missing);
+                    setFiles(next);
+                  },
                   {
                     key: index,
                     disabled: !!busy,
