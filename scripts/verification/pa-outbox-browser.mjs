@@ -39,6 +39,7 @@ async function verify(browser, width, height, scenario) {
   const full = scenario.startsWith('pi-');
   const overlap = scenario.startsWith('overlap-');
   const handoff = scenario.startsWith('pi-hold-');
+  const reload = scenario === 'pi-hold-reload';
   let failHistory = scenario === 'pi-hold-retry';
   const delayed = Promise.withResolvers();
   const opened = Promise.withResolvers();
@@ -132,7 +133,7 @@ async function verify(browser, width, height, scenario) {
     if (
       path.startsWith('/api/pi/tasks/') &&
       path !== '/api/pi/tasks/updates' &&
-      path.endsWith(posts[0]?.id)
+      (path.endsWith(posts[0]?.id) || (reload && /^\/api\/pi\/tasks\/[a-f0-9-]{36}$/.test(path)))
     ) {
       queries.push(path.split('/').at(-1));
       if (overlap || scenario === 'mismatch') {
@@ -207,8 +208,20 @@ async function verify(browser, width, height, scenario) {
         });
         await send(second);
         await root.getByText('等待前一条消息核对送达').waitFor();
+        if (reload) {
+          await page.reload();
+          await button('偏好设置').click();
+          await root.getByRole('combobox', { name: '持续对话' }).selectOption(entry.id);
+          await page.keyboard.press('Escape');
+          await root
+            .getByText(/服务器暂无此请求的确认/)
+            .first()
+            .waitFor();
+          await root.getByText('已暂停，不会自动发送').waitFor();
+          assert.deepEqual(queries, [posts[0].id]);
+        }
         inPi = true;
-        await button('暂停并到完整对话取回').click();
+        await button(reload ? '到完整对话取回' : '暂停并到完整对话取回').click();
       } else {
         await button('偏好设置').click();
         inPi = true;
@@ -237,6 +250,7 @@ async function verify(browser, width, height, scenario) {
         await delivery.getByRole('button', { name: '取回到输入框' }).click();
         await panel.getByRole('button', { name: '预览 附件.txt' }).waitFor();
         await delivery.waitFor({ state: 'detached' });
+        if (reload) assert.deepEqual(queries, [posts[0].id]);
         assert.equal(await field.inputValue(), [second, existing].filter(Boolean).join('\n\n'));
         assert.deepEqual(
           posts.map((p) => p.input),
@@ -468,6 +482,7 @@ try {
     [1024, 640],
   ])
     for (const mode of [
+      'pi-hold-reload',
       'overlap-missing-first',
       'overlap-success-first',
       'mismatch',

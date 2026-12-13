@@ -381,3 +381,59 @@ test('an old lookup cannot confirm a subsequent attempt or a removed and re-adde
     box.close();
   }
 });
+
+test('reloading pauses a fresh queue with attachments, but never turns ambiguous retries into drafts', async () => {
+  const sent = [],
+    queries = [];
+  let disk;
+  const attachment = { id: 'f', name: '计划.txt' };
+  const options = {
+    send: async (p) => {
+      sent.push(p.id);
+      throw Error('network');
+    },
+    lookup: async (id) => {
+      queries.push(id);
+      return null;
+    },
+    persist: (rows) => {
+      disk = structuredClone(rows);
+    },
+  };
+  const before = createMessageOutbox(options);
+  before.add(payload('A'));
+  before.add({ ...payload('B'), attachments: ['f'] }, [attachment]);
+  await tick();
+  assert.deepEqual(
+    disk.map((r) => r.status),
+    ['unknown', 'queued'],
+  );
+  const restored = createMessageOutbox({
+    ...options,
+    initial: [
+      ...disk,
+      { payload: payload('legacy'), status: 'queued' },
+      { payload: payload('retried'), status: 'queued', retrying: true },
+      { payload: payload('in-flight'), status: 'sending', retrying: false },
+    ],
+  });
+  assert.deepEqual(
+    restored.snapshot().map((r) => r.status),
+    ['unknown', 'held', 'unknown', 'unknown', 'unknown'],
+  );
+  for (const row of restored.snapshot()) await restored.reconcile(row.payload.id);
+  assert.deepEqual(queries, ['A', 'legacy', 'retried', 'in-flight']);
+  restored.confirm(['A']);
+  restored.retry('B');
+  await tick();
+  const [held, ...others] = restored.snapshot();
+  for (const row of others)
+    assert.throws(() => restored.takeDraft(row, 'one', '', []), /状态已变化/);
+  assert.deepEqual(restored.takeDraft(held, 'one', '新稿', []), {
+    input: 'B\n\n新稿',
+    files: [attachment],
+  });
+  assert.deepEqual(sent, ['A']);
+  before.close();
+  restored.close();
+});

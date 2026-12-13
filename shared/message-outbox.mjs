@@ -31,7 +31,10 @@ export function createMessageOutbox({
       .filter((r) => r?.payload?.id && r?.payload?.conversationId)
       .map((r) => {
         if (r.status === 'accepted') return { ...r, ...deliveryReceipt(r.payload, r.receipt) };
-        const held = r.status === 'held';
+        // "sending" must be persisted before any network call. Only a fresh
+        // queue entry with an explicit marker is safe to recover as a draft.
+        // Older entries lacked the marker even when retrying an earlier send.
+        const held = r.status === 'held' || (r.status === 'queued' && r.retrying === false);
         return {
           ...r,
           receipt: undefined,
@@ -133,6 +136,7 @@ export function createMessageOutbox({
           payload: structuredClone(payload),
           files: structuredClone(files),
           status: 'queued',
+          retrying: false,
           error: '',
           createdAt: new Date().toISOString(),
         },
