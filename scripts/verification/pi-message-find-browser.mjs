@@ -76,13 +76,15 @@ try {
     [1024, 480],
   ])
     await run(width, height);
+  await run(1360, 900, true);
+  await run(390, 844, true);
   await writeFile(resolve(output, 'results.json'), JSON.stringify(results, null, 2));
 } finally {
   await browser?.close();
   await app.close();
 }
 
-async function run(width, height) {
+async function run(width, height, paging = false) {
   const phone = width < 600;
   const context = await browser.newContext({
     viewport: { width, height },
@@ -116,6 +118,7 @@ async function run(width, height) {
     actions = [];
   let check = false,
     switched = false;
+  let held;
   const release = Promise.withResolvers(),
     delta = Promise.withResolvers();
   const second = { ...app.owner.user, id: randomUUID(), username: 'second', role: 'user' };
@@ -180,6 +183,25 @@ async function run(width, height) {
     if (path === '/api/pi/status')
       return route.fulfill({ json: { available: true, model: '离线助手', nativeSessions: true } });
     const item = conversations.find((x) => path === '/api/pi/conversations/' + x.id);
+    if (paging && item === conversations[0] && url.searchParams.has('before')) {
+      const request = held;
+      const before = Number(url.searchParams.get('before'));
+      request.started.resolve(before);
+      const count = await request.reply.promise;
+      if (count === null) return route.abort().catch(() => {});
+      if (count === -1) return route.fulfill({ status: 503, json: { error: '合成翻页失败' } });
+      const earlier = Array.from({ length: count }, (_, i) => {
+        const seq = before - count + i;
+        return {
+          id: 'earlier-' + seq,
+          seq,
+          input: '早期问题' + seq,
+          output: '历史回复'.repeat(1 + (seq % 13)),
+          createdAt: new Date(1765200000000 + seq * 1000).toISOString(),
+        };
+      });
+      return route.fulfill({ json: { turns: earlier } }).catch(() => {});
+    }
     if (item === conversations[2])
       return route.fulfill({ status: 503, json: { error: '合成历史读取失败' } });
     if (item)
@@ -275,12 +297,139 @@ async function run(width, height) {
     }
     await trigger.waitFor();
   };
+  async function checkPagination() {
+    const scroller = panel.locator('.pi-messages');
+    const older = panel.locator('button.load-history');
+    const positions = [];
+    const settle = () =>
+      page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+    async function measure(id) {
+      await settle();
+      return scroller.evaluate((el, target) => {
+        const view = el.getBoundingClientRect();
+        const node = [...el.querySelectorAll('[data-message-id]')].find((row) =>
+          target
+            ? row.dataset.messageId === target
+            : row.getBoundingClientRect().bottom > view.top + 1,
+        );
+        return { id: node.dataset.messageId, offset: node.getBoundingClientRect().top - view.top };
+      }, id);
+    }
+    const top = async () => {
+      await scroller.evaluate((el) => {
+        el.scrollTop = 0;
+      });
+      await settle();
+    };
+    async function preserved(stage, anchor) {
+      const after = await measure(anchor.id);
+      positions.push({ stage, ...anchor, after: after.offset });
+      assert.ok(Math.abs(after.offset - anchor.offset) <= 2, JSON.stringify(positions.at(-1)));
+    }
+    async function begin(cursor) {
+      await top();
+      held = { started: Promise.withResolvers(), reply: Promise.withResolvers() };
+      const wait = page.waitForRequest(
+        (r) => new URL(r.url()).searchParams.get('before') === String(cursor),
+      );
+      await Promise.all([wait, older.click()]);
+      assert.equal(await held.started.promise, cursor);
+      assert.ok(await older.isDisabled());
+    }
+    async function reveal() {
+      if (phone) {
+        await trigger.click();
+        await input.fill('仅早期');
+        await input.press('Enter');
+        await hit(0, 'user', '.mine > p');
+        await input.press('Escape');
+      } else {
+        for (const index of [26, 14, 2, 0]) {
+          await top();
+          const anchor = await measure();
+          await older.click();
+          await panel.locator('[data-message-id="row-' + index + '"]').waitFor();
+          await preserved('local-' + index, anchor);
+        }
+      }
+      await panel.locator('[data-message-id="row-0"]').waitFor();
+    }
+    await reveal();
+    await begin(101);
+    const first = await measure();
+    await screenshot('before-prepend');
+    held.reply.resolve(50);
+    await panel.locator('[data-message-id="earlier-51"]').waitFor();
+    await preserved('full', first);
+    await screenshot('after-prepend');
+    await begin(51);
+    held.reply.resolve(-1);
+    await page.getByText('合成翻页失败', { exact: true }).waitFor();
+    assert.equal(await panel.locator('[data-message-id]').count(), 100);
+    await begin(51);
+    await scroller.evaluate((el) => {
+      el.scrollTop = 897;
+    });
+    const moved = await measure();
+    assert.notEqual(moved.id, 'earlier-51');
+    held.reply.resolve(20);
+    await panel.locator('[data-message-id="earlier-31"]').waitFor();
+    await preserved('retry-after-scroll', moved);
+    await older.waitFor({ state: 'detached' });
+    await screenshot('history-end');
+    await switchTo(conversations[1]);
+    await switchTo(conversations[0]);
+    await input.press('Escape');
+    await reveal();
+    const cancelled = page.waitForEvent(
+      'requestfailed',
+      (req) => new URL(req.url()).searchParams.get('before') === '101',
+    );
+    await begin(101);
+    await switchTo(conversations[1]);
+    assert.equal(await panel.locator('[data-message-id^="earlier-"]').count(), 0);
+    await switchTo(conversations[0]);
+    await input.press('Escape');
+    held.reply.resolve(50);
+    await cancelled;
+    await panel.locator('[data-message-id="row-49"]').waitFor();
+    await settle();
+    assert.equal(await panel.locator('[data-message-id^="earlier-"]').count(), 0);
+    await reveal();
+    await begin(101);
+    const end = await measure();
+    held.reply.resolve(0);
+    await older.waitFor({ state: 'detached' });
+    await panel.getByText('已到最早消息', { exact: true }).waitFor();
+    await preserved('empty-last-page', end);
+    assert.equal(await panel.locator('[data-message-id]').count(), 50);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(actions, []);
+    assert.deepEqual(external, []);
+    results.push({
+      width,
+      height,
+      paging: true,
+      cancelled: true,
+      positions,
+      errors,
+      actions,
+      external,
+    });
+    console.log(width, 'paging ok');
+  }
   try {
     await page.goto(app.server);
     await enter();
     await panel.locator('[data-message-id="row-49"] .assistant-reply').waitFor();
     await panel.locator('.background-task-bar').waitFor({ state: 'hidden' });
     assert.equal(await panel.locator('[data-message-id]').count(), 12);
+    if (paging) return await checkPagination();
     await screenshot('closed');
     const composer = panel.locator('.assistant-composer textarea');
     await composer.fill('未发送草稿');
@@ -450,6 +599,7 @@ async function run(width, height) {
     console.error({ errors, requests, actions, history, external });
     throw error;
   } finally {
+    held?.reply.resolve(null);
     release.resolve();
     delta.resolve();
     await context.close();

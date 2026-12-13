@@ -1046,7 +1046,9 @@ function ServerPiPage({
   const followBottom = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
   const messageContent = useRef<HTMLDivElement>(null);
-  const prependPosition = useRef<{ height: number; top: number } | null>(null);
+  const prependPosition = useRef<{ id: string; offset: number } | null>(null);
+  const historyRequest = useRef<AbortController | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const pending = useRef<string | null>(null),
     scroll = useRef<HTMLDivElement>(null),
     alive = useRef(true);
@@ -1399,13 +1401,20 @@ function ServerPiPage({
     const before = prependPosition.current;
     if (before) {
       prependPosition.current = null;
-      container.scrollTop = before.top + container.scrollHeight - before.height;
+      const row = messageContent.current?.querySelector<HTMLElement>(
+        `.pi-turn[data-message-id="${CSS.escape(before.id)}"]`,
+      );
+      if (row) {
+        const offset = row.getBoundingClientRect().top - container.getBoundingClientRect().top;
+        container.scrollTop += offset - before.offset;
+      }
     } else if (followBottom.current) container.scrollTop = container.scrollHeight;
     else setShowLatest(container.scrollHeight - container.clientHeight - container.scrollTop > 48);
   }, [
     conversation,
     entryStateKey,
     turns.length,
+    more,
     visible,
     draft,
     draftThinking,
@@ -1790,7 +1799,15 @@ function ServerPiPage({
   const activeVisit = useRef(0);
   const switchLatest = useRef(switchConversation);
   useLayoutEffect(() => { switchLatest.current = switchConversation; });
-  useLayoutEffect(() => { activeVisit.current += 1; }, [messageScopeKey, canFindMessages]);
+  useLayoutEffect(() => {
+    activeVisit.current += 1;
+    setLoadingOlder(false);
+    return () => {
+      historyRequest.current?.abort();
+      historyRequest.current = null;
+      prependPosition.current = null;
+    };
+  }, [messageScopeKey, canFindMessages]);
   async function forkMessage(turn: PiTurn, position: 'before' | 'after') {
     if (branchInFlight.current || uploading || manualCompacting) return;
     branchInFlight.current = true;
@@ -1839,39 +1856,56 @@ function ServerPiPage({
       knownAssistantIdsRef.current?.add(entry.turn.id);
     }
   }
+  // Measure just before inserting the page. The reader may have moved while
+  // the request was pending, and the last page removes the load button.
+  function rememberReadingPosition() {
+    const container = scroll.current;
+    const content = messageContent.current;
+    if (!container || !content || followBottom.current) return;
+    const view = container.getBoundingClientRect();
+    for (const row of content.querySelectorAll<HTMLElement>('.pi-turn[data-message-id]')) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > view.top && rect.top < view.bottom) {
+        prependPosition.current = { id: row.dataset.messageId!, offset: rect.top - view.top };
+        break;
+      }
+    }
+  }
   async function older() {
+    if (historyRequest.current) return;
     followBottom.current = false;
-    if (scroll.current)
-      prependPosition.current = {
-        height: scroll.current.scrollHeight,
-        top: scroll.current.scrollTop,
-      };
     if (visible < entries.length) {
+      rememberReadingPosition();
       markLoadedHistory();
       setVisible((n) => n + 12);
       return;
     }
-    if (!turns[0]?.seq) {
-      prependPosition.current = null;
-      return;
-    }
-    await task(async () => {
-      let r;
-      try {
-        r = await api<{ turns: PiTurn[] }>(
-          settings,
-          `/pi/conversations/${conversation}?before=${turns[0].seq}`,
-        );
-      } catch (e) {
-        prependPosition.current = null;
-        throw e;
-      }
-      if (!alive.current || currentConversation.current !== conversation) return;
+    if (!turns[0]?.seq) return;
+    const controller = new AbortController();
+    historyRequest.current = controller;
+    setLoadingOlder(true);
+    setError('');
+    try {
+      const r = await api<{ turns: PiTurn[] }>(
+        settings,
+        `/pi/conversations/${conversation}?before=${turns[0].seq}`,
+        undefined, 'GET', false, { signal: controller.signal, fresh: true },
+      );
+      if (controller.signal.aborted || currentConversation.current !== conversation) return;
       for (const turn of r.turns) knownAssistantIdsRef.current?.add(turn.id);
+      rememberReadingPosition();
       setTurns((current) => [...r.turns, ...current]);
       setVisible((n) => n + r.turns.length);
       setMore(r.turns.length === 50);
-    });
+    } catch (e) {
+      if (!controller.signal.aborted && currentConversation.current === conversation)
+        setError((e as Error).message);
+    } finally {
+      if (historyRequest.current === controller) {
+        historyRequest.current = null;
+        setLoadingOlder(false);
+      }
+    }
   }
   if (!session)
     return (
@@ -2482,14 +2516,17 @@ function ServerPiPage({
                   origin="server"
                   nativeId={conversation}
                 />
-                {(visible < entries.length || (more && !!turns.length)) && (
+                {visible < entries.length || (more && !!turns.length) ? (
                   <button
                     className="load-history text-link"
-                    disabled={busy}
+                    aria-busy={loadingOlder}
+                    disabled={busy || loadingOlder}
                     onClick={() => void older()}
                   >
                     加载更早对话 · 不影响模型上下文
                   </button>
+                ) : turns.length >= 50 && (
+                  <span className="load-history" role="status">已到最早消息</span>
                 )}
                 {!entries.length && !loadingHistory && !busy && !generating && !queued.length && (
                   <div className="small-empty pi-welcome">

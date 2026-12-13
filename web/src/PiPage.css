@@ -2,6 +2,16 @@
   background: var(--surface-content);
 }
 
+.server-chat-panel .pi-message-content > .load-history {
+  padding: 0;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.server-chat-panel .load-history[role='status'] {
+  color: var(--text-secondary);
+}
+
 .assistant-workspace .server-chat-panel > :is(.assistant-toolbar, .assistant-composer) {
   background: var(--surface-group);
 }
