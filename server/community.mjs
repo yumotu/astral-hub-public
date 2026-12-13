@@ -1691,6 +1691,12 @@ export function createCommunity(store, { token, body, options = {} }) {
       const taskRoute = path.match(/^\/api\/pi\/tasks\/([^/]+)$/);
       if (taskRoute) {
         const id = uuid.parse(taskRoute[1]);
+        if (method === 'GET') {
+          const task = tasks.get(actor.id, id);
+          if (!task) throw fail(404, '任务不存在。');
+          json(200, { task });
+          return true;
+        }
         if (method === 'PATCH') {
           const p = z
             .object({

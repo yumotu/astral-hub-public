@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../server/index.mjs';
 import { createPiTasks } from '../server/pi-tasks.mjs';
+import { createMessageOutbox } from '../shared/message-outbox.mjs';
 const token = 'tasks-test-admin-token-12345678901234567890';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function eventually(read, check = Boolean) {
@@ -1019,4 +1020,107 @@ test('server capability reports require actual readiness and strict host boolean
   const pending = (await f.req('/pi/status', null, f.owner)).body;
   assert.equal(pending.agent.capabilities.streaming.supported, false);
   assert.match(pending.agent.capabilities.thinking.reason, /就绪/);
+});
+
+test('single Pi receipt reports running and completed submissions only to their owner, without replay', async (t) => {
+  const f = await fixture(t);
+  const invite = (await f.req('/auth/invitations', {}, f.owner)).body.code;
+  const member = (
+    await f.req('/auth/register', {
+      username: 'member',
+      displayName: 'Member',
+      password: 'task-tests-password-7731!',
+      invite,
+    })
+  ).body.token;
+  assert.ok(member);
+  const a = message(randomUUID(), '合成投递核对');
+  const path = '/pi/tasks/' + a.id;
+  const missing = await f.req('/pi/tasks/' + randomUUID(), null, f.owner);
+  assert.equal(missing.status, 404);
+  assert.equal((await f.req('/pi/submissions', a, f.owner)).status, 202);
+  await eventually(
+    () => f.task(a.id),
+    (task) => task?.status === 'running' && task.output.includes(a.input),
+  );
+  for (const status of ['running', 'done']) {
+    if (status === 'done') {
+      f.finish(a.id, '合成核对完成');
+      await eventually(
+        () => f.task(a.id),
+        (task) => task?.status === 'done',
+      );
+    }
+    const before = await f.snapshot();
+    const read = await f.req(path, null, f.owner);
+    assert.equal(read.status, 200);
+    assert.equal(read.body.task.id, a.id);
+    assert.equal(read.body.task.conversationId, a.conversationId);
+    assert.equal(read.body.task.status, status);
+    assert.deepEqual(await f.req(path, null, member), missing);
+    assert.equal((await f.snapshot()).cursor, before.cursor);
+  }
+  assert.equal((await f.req('/pi/submissions', a, f.owner)).status, 200);
+  assert.equal(f.calls.length, 1);
+});
+
+test('outbox resolves a dropped HTTP acknowledgement using a real Pi receipt and releases exactly one supplement', async (t) => {
+  const f = await fixture(t);
+  const a = message(randomUUID(), '合成甲');
+  const b = message(a.conversationId, '合成乙');
+  const posts = [],
+    checks = [];
+  const outbox = createMessageOutbox({
+    send: async (p) => {
+      posts.push(p.id);
+      const reply = await f.req('/pi/submissions', p, f.owner);
+      if (reply.status !== 202) throw Error('unexpected response ' + reply.status);
+      if (p.id === a.id) throw Error('dropped acknowledgement');
+      return reply.body;
+    },
+    lookup: async (id) => {
+      checks.push(id);
+      const result = await f.req('/pi/tasks/' + id, null, f.owner);
+      if (result.status !== 200) throw Error('missing receipt');
+      return result.body;
+    },
+  });
+  t.after(() => outbox.close());
+  outbox.add(a);
+  outbox.add(b);
+  await eventually(
+    () => outbox.snapshot()[0].status,
+    (status) => status === 'unknown',
+  );
+  await eventually(
+    () => f.task(a.id),
+    (task) => task?.status === 'running' && f.calls.length === 1,
+  );
+  f.finish(a.id);
+  await eventually(
+    () => f.task(a.id),
+    (task) => task?.status === 'done',
+  );
+  assert.deepEqual(posts, [a.id]);
+  await Promise.all([outbox.reconcile(a.id), outbox.reconcile(a.id)]);
+  assert.equal(outbox.snapshot()[0].receipt?.task.status, 'done');
+  await eventually(
+    () => outbox.snapshot()[1].status,
+    (status) => status === 'accepted',
+  );
+  await eventually(
+    () => f.calls.length,
+    (n) => n === 2,
+  );
+  assert.deepEqual(checks, [a.id, a.id]);
+  assert.deepEqual(posts, [a.id, b.id]);
+  assert.deepEqual(
+    f.calls.map((call) => call.requestId),
+    [a.id, b.id],
+  );
+  f.finish(b.id);
+  await eventually(
+    () => f.task(b.id),
+    (task) => task?.status === 'done',
+  );
 });
