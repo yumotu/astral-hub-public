@@ -18,6 +18,7 @@ npm run verify:offline -- conversations
 npm run verify:offline -- pa inbox plans
 npm run verify:offline -- explore learning workbench
 npm run verify:offline -- settings shell pages
+npm run verify:offline -- --build delivery mobile
 ```
 
 - 同时选择多组时按首次出现的顺序运行。同名检查只执行一次。`project-progress` 覆盖模拟矩阵，`project-progress-live` 里的 live 表示隔离的本地服务和合成账号。
@@ -34,6 +35,12 @@ npm run verify:offline -- settings shell pages
 - `pages` 分别执行正常数据、密集与异常数据、空数据三轮。对应 10、3、2 个视口与主题组合，每轮独立运行和记录。缺少结果时，即使脚本退出码为 0 也会停止。
 - `electron` 组或 `all` 需要设置 `ASTRAL_ELECTRON_PATH` 指向本地 Electron 可执行文件。它验证 1024×640 和 380×620 窗口的深浅主题。
 - 验收沿用各脚本的独立实现。有些直接运行 `dist`，有些在内存中构建真实组件。请在相同检出上先构建，再跑验收。期间不要改动源码或重新打包。命令不会安装依赖、连接生产、启用设备或调用付费模型。
+
+### 消息投递与手机栏目
+
+- `delivery` 复查星屿与 Pi 之间的投递核对、附件取回、等待前一条回执、拒绝及原编号重试。合成电脑会话检查触屏和键盘、设备及项目回执。与 `pa` 一起运行只执行一次相同脚本。
+- `mobile` 检查 4 组移动层级、4 组栏目键盘与动效设置，以及 3 种尺寸的浅深主题在常规和空数据下的表现。验收过程忽略 `ASTRAL_SECTIONS_EMPTY` 和 `ASTRAL_LAYERS_MATRIX` 的单项调试覆盖。
+- 两组均读取子进程报告，缺少必测的视口、主题或交互组合会判失败。报告的 `combinations` 记录组合数，栏目和层级另列 `checks`。
 
 ## 判读结果
 

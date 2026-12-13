@@ -35,6 +35,8 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
     'settings',
     'shell',
     'pages',
+    'delivery',
+    'mobile',
     'electron',
   ]);
   assert.equal(jobs.length, new Set(jobs.map((j) => j.name)).size);
@@ -96,6 +98,56 @@ test('the page matrix runs all three fixture sets and rejects incomplete reports
     ['passed', 'failed', 'pending'],
   );
   assert.match(missing.jobs[1].error, /组合不完整/);
+});
+
+test('mobile runs both seeded and empty views and detects missing coverage even on exit zero', (t) => {
+  const { root, out, install } = fixture(t);
+  const program = `
+    import { mkdirSync, writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    const layers = process.argv[1].includes('phone-layers');
+    const a11y = process.argv[1].includes('accessibility');
+    if (process.env.ASTRAL_LAYERS_MATRIX) process.exit(5);
+    const tags = layers ? ['320x568-light','375x812-light','375x812-dark','600x900-light'] :
+      a11y ? ['320x568','375x812'].flatMap(s=>[s+'-light-no-preference',s+'-dark-reduce']) :
+      ['320x568','375x812','1360x900'].flatMap(s=>[s+'-light',s+'-dark']);
+    const checks = tags.map(tag => ({tag, ok:true}));
+    const unseededPages = process.env.ASTRAL_SECTIONS_EMPTY === '1' ? ['social','learning','tarot'] : [];
+    mkdirSync(process.argv[3]);
+    writeFileSync(join(process.argv[3],'results.json'), JSON.stringify(a11y ? checks : {checks, unseededPages}));
+  `;
+  for (const job of plan(['mobile'])) install(job.script, program);
+  const report = run(root, ['mobile'], out);
+  assert.equal(report.status, 'passed');
+  assert.deepEqual(
+    report.jobs.map((j) => j.combinations),
+    [4, 4, 6, 6],
+  );
+  install('phone-sections-browser.mjs', program.replace("'1360x900'", "'900x900'"));
+  const partial = run(root, ['mobile'], out + '-partial');
+  assert.deepEqual(
+    partial.jobs.map((j) => j.status),
+    ['passed', 'passed', 'failed', 'pending'],
+  );
+  assert.match(partial.jobs[2].error, /组合不完整/);
+});
+
+test('delivery coverage deduplicates the PA runner and refuses a one-viewport result', (t) => {
+  const { root, out, install } = fixture(t);
+  assert.equal(plan(['pa', 'delivery']).filter((j) => j.name === 'pa-outbox').length, 1);
+  const program = `
+    import { mkdirSync, writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    mkdirSync(process.argv[3]);
+    writeFileSync(join(process.argv[3],'results.json'), JSON.stringify([{width:320,scenario:'take',errors:[]}]));
+  `;
+  for (const job of plan(['delivery'])) install(job.script, program);
+  const report = run(root, ['delivery'], out);
+  assert.deepEqual(
+    report.jobs.map((j) => j.status),
+    ['failed', 'pending'],
+  );
+  assert.match(report.jobs[0].error, /组合不完整/);
 });
 
 test('an explicit build replaces stale output and records a normal build before browser checks', (t) => {
@@ -196,6 +248,8 @@ test('offline jobs ignore local matrix filters and alternate checkouts without m
     'ASTRAL_SHELL_SEED',
     'ASTRAL_PAGES_ROUNDS',
     'ASTRAL_PAGES_RUNS',
+    'ASTRAL_SECTIONS_EMPTY',
+    'ASTRAL_LAYERS_MATRIX',
   ];
   const driver = 'ASTRAL_PLAYWRIGHT_MODULE';
   for (const key of [...keys, driver]) {
