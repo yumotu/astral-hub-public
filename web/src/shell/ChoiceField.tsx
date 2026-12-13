@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { Choice } from './choice-search';
 import { ChoiceSearch } from './ChoiceSearch';
@@ -26,13 +26,29 @@ export function ChoiceField({
   onChoose,
 }: Props) {
   const id = useId();
+  const field = useRef<HTMLDivElement>(null);
+  const chosen = useRef<string | null>(null);
+  function choose(next: string) {
+    chosen.current = next === value ? null : next;
+    onChoose(next);
+  }
+  // Reveal the actual result, including the expanded ID, after the update.
+  // Catalog refreshes and initial rendering must not move a drawer.
+  useLayoutEffect(() => {
+    if (chosen.current === value && field.current?.contains(document.activeElement))
+      field.current.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    chosen.current = null;
+  }, [value]);
   const selected = options.find((item) => item.value === value);
   const invalid = !selected || selected.disabled;
   const locked = disabled || !options.some((item) => !item.disabled);
-  const details =
-    searchable && selected && (selected.label.length > 10 || selected.label.includes('编号 '));
+  const details = !selected
+    ? unavailable
+    : searchable && (selected.label.length > 10 || selected.label.includes('编号 '))
+      ? selected.label
+      : undefined;
   return (
-    <div className="choice-field">
+    <div className="choice-field" ref={field}>
       <label htmlFor={id}>{label}</label>
       <div className="choice-field-row">
         <span className="choice-native">
@@ -44,7 +60,7 @@ export function ChoiceField({
             aria-describedby={details ? id + '-text' : undefined}
             onChange={(event) => {
               const item = options.find((item) => item.value === event.currentTarget.value);
-              if (item && !item.disabled && !locked) onChoose(item.value);
+              if (item && !item.disabled && !locked) choose(item.value);
             }}
           >
             {!selected && (
@@ -65,12 +81,12 @@ export function ChoiceField({
             label={label}
             value={value}
             options={options.filter((item) => item.value !== '')}
-            onChoose={onChoose}
+            onChoose={choose}
             disabled={locked}
           />
         )}
       </div>
-      {details && <small id={id + '-text'}>{selected.label}</small>}
+      {details && <small id={id + '-text'}>{details}</small>}
     </div>
   );
 }

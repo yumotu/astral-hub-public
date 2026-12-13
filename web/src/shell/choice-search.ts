@@ -27,7 +27,7 @@ export function pickerBounds(view: Viewport, anchor: Anchor, touch: boolean) {
     ? 'sheet'
     : Math.max(above, below) < 190
       ? 'center'
-      : below < 300 && above > below
+      : below < 440 && (above >= 440 || above > below + 44 || (below < 300 && above > below))
         ? 'above'
         : 'below';
   const width = sheet ? Math.min(560, view.width) : 380;

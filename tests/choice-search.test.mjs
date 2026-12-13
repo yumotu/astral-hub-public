@@ -30,6 +30,15 @@ test('Desktop chooser flips or centers and never leaves an offset visual viewpor
   }
 });
 
+test('Desktop lookup uses extra space above when a full list cannot fit below', () => {
+  const view = { top: 0, left: 0, width: 1360, height: 850 };
+  const place = (top) => pickerBounds(view, { top, bottom: top + 44, right: 930 }, false);
+  assert.equal(place(490).side, 'above');
+  assert.equal(place(490).height, 440);
+  assert.equal(place(330).side, 'below');
+  assert.equal(place(412).side, 'below', 'near ties keep the usual opening direction');
+});
+
 test('Mobile and touch pickers meet the visible edge above the software keyboard', () => {
   for (const width of [320, 390, 768, 1024])
     for (const height of [185, 334, 640, 844]) {

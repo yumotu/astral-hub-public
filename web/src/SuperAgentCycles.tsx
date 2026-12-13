@@ -14,6 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import { api } from './data';
+import { ChoiceField } from './shell/ChoiceField';
+import { cycleChoices } from './cycle-choices';
 import { manualFeedback, manualRequests } from './cycle-receipts';
 import { loadSession, serverIdentity } from './session';
 import { canConfirmCycle, cycleFields, cycleState, cycleTargetValue, hasCycleTarget, rebaseCycle } from './cycle-editor';
@@ -576,23 +578,16 @@ export function SuperAgentCycles({
     });
   }
   const targetValue = draft ? cycleTargetValue(draft.target) : '';
-  const targetLabel = (target: Target) =>
-    target.kind === 'server'
-      ? (target.runtime === 'DPH' ? 'DPH（默认）' : 'Pi（兼容）') +
-        (target.projectId
-          ? ' / ' +
-            (target.runtime === 'DPH'
-              ? (dph?.projectId === target.projectId ? dph.projectName || target.projectId : target.projectId)
-              : (projects.find((p) => p.id === target.projectId)?.name ?? target.projectId))
-          : '')
-      : computers.find((c) => c.deviceId === target.deviceId && c.projectId === target.projectId)
-        ? (() => {
-            const c = computers.find(
-              (c) => c.deviceId === target.deviceId && c.projectId === target.projectId,
-            )!;
-            return c.deviceName + ' / ' + c.projectName;
-          })()
-        : '电脑 ' + target.deviceId + ' / ' + target.projectId;
+  const { targets, links } = useMemo(
+    () => cycleChoices(dph, projects, computers, goals),
+    [dph, projects, computers, goals],
+  );
+  const targetLabel = (target: Target) => {
+    const known = targets.find(option => option.value === cycleTargetValue(target));
+    if (known) return known.label;
+    if (target.kind === 'computer') return '电脑 ' + target.deviceId + ' / ' + target.projectId;
+    return (target.runtime === 'DPH' ? 'DPH' : 'Pi') + ' / ' + (target.projectId || '未固定项目');
+  };
   const page = history ?? snapshot;
   const waiting = [...snapshot.runs.filter(run => run.status === 'waiting_user'), ...(snapshot.olderWaiting ?? [])];
   const waitingCount = snapshot.waitingCount ?? waiting.length;
@@ -813,59 +808,21 @@ export function SuperAgentCycles({
             </datalist>
           </label>
           <small>夏令时跳过的时刻向后顺延；重复时刻仅运行第一次。</small>
-          <label>
-            固定执行目标
-            <select
-              value={targetValue}
-              onChange={(e) => {
-                const value = e.target.value;
-                if (value.startsWith('dph:'))
-                  updateDraft({
-                    ...draft,
-                    target: { kind: 'server', runtime: 'DPH', projectId: value.slice(4) || null },
-                  });
-                else if (value.startsWith('server:'))
-                  updateDraft({
-                    ...draft,
-                    target: { kind: 'server', runtime: 'Pi', projectId: value.slice(7) || null },
-                  });
-                else {
-                  const c = computers.find((c) => c.deviceId + ':' + c.projectId === value);
-                  if (!c) return;
-                  updateDraft({
-                    ...draft,
-                    target: {
-                      kind: 'computer',
-                      deviceId: c.deviceId,
-                      projectId: c.projectId,
-                      access: 'read',
-                      execute: false,
-                    },
-                  });
-                }
-              }}
-            >
-              {missingTarget && <option value={targetValue} disabled>
-                {targetLabel(draft.target)} · {readingOptions ? '核对中' : '暂不可用'}
-              </option>}
-              {targetValue === 'dph:' && dph?.projectId && <option value="dph:">DPH · 未固定项目</option>}
-              <option value={'dph:' + (dph?.projectId ?? '')}>
-                DPH（默认）{dph?.projectName ? ' / ' + dph.projectName : ' · 未关联'}
-              </option>
-              <option value="server:">Pi（兼容）· 日程与资料</option>
-              {projects.map((p) => (
-                <option key={p.id} value={'server:' + p.id}>
-                  Pi（兼容） / {p.name ?? p.id}
-                </option>
-              ))}
-              {computers.map((c) => (
-                <option key={c.deviceId + c.projectId} value={c.deviceId + ':' + c.projectId}>
-                  我的电脑 / {c.deviceName} / {c.projectName}
-                  {c.online ? '' : '（离线）'}
-                </option>
-              ))}
-            </select>
-          </label>
+          <ChoiceField
+            label="固定执行目标"
+            value={targetValue}
+            searchable
+            disabled={readingOptions || busy}
+            unavailable={targetLabel(draft.target) + (readingOptions ? ' · 核对中' : ' · 暂不可用')}
+            options={targetValue === 'dph:' && dph?.projectId
+              ? [{ value: 'dph:', label: 'DPH · 未固定项目' }, ...targets]
+              : targets}
+            onChoose={(value) => {
+              if (targetValue === value) return;
+              const option = targets.find(item => item.value === value);
+              if (option) updateDraft({ ...draft, target: option.target });
+            }}
+          />
           {draft.target.kind === 'server' &&
             draft.target.runtime === 'DPH' &&
             !demo &&
@@ -897,21 +854,15 @@ export function SuperAgentCycles({
               </select>
             </label>
           )}
-          <label>
-            关联目标
-            <select
-              value={draft.goalId ?? ''}
-              onChange={(e) => updateDraft({ ...draft, goalId: e.target.value || null })}
-            >
-              <option value="">不关联目标</option>
-              {missingGoal && <option value={draft.goalId!} disabled>原目标 {draft.goalId} · 暂不可用</option>}
-              {goals.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.title}
-                </option>
-              ))}
-            </select>
-          </label>
+          <ChoiceField
+            label="关联目标"
+            value={draft.goalId ?? ''}
+            disabled={readingOptions || busy}
+            searchable={goals.length > 1}
+            options={links}
+            unavailable={'原目标 ' + draft.goalId + (readingOptions ? ' · 核对中' : ' · 暂不可用')}
+            onChoose={(value) => updateDraft({ ...draft, goalId: value || null })}
+          />
           {(missingTarget || missingGoal) && <div className="sa-cycle-review" role="status">
             <span>{readingOptions ? '正在核对原选项…' : '原选项暂不可用。请重新读取或明确选择其他目标，草稿会保留。'}</span>
             {!demo && <button type="button" className="sa-personal-action" disabled={readingOptions}

@@ -47,7 +47,15 @@ async function verify(width, scenario) {
       if (url.origin !== app.server) { issues.push('external'); return route.abort(); }
       if (url.pathname === '/api/pi/projects') return piDown
         ? route.fulfill({ status: 503, json: { error: '模拟目录暂时不可读' } })
-        : route.fulfill({ json: { projects: [{ id: 'P1', name: '项目一' }] } });
+        : route.fulfill({ json: { projects: [
+          { id: 'P1', name: '项目一' },
+          { id: 'A01234567', name: '海洋观测与早晚记录' },
+          { id: 'B01234567', name: '海洋观测与早晚记录' },
+        ] } });
+      if (url.pathname === '/api/goals' && req.method() === 'GET')
+        return route.fulfill({ json: { goals: [
+          { id: 'one', title: '复习讲义' }, { id: 'two', title: '复习讲义' },
+        ] } });
       if (url.pathname === '/api/superagent/tasks' && req.method() === 'GET') {
         const response = await route.fetch();
         return route.fulfill({ json: { ...await response.json(), runtimeAvailability: {
@@ -84,7 +92,49 @@ async function verify(width, scenario) {
       await page.screenshot({ path: join(output, width + '-' + label + '.png'), animations: 'disabled' });
     };
     await edit.waitFor();
-    if (scenario === 'switch') {
+    if (scenario === 'picker') {
+      await edit.click();
+      const choices = target.locator('option', { hasText: '海洋观测' });
+      await choices.first().waitFor({ state: 'attached' });
+      assert.equal(new Set(await choices.allTextContents()).size, 2, 'same-name project choices are ambiguous');
+      await prompt.fill('核对目标时请保留的计划文字');
+      const lookup = button(form, '查找固定执行目标');
+      await lookup.click();
+      const dialog = form.getByRole('dialog', { name: '查找固定执行目标' });
+      const search = dialog.getByRole('searchbox');
+      await search.fill('海洋观测');
+      await shot('targets');
+      await search.press('Enter');
+      assert.equal(await target.inputValue(), 'server:P1');
+      assert.ok(await dialog.isVisible());
+      await page.keyboard.press('Escape');
+      assert.equal(await search.inputValue(), '');
+      await search.fill('B01234567');
+      await search.press('Enter');
+      assert.equal(await target.inputValue(), 'server:B01234567');
+      assert.ok(await lookup.evaluate(el => document.activeElement === el));
+      const goal = form.getByRole('combobox', { name: '关联目标', exact: true });
+      const findGoal = button(form, '查找关联目标');
+      await findGoal.click();
+      const query = form.getByRole('searchbox');
+      await query.fill('复习');
+      await shot('goals');
+      await query.press('ArrowDown');
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      assert.equal(await goal.inputValue(), 'two');
+      const caption = form.locator('.choice-field > small').filter({ hasText: '编号 two' });
+      await caption.waitFor();
+      assert.ok(await caption.evaluate(el => {
+        const { left, top, right, bottom } = el.getBoundingClientRect();
+        return left >= 0 && top > 0 && right <= innerWidth && bottom < innerHeight &&
+          el.contains(document.elementFromPoint(left + 6, bottom - 2));
+      }), 'the selected goal identifier should be readable without further scrolling');
+      assert.equal(await target.inputValue(), 'server:B01234567');
+      assert.equal(await prompt.inputValue(), '核对目标时请保留的计划文字');
+      assert.equal(requests.length, 0);
+      await shot('picked');
+    } else if (scenario === 'switch') {
       await button(panel, '新建计划').click();
       await prompt.fill('保留新建草稿');
       for (const control of [button(panel, '工作区变更'), edit, button(panel, '新建计划'), button(form, '关闭计划编辑')]) {
@@ -164,8 +214,9 @@ async function verify(width, scenario) {
   }
 }
 try {
-  for (const width of [390, 1280]) {
-    for (const scenario of ['missing', 'switch', 'slow', 'conflict']) await verify(width, scenario);
+  for (const width of [320, 390, 1280]) {
+    const cases = width === 320 ? ['picker'] : ['picker', 'missing', 'switch', 'slow', 'conflict'];
+    for (const scenario of cases) await verify(width, scenario);
   }
   await writeFile(join(output, 'results.json'), JSON.stringify({ results, failures: errors.length }, null, 2));
   if (errors.length) throw new AggregateError(errors);

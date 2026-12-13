@@ -1,5 +1,6 @@
 .choice-field {
   display: grid;
+  scroll-margin-block: 10px;
   min-width: 0;
   gap: 6px;
   align-items: center;
