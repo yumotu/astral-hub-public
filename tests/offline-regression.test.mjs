@@ -321,3 +321,82 @@ test('nonzero exit and a changed bundle never count as passing the rest of the s
     else assert.match(readFileSync(join(out, row.log), 'utf8'), /fixture failure/);
   }
 });
+
+test('delivery requires both orders of concurrent confirmation and exact per-attempt ID reuse', (t) => {
+  const { root, out, install } = fixture(t);
+  const rows = [320, 1024].flatMap((width) =>
+    [
+      ['pi-hold-reload', 'A', 1],
+      ['overlap-missing-first', 'AB', 2],
+      ['overlap-success-first', 'AB', 2],
+      ['mismatch', 'AB', 2],
+      ['pi-hold-now', 'A'],
+      ['pi-hold-delay', 'A'],
+      ['pi-hold-retry', 'A'],
+      ['pi-hold-existing', 'A'],
+      ['take', 'AA'],
+      ['pi-take', 'A'],
+      ['pi-history', 'AB'],
+      ['pi-errors', 'ABBC'],
+      ['pi-late', 'A'],
+      ['retry', 'AAB', 2],
+      ['history', 'AB'],
+      ['alone', 'A'],
+    ].map(([scenario, ids, queries = 0]) => ({
+      width,
+      scenario,
+      sequence: [...ids],
+      queries,
+      errors: [],
+    })),
+  );
+  const computer = [390, 1360].map((width) => ({
+    width,
+    recoveryPosts: 1,
+    restored: 3,
+    lookups: 2,
+    afterCorrectReceipt: 3,
+    errors: [],
+  }));
+  const write = (name, data) =>
+    install(
+      name + '-browser.mjs',
+      `
+    import { mkdirSync, writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    mkdirSync(process.argv[3]);
+    writeFileSync(join(process.argv[3], 'results.json'), ${JSON.stringify(JSON.stringify(data))});
+  `,
+    );
+  write('pa-outbox', rows);
+  write('computer-outbox', computer);
+  const report = run(root, ['delivery'], out);
+  assert.equal(report.status, 'passed');
+  assert.deepEqual(
+    report.jobs.map((job) => job.combinations),
+    [32, 2],
+  );
+  for (const [label, invalid] of [
+    ['extra-send', [{ ...rows[0], sequence: ['A', 'B'] }, ...rows.slice(1)]],
+    [
+      'missing-order',
+      rows.filter((r) => r.width !== 320 || r.scenario !== 'overlap-success-first'),
+    ],
+    ['duplicate', [...rows, rows[0]]],
+    [
+      'one-query',
+      rows.map((r) => (r.scenario === 'overlap-missing-first' ? { ...r, queries: 1 } : r)),
+    ],
+    [
+      'wrong-id',
+      rows.map((r) => (r.scenario === 'pi-errors' ? { ...r, sequence: [...'ABBB'] } : r)),
+    ],
+  ]) {
+    write('pa-outbox', invalid);
+    const check = run(root, ['delivery'], out + '-' + label);
+    assert.match(check.jobs[0].error, /组合不完整/, label);
+  }
+  write('pa-outbox', rows);
+  write('computer-outbox', [computer[0], { ...computer[1], recoveryPosts: 2 }]);
+  assert.match(run(root, ['delivery'], out + '-pc').jobs[1].error, /组合不完整/);
+});

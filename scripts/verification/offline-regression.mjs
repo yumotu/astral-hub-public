@@ -137,6 +137,30 @@ export function plan(groups) {
   });
 }
 
+// Label each distinct submission in order of first use. ABBC means the
+// second submission was retried once, then explicitly re-sent as a new one.
+// Each entry describes [submission sequence, number of receipt lookups].
+const deliveryChecks = new Map(
+  Object.entries({
+    'pi-hold-reload': ['A', 1],
+    'overlap-missing-first': ['AB', 2],
+    'overlap-success-first': ['AB', 2],
+    mismatch: ['AB', 2],
+    'pi-hold-now': ['A', 0],
+    'pi-hold-delay': ['A', 0],
+    'pi-hold-retry': ['A', 0],
+    'pi-hold-existing': ['A', 0],
+    take: ['AA', 0],
+    'pi-take': ['A', 0],
+    'pi-history': ['AB', 0],
+    'pi-errors': ['ABBC', 0],
+    'pi-late': ['A', 0],
+    retry: ['AAB', 2],
+    history: ['AB', 0],
+    alone: ['A', 0],
+  }),
+);
+
 // A successful child exit is insufficient if a short debugging matrix ran.
 function checkCoverage(job, output) {
   const data = JSON.parse(readFileSync(join(output, job.name, 'results.json'), 'utf8'));
@@ -144,33 +168,36 @@ function checkCoverage(job, output) {
     throw new Error('验收组合不完整，请查看 ' + job.name + '/results.json');
   };
   if (suites.delivery.includes(job.name)) {
-    const expected =
-      job.name === 'computer-outbox'
-        ? ['390', '1360']
-        : [320, 1024].flatMap((width) =>
-            [
-              'mismatch',
-              'pi-hold-now',
-              'pi-hold-delay',
-              'pi-hold-retry',
-              'pi-hold-existing',
-              'take',
-              'pi-take',
-              'pi-history',
-              'pi-errors',
-              'pi-late',
-              'retry',
-              'history',
-              'alone',
-            ].map((mode) => width + '/' + mode),
-          );
-    if (!Array.isArray(data) || data.some((row) => row.errors?.length !== 0)) bad();
-    const keys = new Set(
-      data.map((row) =>
-        job.name === 'computer-outbox' ? String(row.width) : row.width + '/' + row.scenario,
-      ),
-    );
-    if (expected.some((key) => !keys.has(key))) bad();
+    if (!Array.isArray(data) || data.some((row) => row?.errors?.length !== 0)) bad();
+    const keys = new Set();
+    for (const row of data) {
+      const computer = job.name === 'computer-outbox';
+      const key = computer ? String(row.width) : row.width + '/' + row.scenario;
+      if (keys.has(key)) bad();
+      keys.add(key);
+      if (computer) {
+        if (
+          ![390, 1360].includes(row.width) ||
+          row.recoveryPosts !== 1 ||
+          row.lookups !== 2 ||
+          row.afterCorrectReceipt !== 3 ||
+          row.restored !== 3
+        )
+          bad();
+      } else {
+        const expected = deliveryChecks.get(row.scenario);
+        if (
+          !expected ||
+          ![320, 1024].includes(row.width) ||
+          !Array.isArray(row.sequence) ||
+          row.sequence.length !== expected[0].length ||
+          row.sequence.some((id, index) => id !== expected[0][index]) ||
+          row.queries !== expected[1]
+        )
+          bad();
+      }
+    }
+    if (keys.size !== (job.name === 'computer-outbox' ? 2 : deliveryChecks.size * 2)) bad();
     return { combinations: keys.size };
   }
   const checks = Array.isArray(data) ? data : data.checks;

@@ -30,6 +30,17 @@ async function verify(browser, width, height, scenario) {
   const errors = [],
     posts = [],
     queries = [];
+  // Stable labels for distinct submission IDs; retries keep the same letter.
+  const record = () => {
+    const ids = [...new Set(posts.map((post) => post.id))];
+    results.push({
+      width,
+      scenario,
+      sequence: posts.map((post) => String.fromCharCode(65 + ids.indexOf(post.id))),
+      queries: queries.length,
+      errors,
+    });
+  };
   const nativeId = randomUUID();
   const entry = {
     id: randomUUID(),
@@ -348,12 +359,7 @@ async function verify(browser, width, height, scenario) {
       );
       assert.deepEqual(errors, []);
       await page.screenshot({ path: join(output, width + '-' + scenario + '.png') });
-      results.push({
-        width,
-        scenario,
-        sequence: posts.map((p) => (p.id === posts[0].id ? 'A' : 'B')),
-        errors,
-      });
+      record();
       console.log('PASS', width, scenario);
       return;
     }
@@ -374,7 +380,7 @@ async function verify(browser, width, height, scenario) {
       assert.deepEqual(errors, []);
       assert.equal(await input.inputValue(), second + '\n\n' + fresh);
       await page.screenshot({ path: join(output, width + '-take.png') });
-      results.push({ width, scenario, sequence: ['A', 'A'], errors });
+      record();
       console.log('PASS', width, scenario);
       return;
     }
@@ -456,13 +462,7 @@ async function verify(browser, width, height, scenario) {
     );
     assert.deepEqual(errors, []);
     await page.screenshot({ path: join(output, width + '-' + scenario + '.png') });
-    results.push({
-      width,
-      scenario,
-      queries: queries.length,
-      sequence: posts.map((p) => (p.id === posts[0].id ? 'A' : 'B')),
-      errors,
-    });
+    record();
     console.log('PASS', width, scenario);
   } catch (e) {
     console.error(width, scenario, posts.length, queries.length, errors);
