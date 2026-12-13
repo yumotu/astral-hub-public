@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { archiveRows, archiveReceipt } from '../web/src/pa-archive.ts';
+import { archiveRows, archiveReceipt, matchesArchiveRecord } from '../web/src/pa-archive.ts';
 
 const room = randomUUID(),
   owner = randomUUID(),
@@ -110,4 +110,72 @@ test('only an exact receipt can expose a previously unconfirmed answer', () => {
     assert.match(bad.error, /不符/);
   }
   assert.equal(row.status, 'unknown');
+});
+
+test('old text-only rows without an explicit fresh-queue marker stay pending, never draftable', () => {
+  const rows = [
+    message('queued'),
+    message('queued', { retrying: false }),
+    message('queued', { retrying: true }),
+  ];
+  for (const row of rows) delete row.payload.attachments;
+  assert.deepEqual(
+    read(rows).map((r) => r.status),
+    ['unknown', 'held', 'unknown'],
+  );
+  assert.deepEqual(
+    read([{ ...rows[0], files: [{ id: randomUUID(), name: '未知.txt', bytes: 5 }] }]),
+    [],
+  );
+});
+
+test('paired job and server receipts stay bound to owner, device, project, native room, text and file order', () => {
+  const deviceId = randomUUID(),
+    projectId = randomUUID();
+  const target = { deviceId, projectId };
+  const row = message('unknown');
+  const files = [
+    { id: randomUUID(), name: '第一份.txt', bytes: 13 },
+    { id: randomUUID(), name: '第二份.txt', bytes: 25 },
+  ];
+  row.files = files;
+  Object.assign(row.payload, target, { attachments: files.map((f) => f.id) });
+  const data = [
+    row,
+    ...[
+      { deviceId: randomUUID() },
+      { projectId: randomUUID() },
+      { conversationId: randomUUID() },
+    ].map((other) => ({
+      ...row,
+      payload: { ...row.payload, id: randomUUID(), ...other },
+    })),
+  ];
+  const expected =
+    'astral.outbox:' + JSON.stringify([server, owner, JSON.stringify([deviceId, projectId])]);
+  const storage = { getItem: (k) => (k === expected ? JSON.stringify(data) : null) };
+  assert.deepEqual(archiveRows(storage, server, randomUUID(), room, target), []);
+  assert.deepEqual(archiveRows(storage, server, owner, room), []);
+  const scoped = archiveRows(storage, server, owner, room, target);
+  assert.equal(scoped.length, 1);
+  const task = { ...row.payload, attachments: files, status: 'done' };
+  assert.ok(matchesArchiveRecord(scoped[0], task));
+  for (const delta of [
+    { id: randomUUID() },
+    { deviceId: undefined },
+    { deviceId: randomUUID() },
+    { projectId: randomUUID() },
+    { conversationId: randomUUID() },
+    { input: '其他草稿' },
+    { attachments: [...files].reverse() },
+    { attachments: undefined },
+    { status: '' },
+  ]) {
+    assert.equal(matchesArchiveRecord(scoped[0], { ...task, ...delta }), false);
+  }
+  const serverRow = message('unknown');
+  assert.equal(
+    matchesArchiveRecord(serverRow, { ...serverRow.payload, deviceId, status: 'done' }),
+    false,
+  );
 });

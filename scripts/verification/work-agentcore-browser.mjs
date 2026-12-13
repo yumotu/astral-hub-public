@@ -1,5 +1,6 @@
 // Real application bundle with a synthetic, account-scoped DPH catalogue and transport.
 import assert from 'node:assert/strict';
+import { openPaSettings } from './pa-controls.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,7 @@ const app = await startOfflineApp({
 });
 let browser;
 
-async function verify(width, height, theme) {
+async function verify(width, height, theme, transfer = false) {
   const mobile = width <= 768;
   const context = await browser.newContext({
     viewport: { width, height },
@@ -110,7 +111,9 @@ async function verify(width, height, theme) {
     actions: [],
     appTools: { available: true, enabled: true, tasks: [] },
   };
-  let directory = 'empty';
+  let directory = transfer ? 'ready' : 'empty';
+  let checks = 0;
+  const created = [];
   let switched = false;
   let freshDisplay;
   let remoteRevoked = false;
@@ -135,12 +138,12 @@ async function verify(width, height, theme) {
     output: index === 49 ? '合成历史回答' : '历史示例 ' + index,
   }));
   await context.addInitScript(
-    ({ owner, server, nativeId, receipt }) => {
+    ({ owner, server, nativeId, receipt, transfer, file }) => {
       sessionStorage.setItem(
         'astral.outbox:' + JSON.stringify([server, owner, 'server']),
         JSON.stringify([
           {
-            status: 'unknown',
+            status: transfer ? 'queued' : 'unknown',
             files: [],
             error: '',
             payload: {
@@ -149,10 +152,32 @@ async function verify(width, height, theme) {
               input: '旧未决消息',
             },
           },
+          ...(transfer
+            ? [
+                {
+                  status: 'queued',
+                  retrying: false,
+                  files: [{ id: file, name: '未传附件.txt', bytes: 7 }],
+                  payload: {
+                    id: crypto.randomUUID(),
+                    conversationId: nativeId,
+                    input: '只接续这段文字',
+                    attachments: [file],
+                  },
+                },
+              ]
+            : []),
         ]),
       );
     },
-    { owner: app.owner.user.id, server: app.server, nativeId: ids.legacy, receipt: ids.receipt },
+    {
+      owner: app.owner.user.id,
+      server: app.server,
+      nativeId: ids.legacy,
+      receipt: ids.receipt,
+      transfer,
+      file: ids.file,
+    },
   );
   page.on('pageerror', (error) => faults.push(error.message));
   await context.route('**/*', async (route) => {
@@ -170,6 +195,7 @@ async function verify(width, height, theme) {
         preferences: { defaultBackend: 'pi' },
       });
     if (path === '/api/assistant/conversations' && req.method() === 'POST') {
+      created.push(req.postDataJSON());
       const { id, target: requested } = req.postDataJSON();
       assert.deepEqual(requested, {
         origin: 'remote',
@@ -208,7 +234,14 @@ async function verify(width, height, theme) {
       });
     }
     if (path === '/api/pi/tasks/' + ids.receipt && req.method() === 'GET')
-      return json({ task: { id: ids.receipt, conversationId: ids.legacy, status: 'interrupted' } });
+      return json({
+        task: {
+          id: ids.receipt,
+          conversationId: ids.legacy,
+          input: transfer && ++checks === 1 ? '同号异文' : '旧未决消息',
+          status: transfer && checks === 1 ? 'done' : 'interrupted',
+        },
+      });
     if (path.startsWith('/api/pi/') && req.method() !== 'GET') {
       legacyWrites.push(path);
       return json({ error: '旧入口不应收到写入' }, 409);
@@ -278,6 +311,62 @@ async function verify(width, height, theme) {
 
   try {
     await page.goto(app.server);
+    if (transfer) {
+      const pa = page.locator('.pa-conversation');
+      const key = 'astral.outbox:' + JSON.stringify([app.server, app.owner.user.id, 'server']);
+      const read = () => page.evaluate((k) => sessionStorage.getItem(k), key);
+      const original = await read();
+      assert.ok(original);
+      await openPaSettings(pa);
+      await pa.getByRole('combobox', { name: '目标话题' }).selectOption(ids.display);
+      await pa.getByRole('button', { name: '打开完整对话' }).click();
+      await page.getByText('合成历史回答', { exact: true }).waitFor();
+      const recovery = page.getByRole('region', { name: 'Pi 草稿与送达核对' });
+      const unknown = recovery.locator('details').filter({ hasText: '旧未决消息' });
+      await unknown.locator('summary').click();
+      assert.equal(await unknown.getByRole('button', { name: '将文字草稿带入 DPH' }).count(), 0);
+      const check = unknown.getByRole('button', { name: '查询旧回执' });
+      await check.click();
+      await unknown.getByText('未取得明确回执，请核对旧会话历史。').waitFor();
+      await check.click();
+      await unknown.getByText('原任务已中断，结果待核对。').waitFor();
+      assert.equal(checks, 2);
+      const pending = recovery.locator('details').filter({ hasText: '只接续这段文字' });
+      await pending.locator('summary').click();
+      await pending.getByText('未传附件.txt').first().waitFor();
+      const bring = pending.getByRole('button', { name: '将文字草稿带入 DPH' });
+      await bring.click();
+      const destination = page.getByRole('dialog', { name: '将旧草稿带入 DPH' });
+      await destination.getByText(/附件留在旧会话/).waitFor();
+      await destination.getByRole('radio').check();
+      await page.keyboard.press('Escape');
+      await destination.waitFor({ state: 'hidden' });
+      assert.equal(await bring.evaluate((b) => document.activeElement === b), true);
+      assert.equal(created.length, 0);
+      await bring.click();
+      const create = destination.getByRole('button', { name: '建立对话', exact: true });
+      assert.equal(await create.isDisabled(), true);
+      await destination.getByRole('radio').check();
+      await create.click();
+      const field = page.locator('.assistant-composer textarea:visible');
+      await field.waitFor();
+      await page.waitForFunction(
+        () => document.querySelector('.assistant-composer textarea')?.value === '只接续这段文字',
+        undefined,
+        { timeout: 5000 },
+      );
+      assert.equal(await field.inputValue(), '只接续这段文字');
+      assert.equal(created.length, 1);
+      assert.doesNotMatch(JSON.stringify(created), /只接续|旧未决|未传附件/);
+      assert.equal(await page.getByRole('button', { name: /预览 未传附件/ }).count(), 0);
+      assert.equal(await read(), original);
+      assert.deepEqual(modelWrites, []);
+      assert.deepEqual(legacyWrites, []);
+      assert.deepEqual(faults, []);
+      await checkFit('from-pa');
+      console.log(width, 'PA → read-only archive → DPH draft, zero execution');
+      return;
+    }
     const nav = mobile
       ? page.locator('nav.mobile-bottom-nav')
       : page.locator('aside.sidebar nav[aria-label="主导航"]');
@@ -409,6 +498,8 @@ try {
   browser = await (await loadChromium()).launch({ executablePath: chromePath });
   await verify(1024, 640, 'light');
   await verify(320, 720, 'dark');
+  await verify(1024, 640, 'light', true);
+  await verify(320, 720, 'dark', true);
 } finally {
   await browser?.close();
   await app.close();
