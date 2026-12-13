@@ -1,7 +1,32 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mergePiHistory, piPageReceipts } from '../web/src/pi-history.ts';
+import { mergePiHistory, piHistoryMatches, piPageReceipts } from '../web/src/pi-history.ts';
 import { createMessageOutbox } from '../shared/message-outbox.mjs';
+
+test('PA and Pi reject an entire misrouted history page before confirming any receipt', () => {
+  const rows = [{ payload: { id: 'A', conversationId: 'here' } }];
+  const turns = [{ id: 'A' }];
+  for (const page of [
+    { turns },
+    { turns, conversation: null },
+    { turns: [{ id: 'A', conversationId: 'here' }], conversation: { id: 'here' } },
+  ]) {
+    assert.ok(piHistoryMatches('here', page));
+    assert.deepEqual(piPageReceipts(rows, 'here', page), ['A']);
+  }
+  for (const page of [
+    null,
+    {},
+    { turns: [null] },
+    { turns: [{ id: '' }] },
+    { turns: [...turns, ...turns] },
+    { turns, conversation: { id: 'there' } },
+    { turns: [...turns, { id: 'B', conversationId: 'there' }], conversation: { id: 'here' } },
+  ]) {
+    assert.equal(piHistoryMatches('here', page), false);
+    assert.deepEqual(piPageReceipts(rows, 'here', page), []);
+  }
+});
 
 test('fresh history acknowledges only matching native conversation rows, never cached gaps', () => {
   const rows = ['A', 'B', 'C'].map((id) => ({

@@ -1,8 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activityState, conversationState } from '../web/src/pa-agentcore.ts';
+import { activityState, conversationState, verifyDelegation } from '../web/src/pa-agentcore.ts';
 
 const at = '2026-12-12T12:00:00Z';
+
+test('PA distinguishes the expected task from a command id or an unrelated grant request', () => {
+  const original = { id: 'task', status: 'waiting_user', authorizationRequest: { taskId: 'task' } };
+  assert.equal(verifyDelegation('task', original), original);
+  for (const receipt of [
+    null,
+    undefined,
+    {},
+    { id: 'task' },
+    { ...original, id: 'decision' },
+    { ...original, authorizationRequest: { taskId: 'different' } },
+  ]) {
+    assert.throws(() => verifyDelegation('task', receipt), /委派回执与原任务不符/);
+  }
+});
 const task = (id, status, extra = {}) => ({
   id,
   status,

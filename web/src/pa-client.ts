@@ -27,7 +27,7 @@ import {
   resolveComputerAuthorization,
 } from '../../shared/computer-authorization.mjs';
 import { attachmentMaxBytes, attachmentSizeMessage } from '../../deploy/pi/attachment-limits.mjs';
-import { conversationState, activityState, deliveryState, turnState } from './pa-agentcore';
+import { conversationState, activityState, deliveryState, turnState, verifyDelegation } from './pa-agentcore';
 import { executionStatusLabel } from '../../shared/superagent-presentation.mjs';
 import { api } from './data';
 import { loadSession } from './session';
@@ -967,7 +967,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         );
         accept(
           { id: payload.id, role: 'user', text: '已确认权限变更。', createdAt: new Date().toISOString() },
-          result.task,
+          verifyDelegation(target.id, result?.task),
         );
         approval.current = null;
         if (draft.trim() === text) setEditor(undefined);
@@ -1090,7 +1090,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                 }),
           },
         );
-        accept(entry, result.task);
+        accept(entry, verifyDelegation(entry.id, result?.task));
         clearDraft();
       } catch (error) {
         if (statusCode(error) === 0 || statusCode(error) >= 500 || statusCode(error) === 409) {
@@ -1107,8 +1107,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       const result = await request<{ task: DelegatedTask | null }>(
         '/superagent/tasks/' + encodeURIComponent(entry.id),
       );
-      if (result.task) {
-        accept(entry, result.task);
+      if (result?.task !== null) {
+        accept(entry, verifyDelegation(entry.id, result?.task));
         const confirmed = confirmDelegation(drafts, entry.id);
         const sameText = confirmed && confirmed === saved;
         const sameFiles = pending.current?.id === entry.id && pending.current.files === files;
@@ -1131,7 +1131,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           { revision: item.revision },
           'DELETE',
         );
-        delegation.receive(result.task);
+        delegation.receive(verifyDelegation(item.id, result?.task));
       } catch (error) {
         delegation.refresh();
         throw new Error(
@@ -1387,7 +1387,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         );
         if (signal.aborted || !live()) return;
         if (result.task?.id !== id) throw new Error('此任务已不可见。');
-        delegation.receive(result.task);
+        delegation.receive(verifyDelegation(id, result.task));
         setView('home');
         window.setTimeout(() => {
           if (!signal.aborted && live()) document.getElementById('pa-current-task')?.focus();

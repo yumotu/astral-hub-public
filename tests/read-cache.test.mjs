@@ -282,6 +282,37 @@ test('DSH display caches invalidate around native writes, unified deletion and e
   assert.deepEqual(peekAPI(other, display), { text: 'another account' });
 });
 
+test('an unrelated conversation response never poisons live or persisted history', async (t) => {
+  const { local } = useStorage(t);
+  clearResourceCaches();
+  t.after(clearResourceCaches);
+  const settings = { url: 'https://fixture.invalid', token: 'synthetic', model: 'deepseek-flash' };
+  const id = '11111111-1111-4111-8111-111111111111';
+  const path = '/pi/conversations/' + id;
+  const page = { conversation: { id }, turns: [{ id: 'a' }] };
+  const other = { conversation: { id: 'unrelated' }, turns: [{ id: 'b' }] };
+  let data = other;
+  t.mock.method(globalThis, 'fetch', async () => Response.json(data));
+  await assert.rejects(api(settings, path), /对话记录与当前会话不符/);
+  assert.equal(peekAPI(settings, path), undefined);
+  data = page;
+  assert.deepEqual(await api(settings, path), page);
+  data = other;
+  await assert.rejects(api(settings, path, undefined, 'GET', false, { fresh: true }), /当前会话/);
+  assert.deepEqual(peekAPI(settings, path), page);
+  flushResourceCaches();
+  const [key, value] = [...local.values].find(([key]) => key.startsWith('astral.read-cache.v2:'));
+  const persisted = JSON.parse(value);
+  const record = persisted.records.find(row => row.path === path);
+  persisted.records.push({ ...record, path: path + '?before=100', value: other });
+  local.setItem(key, JSON.stringify(persisted));
+  const restored = await import('../web/src/resource-cache.ts?pa-history-owner');
+  t.after(restored.clearResourceCaches);
+  await restored.warmResourceCache(settings);
+  assert.equal(restored.peekAPI(settings, path + '?before=100'), undefined);
+  assert.deepEqual(restored.peekAPI(settings, path), page);
+});
+
 test('restored navigation is stale even during its TTL and old, corrupt or unavailable storage is disposable', async (t) => {
   const { local, session } = useStorage(t);
   const s = { url: 'https://cache.example', token: 'owner', model: 'deepseek-flash' };

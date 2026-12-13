@@ -51,6 +51,7 @@ async function verify(browser, width, height) {
   const hold = Promise.withResolvers();
   const away = Promise.withResolvers();
   const released = Promise.withResolvers();
+  let mismatched = 0;
   page.on('pageerror', (error) => errors.push(error.message));
   await context.route('**/*', async (route) => {
     const request = route.request(),
@@ -65,7 +66,13 @@ async function verify(browser, width, height) {
     }
     const json = (json, status = 200) => route.fulfill({ json, status });
     if (url.pathname === '/api/assistant/conversations') return json({ conversations: [a, b] });
-    if (url.pathname === '/api/pi/conversations/' + b.active.nativeId) return json({ turns: [] });
+    if (url.pathname === '/api/pi/conversations/' + b.active.nativeId) {
+      if (mismatched === 1)
+        return json({ conversation: { id: a.active.nativeId }, turns: [history[0]] });
+      if (mismatched === 2)
+        return json({ conversation: { id: b.active.nativeId }, turns: [history[1]] });
+      return json({ conversation: null, turns: [] });
+    }
     if (url.pathname !== '/api/pi/conversations/' + a.active.nativeId) return route.continue();
     const before = Number(url.searchParams.get('before')) || null;
     reads.push(before);
@@ -212,6 +219,28 @@ async function verify(browser, width, height) {
       null,
       history[61].seq,
     ]);
+    // The response to B can arrive with a mismatched page or just one wrong row.
+    // Neither is a usable empty history or evidence of delivery.
+    await choose(a);
+    await turns.nth(49).waitFor();
+    mismatched = 1;
+    await choose(b);
+    const retry = button('重试读取对话');
+    await retry.or(turns.first()).first().waitFor();
+    assert.equal(await turns.count(), 0, 'wrong page exposed another conversation');
+    await compose.fill('保留会话乙草稿');
+    assert.ok(await button('发送消息').isDisabled());
+    mismatched = 2;
+    await Promise.all([waitForResponse(), retry.click()]);
+    await retry.or(turns.first()).first().waitFor();
+    assert.equal(await turns.count(), 0, 'wrong turn exposed another conversation');
+    assert.ok(await button('发送消息').isDisabled());
+    mismatched = 0;
+    await Promise.all([waitForResponse(), retry.click()]);
+    await retry.waitFor({ state: 'detached' });
+    assert.equal(await compose.inputValue(), '保留会话乙草稿');
+    assert.equal(await turns.count(), 0);
+    assert.ok(await button('发送消息').isEnabled());
     assert.deepEqual(errors, []);
     assert.deepEqual(writes, []);
     assert.equal(

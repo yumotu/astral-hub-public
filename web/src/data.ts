@@ -9,6 +9,7 @@ import {
 import { deck, spreads, readingSchema, pluginSchema } from '../../shared/deck.mjs';
 import type { Entry, Reading, Settings, Spread, Plugin, StartupPage } from './types';
 import { drawReading } from '../../shared/draw.mjs';
+import { validHistoryResponse } from './pi-history.ts';
 export { deck, spreads };
 export function scopedStorageKey(name: string, scope = 'legacy') {
   const key = `astral.${name}:${scope}`;
@@ -304,6 +305,9 @@ export async function api<T>(
         ...(typeof data.code === 'string' ? { code: data.code } : {}),
       });
     }
+    // Validate before caching or letting either PA or Pi confirm deliveries.
+    if (verb === 'GET' && !validHistoryResponse(path, data))
+      throw new Error('对话记录与当前会话不符，请重新读取。');
     return data;
   };
   const ttl = !publicRequest && !options?.signal && verb === 'GET' ? cacheTTL(path) : 0;

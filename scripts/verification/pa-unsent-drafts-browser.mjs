@@ -54,6 +54,7 @@ async function run(browser, width, height) {
   // Deliberately reuse the same ID and baseline in both accounts and both server identities.
   const memory = { id: randomUUID(), key: '合成印象', content: '原始记录', revision: 1, kind: 'inference' };
   let unavailable = false;
+  let wrongReceipt = false;
   let listGate, sendGate, delegate, reject = false, archived = false;
   const other = { ...app.owner.user, role: 'user', id: randomUUID(), username: 'second' };
   page.on('pageerror', (error) => errors.push(error.message));
@@ -134,11 +135,16 @@ async function run(browser, width, height) {
     if (pathname === '/api/superagent/tasks' && req.method() === 'POST') {
       delegate = req.postDataJSON();
       posts.push(delegate.id);
+      if (wrongReceipt)
+        return json({ task: { ...delegate, id: randomUUID(), status: 'queued', revision: 1 } }, 201);
       return json({ error: '模拟回执中断' }, 503);
     }
-    if (delegate && pathname === '/api/superagent/tasks/' + delegate.id)
+    if (delegate && pathname === '/api/superagent/tasks/' + delegate.id) {
+      if (wrongReceipt)
+        return json({ task: { ...delegate, id: randomUUID(), status: 'done', report: '另一项任务' } });
       return json({ task: { ...delegate, status: 'done', report: '原委派已完成', revision: 1,
         createdAt: new Date().toISOString() } });
+    }
     if (req.method() === 'POST' && /\/(files|authorize|computer\/tasks)$/.test(pathname)) {
       errors.push('unexpected write ' + pathname);
       return route.abort();
@@ -397,6 +403,24 @@ async function run(browser, width, height) {
     await button(root, '移除 fresh.txt').click();
     assert.equal(posts.length, 6);
     checks.push('receipt clears only the sent text and keeps newly added files');
+    wrongReceipt = true;
+    await input.fill('本次委派仍需核对');
+    await send.click();
+    await root.getByText(/提交结果待核对/).waitFor();
+    await expectText('本次委派仍需核对');
+    assert.ok(await send.isDisabled());
+    const reconcile = button(root, '核对原回执').first();
+    await reconcile.click();
+    await root.getByText(/委派回执与原任务不符/).waitFor();
+    await expectText('本次委派仍需核对');
+    assert.equal(await root.getByText('另一项任务').count(), 0);
+    assert.ok(await send.isDisabled());
+    wrongReceipt = false;
+    await reconcile.click();
+    await reconcile.waitFor({state: 'detached'});
+    await expectText('');
+    assert.equal(posts.length, 7);
+    checks.push('mismatched submission and lookup never discard or retry a pending draft');
     await input.fill('刷新前草稿');
     await page.reload();
     await expectText('');
@@ -424,7 +448,7 @@ async function run(browser, width, height) {
     await expectText('');
     await conversation(0);
     await expectText('');
-    assert.equal(posts.length, 6);
+    assert.equal(posts.length, 7);
     checks.push('sign out, switch account, original account signs in again');
     await input.fill('服务器甲的草稿');
     await inspectMemory(memory.content, '仅在服务器甲');
@@ -435,7 +459,7 @@ async function run(browser, width, height) {
     await inspectMemory(memory.content);
     await conversation(0);
     await expectText('');
-    assert.equal(posts.length, 6);
+    assert.equal(posts.length, 7);
     assert.deepEqual(errors, []);
     checks.push('same synthetic account on two loopback server identities');
     await conversation(null);

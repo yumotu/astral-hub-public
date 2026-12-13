@@ -1,14 +1,47 @@
 import type { PiTurn } from './types';
 import type { OutboxRow } from './message-outbox';
 
+type HistoryPage = {
+  turns: { id: string; conversationId?: string }[];
+  conversation?: { id: string } | null;
+};
+
+export function validHistoryResponse(path: string, response: unknown) {
+  const match = /^\/pi\/conversations\/([^/?]+)(?:\?.*)?$/.exec(path);
+  return !match || piHistoryMatches(decodeURIComponent(match[1]), response as HistoryPage);
+}
+
+// Most server turns have no conversationId; the enclosing request scopes them.
+// An explicit mismatch invalidates the whole page, including its cursor.
+export function piHistoryMatches(id: string, page: HistoryPage) {
+  if (
+    !id ||
+    !Array.isArray(page?.turns) ||
+    (page.conversation != null && page.conversation.id !== id)
+  )
+    return false;
+  const seen = new Set<string>();
+  for (const turn of page.turns) {
+    if (
+      typeof turn?.id !== 'string' ||
+      !turn.id ||
+      seen.has(turn.id) ||
+      (turn.conversationId !== undefined && turn.conversationId !== id)
+    )
+      return false;
+    seen.add(turn.id);
+  }
+  return true;
+}
+
 // Only pass a fresh server page here. Display history can include stale cached
 // turns, optimistic client entries and completed tasks from another refresh.
 export function piPageReceipts(
   rows: readonly OutboxRow[],
   conversationId: string,
-  page: { turns: { id: string }[]; conversation?: { id: string } | null },
+  page: HistoryPage,
 ) {
-  if (!rows.length || (page.conversation && page.conversation.id !== conversationId)) return [];
+  if (!rows.length || !piHistoryMatches(conversationId, page)) return [];
   const ids = new Set(page.turns.map((turn) => turn.id));
   return rows
     .filter(({ payload }) => payload.conversationId === conversationId && ids.has(payload.id))

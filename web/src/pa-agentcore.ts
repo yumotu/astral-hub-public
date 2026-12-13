@@ -5,6 +5,21 @@ import type { PiTask } from './pi-tasks';
 import type { DelegatedTask } from './SuperAgentCaretaker';
 import type { PiTurn } from './types';
 
+// The authorization decision has its own id. Its receipt belongs to the
+// original task, just like a stop or a lookup.
+export function verifyDelegation(id: string, task?: DelegatedTask | null): DelegatedTask {
+  if (
+    !id ||
+    !task ||
+    task.id !== id ||
+    !task.status ||
+    (task.authorizationRequest && task.authorizationRequest.taskId !== id)
+  ) {
+    throw new Error('委派回执与原任务不符，请重新核对。');
+  }
+  return task;
+}
+
 // The history endpoint is scoped to one native conversation. The task feed
 // spans all conversations; either source can acknowledge a submitted message.
 export function paDelivery(

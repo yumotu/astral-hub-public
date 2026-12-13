@@ -1,4 +1,5 @@
 import { createReadCache } from '../../shared/read-cache.mjs';
+import { validHistoryResponse } from './pi-history.ts';
 import type { Settings } from './types';
 // Only display snapshots survive an application restart. API freshness remains
 // short; restored labels/history never stand in for live permission checks.
@@ -160,7 +161,8 @@ export async function warmResourceCache(s: Settings) {
           Date.now() - row.at < retention &&
           Number.isFinite(row.ttl) &&
           row.ttl > 0 &&
-          row.ttl <= 60000
+          row.ttl <= 60000 &&
+          validHistoryResponse(row.path, row.value)
         ) {
           resourceCache.set(
             resourceKey(s, row.path),
