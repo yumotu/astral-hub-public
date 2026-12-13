@@ -1,0 +1,109 @@
+.pa-sheet:has(.pa-find) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.pa-sheet:has(.pa-find) .pa-source-header {
+  flex: none;
+}
+.pa-find {
+  padding: 0 14px 12px;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.pa-find-field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 0 10px 0 14px;
+  min-height: 46px;
+  background: var(--surface-group);
+  border-radius: 16px;
+  color: var(--muted);
+}
+.pa-find-field:focus-within {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.pa-find-field input[type='search'] {
+  min-width: 0;
+  flex: 1;
+  background: none;
+  color: var(--text);
+  border: none;
+  box-shadow: none;
+  outline: none;
+  padding: 8px 0;
+  font-size: 16px;
+}
+.pa-find-field input::-webkit-search-cancel-button {
+  display: none;
+}
+.pa-find-field button {
+  display: grid;
+  place-items: center;
+  min-height: 42px;
+  min-width: 42px;
+}
+.pa-find > p {
+  margin: 9px 6px;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.pa-find-results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 3px;
+}
+.pa-find-results button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  text-align: start;
+  line-height: 1.6;
+  gap: 8px;
+  padding: 11px 12px;
+  min-height: 44px;
+  border-radius: 14px;
+  background: none;
+  color: var(--text);
+  font-size: 14px;
+}
+.pa-find-results button > span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.pa-find-results button > svg {
+  flex: none;
+  color: var(--muted);
+}
+.pa-find-results button:is(:hover, :focus-visible, [data-selected]) {
+  background: var(--surface-group);
+}
+.pa-find-results small {
+  display: block;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.pa-conversation :is(.pa-find, .pa-stream) mark {
+  color: var(--text);
+  background: color-mix(in srgb, var(--pa-confirm) 23%, var(--surface-content));
+  border-radius: 4px;
+}
+.pa-find-older {
+  color: var(--accent);
+  border-radius: 14px;
+  background: var(--accent-soft);
+  min-height: 44px;
+}
+@media (max-width: 768px) {
+  .pa-conversation .pa-panel.pa-sheet:has(.pa-find) {
+    height: min(80dvh, calc(var(--app-viewport-height, 100dvh) - 20px));
+  }
+}

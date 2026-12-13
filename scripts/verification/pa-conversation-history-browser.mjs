@@ -44,6 +44,10 @@ async function verify(browser, width, height) {
     output: '合成回答 ' + (index + 1),
     createdAt: new Date(Date.UTC(2026, 1, 1, 0, index)).toISOString(),
   }));
+  // A match beyond the current page, far below the fold of a single long reply.
+  history[14].output =
+    '堤岸，远山，潮水。\n'.repeat(75) + '日落时观察ＡＰＩ潮位表。' + '\n天气晴好。'.repeat(70);
+  history[17].input = '观察api记录';
   const hold = Promise.withResolvers();
   const away = Promise.withResolvers();
   const released = Promise.withResolvers();
@@ -107,7 +111,24 @@ async function verify(browser, width, height) {
     await button('重试读取对话').click();
     await turns.nth(49).waitFor();
     assert.equal(await compose.inputValue(), '未发草稿');
-    await earlier.click();
+    const find = button('查找对话');
+    const sheet = root.getByRole('dialog', { name: '查找对话' });
+    const field = sheet.getByRole('searchbox', { name: '查找已加载的消息' });
+    const mark = root.locator('.pa-stream mark[data-pa-hit]');
+    const stream = root.locator('.pa-stream');
+    const top = () => stream.evaluate((el) => el.scrollTop);
+    await find.click();
+    await field.fill('api');
+    await sheet.getByText('已加载的消息中没有匹配').waitFor();
+    assert.equal(reads.length, 2);
+    await sheet.getByRole('button', { name: '查找更早消息' }).click();
+    await sheet.getByRole('alert').waitFor();
+    assert.equal(await field.inputValue(), 'api');
+    await page.keyboard.press('Escape');
+    assert.equal(await field.inputValue(), '');
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'detached' });
+    assert.ok(await find.evaluate((el) => el === document.activeElement));
     await button('重试加载更早对话').waitFor();
     assert.equal(await turns.count(), 50);
     await Promise.all([waitForOlder(), button('重试加载更早对话').click()]);
@@ -117,7 +138,36 @@ async function verify(browser, width, height) {
     await turns.nth(99).waitFor();
     const delta = (await offset(60)) - first;
     assert.ok(Math.abs(delta) < 2, 'lost reading position ' + delta);
-    await earlier.click();
+    const beforeFind = await top();
+    await page.keyboard.press('Control+f');
+    await field.fill('api');
+    await sheet.getByText(/匹配 2 条/).waitFor();
+    await sheet.getByText('ＡＰＩ').waitFor();
+    await page.screenshot({ path: join(output, width + '-find.png') });
+    await field.press('ArrowDown');
+    await field.press('Enter');
+    await sheet.waitFor({ state: 'detached' });
+    await mark.waitFor();
+    assert.equal(await mark.innerText(), 'ＡＰＩ');
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.turn), history[14].id);
+    assert.ok(
+      await mark.evaluate((el) => {
+        const view = el.closest('.pa-stream').getBoundingClientRect();
+        const rect = el.getBoundingClientRect();
+        return rect.top >= view.top && rect.bottom <= view.bottom;
+      }),
+    );
+    await page.screenshot({ path: join(output, width + '-hit.png') });
+    await button('回到刚才').click();
+    assert.ok(Math.abs((await top()) - beforeFind) < 2, 'jump must preserve reading position');
+    assert.equal(await mark.count(), 0);
+    assert.equal(await compose.inputValue(), '未发草稿');
+    await find.click();
+    await field.fill('历史问题 1');
+    await sheet.getByRole('button', { name: '查找更早消息' }).click();
+    await sheet.getByText('已查至最早').waitFor();
+    assert.equal(await field.inputValue(), '历史问题 1');
+    await sheet.getByRole('button', { name: '关闭详情' }).click();
     await turns.nth(110).waitFor();
     assert.deepEqual(
       await turns.evaluateAll((items) => items.map((row) => row.dataset.turn)),
@@ -127,11 +177,19 @@ async function verify(browser, width, height) {
     assert.equal(await compose.inputValue(), '未发草稿');
     await turns.first().scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(output, width + '-earliest.png') });
+    await find.click();
+    await field.fill('合成回答');
+    await sheet.getByRole('button', { name: '显示更多匹配' }).click();
+    assert.equal(await sheet.locator('mark').count(), 60);
+    await field.press('Enter');
+    await button('回到刚才').waitFor();
     const response = waitForResponse();
     await choose(b);
     await response;
     await turns.first().waitFor({ state: 'detached' });
     assert.equal(await compose.inputValue(), '');
+    assert.equal(await button('回到刚才').count(), 0);
+    assert.equal(await mark.count(), 0);
     assert.equal(await earlier.count(), 0);
     await choose(a);
     await Promise.all([waitForOlder(), earlier.click()]);

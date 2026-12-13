@@ -146,6 +146,11 @@ async function verify(width, height, theme) {
   });
   try {
     await page.goto(app.server);
+    await trigger.waitFor();
+    assert.ok(
+      (await page.locator('.global-theme-toggle:visible').count()) === 1,
+      'one usable shell theme action',
+    );
     await trigger.click();
     await dialog.getByText('委派进度暂时无法更新').waitFor();
     assert.equal(await dialog.getByText('暂无活动').count(), 0);

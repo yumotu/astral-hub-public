@@ -22,11 +22,9 @@ import {
   CalendarDays,
   History,
   Mic,
-  Moon,
   Paperclip,
   Search,
   SlidersHorizontal,
-  Sun,
   X,
 } from 'lucide-react';
 import {
@@ -40,12 +38,12 @@ import { conversationState, activityState, deliveryState, turnState } from './pa
 import { executionStatusLabel } from '../../shared/superagent-presentation.mjs';
 import { api } from './data';
 import { loadSession } from './session';
+import { usePaReading } from './pa-reading';
 import { PaActivityButton, PaActivityPanel } from './PaActivity';
 import type { PaActivity } from './pa-agentcore';
 import { DailyBrief, HubReply } from './PaHub';
 import { findRecall } from './pa-recall';
 import { hubIntent, mailJournal, type HubKind } from './pa-hub';
-import { useTheme } from './Theme';
 import { useBackLayer } from './back-navigation';
 import {
   bindConversation,
@@ -78,6 +76,7 @@ import type { UnifiedConversation } from './UnifiedConversations';
 import type { FocusRadarSnapshot } from './FocusRadarPage';
 import type { PiTurn, Settings } from './types';
 
+const PaFind = lazy(() => import('./PaFind'));
 const Preferences = lazy(() => import('./PaPreferences'));
 const ChatFiles = lazy(() =>
   import('./ChatFiles').then(({ ChatFiles }) => ({ default: ChatFiles })),
@@ -572,7 +571,6 @@ function PaDialog({
 export default function ConnectedPersonalAgent(props: PaProps) {
   const { settings, scope } = props;
   const { request, live, scopeSignal } = useScope(settings);
-  const { appearance, toggle } = useTheme();
   const session = loadSession(settings);
   const owner = session?.token === settings.sessionToken ? session!.user.id : '';
   const available = !!owner && props.connected !== false;
@@ -593,7 +591,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   );
   const [thinking, setThinking] = useState<'off' | 'high'>('off');
   const [showActivity, setShowActivity] = useState(false);
-  const [activityTarget, setActivityTarget] = useState<PaActivity>();
+  const [finding, setFinding] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [editor, setEditor] = useState<{ key: string; text: string }>();
   const [files, setFiles] = useState<File[]>([]);
@@ -670,6 +668,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     [conversation, mode, delegation.tasks, delegation.messages],
   );
   const task = delegation.current;
+  const reading = usePaReading(JSON.stringify([mode, selected, currentNative]), scroll, pinned, task?.id);
   const piDelegation =
     task?.runtime === 'Pi'
       ? piTasks.find(
@@ -1225,26 +1224,29 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   function locateActivity(item: PaActivity) {
     setShowActivity(false);
     if (item.target === 'delegation') delegation.selectTask(item.id);
-    setActivityTarget(item);
+    reading.locate(item);
   }
 
-  useLayoutEffect(() => {
-    if (!activityTarget) return;
-    const container = scroll.current;
-    const target = activityTarget.target === 'delegation'
-      ? task?.id === activityTarget.id && container?.querySelector<HTMLElement>('#pa-current-task')
-      : container?.querySelector<HTMLElement>(
-          '[data-' + activityTarget.target + '="' + CSS.escape(activityTarget.id) + '"]',
-        );
-    setActivityTarget(undefined);
-    if (!target || !container) {
-      setError('这条活动已更新，请重新打开活动查看。');
-      return;
-    }
-    pinned.current = false;
-    target.focus({ preventScroll: true });
-    target.scrollIntoView({ block: target.offsetHeight > container.clientHeight ? 'start' : 'center' });
-  }, [activityTarget, task?.id]);
+  function openFind() {
+    closePreferences();
+    cancelSource();
+    setFinding(true);
+  }
+
+  useEffect(() => {
+    const shortcut = (event: globalThis.KeyboardEvent) => {
+      if (event.isComposing || event.repeat || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        openFind();
+      } else if (event.key === 'Escape' && reading.visiting && !preferencesOpen) {
+        event.preventDefault();
+        reading.restore();
+      }
+    };
+    document.addEventListener('keydown', shortcut);
+    return () => document.removeEventListener('keydown', shortcut);
+  }, [reading.visiting, preferencesOpen]);
 
   const latestTurn = turns.at(-1)?.turn;
   useEffect(() => {
@@ -1280,6 +1282,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
 
   function openFollow(follow: NonNullable<PaProps['followRequest']>) {
     setShowActivity(false);
+    setFinding(false);
     cancelSource();
     if (follow.tab === 'agenda') {
       setDetail({
@@ -1511,7 +1514,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       task.status === 'unknown' ||
       delegation.selectedId === task.id);
 
-  const message = (role: 'user' | 'assistant', text: string, ...children: ReactNode[]) =>
+  const message = (role: 'user' | 'assistant', text: ReactNode, ...children: ReactNode[]) =>
     h(
       'div',
       { className: 'pa-message', 'data-role': role },
@@ -1621,7 +1624,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               { key: item.id, className: 'pa-messages', 'data-receipt': item.id, tabIndex: -1 },
               message(
                 item.role,
-                item.text,
+                reading.highlight(item.id, item.role, item.text),
                 item.attachments?.length ? h('small', null, item.attachments.join('、')) : null,
                 item.state === 'unknown' &&
                   actions(button('核对原回执', () => checkReceipt(item), { disabled: !!busy })),
@@ -1654,10 +1657,10 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             h(
               'article',
               { key: turn.id, className: 'pa-messages', 'data-turn': turn.id, tabIndex: -1 },
-              message('user', turn.input, attachments(turn.attachments)),
+              message('user', reading.highlight(turn.id, 'user', turn.input), attachments(turn.attachments)),
               message(
                 'assistant',
-                turn.output,
+                reading.highlight(turn.id, 'assistant', turn.output),
                 attachments(turn.artifacts),
                 !!turn.output?.trim() && (!run || run.status === 'done') && h(CopyButton, {
                   text: turn.output,
@@ -1680,7 +1683,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             h(
               'article',
               { key: item.id, className: 'pa-messages', 'data-turn': item.id, tabIndex: -1 },
-              message('user', item.input, attachments(item.attachmentFiles)),
+              message('user', reading.highlight(item.id, 'user', item.input), attachments(item.attachmentFiles)),
               message('assistant', '', h('small', { role: 'status' }, taskLabel(item))),
               inlineResults(item.id),
             ),
@@ -1689,7 +1692,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               h(
                 'article',
                 { key: row.payload.id, className: 'pa-messages', 'data-turn': row.payload.id, tabIndex: -1 },
-                message('user', row.payload.input, attachments(row.files)),
+                message('user', reading.highlight(row.payload.id, 'user', row.payload.input), attachments(row.files)),
                 message(
                   'assistant',
                   '',
@@ -1902,6 +1905,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           'nav',
           { className: 'pa-tabs', 'aria-label': '个人助理栏目' },
           h(PaActivityButton, { activity, show: () => { closePreferences(); cancelSource(); setShowActivity(true); } }),
+          iconButton(Search, '查找对话', openFind, { 'aria-haspopup': 'dialog', className: 'pa-find-trigger' }),
           h(
             'button',
             {
@@ -1930,7 +1934,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             h('span', null, '回忆'),
           ),
         ),
-        iconButton(appearance === 'dark' ? Sun : Moon, '切换外观', toggle),
       ),
       h(
         'div',
@@ -2020,6 +2023,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       h(
         'footer',
         { className: 'pa-dock' },
+        reading.back,
         view === 'home' && sourceFeedback,
         records.firstUnavailable &&
           (records.failed
@@ -2172,6 +2176,20 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           ),
         ),
       ),
+      finding && h(PaDialog, {
+        title: '查找对话',
+        sheet: true,
+        onClose: () => setFinding(false),
+        children: h(PaFind, {
+          conversation: mode === 'conversation' ? conversation : null,
+          notes: delegation.messages,
+          history: records,
+          locate: (hit) => {
+            setFinding(false);
+            reading.locate({ target: mode === 'conversation' ? 'turn' : 'receipt', id: hit.id }, hit);
+          },
+        }),
+      }),
       showActivity && h(PaDialog, {
         title: '活动',
         sheet: true,
