@@ -1,0 +1,189 @@
+// node scripts/verification/pa-conversation-history-browser.mjs dist <output>
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromePath, loadChromium, signInContext, startOfflineApp } from './offline-app.mjs';
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const distDir = resolve(process.argv[2] || 'dist');
+const output = resolve(process.argv[3] || join(tmpdir(), 'astral-pa-history'));
+await mkdir(output, { recursive: true });
+const app = await startOfflineApp({ repoRoot, distDir, tag: 'pa-history' });
+const results = [];
+
+async function verify(browser, width, height) {
+  const context = await browser.newContext({
+    viewport: { width, height },
+    isMobile: width < 700,
+    hasTouch: width < 700,
+    reducedMotion: 'reduce',
+  });
+  await signInContext(context, { ...app, theme: width < 700 ? 'dark' : 'light' });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [],
+    reads = [],
+    writes = [];
+  const [a, b] = ['长对话', '空对话'].map((title) => ({
+    id: randomUUID(),
+    title,
+    active: {
+      origin: 'server',
+      nativeId: randomUUID(),
+      runtime: { backend: 'pi', projectId: null },
+    },
+  }));
+  const history = Array.from({ length: 111 }, (_, index) => ({
+    id: randomUUID(),
+    conversationId: a.active.nativeId,
+    seq: 5 + index * 3,
+    input: '历史问题 ' + (index + 1),
+    output: '合成回答 ' + (index + 1),
+    createdAt: new Date(Date.UTC(2026, 1, 1, 0, index)).toISOString(),
+  }));
+  const hold = Promise.withResolvers();
+  const away = Promise.withResolvers();
+  const released = Promise.withResolvers();
+  page.on('pageerror', (error) => errors.push(error.message));
+  await context.route('**/*', async (route) => {
+    const request = route.request(),
+      url = new URL(request.url());
+    if (url.origin !== app.server) {
+      errors.push('external');
+      return route.abort();
+    }
+    if (request.method() === 'POST' && /^\/api\/(pi|assistant|superagent)\//.test(url.pathname)) {
+      writes.push(url.pathname);
+      return route.abort();
+    }
+    const json = (json, status = 200) => route.fulfill({ json, status });
+    if (url.pathname === '/api/assistant/conversations') return json({ conversations: [a, b] });
+    if (url.pathname === '/api/pi/conversations/' + b.active.nativeId) return json({ turns: [] });
+    if (url.pathname !== '/api/pi/conversations/' + a.active.nativeId) return route.continue();
+    const before = Number(url.searchParams.get('before')) || null;
+    reads.push(before);
+    if ([1, 3].includes(reads.length)) return json({ error: '合成读取中断' }, 503);
+    const late = reads.length === 7;
+    if (reads.length === 4) await hold.promise;
+    if (late) await away.promise;
+    try {
+      await json({ turns: history.filter((t) => !before || t.seq < before).slice(-50) });
+    } finally {
+      if (late) released.resolve();
+    }
+  });
+  const root = page.locator('.pa-conversation');
+  const button = (name) => root.getByRole('button', { name, exact: true });
+  const compose = root.getByRole('textbox', { name: '给 Personal Agent 写消息' });
+  const turns = root.locator('[data-turn]');
+  const earlier = button('加载更早对话');
+  const waitForOlder = () =>
+    page.waitForRequest((req) =>
+      req.url().includes('/pi/conversations/' + a.active.nativeId + '?before='),
+    );
+  const choose = async (item) => {
+    await button('偏好设置').click();
+    await root.getByRole('combobox', { name: '持续对话' }).selectOption(item.id);
+    await page.keyboard.press('Escape');
+  };
+  const waitForResponse = () =>
+    page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(b.active.nativeId));
+  const offset = (i) =>
+    turns
+      .nth(i)
+      .evaluate(
+        (row) =>
+          row.getBoundingClientRect().top - row.closest('.pa-stream').getBoundingClientRect().top,
+      );
+  try {
+    await page.goto(app.server);
+    await choose(a);
+    await button('重试读取对话').waitFor();
+    await compose.fill('未发草稿');
+    assert(await button('发送消息').isDisabled());
+    await button('重试读取对话').click();
+    await turns.nth(49).waitFor();
+    assert.equal(await compose.inputValue(), '未发草稿');
+    await earlier.click();
+    await button('重试加载更早对话').waitFor();
+    assert.equal(await turns.count(), 50);
+    await Promise.all([waitForOlder(), button('重试加载更早对话').click()]);
+    await turns.nth(10).evaluate((row) => row.scrollIntoView({ block: 'start' }));
+    const first = await offset(10);
+    hold.resolve();
+    await turns.nth(99).waitFor();
+    const delta = (await offset(60)) - first;
+    assert.ok(Math.abs(delta) < 2, 'lost reading position ' + delta);
+    await earlier.click();
+    await turns.nth(110).waitFor();
+    assert.deepEqual(
+      await turns.evaluateAll((items) => items.map((row) => row.dataset.turn)),
+      history.map((t) => t.id),
+    );
+    assert.equal(await earlier.count(), 0);
+    assert.equal(await compose.inputValue(), '未发草稿');
+    await turns.first().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(output, width + '-earliest.png') });
+    const response = waitForResponse();
+    await choose(b);
+    await response;
+    await turns.first().waitFor({ state: 'detached' });
+    assert.equal(await compose.inputValue(), '');
+    assert.equal(await earlier.count(), 0);
+    await choose(a);
+    await Promise.all([waitForOlder(), earlier.click()]);
+    const empty = waitForResponse();
+    await choose(b);
+    await empty;
+    away.resolve();
+    await released.promise;
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    assert.equal(await turns.count(), 0);
+    assert.equal(await earlier.count(), 0);
+    assert.deepEqual(reads, [
+      null,
+      null,
+      history[61].seq,
+      history[61].seq,
+      history[11].seq,
+      null,
+      history[61].seq,
+    ]);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(writes, []);
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      true,
+    );
+    results.push({ width, reads, delta, distinct: history.length, errors, writes });
+    console.log('PASS', width, delta);
+  } catch (error) {
+    console.error(width, reads, errors, writes);
+    await page.screenshot({ path: join(output, width + '-failed.png') }).catch(() => {});
+    throw error;
+  } finally {
+    hold.resolve();
+    away.resolve();
+    await context.unrouteAll({ behavior: 'wait' });
+    await context.close();
+  }
+}
+let browser;
+try {
+  browser = await (await loadChromium()).launch({ executablePath: chromePath });
+  for (const [width, height] of [
+    [320, 568],
+    [390, 844],
+    [1360, 900],
+  ])
+    await verify(browser, width, height);
+  await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2));
+} finally {
+  await browser?.close();
+  await app.close();
+}

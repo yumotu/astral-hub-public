@@ -39,6 +39,8 @@ async function run(browser, width, height) {
   page.setDefaultTimeout(7500);
   const errors = [];
   const posts = [];
+  const createIds = [], createdIds = [], uploaded = [], attachments = [];
+  let replayCreate = false;
   const checks = [];
   const conversations = ['甲会话', '乙会话'].map((title) => ({
     id: randomUUID(), title,
@@ -89,14 +91,34 @@ async function run(browser, width, height) {
     if (pathname === '/api/assistant/conversations') {
       if (req.method() === 'POST') {
         posts.push('create');
+        if (replayCreate) {
+          createIds.push(req.postDataJSON().id);
+          const response = await route.fetch();
+          if (!response.ok()) return route.fulfill({ response });
+          const { conversation } = await response.json();
+          createdIds.push(conversation.id);
+          if (createdIds.length === 1) return json({error: '创建回执中断'}, 503);
+          return route.fulfill({ response });
+        }
         return json({ error: '合成建会话故障' }, 503);
       }
+      if (replayCreate) return route.continue();
       if (listGate) await listGate.promise;
       return json({ conversations: archived ? conversations.slice(1) : conversations });
     }
     if (/^\/api\/pi\/conversations\/[^/]+$/.test(pathname)) return json({ turns: [] });
+    if (replayCreate && /^\/api\/pi\/conversations\/[^/]+\/files$/.test(pathname)) {
+      if (uploaded.length === 1) {
+        uploaded.push(null);
+        return json({ error: '第二个附件未传完' }, 503);
+      }
+      const file = { id: randomUUID(), name: new URL(req.url()).searchParams.get('name'), bytes: req.postDataBuffer().length };
+      uploaded.push(file.id);
+      return json({ file });
+    }
     if (pathname === '/api/pi/submissions') {
       const payload = req.postDataJSON();
+      if (replayCreate) attachments.push(payload.attachments);
       posts.push(payload.id);
       if (sendGate) await sendGate.promise;
       if (reject) return json({ error: '合成发送失败' }, 422);
@@ -230,6 +252,9 @@ async function run(browser, width, height) {
     await button(root, '移除 temporary-fixture.txt').waitFor();
     await roundTrip(sample);
     assert.equal(await root.locator('.pa-attachments').count(), 0);
+    assert(await send.isDisabled(), 'restored text must not silently send without its attachment');
+    await button(root, '仅保留正文').click();
+    assert(await send.isEnabled());
     await noStorage('只存在内存的草稿');
     await noStorage('temporary-fixture.txt');
     await shot('restored');
@@ -308,6 +333,7 @@ async function run(browser, width, height) {
     await root.getByText('授权指令不能附带文件。').waitFor();
     assert(await send.isDisabled());
     await roundTrip('');
+    await button(root, '放弃附件').click();
     assert.deepEqual(posts, []);
     await input.fill('建立失败应保留');
     await send.click();
@@ -384,8 +410,12 @@ async function run(browser, width, height) {
     unavailable = true;
     await inspectMemory('未提交的记忆甲');
     await input.fill('退出前的合成草稿');
+    await root.locator('input[type=file]').setInputFiles({
+      name: 'first-account.txt', mimeType: 'text/plain', buffer: Buffer.from('合成'),
+    });
     await noStorage('退出前的合成草稿');
     await relogin('second');
+    assert.equal(await root.getByText(/请重新选择/).count(), 0);
     await inspectMemory(memory.content, '另一个工作区的记忆乙');
     await input.fill('另一个账号的合成草稿');
     await relogin(app.owner.user.username);
@@ -408,7 +438,63 @@ async function run(browser, width, height) {
     assert.equal(posts.length, 6);
     assert.deepEqual(errors, []);
     checks.push('same synthetic account on two loopback server identities');
-    results.push({ width, height, checks, errors, explicitWrites: posts.length });
+    await conversation(null);
+    replayCreate = true;
+    async function serverConversations() {
+      const result = await fetch(app.server + '/api/assistant/conversations?targets=deferred', {
+        headers: { Authorization: 'Bearer ' + app.owner.token },
+      });
+      assert(result.ok);
+      return (await result.json()).conversations.map(item => item.id);
+    }
+    const before = new Set(await serverConversations());
+    const picker = root.locator('input[type=file]');
+    const files = ['first.txt', 'second.txt'].map(name => ({
+      name, mimeType: 'text/plain', buffer: Buffer.from('合成附件'),
+    }));
+    await picker.setInputFiles(files);
+    await roundTrip('');
+    assert(await send.isDisabled());
+    await button(root, '放弃附件').click();
+    await input.fill('跨页恢复');
+    await picker.setInputFiles(files);
+    await send.click();
+    await root.getByText('创建回执中断').waitFor();
+    await roundTrip('跨页恢复');
+    assert(await send.isDisabled());
+    await picker.setInputFiles(files);
+    await send.click();
+    await root.getByText('第二个附件未传完').waitFor();
+    assert.equal(createIds.length, 2);
+    assert.equal(new Set(createIds).size, 1);
+    assert.deepEqual(createdIds, createIds);
+    const added = (await serverConversations()).filter(id => !before.has(id));
+    assert.deepEqual(added, [createIds[0]]);
+    await roundTrip('跨页恢复');
+    await root.getByText(/请重新选择.*2/).waitFor();
+    assert(await send.isDisabled());
+    await shot('attachment-recover');
+    await picker.setInputFiles(files[0]);
+    assert(await send.isDisabled());
+    await input.fill('跨页恢复后修改');
+    assert(await send.isDisabled());
+    assert.deepEqual(attachments, []);
+    await picker.setInputFiles(files[1]);
+    await send.click();
+    await root.getByText('已收到合成内容').first().waitFor();
+    assert.equal(uploaded.length, 4);
+    assert.deepEqual(attachments, [uploaded.slice(2)]);
+    await roundTrip('');
+    assert.equal(await root.getByText(/请重新选择/).count(), 0);
+    assert.deepEqual(errors, []);
+    checks.push('real creation receipt replayed once, reselect all missing attachments before sending');
+    results.push({
+      width, height, checks, errors, explicitWrites: posts.length,
+      recovery: {
+        createAttempts: createIds.length, newServerConversations: added.length,
+        submissions: attachments.length, filesAttached: attachments[0].length,
+      },
+    });
     console.log('PASS', width, checks.length);
   } catch (error) {
     console.error(width, checks, errors, 'writes', posts.length);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  bindConversation, expectAttachments,
   clearSnapshot, confirmDelegation, conversationKey, delegateKey, editDraft, moveDraft, settleSubmissions,
 } from '../web/src/pa-unsent-drafts.ts';
 
@@ -8,6 +9,44 @@ const workspace = () => ({ entries: new Map() });
 const chat = conversationKey('A');
 const next = conversationKey('B');
 const pi = delegateKey('Pi', '');
+
+test('file-only drafts and unconfirmed creates stay in one workspace and move to the confirmed conversation', () => {
+  const store = workspace();
+  const source = conversationKey('');
+  store.pendingConversation = 'A';
+  expectAttachments(store, source, 2);
+  editDraft(store, source, '');
+  assert.deepEqual([...store.attachmentCounts], [[source, 2]]);
+  assert.equal(workspace().attachmentCounts, undefined);
+  assert.equal(bindConversation(store, 'B'), false);
+  assert.equal(store.pendingConversation, 'A');
+  assert.equal(bindConversation(store, 'A'), true);
+  assert.equal(store.pendingConversation, undefined);
+  assert.deepEqual([...store.attachmentCounts], [[chat, 2]]);
+  expectAttachments(store, chat, 0);
+  assert.equal(store.attachmentCounts.size, 0);
+});
+
+test('late creation receipts never consume another draft or overwrite an existing destination', () => {
+  const store = workspace();
+  const source = conversationKey('');
+  store.pendingConversation = 'A';
+  const old = editDraft(store, source, '原稿');
+  const fresh = editDraft(store, source, '续写');
+  expectAttachments(store, source, 1);
+  assert.equal(bindConversation(store, 'A', old), false);
+  const existing = editDraft(store, chat, '已有草稿');
+  assert.equal(bindConversation(store, 'A', fresh), false);
+  assert.equal(store.entries.get(chat), existing);
+  clearSnapshot(store, existing);
+  expectAttachments(store, chat, 2);
+  assert.equal(bindConversation(store, 'A', fresh), false);
+  expectAttachments(store, chat, 0);
+  assert.equal(bindConversation(store, 'A', fresh), true);
+  assert.equal(store.entries.get(chat), fresh);
+  assert.equal(store.attachmentCounts.get(chat), 1);
+  assert.equal(bindConversation(store, 'A', fresh), false);
+});
 
 test('workspaces and conversation, executor and remote project targets have distinct drafts', () => {
   const one = workspace();
