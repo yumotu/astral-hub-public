@@ -113,6 +113,7 @@ import { createPiWorkspaceDrafts, type PiWorkspaceDrafts } from './pi-workspace-
 import { useBackLayer } from './back-navigation';
 import { DshRemoteWorkspace, RemoteConnectionManager } from './DshRemote';
 import { readChatPosition, restoreChatPosition, type ChatPosition } from './chat-reading-position';
+import { mergePiHistory, type PiHistory } from './pi-history';
 import {
   UnifiedConversationsProvider,
   useUnifiedConversations,
@@ -622,10 +623,9 @@ function ServerPiPage({
         peekAPI<{ conversations: Conversation[] }>(settings, '/pi/conversations?archived=include')
           ?.conversations || [],
     ),
-    [turns, setTurns] = useState<PiTurn[]>(
-      () =>
-        peekAPI<{ turns: PiTurn[] }>(settings, `/pi/conversations/${conversation}`)?.turns || [],
-    ),
+    [{ turns, before: historyBefore }, setHistory] = useState<PiHistory>(() => ({
+      turns: peekAPI<{ turns: PiTurn[] }>(settings, `/pi/conversations/${conversation}`)?.turns || [],
+    })),
     [input, setInput] = useState(() => drafts.current.get(conversation)?.input ?? ''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
@@ -645,7 +645,6 @@ function ServerPiPage({
     [browse, setBrowse] = useState(false),
     [failedTools, setFailedTools] = useState<ToolRun[]>([]);
   const [visibleLimit, setVisible] = useState(12),
-    [more, setMore] = useState(true),
     [thinkingLevel, setThinkingLevel] = useState<'off' | 'low' | 'high' | 'max'>(() => {
       try {
         const value = readOperationPreferences(localStorage, thinkingPreferenceKey).thinkingLevel;
@@ -1266,10 +1265,9 @@ function ServerPiPage({
       }
       historyHydratedRef.current = !!cached;
       setHistoryError('');
-      setTurns(cached?.turns || []);
+      setHistory({ turns: cached?.turns || [] });
       setLoadingHistory(!cached);
       setVisible(12);
-      setMore(cached?.turns?.length === 50);
       setSessionContext(cached?.sessionContext || null);
       setCompacting(false);
       setFailedTools([]);
@@ -1290,12 +1288,7 @@ function ServerPiPage({
             }
             historyHydratedRef.current = true;
           }
-          setTurns((old) =>
-            [...new Map([...old, ...r.turns].map((t) => [t.id, t])).values()].sort(
-              (a, b) => (a.seq || 0) - (b.seq || 0),
-            ),
-          );
-          setMore(r.turns.length === 50);
+          setHistory((old) => mergePiHistory(old, r.turns));
           if (r.conversation) {
             setConversations((old) => [
               ...old.filter((c) => c.id !== r.conversation!.id),
@@ -1367,11 +1360,7 @@ function ServerPiPage({
               knownAssistantIdsRef.current?.add(turn.id);
           }
         }
-        setTurns((old) =>
-          [...new Map([...old, ...r.turns].map((t) => [t.id, t])).values()].sort(
-            (a, b) => (a.seq || 0) - (b.seq || 0),
-          ),
-        );
+        setHistory((old) => mergePiHistory(old, r.turns));
         setSessionContext((old) => mergeSessionContext(old, r.sessionContext, conversation));
       })
       .catch(() => {});
@@ -1422,7 +1411,7 @@ function ServerPiPage({
     conversation,
     entryStateKey,
     turns.length,
-    more,
+    historyBefore,
     visible,
     draft,
     draftThinking,
@@ -1504,7 +1493,7 @@ function ServerPiPage({
       prependPosition.current = null;
       setShowLatest(false);
       const cached = peekAPI<{ turns: PiTurn[] }>(settings, `/pi/conversations/${id}`);
-      setTurns(cached?.turns || []);
+      setHistory({ turns: cached?.turns || [] });
       setLoadingHistory(!cached);
       setHistoryError('');
     }
@@ -1819,13 +1808,16 @@ function ServerPiPage({
   useLayoutEffect(() => { switchLatest.current = switchConversation; });
   useLayoutEffect(() => {
     activeVisit.current += 1;
+    return () => { prependPosition.current = null; };
+  }, [messageScopeKey, canFindMessages]);
+  useLayoutEffect(() => {
+    // A disjoint fresh head also supersedes an in-flight read for an old gap.
     setLoadingOlder(false);
     return () => {
       historyRequest.current?.abort();
       historyRequest.current = null;
-      prependPosition.current = null;
     };
-  }, [messageScopeKey, canFindMessages]);
+  }, [messageScopeKey, canFindMessages, historyBefore]);
   async function forkMessage(turn: PiTurn, position: 'before' | 'after') {
     if (branchInFlight.current || uploading || manualCompacting) return;
     branchInFlight.current = true;
@@ -1890,7 +1882,7 @@ function ServerPiPage({
       setVisible((n) => n + 12);
       return;
     }
-    if (!more || !turns[0]?.seq) return;
+    if (historyBefore == null) return;
     const controller = new AbortController();
     historyRequest.current = controller;
     setLoadingOlder(true);
@@ -1898,16 +1890,15 @@ function ServerPiPage({
     try {
       const r = await api<{ turns: PiTurn[] }>(
         settings,
-        `/pi/conversations/${conversation}?before=${turns[0].seq}`,
+        `/pi/conversations/${conversation}?before=${historyBefore}`,
         undefined, 'GET', false, { signal: controller.signal, fresh: true },
       );
       if (controller.signal.aborted || currentConversation.current !== conversation) return;
       for (const turn of r.turns) knownAssistantIdsRef.current?.add(turn.id);
       rememberReadingPosition(source === 'search');
-      setTurns((current) => [...r.turns, ...current]);
+      setHistory((current) => mergePiHistory(current, r.turns, historyBefore));
       // Searching a page does not render its messages until the reader picks a hit.
       if (source === 'scroll') setVisible((n) => n + r.turns.length);
-      setMore(r.turns.length === 50);
     } catch (e) {
       if (!controller.signal.aborted && currentConversation.current === conversation)
         setError((e as Error).message);
@@ -2501,7 +2492,7 @@ function ServerPiPage({
                 entries={entries}
                 loading={loadingHistory}
                 unavailable={historyUnavailable}
-                canReadOlder={more && !!turns[0]?.seq}
+                historyBefore={historyBefore}
                 readingOlder={loadingOlder}
                 readOlder={() => void older('search')}
                 active={findHit}
@@ -2551,7 +2542,7 @@ function ServerPiPage({
                   origin="server"
                   nativeId={conversation}
                 />
-                {visible < entries.length || (more && !!turns.length) ? (
+                {visible < entries.length || historyBefore != null ? (
                   <button
                     className="load-history text-link"
                     aria-busy={loadingOlder}
@@ -2560,7 +2551,7 @@ function ServerPiPage({
                   >
                     加载更早对话 · 不影响模型上下文
                   </button>
-                ) : turns.length >= 50 && (
+                ) : historyBefore === null && turns.length >= 50 && (
                   <span className="load-history" role="status">已到最早消息</span>
                 )}
                 {!entries.length && !loadingHistory && !historyError && !busy && !generating && !queued.length && (

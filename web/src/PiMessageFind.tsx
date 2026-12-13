@@ -15,7 +15,7 @@ export function PiMessageFind({
   entries,
   loading,
   unavailable,
-  canReadOlder,
+  historyBefore,
   readingOlder,
   readOlder,
   active,
@@ -24,7 +24,7 @@ export function PiMessageFind({
   entries: PiMessageEntry[];
   loading: boolean;
   unavailable: boolean;
-  canReadOlder: boolean;
+  historyBefore: number | null | undefined;
   readingOlder: boolean;
   readOlder: () => void;
   active: PiMessageHit | null;
@@ -160,8 +160,8 @@ export function PiMessageFind({
       <div className="pi-find-info">
         {needle && entries.length ? (
           <>
-            <span>{canReadOlder ? `已加载 ${entries.length} 轮` : '已查至最早'}</span>
-            {canReadOlder && (
+            <span>{historyBefore === null ? '已查至最早' : `已加载 ${entries.length} 轮`}</span>
+            {historyBefore != null && (
               <button
                 type="button"
                 className="pi-find-older"

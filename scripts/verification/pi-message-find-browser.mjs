@@ -69,6 +69,8 @@ const app = await startOfflineApp({ repoRoot, distDir, tag: 'pifind' });
 let browser;
 try {
   browser = await (await loadChromium()).launch({ executablePath: chromePath });
+  await run(1360, 900, false, true);
+  await run(390, 844, false, true);
   for (const [width, height] of [
     [320, 568],
     [390, 844],
@@ -85,8 +87,19 @@ try {
   await app.close();
 }
 
-async function run(width, height, paging = false) {
+async function run(width, height, paging = false, stale = false) {
   const phone = width < 600;
+  const seq = (n) => (phone ? n * 3 + 7 : n);
+  const fixture = (n) => ({
+    id: n >= 101 && n <= 150 ? 'row-' + (n - 101) : 'gap-' + n,
+    seq: seq(n),
+    input: '会话原文' + n,
+    output: n === (phone ? 80 : 151) ? '跨页定位词' : '已确认记录' + n,
+    createdAt: new Date(Date.UTC(2026, 11, 10, 0, n - 101)).toISOString(),
+  });
+  let advanced = false;
+  let failRefresh = phone;
+  const cursors = [];
   const context = await browser.newContext({
     viewport: { width, height },
     isMobile: phone,
@@ -163,6 +176,18 @@ async function run(width, height, paging = false) {
       return route.abort();
     }
     if (path === '/api/pi/tasks') return route.fulfill({ json: { tasks: [], cursor: 1 } });
+    if (stale && path === '/api/pi/tasks/updates') {
+      if (phone || url.searchParams.get('after') !== '1') {
+        await delta.promise;
+        return route.abort().catch(() => {});
+      }
+      await release.promise;
+      const events = Array.from({ length: 100 }, (_, i) => {
+        const done = { ...task, ...fixture(152 + i), status: 'done', timeline: [] };
+        return { seq: i + 2, taskId: done.id, event: { type: 'task', task: done } };
+      });
+      return route.fulfill({ json: { cursor: 101, events } }).catch(() => {});
+    }
     if (path === '/api/pi/tasks/updates' && url.searchParams.get('after') === '1' && !switched) {
       // Keep the request-free check separate from the normal approval polling
       // that begins when a task starts. Then deliver a live reply during find.
@@ -188,6 +213,19 @@ async function run(width, height, paging = false) {
     if (path === '/api/pi/status')
       return route.fulfill({ json: { available: true, model: '离线助手', nativeSessions: true } });
     const item = conversations.find((x) => path === '/api/pi/conversations/' + x.id);
+    if (stale && item === conversations[0]) {
+      const before = Number(url.searchParams.get('before'));
+      if (before) cursors.push(before);
+      if (advanced && failRefresh) {
+        failRefresh = false;
+        return route.fulfill({ status: 503, json: { error: '历史页暂不可用' } });
+      }
+      const last = advanced ? (phone ? 175 : 251) : 150;
+      const rows = Array.from({ length: last - 75 }, (_, i) => fixture(76 + i))
+        .filter((row) => !before || row.seq < before)
+        .slice(-50);
+      return route.fulfill({ json: { turns: rows, conversation: item } });
+    }
     if (paging && item === conversations[0] && url.searchParams.has('before')) {
       const request = held;
       assert.deepEqual([...url.searchParams.keys()], ['before'], 'search terms stay on device');
@@ -313,6 +351,68 @@ async function run(width, height, paging = false) {
     }
     await trigger.waitFor();
   };
+  async function checkStaleHistory() {
+    await switchTo(conversations[1]);
+    advanced = true;
+    await page.evaluate(() => {
+      window.historyClock = 65000;
+    });
+    await switchTo(conversations[0]);
+    if (phone) {
+      await panel.getByText(/历史页暂不可用/).waitFor();
+      await panel.getByText('已确认记录150', { exact: true }).waitFor();
+      await button(panel, '重试读取历史').click();
+    }
+    await panel.getByText('已确认记录' + (phone ? 175 : 251), { exact: true }).waitFor();
+    release.resolve();
+    await input.fill('跨页定位词');
+    await status.filter({ hasText: '无匹配' }).waitFor();
+    const more = button(panel, '查找更早一页');
+    const older = panel.locator('button.load-history');
+    if (!phone) {
+      await panel.getByText('已加载 150 轮', { exact: true }).waitFor();
+      for (const cursor of [202, 152]) {
+        const req = page.waitForRequest((r) => new URL(r.url()).searchParams.has('before'));
+        await more.click();
+        assert.equal(Number(new URL((await req).url()).searchParams.get('before')), cursor);
+        await page.locator('.pi-find-older:enabled').waitFor();
+      }
+    } else {
+      // Overlapping, interleaved global sequence numbers. Exhaust local render
+      // batches first, then request a network page from the ordinary scroll UI.
+      await panel.getByText('已加载 75 轮', { exact: true }).waitFor();
+      for (let i = 0; i < 8 && !cursors.length; i++) {
+        await older.click();
+        await page.waitForFunction(() => !document.querySelector('button.load-history:disabled'));
+      }
+      assert.deepEqual(cursors, [seq(126)]);
+    }
+    await status.filter({ hasText: '1 条' }).waitFor();
+    await input.press('Enter');
+    await panel
+      .locator('[data-find-hit="assistant"]')
+      .getByText('跨页定位词', { exact: true })
+      .waitFor();
+    await screenshot('stale-hit');
+    await more.click();
+    await panel.getByText('已查至最早', { exact: true }).waitFor();
+    await input.fill('会话原文');
+    await status.filter({ hasText: (phone ? '100' : '176') + ' 条' }).waitFor();
+    assert.deepEqual(cursors, phone ? [seq(126), seq(76)] : [202, 152, 102]);
+    assert.deepEqual(actions, []);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+    results.push({
+      width,
+      stale: true,
+      cursors,
+      unique: phone ? 100 : 176,
+      errors,
+      external,
+      actions,
+    });
+    console.log(width, 'stale ok', cursors);
+  }
   async function checkPagination() {
     const scroller = panel.locator('.pi-messages');
     const older = panel.locator('button.load-history');
@@ -520,6 +620,7 @@ async function run(width, height, paging = false) {
     await panel.locator('[data-message-id="row-49"] .assistant-reply').waitFor();
     await panel.locator('.background-task-bar').waitFor({ state: 'hidden' });
     assert.equal(await panel.locator('[data-message-id]').count(), 12);
+    if (stale) return await checkStaleHistory();
     if (paging) return await checkPagination();
     await screenshot('closed');
     const composer = panel.locator('.assistant-composer textarea');
