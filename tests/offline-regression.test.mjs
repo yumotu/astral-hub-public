@@ -32,6 +32,9 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
     'workbench',
     'inbox',
     'plans',
+    'settings',
+    'shell',
+    'pages',
     'electron',
   ]);
   assert.equal(jobs.length, new Set(jobs.map((j) => j.name)).size);
@@ -42,6 +45,8 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
   assert.equal(jobs.find((j) => j.name === 'app-entry').outputOnly, true);
   assert.equal(jobs.find((j) => j.name === 'share-entry').outputOnly, true);
   assert.equal(plan(['conversations']).find((j) => j.name === 'remote-history').outputOnly, false);
+  assert.equal(plan(['pa']).find((j) => j.name === 'pa-conversation-history').outputOnly, false);
+  assert.equal(plan(['pa']).find((j) => j.name === 'pa-outbox').outputOnly, false);
   assert.equal(jobs.find((j) => j.name === 'explore-memory-link').outputOnly, false);
   assert.equal(plan(['plans']).find((j) => j.name === 'agenda-calendar-export').outputOnly, false);
   const workbench = plan(['workbench']);
@@ -49,6 +54,48 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
     assert.equal(workbench.find((job) => job.name === item)?.outputOnly, true);
   assert.deepEqual(workbench.find((job) => job.name === 'project-finder').flags, ['--live']);
   assert.deepEqual(plan(['all', 'core']), jobs);
+});
+
+test('settings and shell use the real output arguments without narrowing the viewport matrix', () => {
+  assert.deepEqual(
+    plan(['settings', 'shell']).map(({ name, outputOnly, flags }) => [name, outputOnly, ...flags]),
+    [
+      ['settings-groups', false],
+      ['app-updates', true],
+      ['plugin-packages-ui', true],
+      ['shell-ui', false],
+      ['platform-icons', false],
+    ],
+  );
+});
+
+test('the page matrix runs all three fixture sets and rejects incomplete reports even on exit zero', (t) => {
+  const { root, install, out } = fixture(t);
+  const program = `
+    import { mkdirSync, writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    const round = process.env.ASTRAL_PAGES_ROUNDS;
+    const count = { normal: 10, dense: 3, empty: 2 }[round];
+    const results = Array.from({ length: count }, (_, i) => ({
+      combo: round + '-' + i, shell: { pages: ['pa'] },
+    }));
+    mkdirSync(process.argv[3]);
+    writeFileSync(join(process.argv[3], 'results.json'), JSON.stringify({ results, issues: [] }));
+  `;
+  install('pages-browser.mjs', program);
+  const good = run(root, ['pages'], out);
+  assert.equal(good.status, 'passed');
+  assert.deepEqual(
+    good.jobs.map((job) => job.combinations),
+    [10, 3, 2],
+  );
+  install('pages-browser.mjs', program.replace('dense: 3', 'dense: 2'));
+  const missing = run(root, ['pages'], out + '-partial');
+  assert.deepEqual(
+    missing.jobs.map((job) => job.status),
+    ['passed', 'failed', 'pending'],
+  );
+  assert.match(missing.jobs[1].error, /组合不完整/);
 });
 
 test('an explicit build replaces stale output and records a normal build before browser checks', (t) => {
@@ -144,6 +191,11 @@ test('offline jobs ignore local matrix filters and alternate checkouts without m
     'ASTRAL_PROGRESS_THEME',
     'ASTRAL_PROGRESS_WIDTH',
     'ASTRAL_WORKBENCH_SCENARIO',
+    'ASTRAL_SETTINGS_REDUCED',
+    'ASTRAL_SHELL_MATRIX',
+    'ASTRAL_SHELL_SEED',
+    'ASTRAL_PAGES_ROUNDS',
+    'ASTRAL_PAGES_RUNS',
   ];
   const driver = 'ASTRAL_PLAYWRIGHT_MODULE';
   for (const key of [...keys, driver]) {

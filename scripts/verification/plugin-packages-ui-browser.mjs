@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { strToU8, zipSync } from 'fflate';
 import { createApp } from '../../server/index.mjs';
+import { chromePath } from './offline-app.mjs';
 
 const { chromium } = await import(process.env.ASTRAL_PLAYWRIGHT_MODULE || 'playwright-core');
 const output = resolve(process.argv[2] || '/tmp/astral-plugin-packages-ui');
@@ -154,7 +155,7 @@ try {
   ).body;
 
   browser = await chromium.launch({
-    executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    executablePath: chromePath,
     headless: true,
   });
   const openApp = async (account, theme) => {
