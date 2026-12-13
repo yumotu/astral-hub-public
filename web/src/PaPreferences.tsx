@@ -1,6 +1,7 @@
 import { useLayoutEffect, type RefObject } from 'react';
 import type { Computer, Runtime } from './pa-client';
 import type { UnifiedConversation } from './UnifiedConversations';
+import { projectLabels } from './project-finder';
 
 type Mode = 'conversation' | 'delegate';
 type Thinking = 'off' | 'high';
@@ -10,7 +11,7 @@ type Props = {
   thinking: Thinking;
   selected: string;
   catalogue: UnifiedConversation[];
-  catalogueReady: boolean;
+  catalogueState: 'loading' | 'ready' | 'error';
   executor?: Runtime;
   runtimes: Runtime[];
   computer: string;
@@ -32,7 +33,7 @@ export default function PaPreferences({
   thinking,
   selected,
   catalogue,
-  catalogueReady,
+  catalogueState,
   executor,
   runtimes,
   computer,
@@ -47,6 +48,16 @@ export default function PaPreferences({
   onComplete,
   onLegacy,
 }: Props) {
+  const rooms = projectLabels(
+    catalogue.map(({ id, title }) => ({ id, name: title || '未命名对话' })),
+  );
+  const projects = projectLabels(
+    computers.map((item) => ({
+      id: item.deviceId + ':' + item.projectId,
+      name: item.deviceName + ' · ' + item.projectName,
+    })),
+  );
+  const missingExecutor = executor && !runtimes.includes(executor);
   useLayoutEffect(() => {
     panel.current
       ?.querySelector<HTMLElement>('select:not(:disabled), button:not(:disabled)')
@@ -89,13 +100,19 @@ export default function PaPreferences({
             持续对话
             <select
               value={selected}
-              disabled={busy || attaching || !catalogueReady}
+              disabled={busy || attaching || catalogueState !== 'ready'}
               onChange={(event) => onConversation(event.target.value)}
             >
+              {selected && !rooms.has(selected) && (
+                <option disabled value={selected}>
+                  {catalogueState === 'loading' ? '正在读取原对话…' : catalogueState === 'error'
+                    ? '原对话未读到' : '原对话不可用'}
+                </option>
+              )}
               <option value="">新对话</option>
-              {catalogue.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.title}
+              {Array.from(rooms, ([id, title]) => (
+                <option key={id} value={id}>
+                  {title}
                 </option>
               ))}
             </select>
@@ -115,9 +132,12 @@ export default function PaPreferences({
               disabled={busy || attaching || !runtimes.length}
               onChange={(event) => onExecutor(event.target.value as Runtime)}
             >
+              {missingExecutor && (
+                <option disabled value={executor}>{executor} 暂不可用</option>
+              )}
               {runtimes.length ? (
                 runtimes.map((runtime) => <option key={runtime}>{runtime}</option>)
-              ) : (
+              ) : !missingExecutor && (
                 <option value="">暂无可用执行器</option>
               )}
             </select>
@@ -127,15 +147,18 @@ export default function PaPreferences({
               电脑项目
               <select
                 value={computer}
-                disabled={busy || attaching}
+                disabled={busy || attaching || missingExecutor || !computers.length}
                 onChange={(event) => onComputer(event.target.value)}
               >
-                <option value="">选择电脑项目</option>
+                {computer && !projects.has(computer) && (
+                  <option disabled value={computer}>原电脑项目不可用</option>
+                )}
+                <option value="">{computers.length ? '选择电脑项目' : '暂无电脑项目'}</option>
                 {computers.map((item) => {
                   const id = item.deviceId + ':' + item.projectId;
                   return (
                     <option key={id} value={id} disabled={!item.online}>
-                      {item.deviceName} · {item.projectName}
+                      {item.online ? '' : '离线 · '}{projects.get(id)}
                     </option>
                   );
                 })}

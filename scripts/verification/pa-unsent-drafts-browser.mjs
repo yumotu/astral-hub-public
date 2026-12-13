@@ -50,6 +50,8 @@ async function run(browser, width, height) {
     deviceName, projectName: '合成项目', deviceId: randomUUID(), projectId: randomUUID(), online: true,
   }));
   const firstExecutors = Promise.withResolvers();
+  let runtimes = ['Pi', 'DPH', 'Remote'];
+  let projects = computers;
   const alternate = app.server.replace('127.0.0.1', 'localhost');
   // Deliberately reuse the same ID and baseline in both accounts and both server identities.
   const memory = { id: randomUUID(), key: '合成印象', content: '原始记录', revision: 1, kind: 'inference' };
@@ -130,7 +132,7 @@ async function run(browser, width, height) {
     }
     if (pathname === '/api/superagent/tasks' && req.method() === 'GET') {
       await firstExecutors.promise;
-      return json({ tasks: [], runtimes: ['Pi', 'DPH', 'Remote'], attachmentRuntimes: ['Pi'], computers });
+      return json({ tasks: [], runtimes, attachmentRuntimes: ['Pi'], computers: projects });
     }
     if (pathname === '/api/superagent/tasks' && req.method() === 'POST') {
       delegate = req.postDataJSON();
@@ -248,6 +250,37 @@ async function run(browser, width, height) {
     firstExecutors.resolve();
     await root.locator('.pa-send:enabled').waitFor();
     await expectText('执行器读取中输入');
+    const refreshTargets = async () => {
+      const read = page.waitForResponse((response) =>
+        response.url().endsWith('/api/superagent/tasks') && response.request().method() === 'GET');
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await (await read).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    };
+    await runtime('DPH');
+    await input.fill('只委派给 DPH 的草稿');
+    runtimes = ['Pi', 'Remote'];
+    await refreshTargets();
+    await menu.click();
+    await shot('missing-runtime');
+    assert.equal(await select('执行器').inputValue(), 'DPH', 'never fall through to the first runtime');
+    assert.match(await select('执行器').locator('option:checked').innerText(), /不可用/);
+    assert(await send.isDisabled());
+    await expectText('只委派给 DPH 的草稿');
+    await page.keyboard.press('Escape');
+    await input.press('Enter');
+    assert.equal(posts.length, 0);
+    await runtime('Pi');
+    await expectText('执行器读取中输入');
+    runtimes = ['Remote', 'DPH', 'Pi'];
+    await refreshTargets();
+    await expectText('执行器读取中输入');
+    await runtime('DPH');
+    await expectText('只委派给 DPH 的草稿');
+    await input.fill('');
+    await runtime('Pi');
+    runtimes = ['Pi', 'DPH', 'Remote'];
+    checks.push('unavailable executor stays visible and blocked until reselected');
     await input.fill('');
     await mode('conversation');
     const sample = '  只存在内存的草稿\n下一行 https://example.invalid/path  ';
@@ -299,6 +332,10 @@ async function run(browser, width, height) {
     await roundTrip('列表等待期间补充');
     await root.getByText(/原对话不可用/).waitFor();
     assert(await send.isDisabled());
+    await menu.click();
+    assert.equal(await select('持续对话').inputValue(), conversations[0].id);
+    assert.match(await select('持续对话').locator('option:checked').innerText(), /不可用/);
+    await page.keyboard.press('Escape');
     archived = false;
     await roundTrip('列表等待期间补充');
     await root.locator('.pa-send:enabled').waitFor();
@@ -314,6 +351,22 @@ async function run(browser, width, height) {
     await expectText('');
     await computer(0);
     await roundTrip('甲电脑未发');
+    // The remounted workspace first requests the old catalogue. Wait for
+    // this specific target to become valid before withdrawing it.
+    await root.locator('.pa-send:enabled').waitFor();
+    projects = computers.slice(1);
+    await refreshTargets();
+    await root.getByText(/原电脑项目不可用，/).waitFor();
+    await menu.click();
+    assert.equal(await select('电脑项目').inputValue(), computers[0].deviceId + ':' + computers[0].projectId);
+    assert.match(await select('电脑项目').locator('option:checked').innerText(), /不可用/);
+    assert(await send.isDisabled());
+    await expectText('甲电脑未发');
+    await page.keyboard.press('Escape');
+    projects = [...computers].reverse();
+    await refreshTargets();
+    await root.locator('.pa-send:enabled').waitFor();
+    await expectText('甲电脑未发');
     await runtime('Pi');
     await expectText('独立委派草稿');
     await mode('conversation');

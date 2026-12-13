@@ -682,9 +682,18 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   const runtimes = (snapshot?.runtimes ?? []).filter(
     (value) => value !== 'DPH' || snapshot?.runtimeAvailability?.DPH?.available !== false,
   );
-  const executor = runtimes.includes(runtime as Runtime) ? (runtime as Runtime) : runtimes[0];
+  // Only the first unassigned draft may inherit a default. A later poll must
+  // never redirect a chosen destination (or its files) to another executor.
+  const preferred = runtime || runtimes[0];
+  const executor = runtimes.includes(preferred) ? preferred : undefined;
   const target = snapshot?.computers?.find(
     (item) => item.deviceId + ':' + item.projectId === computer,
+  );
+  const targetWarning = mode === 'delegate' && snapshot && (
+    !executor ? (preferred ? preferred + ' 暂不可用' : '暂无可用执行器')
+      : executor === 'Remote' && computer && !target?.online
+        ? (target ? '原电脑已离线' : '原电脑项目不可用')
+        : ''
   );
   const draftKey = mode === 'conversation'
     ? conversationKey(selected)
@@ -1972,6 +1981,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
             ? notice('对话记录暂时读不到，草稿已保留。', button('重试读取对话', records.load))
             : notice('正在读取对话记录…')),
         error && notice(error),
+        targetWarning && notice(targetWarning + '，请在偏好设置中核对。'),
         missing > 0 && notice(
           '附件未保留，请重新选择 ' + missing + ' 个文件。',
           button(files.length ? '只用已选附件' : draft.trim() ? '仅保留正文' : '放弃附件', () => {
@@ -2017,8 +2027,8 @@ export default function ConnectedPersonalAgent(props: PaProps) {
               thinking,
               selected,
               catalogue,
-              catalogueReady: catalogueState === 'ready',
-              executor,
+              catalogueState,
+              executor: preferred,
               runtimes,
               computer,
               computers: snapshot?.computers ?? [],
