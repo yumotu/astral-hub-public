@@ -2,10 +2,13 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { ArrowLeft, ChevronDown } from 'lucide-react';
 import { filterMinutes, type materialIndex } from './pa-materials';
 import type { FocusItem } from './pa-planning';
+import type { usePaConversationHistory } from './pa-conversation-history';
 import './pa-material-focus.css';
 
 type Minute = ReturnType<typeof materialIndex>['minutes'][number];
 type Choice = FocusItem & { id: string };
+type Recover = ReturnType<typeof usePaConversationHistory>['recover'];
+type Lookup = Awaited<ReturnType<Recover>> | 'reading';
 export type FocusDraft = { day: '今天' | '明天'; items: Choice[] };
 export type FocusProps = {
   focusDrafts: Map<string, FocusDraft>;
@@ -28,6 +31,9 @@ export function PaMaterialFocus({
   minutes,
   pins,
   available,
+  allRead,
+  loading,
+  recover,
   planBusy,
   onPlan,
   onPreview,
@@ -39,6 +45,9 @@ export function PaMaterialFocus({
   minutes: Minute[];
   pins: string[];
   available: boolean;
+  allRead: boolean;
+  loading: boolean;
+  recover: Recover;
   onBack: () => void;
 }) {
   const [group, setGroup] = useState(source);
@@ -50,18 +59,70 @@ export function PaMaterialFocus({
   );
   const [query, search] = useState('');
   const [pending, submit] = useState(false);
+  const [retained, setRetained] = useState(false);
   const [error, warn] = useState('');
+  const [progress, setProgress] = useState<Lookup>();
+  const [page, setPage] = useState(0);
+  const [removing, setRemoving] = useState<string>();
+  const lookup = useRef<AbortController | null>(null);
+  const previewActive = useRef(false);
+  const restore = useRef<string | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const rows = group === 'pins' ? minutes.filter((m) => pins.includes(m.id)) : minutes;
   const list = filterMinutes(rows, query);
   const { items, day } = draft;
   const total = items.reduce((sum, item) => sum + item.cost, 0);
-  const missing = items.some((item) => !minutes.some((m) => m.id === item.id));
+  const absent = items.filter((item) => !minutes.some((m) => m.id === item.id));
+  const missing = absent.length > 0;
   const incomplete = items.some((item) => !item.title.trim());
   const hidden = items.filter((item) => !list.some((m) => m.id === item.id)).length;
+  const reading = progress === 'reading';
+  useLayoutEffect(
+    () => () => {
+      lookup.current?.abort();
+      previewActive.current = false;
+    },
+    [],
+  );
+  function stop() {
+    lookup.current?.abort();
+    lookup.current = null;
+    setProgress('stopped');
+  }
+  async function resume() {
+    if (loading || !available || !missing || allRead || lookup.current) return;
+    const ctrl = new AbortController();
+    lookup.current = ctrl;
+    setProgress('reading');
+    try {
+      const result = await recover(
+        absent.map((i) => i.id),
+        ctrl.signal,
+        setPage,
+      );
+      if (!ctrl.signal.aborted) setProgress(result);
+    } catch {
+      if (!ctrl.signal.aborted) setProgress('failed');
+    } finally {
+      if (lookup.current === ctrl) lookup.current = null;
+    }
+  }
+  function keep() {
+    restore.current = removing;
+    setRemoving(undefined);
+  }
+  function removeOne() {
+    if (!allRead || !absent.some((i) => i.id === removing)) return;
+    const next = items.filter((i) => i.id !== removing);
+    update({ ...draft, items: next });
+    setRemoving(undefined);
+    if (!next.length) setStep('pick');
+    heading.current?.focus();
+  }
   function update(next: FocusDraft) {
     warn('');
+    setRetained(false);
     setDraft(next);
     if (next.items.length) focusDrafts.set(room, next);
     else focusDrafts.delete(room);
@@ -80,6 +141,13 @@ export function PaMaterialFocus({
     update({ ...draft, items: items.map((i) => (i === row ? { ...i, ...patch } : i)) });
   }
   function back() {
+    if (removing) return keep();
+    if (reading) return stop();
+    if (previewActive.current) {
+      previewActive.current = false;
+      setRetained(true);
+      return;
+    }
     if (step === 'discard') setStep('edit');
     else if (step === 'edit') setStep('pick');
     else onBack();
@@ -91,9 +159,17 @@ export function PaMaterialFocus({
     };
   });
   useLayoutEffect(() => {
+    if (restore.current) {
+      const target = body.current?.querySelector<HTMLButtonElement>('[data-restore-focus]');
+      restore.current = undefined;
+      if (target) {
+        target.focus();
+        return;
+      }
+    }
     heading.current?.focus({ preventScroll: true });
     heading.current?.parentElement?.scrollTo(0, 0);
-  }, [step]);
+  }, [step, removing]);
   useLayoutEffect(() => {
     const view = body.current;
     if (!view) return;
@@ -116,7 +192,10 @@ export function PaMaterialFocus({
     };
   }, []);
   async function preview() {
-    if (pending || planBusy || !available || missing || incomplete || !items.length) return;
+    if (pending || planBusy || !available || missing || reading || incomplete || !items.length)
+      return;
+    previewActive.current = true;
+    setRetained(false);
     submit(true);
     warn('');
     try {
@@ -129,13 +208,14 @@ export function PaMaterialFocus({
         return;
       }
       // A late response cannot clear a newer edit or close a different drawer.
-      if (focusDrafts.get(room) === draft) {
+      if (previewActive.current && focusDrafts.get(room) === draft) {
         focusDrafts.delete(room);
         if (heading.current?.isConnected) onPreview();
       }
     } catch (e) {
       warn(e instanceof Error ? e.message : '暂时无法规划，请稍后重试。');
     } finally {
+      previewActive.current = false;
       submit(false);
     }
   }
@@ -144,9 +224,22 @@ export function PaMaterialFocus({
     <section className="pa-focus" aria-label="从资料安排时间">
       <div className="pa-focus-body" ref={body}>
         <h3 ref={heading} tabIndex={-1}>
-          {step === 'pick' ? '选择要安排的事项' : step === 'edit' ? '安排时间' : '放弃安排草稿？'}
+          {removing
+            ? '移除这一项？'
+            : step === 'pick'
+              ? '选择要安排的事项'
+              : step === 'edit'
+                ? '安排时间'
+                : '放弃安排草稿？'}
         </h3>
-        {step === 'pick' ? (
+        {removing ? (
+          <>
+            <p>
+              只从本次安排移除「{items.find((i) => i.id === removing)?.title || '未命名事项'}
+              」，保留原文和书签。
+            </p>
+          </>
+        ) : step === 'pick' ? (
           <>
             <div className="pa-focus-options" role="group" aria-label="资料来源">
               {(['notes', 'pins'] as const).map((g) => (
@@ -173,7 +266,11 @@ export function PaMaterialFocus({
               />
             )}
             <p role="status">
-              {items.length === 3 ? '已选满 3 项，取消一项后可换选。' : '最多选 3 项，可跨组选择。'}
+              {missing
+                ? '还有 ' + absent.length + ' 项待找回，点下一步核对。'
+                : items.length === 3
+                  ? '已选满 3 项，取消一项后可换选。'
+                  : '最多选 3 项，可跨组选择。'}
               {hidden > 0 && '另有 ' + hidden + ' 项已选。'}
             </p>
             {!list.length && (
@@ -215,14 +312,60 @@ export function PaMaterialFocus({
                 </button>
               ))}
             </div>
-            <p>只将日期、短标题和时长保存到时间方案。预览不写入日程。</p>
+            {missing ? (
+              <div className="pa-focus-recover">
+                <div role="status">
+                  {allRead
+                    ? '已查到最早，仍有 ' + absent.length + ' 项未找到。'
+                    : reading
+                      ? '正在查找原文 · 第 ' + page + '/5 页'
+                      : progress === 'failed'
+                        ? '读取失败，已找回的内容仍在。'
+                        : progress === 'limit'
+                          ? '已查 5 页，仍有 ' + absent.length + ' 项待找回。'
+                          : progress === 'stopped'
+                            ? '已停止，保留查找进度。'
+                            : '已选 ' + items.length + '/3 · ' + absent.length + ' 项待找回'}
+                </div>
+                {reading ? (
+                  <button type="button" onClick={stop}>
+                    停止查找
+                  </button>
+                ) : (
+                  !allRead && (
+                    <button type="button" disabled={!available || loading} onClick={resume}>
+                      {progress === 'failed'
+                        ? '重试找回'
+                        : progress === 'limit' || progress === 'stopped'
+                          ? '继续查找'
+                          : '找回原文 · 最多 5 页'}
+                    </button>
+                  )
+                )}
+              </div>
+            ) : (
+              <p>只将日期、短标题和时长保存到时间方案。预览不写入日程。</p>
+            )}
             {items.map((item, index) => {
               const prefix = '第 ' + (index + 1) + ' 项';
               return (
                 <div className="pa-focus-field" key={item.id}>
-                  <small>
-                    {index + 1} · {turn(item.id)?.question ?? '原文尚未加载'}
-                  </small>
+                  {!turn(item.id) && allRead ? (
+                    <div className="pa-material-line">
+                      <small>{index + 1} · 原文不可用</small>
+                      <button
+                        type="button"
+                        data-restore-focus={restore.current === item.id || undefined}
+                        onClick={() => setRemoving(item.id)}
+                      >
+                        从安排移除
+                      </button>
+                    </div>
+                  ) : (
+                    <small>
+                      {index + 1} · {turn(item.id)?.question ?? '原文尚未加载'}
+                    </small>
+                  )}
                   <input
                     type="text"
                     value={item.title}
@@ -258,11 +401,15 @@ export function PaMaterialFocus({
               );
             })}
             <div className="pa-material-line">
-              <button type="button" onClick={back} disabled={pending}>
+              <button type="button" onClick={back} disabled={pending || reading}>
                 <ArrowLeft size={16} aria-hidden />
                 重新选择
               </button>
-              <button type="button" onClick={() => setStep('discard')} disabled={pending}>
+              <button
+                type="button"
+                onClick={() => setStep('discard')}
+                disabled={pending || reading}
+              >
                 放弃草稿
               </button>
             </div>
@@ -271,14 +418,32 @@ export function PaMaterialFocus({
       </div>
       <div className="pa-focus-actions">
         {step === 'edit' &&
+          !removing &&
           (missing ? (
-            <p role="alert">请先返回资料加载原文，或重新选择。</p>
+            <p role="status">
+              {!available
+                ? '连接后可找回原文。'
+                : allRead
+                  ? '移除不可用项后可预览。'
+                  : '原文未找齐，暂不能预览。'}
+            </p>
           ) : !available ? (
             <p role="status">连接后可预览，草稿已保留。</p>
           ) : error ? (
             <p role="alert">{error}</p>
+          ) : retained ? (
+            <p role="status">草稿已保留。{pending ? '正在核对方案…' : '可在活动中查看方案。'}</p>
           ) : null)}
-        {step === 'discard' ? (
+        {removing ? (
+          <>
+            <button type="button" onClick={keep}>
+              取消
+            </button>
+            <button type="button" disabled={!allRead} onClick={removeOne}>
+              确认移除
+            </button>
+          </>
+        ) : step === 'discard' ? (
           <>
             <button type="button" onClick={back}>
               继续编辑
@@ -314,7 +479,7 @@ export function PaMaterialFocus({
               type="button"
               className="pa-focus-next"
               onClick={preview}
-              disabled={pending || planBusy || !available || incomplete || missing}
+              disabled={pending || planBusy || !available || incomplete || missing || reading}
             >
               {pending ? '正在核对…' : '预览安排'}
             </button>

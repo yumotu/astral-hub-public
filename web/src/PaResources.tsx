@@ -348,6 +348,7 @@ export default function PaResources(props: Props) {
           对话纪要<small>{minutes.length}</small>
           <ChevronRight />
         </summary>
+        {!minutes.length && amount > 0 && arrange('notes')}
         {minutes.length ? (
           <>
             {minutes.length >= 8 && (
@@ -458,6 +459,7 @@ export default function PaResources(props: Props) {
         {!missing.length && !!pins.length && progress === 'found' && (
           <p role="status">已找回全部原文。</p>
         )}
+        {!pinned.length && amount > 0 && !!pins.length && arrange('pins')}
         {!!pinned.length && (
           <div className="pa-material-line">
             <small>点按定位原文</small>
@@ -483,6 +485,7 @@ export default function PaResources(props: Props) {
       {selectFrom && (
         <PaMaterialFocus
           {...props}
+          allRead={allRead}
           room={key}
           source={selectFrom}
           minutes={minutes}

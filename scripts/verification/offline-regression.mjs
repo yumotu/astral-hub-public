@@ -37,6 +37,8 @@ const suites = {
     'pa-conversation-history',
     'pa-agentcore',
     'pa-resources',
+    'pa-material-focus',
+    'pa-material-recovery',
     'pa-plan',
     'choice-search',
     'pa-outbox',

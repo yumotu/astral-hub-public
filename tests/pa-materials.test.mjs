@@ -104,9 +104,12 @@ test('A single lookup walks at most five pages, resumes on the next explicit req
   };
   const ids = ['64', '28'];
   const ctrl = new AbortController();
-  assert.equal(await findPinnedPages(at, ids, ctrl.signal, read), 'limit');
+  const progress = [];
+  assert.equal(await findPinnedPages(at, ids, ctrl.signal, read, n => progress.push(n)), 'limit');
+  assert.deepEqual(progress, [1,2,3,4,5]);
   assert.deepEqual(calls, [73, 64, 55, 46, 37]);
-  assert.equal(await findPinnedPages(at, ['28'], ctrl.signal, read), 'found');
+  assert.equal(await findPinnedPages(at, ['28'], ctrl.signal, read, n => progress.push(n)), 'found');
+  assert.equal(progress.at(-1),1);
   assert.equal(calls.length, 6);
   assert.equal(await findPinnedPages(at, ['missing'], ctrl.signal, async (p) => p), 'failed');
   assert.equal(

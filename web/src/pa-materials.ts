@@ -20,6 +20,7 @@ export async function findPinnedPages(
   ids: readonly string[],
   signal: AbortSignal,
   read: (page: PiHistory, signal: AbortSignal) => Promise<PiHistory | undefined>,
+  onPage?: (page: number) => void,
 ) {
   const remaining = new Set(ids);
   let page = initial;
@@ -29,6 +30,7 @@ export async function findPinnedPages(
     if (!remaining.size) return 'found';
     if (page.before === null) return 'end';
     if (count >= 5) return 'limit';
+    onPage?.(count + 1);
     const next = await read(page, signal);
     if (signal.aborted) return 'stopped';
     if (!next || page.before === next.before) return 'failed';

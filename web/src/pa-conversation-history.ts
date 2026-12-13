@@ -108,9 +108,13 @@ export function usePaConversationHistory(
     loading: !!current?.loading,
     failed: !!current?.failed,
     firstUnavailable: !!id && current?.page.before === undefined,
-    recover: async (ids: readonly string[], signal: AbortSignal) => {
+    recover: async (
+      ids: readonly string[],
+      signal: AbortSignal,
+      onPage?: (page: number) => void,
+    ) => {
       if (!current || active.current) return 'failed' as const;
-      return findPinnedPages(current.page, ids, signal, read);
+      return findPinnedPages(current.page, ids, signal, read, onPage);
     },
     load: () => {
       if (current) void read(current.page);

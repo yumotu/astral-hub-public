@@ -143,6 +143,23 @@
   grid-column: 1/-1;
   margin: 0;
 }
+.pa-focus-field > .pa-material-line {
+  grid-column: 1/-1;
+}
+.pa-focus-recover {
+  padding: 10px 12px 0;
+  background: var(--surface-group);
+  border-radius: var(--radius-card);
+  font-size: 14px;
+}
+.pa-focus-recover:not(:has(button)) {
+  padding-bottom: 10px;
+}
+.pa-focus-recover button,
+.pa-focus-field > .pa-material-line button {
+  color: var(--accent);
+  padding-inline: 0;
+}
 .pa-focus-field label {
   position: relative;
   display: block;
