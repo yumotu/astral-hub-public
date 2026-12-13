@@ -51,6 +51,7 @@ public class MailInteractionTest {
                   localStorage.setItem('astral.mail.cache.v2:'+JSON.stringify([location.origin,'081-mail-device-fixture']),JSON.stringify(cache));
                   return {
                     '/api/mail/account':{account:cache.account.value},
+                    '/api/mail/mailboxes':{mailboxes:cache.folders.value},
                     '/api/mail/cache':{settings:{cacheMB:128,retentionDays:365,pageSize:50},usage:{entries:0,bytes:0}},
                     '/api/mail/messages':list.value,
                     '/api/mail/messages/101':body.value
@@ -104,7 +105,11 @@ public class MailInteractionTest {
                 await(scenario, "document.querySelector('.mail-compose-body')?.value.includes('第三行')");
                 back(scenario); await(scenario, "!document.querySelector('.mail-composer')");
                 scenario.onActivity(a -> a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
-                js(scenario, "document.querySelector('.mail-row strong').click();true");
+                // Rotation and mailbox hydration are asynchronous in the Android WebView.
+                String row = ".mail-row[data-mail-uid=\"101\"]";
+                await(scenario, "innerHeight>innerWidth && !!document.querySelector('" + row + " strong')?.getClientRects().length");
+                js(scenario, "document.querySelector('" + row + " strong').click();true");
+                await(scenario, "!!document.querySelector('" + row + ".active') && !!document.querySelector('.mail-detail-heading')");
                 await(scenario, "!!document.querySelector('iframe[title=\"邮件网页正文\"]')");
                 await(scenario, "!document.querySelector('.mail-row.unread')&&!document.querySelector('.mail-action-dialog')");
                 System.out.println("Astral opening cached mail directly marks read without a confirmation dialog");
