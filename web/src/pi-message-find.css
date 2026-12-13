@@ -70,7 +70,7 @@
   padding: 0 7px;
   color: var(--accent);
   background: var(--surface-state);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   white-space: nowrap;
 }
 .server-chat-panel .pi-turn[data-find-hit='user'] > .mine,
