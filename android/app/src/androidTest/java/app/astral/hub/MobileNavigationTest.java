@@ -62,8 +62,9 @@ public class MobileNavigationTest {
                 await(scenario, "window.getSelection().isCollapsed&&!!document.querySelector('dialog.dph-sheet[open] .dsh-permission-controls')");
                 back(scenario);
                 await(scenario, "!document.querySelector('dialog.dph-sheet')&&document.querySelector('.assistant-composer textarea').value.includes('第三行')");
-                js(scenario, "document.querySelector('.assistant-composer .dph-add').click();true");
-                await(scenario, "!!document.querySelector('dialog.dph-sheet[open][aria-label=添加与工具]')");
+                // JS click() skips the focus step of a tap. Let the dialog restore its opener on Back.
+                js(scenario, "(()=>{const add=document.querySelector('.assistant-composer .dph-add');add.focus();add.click();return true;})()");
+                await(scenario, "!!document.querySelector('dialog.dph-sheet[open][aria-label=添加与工具]:focus-within')");
                 back(scenario);
                 await(scenario, "!document.querySelector('dialog.dph-sheet')&&document.activeElement.matches('.dph-add')&&document.querySelector('.assistant-composer textarea').value.includes('第三行')");
                 System.out.println("Astral native back closed DPH permissions and tools, preserved draft and returned focus");

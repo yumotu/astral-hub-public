@@ -5,6 +5,7 @@ import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { seedRelayDelegation } from '../../tests/fixtures/relay-delegation.mjs';
 import { createApp } from '../../server/index.mjs';
 import { localGrant, saveConfig } from '../config.mjs';
 import { createComputerTasks } from '../task-runner.mjs';
@@ -19,8 +20,8 @@ const text = (m) =>
         .map((b) => b.text)
         .join('\n');
 test(
-  'actual Pi workers stream concurrently, preserve separate native histories, apply supplements once and cancel without replay',
-  // This aggregate starts twelve independent native sessions. The x64 desktop
+  'actual Pi workers stream concurrently, isolate delegations, reject ordinary supplements and cancel without replay',
+  // This aggregate starts multiple independent native sessions. The x64 desktop
   // runtime also runs under Rosetta on arm64 macOS CI; individual waits below
   // remain bounded, while the parent allows all required phases to finish.
   { timeout: 240000 },
@@ -64,7 +65,6 @@ test(
             pluginCall ||
             nativeCall ||
             appCall ||
-            scheduleCall ||
             ask));
       if (ask && last.role === 'tool')
         assert.ok(
@@ -78,14 +78,8 @@ test(
         );
       if (scheduleCall)
         assert.ok(
-          p.tools.some((t) => t.function.name === 'schedule_manage'),
-          'schedule tool missing from native model schema',
-        );
-      if (input.includes('SCHEDULED_TOOLS'))
-        assert.deepEqual(
-          p.tools.map((t) => t.function.name),
-          ['project_read'],
-          'scheduled tool subset expanded in the actual native session',
+          !p.tools.some((t) => t.function.name === 'schedule_manage'),
+          'a delegated task must not be able to create schedules',
         );
       if (nativeCall)
         assert.ok(
@@ -146,27 +140,21 @@ test(
                               arguments:
                                 '{"question":"请选要继续的方案","options":["用户选择甲","用户选择乙"]}',
                             }
-                          : scheduleCall
-                            ? {
-                                name: 'schedule_manage',
-                                arguments:
-                                  '{"action":"create","name":"native-check","prompt":"Verify synthetic project state","schedule":"every 30m","longGoal":true}',
-                              }
-                            : appCall
-                              ? { name: 'app_functions', arguments: '{"action":"catalog"}' }
-                              : nativeCall
-                                ? { name: 'native_online_fixture', arguments: '{}' }
-                                : pluginCall
+                          : appCall
+                            ? { name: 'app_functions', arguments: '{"action":"catalog"}' }
+                            : nativeCall
+                              ? { name: 'native_online_fixture', arguments: '{}' }
+                              : pluginCall
+                                ? {
+                                    name: 'custom_inspect_readme',
+                                    arguments: '{"input":"README.txt"}',
+                                  }
+                                : exportFile
                                   ? {
-                                      name: 'custom_inspect_readme',
-                                      arguments: '{"input":"README.txt"}',
+                                      name: 'chat_export',
+                                      arguments: '{"path":"existing-image.png"}',
                                     }
-                                  : exportFile
-                                    ? {
-                                        name: 'chat_export',
-                                        arguments: '{"path":"existing-image.png"}',
-                                      }
-                                    : { name: 'project_read', arguments: '{"path":"README.txt"}' },
+                                  : { name: 'project_read', arguments: '{"path":"README.txt"}' },
                     },
                   ],
                 },
@@ -316,7 +304,7 @@ test(
       await new Promise((r) => app.server.close(r));
       await rm(dir, { recursive: true, force: true });
     });
-    const submit = (conversationId, input, preference = 'steer') => ({
+    const submit = (conversationId, input, preference = 'queue') => ({
       id: randomUUID(),
       deviceId: device.deviceId,
       projectId: grant.id,
@@ -326,9 +314,14 @@ test(
       execute: false,
       deliveryPreference: preference,
     });
+    async function delegate(job) {
+      seedRelayDelegation(app.store.db, owner.user.id, job);
+      return request('/relay/submissions', job, owner.token);
+    }
     const a = submit(randomUUID(), 'READ_FILE A_' + randomUUID()),
       b = submit(randomUUID(), 'B_' + randomUUID());
-    for (const p of [a, b]) await request('/relay/submissions', p, owner.token);
+    await assert.rejects(request('/relay/submissions', a, owner.token), /HTTP 410:/);
+    for (const p of [a, b]) await delegate(p);
     let concurrent = false,
       streamed = false,
       addition,
@@ -351,8 +344,8 @@ test(
         concurrent ||= results.length > 1 && results.every((j) => j.status === 'running');
         streamed ||= results.some((j) => j.status === 'running' && !!j.output);
         if (!addition && results[0]?.status === 'running' && results[0]?.output) {
-          addition = submit(a.conversationId, 'SUPPLEMENT_' + randomUUID());
-          await request('/relay/submissions', addition, owner.token);
+          addition = submit(a.conversationId, 'SUPPLEMENT_' + randomUUID(), 'steer');
+          await assert.rejects(request('/relay/submissions', addition, owner.token), /HTTP 410:/);
         }
         if (check(results)) return results;
         await pause(250);
@@ -377,34 +370,32 @@ test(
       ),
     );
     assert.ok(addition);
-    const supplemented = (await request('/relay/jobs/' + addition.id, undefined, owner.token)).job;
-    assert.equal(supplemented.status, 'done', JSON.stringify(supplemented));
-    assert.equal(
-      calls.filter((c) => c.users.at(-1)?.includes(addition.input)).length,
-      1,
-      'supplement was repeated',
+    await assert.rejects(
+      request('/relay/jobs/' + addition.id, undefined, owner.token),
+      /HTTP 404:/,
     );
     const follow = submit(a.conversationId, 'FOLLOW_A_' + randomUUID(), 'queue');
-    await request('/relay/submissions', follow, owner.token);
-    await pollUntil([follow], (rows) =>
-      rows.every((j) => !['queued', 'running'].includes(j.status)),
-    );
-    const resumed = calls.find((c) => c.users.at(-1)?.includes(follow.input));
+    await assert.rejects(request('/relay/submissions', follow, owner.token), /HTTP 410:/);
+    for (const [current, other] of [
+      [a, b],
+      [b, a],
+    ]) {
+      const history = calls.filter((c) => c.users.some((s) => s.includes(current.input)));
+      assert.ok(history.length);
+      assert.ok(!history.some((c) => c.users.some((s) => s.includes(other.input))));
+    }
     assert.ok(
-      resumed.users.some((s) => s.includes(a.input)),
-      'native history did not resume',
-    );
-    assert.ok(
-      !resumed.users.some((s) => s.includes(b.input)),
-      'another conversation leaked into this native session',
+      !calls.some((c) =>
+        c.users.some((s) => s.includes(addition.input) || s.includes(follow.input)),
+      ),
     );
     const before = calls.length;
-    await request('/relay/submissions', follow, owner.token);
+    await request('/relay/submissions', a, owner.token);
     await runner.poll();
     await pause(200);
     assert.equal(calls.length, before, 'duplicate submission invoked the model');
     const appCall = submit(randomUUID(), 'APP_FUNCTIONS_' + randomUUID());
-    await request('/relay/submissions', appCall, owner.token);
+    await delegate(appCall);
     const [appResult] = await pollUntil(
       [appCall],
       (rows) => !['queued', 'running'].includes(rows[0].status),
@@ -417,55 +408,31 @@ test(
       ),
       JSON.stringify(appResult),
     );
-    assert.ok(
-      calls.some(
-        (c) =>
-          c.users.at(-1)?.includes(appCall.input) &&
-          c.toolResults.some((result) =>
-            [
-              'contacts.send',
-              'learning.generate',
-              'memory.remember',
-              'learning.question_update',
-            ].every((name) => result.includes(name)),
-          ),
-      ),
-      'the complete live application catalog must reach the model even when the UI trace is truncated',
-    );
+    const catalog = calls
+      .find((c) => c.users.at(-1)?.includes(appCall.input) && c.toolResults.length)
+      ?.toolResults.join('\n');
+    assert.ok(catalog);
+    for (const name of ['agenda.list', 'agenda_calendar.read', 'briefing.read', 'cycles.list'])
+      assert.ok(catalog.includes(name), name);
+    for (const name of [
+      'contacts.send',
+      'learning.generate',
+      'memory.remember',
+      'learning.question_update',
+    ])
+      assert.ok(!catalog.includes(name), name);
     const scheduleJob = submit(randomUUID(), 'SCHEDULE_NATIVE_' + randomUUID());
-    await request('/relay/submissions', scheduleJob, owner.token);
+    await delegate(scheduleJob);
     const [scheduleResult] = await pollUntil(
       [scheduleJob],
       (rows) => !['queued', 'running'].includes(rows[0].status),
     );
     assert.equal(scheduleResult.status, 'done', JSON.stringify(scheduleResult));
-    assert.ok(
-      scheduleResult.tools.some(
-        (t) =>
-          t.name === 'schedule_manage' &&
-          t.status === 'done' &&
-          t.output.includes('Native schedule confirmed'),
-      ),
-      JSON.stringify(scheduleResult),
-    );
-    assert.equal(scheduleCalls.length, 1);
-    assert.deepEqual(scheduleCalls[0].context.target, {
-      kind: 'computer',
-      deviceId: device.deviceId,
-      execute: false,
-    });
-    assert.equal(scheduleCalls[0].context.conversationId, scheduleJob.conversationId);
-    assert.equal(scheduleCalls[0].context.projectId, grant.id);
-    assert.match(scheduleCalls[0].data.params.prompt, /^\/long-goal /);
+    assert.ok(calls.some((c) => c.users.at(-1)?.includes(scheduleJob.input)));
+    assert.equal(scheduleCalls.length, 0);
     const beforeCronList = calls.length;
     const cronList = submit(scheduleJob.conversationId, '/cron list');
-    await request('/relay/submissions', cronList, owner.token);
-    const [cronListResult] = await pollUntil(
-      [cronList],
-      (rows) => !['queued', 'running'].includes(rows[0].status),
-    );
-    assert.equal(cronListResult.status, 'done', JSON.stringify(cronListResult));
-    assert.match(cronListResult.output, /Native schedule confirmed/);
+    await assert.rejects(request('/relay/submissions', cronList, owner.token), /HTTP 410:/);
     assert.equal(calls.length, beforeCronList, 'model-free cron list invoked the model');
     const occurrence = {
       id: randomUUID(),
@@ -485,50 +452,31 @@ test(
       createdAt: new Date().toISOString(),
       output: '',
       error: '',
-      target: scheduleCalls[0].context.target,
+      target: { kind: 'computer', deviceId: device.deviceId, execute: false },
     };
     scheduledRuns.push(occurrence);
-    // The real App pump admits this occurrence onto the same device; the actual
-    // native Pi worker must see precisely the captured, narrower tool subset.
-    for (
-      let i = 0;
-      i < 100 && !app.store.db.prepare('SELECT 1 FROM relay_jobs WHERE id=?').get(occurrence.id);
-      i++
-    )
-      await pause(100);
-    const [occurrenceResult] = await pollUntil(
-      [occurrence],
-      (rows) => !['queued', 'running'].includes(rows[0].status),
-    );
-    assert.equal(occurrenceResult.status, 'done', JSON.stringify(occurrenceResult));
-    assert.ok(
-      occurrenceResult.tools.some(
-        (t) => t.name === 'project_read' && t.output.includes('Actual file tool sentinel'),
-      ),
-    );
-    assert.equal(
-      app.store.db.prepare('SELECT count(*) n FROM pi_tasks WHERE id=?').get(occurrence.id).n,
-      0,
-    );
-    scheduledRuns.length = 0;
+    // The retired ordinary scheduler must not enqueue its legacy occurrence
+    // either on this device or on the server. Keep it pending during the run.
     const questionJob = submit(randomUUID(), 'ASK_USER_NATIVE_' + randomUUID());
-    await request('/relay/submissions', questionJob, owner.token);
+    await delegate(questionJob);
     const [questionState] = await pollUntil([questionJob], (rows) =>
       rows[0].uiRequests?.some((q) => q.status === 'pending'),
     );
     assert.equal(questionState.phase, '等待你的回复');
     const question = questionState.uiRequests.find((q) => q.status === 'pending');
-    const pendingQuestions = await request(
-      '/relay/device/workspace/jobs/' + questionJob.id + '/app-functions',
-      {
-        action: 'invoke',
-        name: 'assistant.questions',
-        input: {},
-        callId: 'inspect-current-question',
-      },
-      device.token,
+    await assert.rejects(
+      request(
+        '/relay/device/workspace/jobs/' + questionJob.id + '/app-functions',
+        {
+          action: 'invoke',
+          name: 'assistant.questions',
+          input: {},
+          callId: 'inspect-current-question',
+        },
+        device.token,
+      ),
+      /HTTP 404:/,
     );
-    assert.equal(pendingQuestions.result.questions[0].id, question.id);
     const beforeAnswer = calls.length;
     await pause(650);
     assert.equal(calls.length, beforeAnswer, 'Pi continued without a user answer');
@@ -553,7 +501,7 @@ test(
     assert.equal(answered.uiRequests[0].status, 'resolved');
     assert.equal(answered.tools.filter((t) => t.name === 'ask_user').length, 1);
     const goalJob = submit(randomUUID(), '/long-goal LONG_GOAL_NATIVE verify the saved goal state');
-    await request('/relay/submissions', goalJob, owner.token);
+    await delegate(goalJob);
     const [goalResult] = await pollUntil(
       [goalJob],
       (rows) => !['running', 'queued'].includes(rows[0].status),
@@ -567,16 +515,10 @@ test(
     assert.equal(goalResult.output, 'goal completed');
     const statusJob = submit(goalJob.conversationId, '/long-goal status');
     const callsBeforeStatus = calls.length;
-    await request('/relay/submissions', statusJob, owner.token);
-    const [goalStatus] = await pollUntil(
-      [statusJob],
-      (rows) => !['running', 'queued'].includes(rows[0].status),
-    );
-    assert.equal(goalStatus.status, 'done', JSON.stringify(goalStatus));
-    assert.equal(goalStatus.longGoal.status, 'complete');
+    await assert.rejects(request('/relay/submissions', statusJob, owner.token), /HTTP 410:/);
     assert.equal(calls.length, callsBeforeStatus, 'status-only command called the model');
     const delivery = submit(randomUUID(), 'EXPORT_FILE_' + randomUUID());
-    await request('/relay/submissions', delivery, owner.token);
+    await delegate(delivery);
     const [delivered] = await pollUntil(
       [delivery],
       (rows) => !['queued', 'running'].includes(rows[0].status),
@@ -614,7 +556,7 @@ test(
       },
     });
     const custom = submit(randomUUID(), 'PLUGIN_FILE_' + randomUUID());
-    await request('/relay/submissions', custom, owner.token);
+    await delegate(custom);
     const [usedPlugin] = await pollUntil(
       [custom],
       (rows) => !['queued', 'running'].includes(rows[0].status),
@@ -674,7 +616,7 @@ test(
       ...submit(randomUUID(), 'ONLINE_PACKAGE_CALL_' + randomUUID()),
       execute: true,
     };
-    await request('/relay/submissions', native, owner.token);
+    await delegate(native);
     const [usedNative] = await pollUntil(
       [native],
       (rows) => !['queued', 'running'].includes(rows[0].status),
@@ -689,8 +631,15 @@ test(
       ),
       JSON.stringify(usedNative),
     );
+    assert.equal(scheduleCalls.length, 0);
+    for (const table of ['relay_jobs', 'pi_tasks'])
+      assert.equal(
+        app.store.db.prepare('SELECT count(*) n FROM ' + table + ' WHERE id=?').get(occurrence.id)
+          .n,
+        0,
+      );
     const hold = submit(randomUUID(), 'HOLD_NATIVE_' + randomUUID());
-    await request('/relay/submissions', hold, owner.token);
+    await delegate(hold);
     await pollUntil([hold], (rows) => rows[0].status === 'running' && rows[0].output);
     await request('/relay/jobs/' + hold.id + '/cancel', {}, owner.token);
     await pause(2500);

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { seedRelayDelegation } from '../../tests/fixtures/relay-delegation.mjs';
 import { createApp } from '../../server/index.mjs';
 import { localGrant, saveConfig } from '../config.mjs';
 import { localEnvironment } from '../process-tree.mjs';
@@ -222,7 +223,9 @@ test(
       input: '/long-goal Verify saved work after the user specifies scope',
       access: 'read',
       execute: false,
+      deliveryPreference: 'queue',
     };
+    seedRelayDelegation(app.store.db, owner.user.id, original, new Date(clock).toISOString());
     await request('/relay/submissions', original, owner.token);
     await start();
     const waiting = await waitJob(original.id, (j) =>

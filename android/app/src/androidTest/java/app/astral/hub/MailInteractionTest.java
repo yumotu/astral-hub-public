@@ -33,8 +33,8 @@ public class MailInteractionTest {
     @Test public void mailDraftAgentAndBackWorkAboveRealImeWithoutSending() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             await(scenario, MobileTestFixture.APP_READY);
-            // Cache-only synthetic mail: no IMAP, SMTP, model or real credentials.
-            js(scenario, MobileTestFixture.startOnAssistant("legacy") + """
+            // Use the same synthetic mailbox for the cache and its server revalidation.
+            JSONObject reads = new JSONObject(js(scenario, MobileTestFixture.startOnAssistant("legacy") + """
                 (()=>{
                   localStorage.setItem('astral.settings',JSON.stringify({url:'',autoSync:false}));
                   sessionStorage.setItem('astral.account',JSON.stringify({server:location.origin,
@@ -46,18 +46,26 @@ public class MailInteractionTest {
                   cache.account=entry({provider:'gmail',address:'deviceqa@example.com',providerLabel:'Gmail',createdAt:'2026-11-04',updatedAt:'2026-11-04'});
                   cache.folders=entry([{path:'INBOX',name:'收件箱',specialUse:null},{path:'Work',name:'工作',specialUse:null}]);
                   cache.view=entry({mailbox:'INBOX',query:'',selected:null,unread:false});
-                  cache[JSON.stringify(['list','INBOX','',false,'','','history-v1'])]=entry({messages:[{uid:101,subject:'设备合成邮件',from:'QA <sender@example.com>',to:'deviceqa@example.com',date:'2026-11-04T02:00:00Z',seen:false,flagged:false,size:100}],uidValidity:'1',hasMore:false,nextCursor:null,scannedFrom:101,total:1});
-                  cache[JSON.stringify(['body','INBOX',101,'rich-v1'])]=entry({uid:101,subject:'设备合成邮件',from:'QA',fromAddress:'sender@example.com',replyTo:'sender@example.com',to:'deviceqa@example.com',date:null,text:'仅供界面验收',hasHtml:true,html:qaMail,remoteImageCount:0,attachments:[]});
+                  const list=cache[JSON.stringify(['list','INBOX','',false,'','','history-v1'])]=entry({messages:[{uid:101,subject:'设备合成邮件',from:'QA <sender@example.com>',to:'deviceqa@example.com',date:'2026-11-04T02:00:00Z',seen:false,flagged:false,size:100}],uidValidity:'1',hasMore:false,nextCursor:null,scannedFrom:101,total:1});
+                  const body=cache[JSON.stringify(['body','INBOX',101,'rich-v1'])]=entry({uid:101,messageId:'<101@example.com>',subject:'设备合成邮件',from:'QA',fromAddress:'sender@example.com',replyTo:'sender@example.com',to:'deviceqa@example.com',date:null,text:'仅供界面验收',hasHtml:true,html:qaMail,remoteImageCount:0,attachments:[]});
                   localStorage.setItem('astral.mail.cache.v2:'+JSON.stringify([location.origin,'081-mail-device-fixture']),JSON.stringify(cache));
-                  return true;
+                  return {
+                    '/api/mail/account':{account:cache.account.value},
+                    '/api/mail/cache':{settings:{cacheMB:128,retentionDays:365,pageSize:50},usage:{entries:0,bytes:0}},
+                    '/api/mail/messages':list.value,
+                    '/api/mail/messages/101':body.value
+                  };
                 })()
-                """);
+                """));
             scenario.onActivity(a -> {
-                // Only the reversible read-flag protocol is synthesized. Cached mail
-                // still renders through the real reader; no live mailbox is touched.
+                // Reply requires a fresh UIDVALIDITY and message identity, not just cached HTML.
                 a.getBridge().getWebView().setWebViewClient(new BridgeWebViewClient(a.getBridge()) {
                     @Override public WebResourceResponse shouldInterceptRequest(WebView web,WebResourceRequest request) {
                         String p=request.getUrl().getPath();
+                        if(p!=null&&"GET".equals(request.getMethod())&&reads.has(p)) {
+                            byte[] data=reads.optJSONObject(p).toString().getBytes(StandardCharsets.UTF_8);
+                            return new WebResourceResponse("application/json","UTF-8",200,"OK",Map.of("Cache-Control","no-store"),new ByteArrayInputStream(data));
+                        }
                         if(p!=null&&p.startsWith("/api/mail/actions/")) {
                             String state=p.endsWith("/prepare")?"prepared":"done";
                             byte[] data=("{\"id\":\"87ea95f2-f334-47d0-9cf4-18e89157a706\",\"state\":\""+state+"\",\"action\":\"read\",\"messages\":[]}").getBytes(StandardCharsets.UTF_8);
@@ -75,8 +83,8 @@ public class MailInteractionTest {
                 js(scenario, MobileTestFixture.OPEN_MORE);
                 await(scenario, "!!document.querySelector('.sidebar.open')");
                 js(scenario, "document.querySelector('.sidebar-plugin-button[aria-label=\"打开插件 邮件\"]')?.click();true");
-                await(scenario, "!!document.querySelector('.mail-page')");
-                js(scenario, "document.querySelector('.mail-heading .primary').click();true");
+                await(scenario, "!!document.querySelector('.mail-page .mail-heading [aria-label=写邮件]:enabled')");
+                js(scenario, "document.querySelector('.mail-heading [aria-label=写邮件]').click();true");
                 await(scenario, "!!document.querySelector('.mail-composer')");
                 setField(scenario, ".mail-compose-edit label:first-child input", "recipient@example.com");
                 setField(scenario, ".mail-compose-edit label:nth-child(2) input", "设备验收，不发送");
@@ -92,7 +100,7 @@ public class MailInteractionTest {
                     System.out.println("Astral mail composer above real IME, orientation="+orientation);
                 }
                 back(scenario); await(scenario, "!document.querySelector('.mail-composer')");
-                js(scenario, "document.querySelector('.mail-heading .primary').click();true");
+                js(scenario, "document.querySelector('.mail-heading [aria-label=写邮件]').click();true");
                 await(scenario, "document.querySelector('.mail-compose-body')?.value.includes('第三行')");
                 back(scenario); await(scenario, "!document.querySelector('.mail-composer')");
                 scenario.onActivity(a -> a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
@@ -102,6 +110,7 @@ public class MailInteractionTest {
                 System.out.println("Astral opening cached mail directly marks read without a confirmation dialog");
                 await(scenario, "(()=>{const d=document.querySelector('.mail-body iframe').contentDocument,b=d.body,h=d.querySelector('h1'),c=[...d.querySelectorAll('td[data-mail-layout]')].find(n=>n.textContent==='查看详情');return !!c&&c.getBoundingClientRect().width>=b.clientWidth*.9&&h.getBoundingClientRect().width>=b.clientWidth*.9&&d.querySelectorAll('table[data-mail-table=data]').length===1&&d.querySelectorAll('[data-mail-cell]').length===4&&b.scrollWidth<=b.clientWidth+1;})()");
                 System.out.println("Astral cached nested mail: full-width layout cells, one real data table, no overflow");
+                await(scenario, "!!document.querySelector('.mail-reader-actions button:last-child:enabled')");
                 js(scenario, "document.querySelector('.mail-reader-actions button:last-child').click();true");
                 await(scenario, "document.querySelector('.mail-compose-edit input')?.readOnly===true");
                 setField(scenario, ".mail-compose-body", "回复合成草稿\n不能发送");
