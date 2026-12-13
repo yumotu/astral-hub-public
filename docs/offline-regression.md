@@ -17,6 +17,7 @@ npm run verify:offline -- --build all
 npm run verify:offline -- conversations
 npm run verify:offline -- pa inbox plans
 npm run verify:offline -- explore learning workbench
+npm run verify:offline -- settings shell
 ```
 
 - 同时选择多组时按首次出现的顺序运行。同名检查只执行一次。`project-progress` 覆盖模拟矩阵，`project-progress-live` 里的 live 表示隔离的本地服务和合成账号。
@@ -26,7 +27,9 @@ npm run verify:offline -- explore learning workbench
 - `learning` 包含错题自测单。脚本会在隔离的浏览器上下文中检查预览、复制失败恢复及实际下载的 Markdown，下载件只含合成题目。
 - `plans` 包含单条已保存日程的本地日历导出。三个时区分别检查全天与定时日程、备注选择、冲突保护及实际下载的 .ics 文件。验收不调用系统日历。
 - `plans` 还会在临时 SQLite 中装入 103 条同一时刻的周期报告，检查翻页、打开未核对的历史报告、后台刷新和读取失败恢复。翻页不触发新任务。
-- `electron` 组要显式选择，同时设置 `ASTRAL_ELECTRON_PATH` 指向本地 Electron 可执行文件。它验证 1024×640 和 380×620 窗口的深浅主题。
+- `settings` 检查设置分组、模拟渠道更新及示例插件的导入、权限和管理。插件在隔离服务中打包和启用，示例目录和打包脚本也纳入源码摘要。
+- `shell` 检查导航、窄栏、单色图标和各页面在正常、空白与失败场景下的表现。整组运行会忽略单项调试用的页面、尺寸、种子和精简检查开关。
+- `electron` 组或 `all` 需要设置 `ASTRAL_ELECTRON_PATH` 指向本地 Electron 可执行文件。它验证 1024×640 和 380×620 窗口的深浅主题。
 - 验收沿用各脚本的独立实现。有些直接运行 `dist`，有些在内存中构建真实组件。请在相同检出上先构建，再跑验收。期间不要改动源码或重新打包。命令不会安装依赖、连接生产、启用设备或调用付费模型。
 
 ## 判读结果

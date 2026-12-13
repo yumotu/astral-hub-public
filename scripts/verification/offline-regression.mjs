@@ -75,10 +75,14 @@ const suites = {
     'cycle-history',
     'cycle-receipts',
   ],
+  settings: ['settings-groups', 'app-updates', 'plugin-packages-ui'],
+  shell: ['shell-ui', 'platform-icons', 'pages'],
   electron: ['workbench-first-screen-electron'],
 };
 const outputOnly = new Set([
   'app-entry',
+  'app-updates',
+  'plugin-packages-ui',
   'share-entry',
   'mail-compose-draft',
   'project-progress-destination',
@@ -147,6 +151,8 @@ const sourceFiles = [
   'shared',
   'server',
   'scripts/verification',
+  'scripts/pack-plugin.mjs',
+  'examples/plugins/daily-brief',
   'demo/superagent/dataset.json',
 ];
 
@@ -187,6 +193,11 @@ export function run(root, groups, output, { build = false } = {}) {
     'ASTRAL_PROGRESS_THEME',
     'ASTRAL_PROGRESS_WIDTH',
     'ASTRAL_WORKBENCH_SCENARIO',
+    'ASTRAL_SETTINGS_REDUCED',
+    'ASTRAL_SHELL_MATRIX',
+    'ASTRAL_SHELL_SEED',
+    'ASTRAL_PAGES_ROUNDS',
+    'ASTRAL_PAGES_RUNS',
   ].filter((key) => Object.hasOwn(env, key));
   for (const key of ignoredOverrides) delete env[key];
   if (ignoredOverrides.length) console.log('已忽略单项调试参数', ignoredOverrides.join(', '));

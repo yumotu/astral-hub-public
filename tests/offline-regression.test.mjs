@@ -32,6 +32,8 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
     'workbench',
     'inbox',
     'plans',
+    'settings',
+    'shell',
     'electron',
   ]);
   assert.equal(jobs.length, new Set(jobs.map((j) => j.name)).size);
@@ -49,6 +51,20 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
     assert.equal(workbench.find((job) => job.name === item)?.outputOnly, true);
   assert.deepEqual(workbench.find((job) => job.name === 'project-finder').flags, ['--live']);
   assert.deepEqual(plan(['all', 'core']), jobs);
+});
+
+test('settings and shell use the real output arguments without narrowing the viewport matrix', () => {
+  assert.deepEqual(
+    plan(['settings', 'shell']).map(({ name, outputOnly, flags }) => [name, outputOnly, ...flags]),
+    [
+      ['settings-groups', false],
+      ['app-updates', true],
+      ['plugin-packages-ui', true],
+      ['shell-ui', false],
+      ['platform-icons', false],
+      ['pages', false],
+    ],
+  );
 });
 
 test('an explicit build replaces stale output and records a normal build before browser checks', (t) => {
@@ -144,6 +160,11 @@ test('offline jobs ignore local matrix filters and alternate checkouts without m
     'ASTRAL_PROGRESS_THEME',
     'ASTRAL_PROGRESS_WIDTH',
     'ASTRAL_WORKBENCH_SCENARIO',
+    'ASTRAL_SETTINGS_REDUCED',
+    'ASTRAL_SHELL_MATRIX',
+    'ASTRAL_SHELL_SEED',
+    'ASTRAL_PAGES_ROUNDS',
+    'ASTRAL_PAGES_RUNS',
   ];
   const driver = 'ASTRAL_PLAYWRIGHT_MODULE';
   for (const key of [...keys, driver]) {
