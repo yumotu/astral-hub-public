@@ -56,6 +56,16 @@ async function check(width, height, theme) {
     await button('发送消息').click();
   };
   const confirm = button(/^全部加入日程/, panel);
+  const bounds = {};
+  const onScreen = async (key, target) => {
+    const b = await target.evaluate((el) => {
+      const view = el.closest('.pa-stream').getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, min: view.top, max: view.bottom };
+    });
+    bounds[key] = b;
+    assert.ok(b.min <= b.top + 1 && b.bottom <= b.max + 1, key + ' ' + JSON.stringify(b));
+  };
   const shot = async (name) => {
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: join(out, width + '-' + name + '.png') });
@@ -115,19 +125,40 @@ async function check(width, height, theme) {
     const original = await panel.locator('.pa-plan-rows >button').count();
     assert.ok(original >= 2);
     assert.equal((await rows()).length, before.length);
+    const motion = await panel.locator('.pa-plan-rows').evaluate((el) => ({
+      reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      animation: getComputedStyle(el).animationName,
+      active: el.getAnimations().length,
+    }));
+    assert.deepEqual(motion, { reduced: true, animation: 'none', active: 0 });
     await shot('plan');
+    await onScreen('heading', panel.locator('header'));
+    await onScreen('batch', confirm);
     await send('改成20分钟');
     await panel.getByText('从 40 分钟调整到 20 分钟').waitFor();
     assert.equal(writes[1].parentId, writes[0].id);
     await shot('adjusted');
+    await onScreen('adjustedHeading', panel.locator('header'));
+    await onScreen('adjustedBatch', confirm);
+    assert.equal(await panel.getByText('可以继续说「改成 20 分钟」。').count(), 0);
     await add('临时加入的待办 5 分钟');
     await confirm.click();
     await panel.getByRole('alert').waitFor();
     assert.equal((await rows()).length, before.length + 1);
     await shot('conflict');
+    await onScreen('conflict', button('重新读取', panel));
+    assert.equal(await confirm.count(), 0);
+    const conflict = {
+      message: await panel.getByRole('alert').innerText(),
+      added: (await rows()).length - before.length - 1,
+    };
     await button('重新读取', panel).click();
+    await button('重新规划', panel).waitFor();
+    await shot('stale');
+    await onScreen('recover', button('重新规划', panel));
     await button('重新规划', panel).click();
     await confirm.waitFor();
+    await shot('recovered');
     assert.equal((await rows()).length, before.length + 1);
     const count = await panel.locator('.pa-plan-rows >button').count();
     assert.ok(count >= 2, 'multi slot');
@@ -145,6 +176,7 @@ async function check(width, height, theme) {
     );
     assert.equal(writes[4].revision > 0, true);
     await shot('receipt');
+    await onScreen('receipt', panel.locator('header'));
     await button('打开对话资料').click();
     const drawer = pa.getByRole('dialog', { name: '对话资料' });
     await drawer.locator('summary').filter({ hasText: '日程' }).click();
@@ -177,6 +209,9 @@ async function check(width, height, theme) {
       height,
       theme,
       original,
+      conflict,
+      motion,
+      bounds,
       count,
       reads: reads.length,
       writes: writes.map((r) => r.pathname),

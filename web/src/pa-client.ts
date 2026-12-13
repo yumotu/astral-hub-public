@@ -1939,7 +1939,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
                 notice('此会话使用其他执行器。', button('打开完整对话', openComplete)))),
           history,
           engine.current && h(Suspense,{fallback:fallback()},h(PaPlan,{
-            key:engine.current.id, engine, onOpen:openSource, onAgenda:showAgenda,
+            key:engine.current.id, engine, pinned, onOpen:openSource, onAgenda:showAgenda,
             onHide: () => { engine.hide(); composer.current?.focus(); },
             onPlan: (text, budget, model) => void work('规划', async () => {
               await engine.begin(text, budget, model);

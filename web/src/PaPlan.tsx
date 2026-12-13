@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import {
   CalendarPlus,
   ChevronDown,
@@ -34,6 +34,7 @@ const wall = (minute: number) =>
 type Item = NonNullable<Run['plan']>['slots'][number];
 type Props = {
   engine: Planning;
+  pinned: { current: boolean };
   onOpen: (entry: PaTimelineItem, trigger: HTMLButtonElement) => void;
   onAgenda: (id?: string) => void;
   onPlan: (goal: string, budget?: number, model?: boolean) => void;
@@ -90,7 +91,7 @@ export function PlanHistory({
   );
 }
 
-export function PaPlan({ engine, onOpen, onAgenda, onPlan, onHide }: Props) {
+export function PaPlan({ engine, pinned, onOpen, onAgenda, onPlan, onHide }: Props) {
   const { run, current, busy } = engine;
   const [modelPrompt, showPrompt] = useState(false);
   const region = useRef<HTMLElement>(null);
@@ -98,14 +99,21 @@ export function PaPlan({ engine, onOpen, onAgenda, onPlan, onHide }: Props) {
   const ok =
     run?.status === 'ready' && !!plan?.slots.length && !plan.allDay.length && !current?.error;
   const canCancel = run && ['partial', 'running', 'interrupted', 'ready'].includes(run.status);
-  useEffect(() => {
-    if (current?.id && !run) return;
-    if (!region.current) return;
+  // Align the beginning of a tall response, especially its recovery actions.
+  // Don't move a reader who is looking at a different part of the conversation.
+  useLayoutEffect(() => {
+    if (!region.current || !current || current.busy) return;
     const node = region.current;
     const view = node.closest('.pa-stream');
-    if (view && node.getBoundingClientRect().top > view.getBoundingClientRect().bottom)
-      node.scrollIntoView({ block: 'start' });
-  }, [run?.id]);
+    if (!view) return;
+    const card = node.getBoundingClientRect();
+    const area = view.getBoundingClientRect();
+    if (!pinned.current && (card.bottom < area.top || card.top >= area.bottom)) return;
+    if (card.top < area.top || card.bottom > area.bottom || card.height > area.height - 16) {
+      view.scrollTop += card.top - area.top - 8;
+      pinned.current = view.scrollHeight - view.scrollTop - view.clientHeight < 3;
+    }
+  }, [current?.id, current?.error, run?.status, pinned]);
   if (!current) return null;
   const open = (item: Item, trigger: HTMLButtonElement) => {
     const { kind, id, title, reason } = item;
@@ -134,7 +142,6 @@ export function PaPlan({ engine, onOpen, onAgenda, onPlan, onHide }: Props) {
           <X size={17} aria-hidden />
         </button>
       </header>
-      {run && <p className="pa-plan-goal">{run.goal}</p>}
       {!!current.error && (
         <p role="alert">
           {current.error}
@@ -143,35 +150,46 @@ export function PaPlan({ engine, onOpen, onAgenda, onPlan, onHide }: Props) {
           </button>
         </p>
       )}
-      <div role="status">
-        {current.busy
-          ? current.busy === 'confirm'
-            ? '正在核对全部时段…'
-            : '正在处理…'
-          : !run
-            ? ''
-            : run.status === 'running'
-              ? (stage[run.stage] ?? '正在规划…')
-              : run.status === 'partial'
-                ? '部分来源不可用，补齐后才可加入日程。'
-                : run.status === 'confirmed'
-                  ? '已加入日程 · ' + run.receipt?.ids.length + ' 项'
-                  : run.status === 'stale'
-                    ? '来源或安排已变化，请重新规划。'
-                    : run.status === 'cancelled'
-                      ? '已停止，没有添加日程。'
-                      : run.status === 'interrupted'
-                        ? '本次执行中断，可以继续核对。'
-                        : plan?.elapsed
-                          ? '所选时段已经结束。'
-                          : plan?.allDay.length
-                            ? '有日程未标明时间，请先核对。'
-                            : plan?.slots.length
-                              ? '排入 ' + plan.used + ' 分钟 · 剩余 ' + plan.remaining + ' 分钟'
-                              : plan?.deferred.length
-                                ? '当前没有足够的连续空档。'
-                                : '没有需要排入的事项。'}
-      </div>
+      {run && !current.error && !run.receipt && !run.comparison && (
+        <p className="pa-plan-goal">{run.goal}</p>
+      )}
+      {!current.error && (
+        <div role="status">
+          {current.busy
+            ? current.busy === 'confirm'
+              ? '正在核对全部时段…'
+              : '正在处理…'
+            : !run
+              ? ''
+              : run.status === 'running'
+                ? (stage[run.stage] ?? '正在规划…')
+                : run.status === 'partial'
+                  ? '部分来源不可用，补齐后才可加入日程。'
+                  : run.status === 'confirmed'
+                    ? '已加入日程 · ' + run.receipt?.ids.length + ' 项'
+                    : run.status === 'stale'
+                      ? '来源或安排已变化，请重新规划。'
+                      : run.status === 'cancelled'
+                        ? '已停止，没有添加日程。'
+                        : run.status === 'interrupted'
+                          ? '本次执行中断，可以继续核对。'
+                          : plan?.elapsed
+                            ? '所选时段已经结束。'
+                            : plan?.allDay.length
+                              ? '有日程未标明时间，请先核对。'
+                              : plan?.slots.length
+                                ? '排入 ' + plan.used + ' 分钟 · 剩余 ' + plan.remaining + ' 分钟'
+                                : plan?.deferred.length
+                                  ? '当前没有足够的连续空档。'
+                                  : '没有需要排入的事项。'}
+        </div>
+      )}
+      {run && !current.error && (run.status === 'stale' || plan?.elapsed) && (
+        <button type="button" disabled={busy} onClick={() => onPlan(run.goal, run.request.budget)}>
+          <RefreshCw size={16} aria-hidden />
+          重新规划
+        </button>
+      )}
       {run?.receipt && (
         <div className="pa-plan-rows">
           {run.receipt.items.map((i) => (
@@ -250,9 +268,6 @@ export function PaPlan({ engine, onOpen, onAgenda, onPlan, onHide }: Props) {
               </button>
             </>
           )}
-          {run.status === 'ready' && (
-            <p>可以继续说「改成 {run.request.budget === 20 ? 40 : 20} 分钟」。</p>
-          )}
         </>
       )}
       {run && (
@@ -261,6 +276,9 @@ export function PaPlan({ engine, onOpen, onAgenda, onPlan, onHide }: Props) {
             安排依据与暂缓事项
             <ChevronDown size={16} aria-hidden />
           </summary>
+          {(current.error || run.receipt || run.comparison) && (
+            <p className="pa-plan-goal">{run.goal}</p>
+          )}
           <p>
             {run.zone} · {wall(run.request.start)}–{wall(run.request.end)} ·{' '}
             {run.mode === 'local' ? '按时间与优先级' : '模型辅助排序'}
@@ -339,14 +357,8 @@ export function PaPlan({ engine, onOpen, onAgenda, onPlan, onHide }: Props) {
               重试未完成步骤
             </button>
           )}
-          {(run.status === 'stale' || plan?.elapsed) && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onPlan(run.goal, run.request.budget)}
-            >
-              重新规划
-            </button>
+          {run.status === 'ready' && !plan?.elapsed && (
+            <p>可以继续说「改成 {run.request.budget === 20 ? 40 : 20} 分钟」。</p>
           )}
           {canCancel && (
             <button type="button" disabled={busy} onClick={() => void engine.change('cancel')}>

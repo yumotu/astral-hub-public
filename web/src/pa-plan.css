@@ -7,9 +7,9 @@
   line-height: 1.65;
 }
 .pa-plan {
-  width: min(100%, 38rem);
-  margin: 12px 0;
-  padding: 14px clamp(12px, 3vw, 22px);
+  width: 100%;
+  margin: 0;
+  padding: 8px clamp(12px, 3vw, 22px) 12px;
   border-radius: var(--radius-panel);
   background: var(--surface-content);
 }
@@ -93,8 +93,21 @@
   transform: rotate(180deg);
 }
 .pa-plan :is(footer, details) {
-  margin-top: 8px;
+  margin-top: 2px;
   flex-wrap: wrap;
+}
+.pa-plan footer {
+  padding: 0;
+  font: inherit;
+  letter-spacing: normal;
+  justify-content: space-between;
+}
+.pa-plan footer:empty {
+  display: none;
+}
+.pa-plan footer p {
+  flex: 1 1 130px;
+  text-wrap: pretty;
 }
 .pa-conversation .pa-plan .pa-plan-rows button,
 .pa-conversation .pa-plan-history > button {
@@ -103,7 +116,7 @@
   gap: 12px;
   width: 100%;
   background: transparent;
-  padding: 10px 4px;
+  padding: 7px 2px;
   justify-content: start;
   align-items: center;
   border-block-end: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
@@ -131,6 +144,23 @@
 }
 .pa-plan [role='alert'] {
   color: var(--danger);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.pa-plan-rows button span,
+.pa-plan-rows small {
+  text-wrap: pretty;
+}
+.pa-plan-rows small {
+  margin: 0;
+}
+@media (max-width: 359px) {
+  .pa-conversation .pa-plan .pa-plan-rows button {
+    gap: 6px;
+    padding-inline: 0;
+  }
 }
 .pa-comparison {
   padding: 10px 14px;
