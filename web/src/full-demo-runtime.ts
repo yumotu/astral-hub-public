@@ -58,7 +58,10 @@ function delay(ms: number, signal?: AbortSignal | null): Promise<void> {
   });
 }
 
-export function createFullDemoRouter(origin = 'http://localhost') {
+export function createFullDemoRouter(origin = 'http://localhost', demoDelivery?: string | null) {
+  // A single synthetic interruption per document. Never modify normal app
+  // requests, background task reads, mail drafts or later retries.
+  let firstDelivery = demoDelivery;
   const explore = createDemoExplore();
   const pi = createDemoPi();
   const modules = createDemoModules(DEMO_USER, pi.draftMail);
@@ -139,6 +142,17 @@ export function createFullDemoRouter(origin = 'http://localhost') {
       notification.readAt ??= new Date().toISOString();
       return json({ ok: true });
     }
+    if (path === '/api/pi/submissions' && method === 'POST' &&
+        typeof body.input === 'string' && body.input.trim() &&
+        (firstDelivery === 'interrupted' || firstDelivery === 'lost-receipt')) {
+      const scenario = firstDelivery;
+      firstDelivery = null;
+      if (scenario === 'interrupted')
+        return json({ error: '演示模拟了首次投递中断。可以核对结果或按原编号重试。' }, 503);
+      const receipt = await pi(path, method, body, url, signal);
+      if (receipt && receipt.status !== 202) return receipt;
+      return json({ error: '演示模拟了回执丢失。请等待对话同步。' }, 503);
+    }
     const response = explore(path, method, body, url, request.headers.get('Idempotency-Key'))
       ?? personal(path, method, body, url)
       ?? pi(path, method, body, url, signal)
@@ -162,7 +176,7 @@ export async function installFullDemoRuntime(): Promise<void> {
   });
   sessionStorage.setItem('astral.account', JSON.stringify(demoSession(location.origin)));
   await createCaptureInbox(localStorage, location.origin, DEMO_USER.id).save(captureDemoEntry);
-  const route = createFullDemoRouter(location.origin);
+  const route = createFullDemoRouter(location.origin, new URLSearchParams(location.search).get('demoDelivery'));
   const fetchAsset = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const request = new Request(typeof input === 'string' ? new URL(input, location.href) : input, init);

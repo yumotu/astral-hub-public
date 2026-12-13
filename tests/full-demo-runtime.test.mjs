@@ -3,8 +3,8 @@ import test from 'node:test';
 import { createFullDemoRouter, DEMO_USER } from '../web/src/full-demo-runtime.ts';
 import { destinationFromNotification, destinationFromNotificationRef } from '../shared/app-entry.mjs';
 
-function session() {
-  const route = createFullDemoRouter('https://demo.astral.invalid');
+function session(demoDelivery) {
+  const route = createFullDemoRouter('https://demo.astral.invalid', demoDelivery);
   return async (path, method = 'GET', data, key) => {
     const response = await route(new Request('https://demo.astral.invalid/api' + path, {
       method,
@@ -361,6 +361,33 @@ test('Pi yields ordered NDJSON and stores a completed turn in the real conversat
   const retry = await ask('/pi/submissions', 'POST', { id, conversationId: conversation.active.nativeId, input: '请给出下一步。' });
   assert.equal(retry.data.task.status, 'done');
   assert.equal((await ask('/pi/conversations/' + conversation.active.nativeId)).data.turns.length, 1);
+});
+
+test('delivery rehearsal interrupts only the first valid submission in the selected demo session', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const finish = () => {
+    t.mock.timers.tick(160); // first streamed text schedules the final chunk
+    t.mock.timers.tick(210);
+  };
+  for (const scenario of ['interrupted', 'lost-receipt', 'other', undefined]) {
+    const ask = session(scenario);
+    const id = crypto.randomUUID(), conversationId = crypto.randomUUID();
+    const payload = { id, conversationId, input: '请整理当天的演示内容' };
+    const submit = body => ask('/pi/submissions', 'POST', body);
+    assert.equal((await submit({ ...payload, input: ' ' })).status, 400);
+    const synthetic = ['interrupted', 'lost-receipt'].includes(scenario);
+    assert.equal((await submit(payload)).status, synthetic ? 503 : 202);
+    assert.equal((await ask('/pi/tasks/' + id)).status, scenario === 'interrupted' ? 404 : 200);
+    finish();
+    if (scenario === 'lost-receipt')
+      assert.deepEqual((await ask('/pi/conversations/' + conversationId)).data.turns.map(t => t.id), [id]);
+    assert.equal((await submit(payload)).status, 202);
+    finish();
+    const second = crypto.randomUUID();
+    assert.equal((await submit({ ...payload, id: second })).status, 202);
+    finish();
+    assert.deepEqual((await ask('/pi/conversations/' + conversationId)).data.turns.map(t => t.id), [id, second]);
+  }
 });
 
 test('Pi demo pages older questions independently from the last 100 completed tasks', async t => {

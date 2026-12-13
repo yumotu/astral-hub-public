@@ -62,6 +62,85 @@ async function screenshot(page, result, name) {
   result.pages.push(name);
 }
 
+// Keep intentional delivery failures separate from the eight-page smoke test,
+// which still requires zero failed requests. Each visit has a new demo store.
+async function deliveryRehearsal(context, result, scenario) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', error => result.errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') result.errors.push(message.text()); });
+  await page.route('**/*', route => {
+    if (new URL(route.request().url()).origin === origin) return route.continue();
+    result.blocked.push(route.request().url());
+    return route.abort();
+  });
+  try {
+    const url = new URL(start, origin);
+    url.searchParams.set('demoDelivery', scenario);
+    await page.goto(url.href);
+    const mobile = result.device === 'mobile';
+    await visible(page.locator('.pa-stream'));
+    await open(page, mobile, mobile ? /^助手$/ : /^智能助手$/, true);
+    const panel = page.locator('.server-chat-panel');
+    const field = panel.getByRole('textbox', { name: '发送给 Pi 的问题' });
+    const delivery = panel.getByRole('region', { name: '消息投递' });
+    await visible(field);
+    await page.evaluate(() => {
+      const demoFetch = window.fetch;
+      window.demoSubmissions = [];
+      window.fetch = async (input, init) => {
+        const request = new Request(input instanceof Request ? input : new URL(input, location.href), init);
+        if (new URL(request.url).pathname !== '/api/pi/submissions' || request.method !== 'POST')
+          return demoFetch(input, init);
+        const { id, conversationId } = await request.clone().json();
+        const response = await demoFetch(request);
+        window.demoSubmissions.push({ id, conversationId, status: response.status });
+        return response;
+      };
+    });
+    const prompt = '请整理离线投递演练。';
+    const draft = '暂缓发送的下一条。';
+    await field.fill(prompt);
+    await button(panel, '发送给 Pi').click();
+    if (scenario === 'interrupted') {
+      await delivery.locator('summary').click();
+      await button(delivery, '查询送达').click();
+      await visible(delivery.getByText(/服务器暂无此请求的确认/));
+      await field.fill(draft);
+      await button(panel, '发送给 Pi').click();
+      await visible(delivery.getByText('等待前一条消息核对送达'));
+      await page.screenshot({ path: resolve(output, result.device + '-delivery-waiting.png') });
+      await button(delivery, '取回到输入框').click();
+      await button(delivery, '原编号重试').click();
+    }
+    await visible(panel.getByText(/如果需要深入比较/));
+    await delivery.waitFor({ state: 'detached' });
+    assert.equal(await field.inputValue(), scenario === 'interrupted' ? draft : '');
+    const snapshot = await page.evaluate(async () => {
+      const posts = window.demoSubmissions;
+      const first = posts[0];
+      const history = await (await fetch('/api/pi/conversations/' + first.conversationId)).json();
+      return {
+        statuses: posts.map(p => p.status),
+        sameId: posts.every(p => p.id === first.id && p.conversationId === first.conversationId),
+        turns: history.turns.filter(t => t.id === first.id).length,
+        overflow: document.documentElement.scrollWidth > innerWidth,
+      };
+    });
+    assert.deepEqual(snapshot, {
+      statuses: scenario === 'interrupted' ? [503, 202] : [503],
+      sameId: true, turns: 1, overflow: false,
+    });
+    await page.screenshot({ path: resolve(output, result.device + '-delivery-' + scenario + '.png') });
+    return snapshot;
+  } catch (error) {
+    await page.screenshot({ path: resolve(output, result.device + '-delivery-failure.png') }).catch(() => {});
+    throw error;
+  } finally {
+    await page.close();
+  }
+}
+
 async function walk(page, result, mobile) {
   await page.goto(origin + start);
   const pa = page.locator('.pa-page');
@@ -616,6 +695,12 @@ try {
     await page.exposeFunction('saveDemoRequests', (requests) => result.api.push(...requests));
     try {
       await walk(page, result, device === 'mobile');
+      result.delivery = {};
+      for (const mode of ['interrupted', 'lost-receipt']) {
+        result.stage = mode;
+        result.delivery[mode] = await deliveryRehearsal(context, result, mode);
+      }
+      result.stage = 'complete';
     } catch (error) {
       result.failure = error.message;
       await page.screenshot({ path: resolve(output, device + '-failure.png') }).catch(() => {});
