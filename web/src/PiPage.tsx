@@ -114,6 +114,7 @@ import { ComposerNotice, type ComposerPrefill } from './ComposerNotice';
 import { createPiWorkspaceDrafts, type PiWorkspaceDrafts } from './pi-workspace-drafts';
 import { useBackLayer } from './back-navigation';
 import { DshRemoteWorkspace, RemoteConnectionManager } from './DshRemote';
+import { readChatPosition, restoreChatPosition, type ChatPosition } from './chat-reading-position';
 import {
   UnifiedConversationsProvider,
   useUnifiedConversations,
@@ -1046,7 +1047,7 @@ function ServerPiPage({
   const followBottom = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
   const messageContent = useRef<HTMLDivElement>(null);
-  const prependPosition = useRef<{ id: string; offset: number } | null>(null);
+  const prependPosition = useRef<ChatPosition | null>(null);
   const historyRequest = useRef<AbortController | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const pending = useRef<string | null>(null),
@@ -1401,13 +1402,7 @@ function ServerPiPage({
     const before = prependPosition.current;
     if (before) {
       prependPosition.current = null;
-      const row = messageContent.current?.querySelector<HTMLElement>(
-        `.pi-turn[data-message-id="${CSS.escape(before.id)}"]`,
-      );
-      if (row) {
-        const offset = row.getBoundingClientRect().top - container.getBoundingClientRect().top;
-        container.scrollTop += offset - before.offset;
-      }
+      restoreChatPosition(container, before);
     } else if (followBottom.current) container.scrollTop = container.scrollHeight;
     else setShowLatest(container.scrollHeight - container.clientHeight - container.scrollTop > 48);
   }, [
@@ -1860,16 +1855,8 @@ function ServerPiPage({
   // the request was pending, and the last page removes the load button.
   function rememberReadingPosition() {
     const container = scroll.current;
-    const content = messageContent.current;
-    if (!container || !content || followBottom.current) return;
-    const view = container.getBoundingClientRect();
-    for (const row of content.querySelectorAll<HTMLElement>('.pi-turn[data-message-id]')) {
-      const rect = row.getBoundingClientRect();
-      if (rect.bottom > view.top && rect.top < view.bottom) {
-        prependPosition.current = { id: row.dataset.messageId!, offset: rect.top - view.top };
-        break;
-      }
-    }
+    prependPosition.current =
+      container && !followBottom.current ? readChatPosition(container) : null;
   }
   async function older() {
     if (historyRequest.current) return;

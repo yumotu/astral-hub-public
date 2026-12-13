@@ -1,4 +1,5 @@
 import {
+  Component,
   lazy,
   Suspense,
   useEffect,
@@ -27,6 +28,7 @@ import { DshPermissions, DshSkills, useDshControls } from './DshControls';
 import { DshExtensions, type DshExtensionTab } from './DshExtensions';
 import { DshExtensionRequests } from './DshExtensionRequests';
 import { AssistantUserMessage } from './AssistantUserMessage';
+import { readChatPosition, restoreChatPosition, type ChatPosition } from './chat-reading-position';
 import { DshMessage } from './DshMessage';
 import { JumpToLatest } from './JumpToLatest';
 import { RunSummary } from './ExecutionInfo';
@@ -123,6 +125,7 @@ type DshConversation = Conversation & {
   model?: { provider: string; model: string; reasoningEffort?: string };
   permissions?: { currentValue: string } | null;
   hasMore: boolean;
+  cursor?: number;
   runState: { label: string; busy: boolean; state: string };
   actions: { id: string; kind: string; state: string; reference?: string }[];
   appTools: {
@@ -481,6 +484,7 @@ export function DshRemoteWorkspace({
   const { displayPanel, setPanel } = useMobilePanels();
   const navigationOpen = displayPanel === 'conversations';
   const selectedRef = useRef(selected);
+  const appliedAction = useRef(0);
   const directoryRead = useRef(0);
   const catalogueRef = useRef(catalogues);
   selectedRef.current = selected;
@@ -646,6 +650,7 @@ export function DshRemoteWorkspace({
     setConversation((current) => (current?.id === selected ? current : null));
     setSyncError('');
     const sync = async () => {
+      const previousAction = appliedAction.current;
       try {
         const r = await api<{ conversation: DshConversation }>(
           settings,
@@ -655,7 +660,7 @@ export function DshRemoteWorkspace({
           false,
           { fresh: true, timeout: 10000, signal: abort.signal },
         );
-        if (live) {
+        if (live && previousAction === appliedAction.current) {
           setSyncError('');
           setConversation(r.conversation);
           setAPICache(settings, dshDisplayPath(selected), dshDisplaySnapshot(r.conversation));
@@ -907,6 +912,8 @@ export function DshRemoteWorkspace({
             conversation={conversation}
             update={(c) => {
               if (selectedRef.current === c.id) {
+                // An older in-flight poll must not replace a newly expanded window.
+                appliedAction.current++;
                 setConversation(c);
                 setAPICache(settings, dshDisplayPath(c.id), dshDisplaySnapshot(c));
               }
@@ -956,6 +963,38 @@ export function DshRemoteWorkspace({
       )}
     </>
   );
+}
+
+type RemoteMessagesProps = {
+  firstId?: string;
+  hasMore: boolean;
+  scroll: { current: HTMLDivElement | null };
+  follow: { current: boolean };
+  children: ReactNode;
+};
+
+// The history POST and the periodic GET can both deliver the expanded window
+// first. Measure the old DOM immediately before React commits either result.
+class RemoteMessages extends Component<RemoteMessagesProps, object, ChatPosition | null> {
+  getSnapshotBeforeUpdate(previous: RemoteMessagesProps) {
+    const { firstId, hasMore, scroll, follow } = this.props;
+    if (
+      !scroll.current ||
+      follow.current ||
+      !previous.firstId ||
+      (previous.firstId === firstId && previous.hasMore === hasMore)
+    )
+      return null;
+    return readChatPosition(scroll.current);
+  }
+  componentDidUpdate(_: RemoteMessagesProps, __: object, position: ChatPosition | null) {
+    const { scroll, follow } = this.props;
+    if (position && scroll.current && !follow.current)
+      restoreChatPosition(scroll.current, position);
+  }
+  render() {
+    return <div className="pi-message-content">{this.props.children}</div>;
+  }
 }
 
 function DshChat({
@@ -1018,6 +1057,7 @@ function DshChat({
     setPending(next);
   };
   const [input, setInput] = useState(() => sessionStorage.getItem(draftKey) || ''),
+    [historyOpened, setHistoryOpened] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [showLatest, setShowLatest] = useState(false),
@@ -1030,6 +1070,10 @@ function DshChat({
   const knownAssistantIdsRef = useRef<Set<string>>(
     new Set(c.messages.filter((m) => m.role !== 'user').map((m) => m.id)),
   );
+  const renderedCursor = useRef(c.cursor);
+  useLayoutEffect(() => {
+    renderedCursor.current = c.cursor;
+  }, [c.cursor]);
   const animatedAssistantIdsRef = useRef<Set<string>>(new Set());
   const hydratedRef = useRef(c.state !== 'cached');
   const prevCachedRef = useRef(c.state === 'cached');
@@ -1132,6 +1176,9 @@ function DshChat({
       body,
     );
     if (kind === 'history') {
+      // A poll may have included a reply since the POST snapshot. Leave that
+      // view intact. The next poll also contains the persisted older window.
+      if ((r.conversation.cursor ?? -1) < (renderedCursor.current ?? -1)) return r;
       for (const m of r.conversation.messages) {
         if (m.role !== 'user' && !animatedAssistantIdsRef.current.has(m.id)) {
           knownAssistantIdsRef.current.add(m.id);
@@ -1365,14 +1412,21 @@ function DshChat({
               setShowLatest(!follow.current);
             }}
           >
-            <div className="pi-message-content">
+            <RemoteMessages
+              firstId={c.messages[0]?.id}
+              hasMore={c.hasMore}
+              scroll={scroll}
+              follow={follow}
+            >
               <ConversationSegmentHistory settings={settings} origin="remote" nativeId={c.id} />
-              {c.hasMore && (
+              {c.hasMore ? (
                 <button
                   className="load-history text-link"
                   disabled={busy || c.connection !== 'connected'}
                   onClick={() => {
                     setBusy(true);
+                    setHistoryOpened(true);
+                    setError('');
                     follow.current = false;
                     void perform('history', {})
                       .catch((e) => setError(e.message))
@@ -1381,12 +1435,19 @@ function DshChat({
                 >
                   加载更早对话 · 不影响模型上下文
                 </button>
+              ) : (
+                historyOpened && (
+                  <span className="load-history" role="status">
+                    已到最早消息
+                  </span>
+                )
               )}
               {c.messages.map((m) => {
                 if (m.role === 'user') {
                   return (
                     <AssistantUserMessage
                       key={m.id}
+                      messageId={m.id}
                       input={m.text}
                       at={new Date(m.time).toISOString()}
                       settings={settings}
@@ -1406,7 +1467,11 @@ function DshChat({
                   animatedAssistantIdsRef.current.has(m.id);
                 if (isNewAssistant) animatedAssistantIdsRef.current.add(m.id);
                 return (
-                  <div key={m.id} className={isNewAssistant ? 'dsh-turn is-new' : 'dsh-turn'}>
+                  <div
+                    key={m.id}
+                    data-message-id={m.id}
+                    className={isNewAssistant ? 'dsh-turn is-new' : 'dsh-turn'}
+                  >
                     <DshMessage message={m} showThinking={showThinking} />
                   </div>
                 );
@@ -1476,7 +1541,7 @@ function DshChat({
                   active={task.state !== 'binding'}
                 />
               ))}
-            </div>
+            </RemoteMessages>
           </div>
           {showLatest && (
             <JumpToLatest

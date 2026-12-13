@@ -5,6 +5,7 @@ import { dateLabel } from './data';
 import type { Settings } from './types';
 
 export function AssistantUserMessage({
+  messageId,
   input,
   at,
   label = '我',
@@ -13,6 +14,7 @@ export function AssistantUserMessage({
   conversation,
   children,
 }: {
+  messageId?: string;
   input: string;
   at: string;
   label?: string;
@@ -22,7 +24,7 @@ export function AssistantUserMessage({
   children?: ReactNode;
 }) {
   return (
-    <div className="message mine">
+    <div className="message mine" data-message-id={messageId}>
       <small>
         {label} · {dateLabel(at)}
       </small>

@@ -2,13 +2,13 @@
   background: var(--surface-content);
 }
 
-.server-chat-panel .pi-message-content > .load-history {
+:is(.server-chat-panel, .dsh-workspace) .pi-message-content > .load-history {
   padding: 0;
   line-height: 1.6;
   text-align: center;
 }
 
-.server-chat-panel .load-history[role='status'] {
+:is(.server-chat-panel, .dsh-workspace) .load-history[role='status'] {
   color: var(--text-secondary);
 }
 
