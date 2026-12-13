@@ -7,6 +7,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createApp } from '../server/index.mjs';
 import { completion } from '../shared/ai.mjs';
+import { createMessageOutbox } from '../shared/message-outbox.mjs';
+import { personalChats, mergePaTurns } from '../web/src/pa-chat.ts';
+import { uploadChatFile, fetchChatFile } from '../web/src/chat-file-transport.ts';
 import { relevantTurns } from '../server/pa-chat-context.mjs';
 const admin = 'isolated-pa-chat-fixture-' + id();
 const rooms = 'personal-agent/conversations',
@@ -119,6 +122,14 @@ async function setup(t, provider = async () => answer('合成答复')) {
     newRoom,
     api,
     http,
+    get settings() {
+      return {
+        url: 'http://127.0.0.1:' + app.server.address().port,
+        model: 'test',
+        sessionToken: token,
+        token: 'invalid-fallback',
+      };
+    },
     get server() {
       return app.server;
     },
@@ -441,4 +452,79 @@ test('PA revision reads only wake for their own message, and leaving a read does
   const finished = await wait(first);
   assert.equal((await read(finished.revision)).status, 'done');
   assert.equal(calls.length, 1);
+});
+
+test('Browser PA transport sends an attachment and recovers a lost receipt before delivering the next message', async (t) => {
+  const { settings, calls, wait, server } = await setup(t);
+  const paths = [];
+  server.on('request', (req) => paths.push(req.method + ' ' + req.url));
+  const client = personalChats(settings);
+  const room = await client.create(id());
+  assert.equal((await client.list()).conversations[0].id, room.id);
+  const text = '独立的附件原文。';
+  const file = await uploadChatFile(settings, room.id, new File([text], '星屿.txt'), {
+    source: 'pa',
+  });
+  assert.equal(file.source, 'pa');
+  assert.equal(await (await fetchChatFile(settings, room.id, file)).text(), text);
+  const first = { ...ask(room.id, '第一条'), thinkingLevel: 'off', attachments: [file.id] };
+  const next = { ...ask(room.id, '第二条'), thinkingLevel: 'high', attachments: [] };
+  const sent = [];
+  const box = createMessageOutbox({
+    async send(payload, signal) {
+      sent.push(payload.id);
+      const response = await client.send(payload, signal);
+      if (payload.id === first.id) throw Error('已提交，本地模拟丢失 202');
+      return response;
+    },
+    lookup: (uid) => client.lookup(uid, room.id),
+  });
+  t.after(() => box.close());
+  box.add(first, [file]);
+  box.add(next);
+  for (let i = 0; i < 80 && box.snapshot()[0].status !== 'unknown'; i++) await sleep(10);
+  assert.deepEqual(
+    box.snapshot().map((r) => r.status),
+    ['unknown', 'queued'],
+  );
+  assert.deepEqual(sent, [first.id]);
+  await box.reconcile(first.id);
+  for (let i = 0; i < 80 && box.snapshot()[1].status !== 'accepted'; i++) await sleep(10);
+  assert.deepEqual(sent, [first.id, next.id]);
+  assert.deepEqual(
+    box.snapshot().map((r) => r.status),
+    ['accepted', 'accepted'],
+  );
+  await wait(next);
+  const latest = await client.page(room.id);
+  assert.deepEqual(
+    latest.tasks.map((r) => r.id),
+    sent,
+  );
+  assert.equal(latest.before, null);
+  const [a, b] = latest.tasks;
+  for (const mismatch of [{ input: '其他内容' }, { thinkingLevel: 'high' }, { attachments: [] }]) {
+    const restored = createMessageOutbox({
+      initial: [{ payload: first, status: 'accepted', receipt: { task: { ...a, ...mismatch } } }],
+      send: assert.fail,
+      lookup: assert.fail,
+    });
+    assert.equal(restored.snapshot()[0].status, 'unknown');
+    assert.equal(restored.snapshot()[0].receipt, undefined);
+    restored.close();
+  }
+  const stale = { ...b, revision: 1, status: 'queued', output: '' };
+  assert.deepEqual(mergePaTurns([a, b], [stale], room.id), [a, b]);
+  assert.throws(() => mergePaTurns([a], [{ ...b, seq: a.seq }], room.id), /不符/);
+  assert.throws(() => mergePaTurns([], [a], id()), /不符/);
+  assert.throws(
+    () => mergePaTurns([], [{ ...a, attachmentFiles: [{ ...file, source: 'dsh' }] }], room.id),
+    /不符/,
+  );
+  await assert.rejects(client.lookup(b.id, id()), /不符/);
+  assert.equal((await client.stop(b)).status, 'done');
+  assert.equal(calls.length, 2);
+  assert.ok(paths.every((p) => p.includes('/api/personal-agent/')));
+  assert.equal(paths.filter((p) => p === 'POST /api/personal-agent/messages').length, 2);
+  assert.equal(paths.filter((p) => p === 'GET /api/personal-agent/messages/' + a.id).length, 1);
 });

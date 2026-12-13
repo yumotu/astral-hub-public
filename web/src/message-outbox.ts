@@ -41,9 +41,9 @@ if (typeof window !== 'undefined')
 export function useMessageOutbox(
   settings: Settings,
   owner: string,
-  computer?: { deviceId: string; projectId: string },
+  computer?: { deviceId: string; projectId: string } | 'pa',
 ) {
-  const target = computer ? JSON.stringify([computer.deviceId, computer.projectId]) : 'server';
+  const target = computer === 'pa' ? 'personal-agent' : computer ? JSON.stringify([computer.deviceId, computer.projectId]) : 'server';
   const scope = resourceScope(settings) + ':' + target,
     key = 'astral.outbox:' + JSON.stringify([serverIdentity(settings), owner, target]);
   const manager = useMemo(() => {
@@ -58,6 +58,10 @@ export function useMessageOutbox(
       initial,
       persist: (rows: OutboxRow[]) => sessionStorage.setItem(key, JSON.stringify(rows)),
       send: async (payload: OutboxRow['payload'], signal: AbortSignal) => {
+        if (computer === 'pa') {
+          const { personalChats } = await import('./pa-chat');
+          return personalChats(settings).send(payload, signal);
+        }
         if (computer) {
           const r = await api<{ job: unknown }>(
             settings,
@@ -87,6 +91,10 @@ export function useMessageOutbox(
       },
       lookup: async (id: string) => {
         try {
+          if (computer === 'pa') {
+            const { personalChats } = await import('./pa-chat');
+            return await personalChats(settings).lookup(id);
+          }
           const result = await api<{ task?: PiTask; job?: PiTask }>(
             settings,
             (computer ? '/relay/jobs/' : '/pi/tasks/') + id,

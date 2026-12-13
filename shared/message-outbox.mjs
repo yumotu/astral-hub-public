@@ -4,6 +4,13 @@ function deliveryReceipt(payload, receipt) {
   if (
     task?.id === payload.id &&
     task?.conversationId === payload.conversationId &&
+    (task.backend !== 'pa' ||
+      (task.input === payload.input &&
+        task.thinkingLevel === payload.thinkingLevel &&
+        Array.isArray(task.attachments) &&
+        Array.isArray(payload.attachments) &&
+        task.attachments.length === payload.attachments.length &&
+        task.attachments.every((id, index) => id === payload.attachments[index]))) &&
     (task.deviceId ?? null) === (payload.deviceId ?? null) &&
     (!payload.projectId || task.projectId === payload.projectId) &&
     typeof task.status === 'string' &&

@@ -8,9 +8,10 @@ export type ChatFile = {
   bytes: number;
   sha256?: string;
   createdAt?: string;
-  source?: 'dsh';
+  source?: 'dsh' | 'pa';
 };
-function fileBase(conversation: string, source?: 'dsh') {
+function fileBase(conversation: string, source?: 'dsh' | 'pa') {
+  if (source === 'pa') return `/api/personal-agent/conversations/${conversation}/files`;
   return source === 'dsh' ? `/api/agent/remote/conversations/${conversation}/files` : `/api/pi/conversations/${conversation}/files`;
 }
 function headers(settings: Settings) {
@@ -53,7 +54,7 @@ export async function uploadChatFile(
   settings: Settings,
   conversation: string,
   file: File,
-  options: { signal?: AbortSignal; timeout?: number; source?: 'dsh' } = {},
+  options: { signal?: AbortSignal; timeout?: number; source?: 'dsh' | 'pa' } = {},
 ): Promise<ChatFile> {
   validateSettings(settings);
   if (file.size > attachmentMaxBytes) throw new Error(attachmentSizeMessage);
@@ -96,6 +97,7 @@ export async function uploadChatFile(
     typeof data?.file?.id !== 'string' ||
     !/^[a-f0-9-]{36}$/i.test(data.file.id) ||
     typeof data.file.name !== 'string' ||
+    (options.source === 'pa' && data.file.source !== 'pa') ||
     data.file.bytes !== file.size
   )
     throw new Error('服务器响应格式不正确，附件上传结果尚未确认。');
