@@ -185,10 +185,6 @@
   justify-content: center;
 }
 .pa-reading-back {
-  position: absolute;
-  z-index: 1;
-  inset: auto 4px calc(100% + 4px);
-  pointer-events: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -196,7 +192,6 @@
 }
 .pa-reading-back button,
 .pa-reading-back span {
-  pointer-events: auto;
   display: inline-flex;
   gap: 6px;
   align-items: center;

@@ -37,11 +37,22 @@ async function verify(width, height, theme) {
     runtime: { backend: 'pi', projectId: null },
   };
   const choice = {
-    id: randomUUID(),
+    id: '11111111-1111-4111-a111-abcd12345678',
     title: '城市与自然的观察笔记',
     active,
     segments: [active],
     updatedAt: now,
+  };
+  const other = {
+    ...choice,
+    id: '44444444-4444-4444-a444-1234' + choice.id.slice(-8),
+    active: { ...active, nativeId: randomUUID() },
+  };
+  const third = {
+    ...choice,
+    id: randomUUID(),
+    title: '沿岸风声与远方的船',
+    active: { ...active, nativeId: randomUUID() },
   };
   const task = {
     id: randomUUID(),
@@ -114,6 +125,8 @@ async function verify(width, height, theme) {
     assert.ok(metrics.overflow <= 1, name + ' ' + JSON.stringify(metrics));
     assert.ok(metrics.input <= height + 1 && metrics.chat > 150, JSON.stringify(metrics));
     assert.equal(metrics.outsideCards, 0);
+    const orb = await root.locator('.pa-identity .pa-field').boundingBox();
+    assert.ok(orb && Math.abs(orb.width - orb.height) <= 1, 'orb must stay round');
     assert.ok(metrics.inside, 'all header actions and close fit');
     await page.screenshot({ path: join(output, [width, theme, name].join('-') + '.png') });
     checks.push({ name, ...metrics });
@@ -127,7 +140,9 @@ async function verify(width, height, theme) {
       return route.abort();
     }
     const json = (json, status = 200) => route.fulfill({ json, status });
-    if (path === '/api/assistant/conversations') return json({ conversations: [choice] });
+    if (path === '/api/assistant/conversations')
+      return json({ conversations: [choice, other, third] });
+    if (path === '/api/pi/conversations/' + other.active.nativeId) return json({ turns: [] });
     if (path === '/api/pi/conversations/' + conversationId) return json({ turns });
     if (path === '/api/superagent/tasks' && req.method() === 'GET')
       return failDelegation
@@ -167,6 +182,44 @@ async function verify(width, height, theme) {
     await page.keyboard.press('Escape');
     await root.getByText(turns.at(-1).input).waitFor();
     await shot('conversation');
+    const roomButton = button('切换会话');
+    const rooms = root.getByRole('dialog', { name: '会话', exact: true });
+    await editor.fill('不应出现在目录里的草稿正文');
+    await roomButton.click();
+    const same = rooms.getByRole('button', { name: /城市与自然的观察笔记/ });
+    await same.first().waitFor();
+    assert.equal(await same.count(), 2);
+    assert.match(await same.first().innerText(), new RegExp(choice.id.slice(-12)));
+    assert.match(await same.last().innerText(), new RegExp(other.id.slice(-12)));
+    assert.equal(await rooms.getByText(/不应出现在目录/).count(), 0);
+    await shot('catalogue');
+    await button('有草稿', rooms).click();
+    assert.equal(await same.count(), 1);
+    const filter = rooms.getByRole('searchbox', { name: '查找会话标题' });
+    await filter.fill('沿岸');
+    await rooms.getByText('没有符合条件的会话').waitFor();
+    await button('有草稿', rooms).click();
+    await rooms.getByText(third.title).waitFor();
+    await filter.fill('');
+    await same.last().click();
+    await rooms.waitFor({ state: 'detached' });
+    assert.equal(await editor.inputValue(), '');
+    await editor.fill('另一段草稿');
+    await roomButton.click();
+    await same.first().click();
+    await rooms.waitFor({ state: 'detached' });
+    assert.equal(await editor.inputValue(), '不应出现在目录里的草稿正文');
+    await root.getByText(turns.at(-1).input).waitFor();
+    await root
+      .locator('input[type=file]')
+      .setInputFiles({ name: '合成附件.txt', mimeType: 'text/plain', buffer: Buffer.from('合成') });
+    await roomButton.click();
+    await rooms.getByText('请先处理输入框中的附件，再切换会话。').waitFor();
+    assert.ok(await same.last().isDisabled());
+    await page.keyboard.press('Escape');
+    await button('移除 合成附件.txt').click();
+    await editor.fill('');
+    assert.deepEqual(writes, []);
     tasks = [
       task,
       {
@@ -191,6 +244,13 @@ async function verify(width, height, theme) {
     assert.ok(await button('授权 30 分钟').isVisible());
     assert.deepEqual(writes, []);
     await shot('locate');
+    const unobstructed = await button('授权 30 分钟').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    });
+    assert.ok(unobstructed, 'Reading controls must not cover the approval button');
+    await button('回到刚才').click();
+    assert.deepEqual(writes, []);
     await editor.fill('请暂存这份观察记录');
     await button('发送消息').click();
     await button('核对发送结果').waitFor();
@@ -205,6 +265,18 @@ async function verify(width, height, theme) {
     assert.equal(await editor.inputValue(), '新草稿不发送');
     const selected = await page.evaluate(() => document.activeElement?.getAttribute('data-turn'));
     assert.equal(selected, writes[0]);
+    await roomButton.click();
+    await rooms.getByText(/消息待处理/).waitFor();
+    await rooms.getByRole('button', { name: /新建对话/ }).click();
+    await rooms.waitFor({ state: 'detached' });
+    assert.equal(await editor.inputValue(), '');
+    await editor.fill('空白会话里的独立草稿');
+    await roomButton.click();
+    await same.first().click();
+    assert.equal(await editor.inputValue(), '新草稿不发送');
+    await roomButton.click();
+    await rooms.getByRole('button', { name: /继续新对话草稿/ }).click();
+    assert.equal(await editor.inputValue(), '空白会话里的独立草稿');
     assert.equal(writes.length, 1);
     assert.deepEqual(errors, []);
     console.log('PASS', width, theme, checks.length);

@@ -19,8 +19,6 @@ import {
 } from 'react';
 import {
   ArrowUp,
-  CalendarDays,
-  History,
   Mic,
   Paperclip,
   Search,
@@ -39,7 +37,8 @@ import { executionStatusLabel } from '../../shared/superagent-presentation.mjs';
 import { api } from './data';
 import { loadSession } from './session';
 import { usePaReading } from './pa-reading';
-import { PaActivityButton, PaActivityPanel } from './PaActivity';
+import { PaHeader, type PaSheet } from './PaHeader';
+import { PaActivityPanel } from './PaActivity';
 import type { PaActivity } from './pa-agentcore';
 import { DailyBrief, HubReply } from './PaHub';
 import { findRecall } from './pa-recall';
@@ -62,7 +61,7 @@ import { usePaConversationHistory } from './pa-conversation-history';
 import { taskLabel, taskPending, usePiTasks, type PiTask } from './pi-tasks';
 import { PiReplyCaptureAction } from './CaptureInbox';
 import { CopyButton } from './CopyButton';
-import PaParticles, { type PaVisualState } from './PaParticles';
+import type { PaVisualState } from './PaParticles';
 import {
   MemoryRecord,
   TimelineList,
@@ -76,6 +75,7 @@ import type { UnifiedConversation } from './UnifiedConversations';
 import type { FocusRadarSnapshot } from './FocusRadarPage';
 import type { PiTurn, Settings } from './types';
 
+const PaConversations = lazy(() => import('./PaConversations'));
 const PaFind = lazy(() => import('./PaFind'));
 const Preferences = lazy(() => import('./PaPreferences'));
 const ChatFiles = lazy(() =>
@@ -590,8 +590,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     drafts.resume ? 'delegate' : 'conversation',
   );
   const [thinking, setThinking] = useState<'off' | 'high'>('off');
-  const [showActivity, setShowActivity] = useState(false);
-  const [finding, setFinding] = useState(false);
+  const [sheet, setSheet] = useState<PaSheet>();
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [editor, setEditor] = useState<{ key: string; text: string }>();
   const [files, setFiles] = useState<File[]>([]);
@@ -1222,15 +1221,29 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   }, []);
 
   function locateActivity(item: PaActivity) {
-    setShowActivity(false);
+    setSheet(undefined);
     if (item.target === 'delegation') delegation.selectTask(item.id);
     reading.locate(item);
   }
 
-  function openFind() {
+  function openSheet(next: PaSheet) {
     closePreferences();
     cancelSource();
-    setFinding(true);
+    setSheet(next);
+  }
+
+  const switchBlocked = files.length ? '请先处理输入框中的附件，再切换会话。'
+    : busy || voice.status !== 'idle' ? '请先结束当前输入操作。' : '';
+
+  function chooseRoom(id: string) {
+    if (switchBlocked || (id && (catalogueState !== 'ready' || !catalogue.some(item => item.id === id)))) return;
+    setSheet(undefined);
+    closePreferences();
+    cancelSource();
+    setError('');
+    selectConversation(id);
+    setMode('conversation');
+    if (!id) composer.current?.focus();
   }
 
   useEffect(() => {
@@ -1238,7 +1251,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       if (event.isComposing || event.repeat || event.defaultPrevented || document.querySelector('dialog[open]')) return;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
-        openFind();
+        openSheet('find');
       } else if (event.key === 'Escape' && reading.visiting && !preferencesOpen) {
         event.preventDefault();
         reading.restore();
@@ -1281,8 +1294,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
   }
 
   function openFollow(follow: NonNullable<PaProps['followRequest']>) {
-    setShowActivity(false);
-    setFinding(false);
+    setSheet(undefined);
     cancelSource();
     if (follow.tab === 'agenda') {
       setDetail({
@@ -1882,59 +1894,22 @@ export default function ConnectedPersonalAgent(props: PaProps) {
     h(
       'div',
       { className: 'pa-layout' },
-      h(
-        'header',
-        { className: 'pa-header' },
-        h(
-          props.onOpenNavigation ? 'button' : 'div',
-          {
-            className: 'pa-identity',
-            ...(props.onOpenNavigation
-              ? { type: 'button', onClick: props.onOpenNavigation, 'aria-label': '打开导航' }
-              : {}),
-          },
-          h(PaParticles, { state: visual, foreground: available }),
-          h('span', null, '星屿'),
-        ),
-        h(
-          'span',
-          { className: 'pa-status', role: 'status', 'data-state': visual },
-          status !== '空闲' ? status : mode === 'delegate' ? '独立委派' : '',
-        ),
-        h(
-          'nav',
-          { className: 'pa-tabs', 'aria-label': '个人助理栏目' },
-          h(PaActivityButton, { activity, show: () => { closePreferences(); cancelSource(); setShowActivity(true); } }),
-          iconButton(Search, '查找对话', openFind, { 'aria-haspopup': 'dialog', className: 'pa-find-trigger' }),
-          h(
-            'button',
-            {
-              type: 'button',
-              'aria-haspopup': 'dialog',
-              'aria-label': '日程',
-              'aria-description': agendaStatus || undefined,
-              onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
-                sourceTrigger.current = event.currentTarget;
-                closePreferences();
-                openFollow({ tab: 'agenda' });
-              },
-            },
-            h(CalendarDays, { size: 15, 'aria-hidden': true }),
-            h('span', null, agendaStatus ? '日程·' + agendaStatus : '日程'),
-          ),
-          h(
-            'button',
-            {
-              ref: recallTrigger,
-              type: 'button',
-              'aria-haspopup': 'dialog',
-              onClick: () => changeView('chronicle'),
-            },
-            h(History, { size: 15, 'aria-hidden': true }),
-            h('span', null, '回忆'),
-          ),
-        ),
-      ),
+      h(PaHeader, {
+        visual, available, activity, agendaStatus, recallTrigger,
+        status: status === '空闲' ? '' : status,
+        title: mode === 'delegate' ? '独立委派' : choice?.title ||
+          (selected ? (restoring && catalogueState === 'ready' ? '会话不可用' : '恢复对话中') : '新对话'),
+        onNavigation: props.onOpenNavigation,
+        onOpen: openSheet,
+        newDisabled: !!switchBlocked,
+        onNew: () => chooseRoom(''),
+        onAgenda: (trigger) => {
+          sourceTrigger.current = trigger;
+          closePreferences();
+          openFollow({ tab: 'agenda' });
+        },
+        onRecall: () => changeView('chronicle'),
+      }),
       h(
         'div',
         {
@@ -2023,7 +1998,6 @@ export default function ConnectedPersonalAgent(props: PaProps) {
       h(
         'footer',
         { className: 'pa-dock' },
-        reading.back,
         view === 'home' && sourceFeedback,
         records.firstUnavailable &&
           (records.failed
@@ -2051,7 +2025,7 @@ export default function ConnectedPersonalAgent(props: PaProps) {
         voice.status === 'starting' && notice('等待语音服务。识别文字会加入草稿。'),
         voice.status === 'stopping' && notice('正在等待识别结果。'),
         busy && notice('正在' + busy + '…'),
-        h(
+        reading.back || h(
           'div',
           { className: 'pa-ideas', 'aria-label': '快捷句' },
           ['梳理今天的安排', '未读邮件', '最近回忆'].map((sample) =>
@@ -2176,24 +2150,36 @@ export default function ConnectedPersonalAgent(props: PaProps) {
           ),
         ),
       ),
-      finding && h(PaDialog, {
+      sheet === 'conversations' && h(PaDialog, {
+        title: '会话',
+        sheet: true,
+        onClose: () => setSheet(undefined),
+        children: h(PaConversations, {
+          conversations: catalogue, state: catalogueState, drafts, rows,
+          selected: mode === 'conversation' ? selected : undefined,
+          blocked: switchBlocked,
+          choose: chooseRoom,
+          refresh: () => refreshCatalogue((value) => value + 1),
+        }),
+      }),
+      sheet === 'find' && h(PaDialog, {
         title: '查找对话',
         sheet: true,
-        onClose: () => setFinding(false),
+        onClose: () => setSheet(undefined),
         children: h(PaFind, {
           conversation: mode === 'conversation' ? conversation : null,
           notes: delegation.messages,
           history: records,
           locate: (hit) => {
-            setFinding(false);
+            setSheet(undefined);
             reading.locate({ target: mode === 'conversation' ? 'turn' : 'receipt', id: hit.id }, hit);
           },
         }),
       }),
-      showActivity && h(PaDialog, {
+      sheet === 'activity' && h(PaDialog, {
         title: '活动',
         sheet: true,
-        onClose: () => setShowActivity(false),
+        onClose: () => setSheet(undefined),
         children: h(PaActivityPanel, {
           activity, locate: locateActivity, delegated: mode === 'delegate',
           offline: !available,
