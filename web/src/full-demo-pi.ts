@@ -227,7 +227,13 @@ export function createDemoPi() {
       if (method === 'POST') return json({ conversation: createConversation(body) }, 201);
       return json({ conversations: list(url.searchParams.get('archived') === 'include'), targets: [target] });
     }
-    if (path === '/api/pi/tasks' && method === 'GET') return json({ tasks: [...tasks.values()], cursor });
+    if (path === '/api/pi/tasks' && method === 'GET') {
+      // Match the server's snapshot window. Keep older task receipts in the
+      // simulator so a retry of an old submission still replays its result.
+      const all = [...tasks.values()];
+      const active = (task: PiTask) => pending.has(task.id);
+      return json({ tasks: [...all.filter(active), ...all.filter(task => !active(task)).slice(-100)], cursor });
+    }
     if (path === '/api/pi/tasks/updates') {
       const after = Number(url.searchParams.get('after') ?? 0);
       return wait(cursor > after ? 20 : 650, signal).then(() =>
@@ -317,8 +323,10 @@ export function createDemoPi() {
       closed.add(id);
       return json({ ok: true });
     }
-    const before = Number(url.searchParams.get('before') ?? Infinity);
-    return json({ conversation, turns: turns.filter((turn) => (turn.seq ?? 0) < before), hasMore: false, sessionContext: null });
+    const before = Number(url.searchParams.get('before') ?? Number.MAX_SAFE_INTEGER);
+    if (!Number.isSafeInteger(before) || before < 1) return json({ error: '历史页位置无效。' }, 400);
+    const earlier = turns.filter(turn => (turn.seq ?? 0) < before);
+    return json({ conversation, turns: earlier.slice(-50), hasMore: earlier.length > 50, sessionContext: null });
   };
   return Object.assign(route, { draftMail });
 }

@@ -363,6 +363,37 @@ test('Pi yields ordered NDJSON and stores a completed turn in the real conversat
   assert.equal((await ask('/pi/conversations/' + conversation.active.nativeId)).data.turns.length, 1);
 });
 
+test('Pi demo pages older questions independently from the last 100 completed tasks', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ask = session();
+  const conversationId = crypto.randomUUID();
+  const path = '/pi/conversations/' + conversationId;
+  const ids = [];
+  for (let i = 0; i < 101; i++) {
+    const id = crypto.randomUUID();
+    ids.push(id);
+    const response = await ask('/pi/submissions', 'POST', { id, conversationId, input: '记录 ' + i });
+    assert.equal(response.status, 202);
+  }
+  assert.equal((await ask('/pi/tasks')).data.tasks.filter(task => task.conversationId === conversationId).length, 101);
+  t.mock.timers.tick(160);
+  t.mock.timers.tick(210);
+  const latest = (await ask(path)).data.turns;
+  assert.equal(latest.length, 50);
+  const older = (await ask(path + '?before=' + latest[0].seq)).data.turns;
+  assert.equal(older.length, 50);
+  const earliest = (await ask(path + '?before=' + older[0].seq)).data.turns;
+  assert.deepEqual([...earliest, ...older, ...latest].map(turn => turn.id), ids);
+  assert.deepEqual((await ask(path + '?before=1')).data.turns, []);
+  for (const cursor of ['0', '-2', '3.5', 'hello'])
+    assert.equal((await ask(path + '?before=' + cursor)).status, 400);
+  const tasks = (await ask('/pi/tasks')).data.tasks;
+  assert.deepEqual(tasks.map(task => task.id), ids.slice(-100));
+  const retry = await ask('/pi/submissions', 'POST', {id: ids[0], conversationId, input: '记录 0'});
+  assert.equal(retry.data.task.status, 'done');
+  assert.deepEqual((await ask(path)).data.turns, latest);
+});
+
 test('opening Pi commands before a first message inspects the empty draft without creating a conversation', async () => {
   const ask = session();
   const list = async () => (await ask('/pi/conversations')).data.conversations;
