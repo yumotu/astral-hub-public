@@ -98,15 +98,17 @@ test('pet status colours and the page kit use global tokens', async () => {
 });
 
 test('the learning page shows a loading state and keeps its form padding', async () => {
-  const page = await read('LearningPage.tsx');
-  assert.match(page, /className="sr-only" role="status">\s*正在加载学习记录/);
-  assert.match(page, /className="sr-only" role="status">\s*正在加载错题本/);
+  const library = await read('learning/LessonLibrary.tsx');
+  const wrong = await read('learning/WrongBook.tsx');
+  const exercise = await read('learning/Exercise.tsx');
+  assert.match(library, /className="sr-only" role="status">\s*正在加载学习记录/);
+  assert.match(wrong, /className="sr-only" role="status">\s*正在加载错题本/);
   const css = await read('learning.css');
   assert.match(css, /\.learning-tabbar \{[^}]*position: sticky;[^}]*top: 0;/);
   assert.match(css, /\.learning-form-body \{[^}]*padding: 16px;/);
   assert.doesNotMatch(css, /!important/);
   // 已有判题结果时不再显示灰掉的「提交答案」。
-  assert.match(page, /\{!result && \(\s*<div className="learning-q-actions">/);
+  assert.match(exercise, /\{!result && \(\s*<div className="learning-q-actions">/);
 });
 
 test('the tarot pages wrap titles between phrases and stack spreads on narrow phones', async () => {
