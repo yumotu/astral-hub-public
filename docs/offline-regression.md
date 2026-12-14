@@ -34,13 +34,91 @@ npm run verify:offline -- --build delivery mobile
 - `shell` 检查导航、窄栏和单色图标。整组运行会忽略单项调试用的页面、尺寸、种子和精简检查开关。
 - `pages` 分别执行正常数据、密集与异常数据、空数据三轮。对应 10、3、2 个视口与主题组合，每轮独立运行和记录。缺少结果时，即使脚本退出码为 0 也会停止。
 - `electron` 组或 `all` 需要设置 `ASTRAL_ELECTRON_PATH` 指向本地 Electron 可执行文件。它验证 1024×640 和 380×620 窗口的深浅主题。
-- 验收沿用各脚本的独立实现。有些直接运行 `dist`，有些在内存中构建真实组件。请在相同检出上先构建，再跑验收。期间不要改动源码或重新打包。命令不会安装依赖、连接生产、启用设备或调用付费模型。
+- 每个任务仍在独立子进程中启动各自的浏览器和合成数据。有些直接运行 `dist`，有些在内存中构建真实组件。请在相同检出上先构建，再跑验收。期间不要改动源码或重新打包。命令不会安装依赖、连接生产、启用设备或调用付费模型。
 
 ### 消息投递与手机栏目
 
 - `delivery` 复查星屿与 Pi 之间的投递核对、附件取回、等待前一条回执、拒绝及原编号重试。合成电脑会话检查触屏和键盘、设备及项目回执。与 `pa` 一起运行只执行一次相同脚本。 星屿与 Pi 的 16 种场景在 320px 与 1024px 各验证一次，覆盖刷新取回和并发核对的两种回包顺序。报告中的 A、B、C 按首次出现的不同请求编号分配。同一字母表示沿用原编号。验收会比对实际提交序列和查询次数，重复记录或缺少任一场景均失败。
 - `mobile` 检查 4 组移动层级、4 组栏目键盘与动效设置，以及 3 种尺寸的浅深主题在常规和空数据下的表现。验收过程忽略 `ASTRAL_SECTIONS_EMPTY` 和 `ASTRAL_LAYERS_MATRIX` 的单项调试覆盖。
 - 两组均读取子进程报告，缺少必测的视口、主题或交互组合会判失败。报告的 `combinations` 记录组合数，栏目和层级另列 `checks`。
+
+## 单项浏览器验收
+
+领域入口接受场景名及原来的参数，使用 `--list` 可查看场景。
+
+```sh
+node scripts/verification/pa-suite.mjs pa-chat dist /tmp/astral-pa-chat
+node scripts/verification/explore-suite.mjs explore-local-find /tmp/astral-local-find --demo
+node scripts/verification/learning-social-suite.mjs learning-review dist /tmp/astral-learning-review
+node scripts/verification/mail-schedule-suite.mjs agenda-calendar-export dist /tmp/astral-agenda-export
+node scripts/verification/platform-shell-suite.mjs settings-groups dist /tmp/astral-settings '375x812:dark'
+```
+
+PA、Explore、内容页、Shell、图标、应用更新、工作台和全站演示的常用命令仍可直接运行。社交页的正常、密集与空数据轮次仍通过 `pages-browser.mjs` 执行。发布领域用 `release-suite.mjs` 串行执行候选升级、更新界面和回执验收，具体参数见[本地发布验收套件](candidate-deploy-drill.md#本地发布验收套件)。
+
+以下命令均从仓库根目录运行，表内命令前加 `node scripts/verification/`。省略可选位置参数时沿用各场景原来的默认值。
+
+| 原脚本 | 当前调用 |
+| --- | --- |
+| `pa-chat-browser.mjs` | `pa-suite.mjs pa-chat dist <输出目录>` |
+| `pa-archive-browser.mjs` | `pa-suite.mjs pa-archive dist <输出目录>` |
+| `pa-conversation-history-browser.mjs` | `pa-suite.mjs pa-conversation-history dist <输出目录>` |
+| `pa-agentcore-browser.mjs` | `pa-suite.mjs pa-agentcore dist <输出目录>` |
+| `pa-unsent-drafts-browser.mjs` | `pa-suite.mjs pa-unsent-drafts dist <输出目录>` |
+| `pa-resources-browser.mjs` | `pa-suite.mjs pa-resources dist <输出目录>` |
+| `pa-material-focus-browser.mjs` | `pa-suite.mjs pa-material-focus dist <输出目录>` |
+| `pa-material-agenda-browser.mjs` | `pa-suite.mjs pa-material-agenda dist <输出目录>` |
+| `pa-material-recovery-browser.mjs` | `pa-suite.mjs pa-material-recovery dist <输出目录>` |
+| `pa-excerpts-browser.mjs` | `pa-suite.mjs pa-excerpts dist <输出目录>` |
+| `pa-plan-browser.mjs` | `pa-suite.mjs pa-plan dist <输出目录>` |
+| `pa-plan-dates-browser.mjs` | `pa-suite.mjs pa-plan-dates dist <输出目录>` |
+| `choice-search-browser.mjs` | `pa-suite.mjs choice-search dist <输出目录>` |
+| `briefing-editor-browser.mjs` | `pa-suite.mjs briefing-editor dist <输出目录>` |
+| `pa-links-browser.mjs` | `pa-suite.mjs pa-links dist <输出目录>` |
+| `pa-recall-browser.mjs` | `pa-suite.mjs pa-recall dist <输出目录>` |
+| `pa-recall-sources-browser.mjs` | `pa-suite.mjs pa-recall-sources dist <输出目录>` |
+| `explore-excerpt-export-browser.mjs` | `explore-suite.mjs explore-excerpt-export <输出目录> [--demo]` |
+| `explore-reading-outline-browser.mjs` | `explore-suite.mjs explore-reading-outline <输出目录> [--demo]` |
+| `explore-local-find-browser.mjs` | `explore-suite.mjs explore-local-find <输出目录> [--demo]` |
+| `explore-reading-position.mjs` | `explore-suite.mjs explore-reading-position <输出目录>` |
+| `explore-open-lesson-browser.mjs` | `explore-suite.mjs explore-open-lesson <输出目录>` |
+| `explore-open-memory-browser.mjs` | `explore-suite.mjs explore-open-memory <输出目录> [--demo]` |
+| `explore-insight-draft-browser.mjs` | `explore-suite.mjs explore-insight-draft <输出目录>` |
+| `explore-question-drafts-browser.mjs` | `explore-suite.mjs explore-question-drafts <输出目录>` |
+| `explore-memory-link-browser.mjs` | `explore-suite.mjs explore-memory-link dist <输出目录>` |
+| `mail-compose-draft-browser.mjs` | `mail-schedule-suite.mjs mail-compose-draft <输出目录>` |
+| `agenda-draft-browser.mjs` | `mail-schedule-suite.mjs agenda-draft dist <输出目录>` |
+| `agenda-resume-browser.mjs` | `mail-schedule-suite.mjs agenda-resume dist <输出目录>` |
+| `agenda-find-browser.mjs` | `mail-schedule-suite.mjs agenda-find dist <输出目录>` |
+| `agenda-limit-browser.mjs` | `mail-schedule-suite.mjs agenda-limit dist <输出目录>` |
+| `agenda-calendar-export-browser.mjs` | `mail-schedule-suite.mjs agenda-calendar-export dist <输出目录>` |
+| `cycle-editor-browser.mjs` | `mail-schedule-suite.mjs cycle-editor dist <输出目录>` |
+| `cycle-confirm-browser.mjs` | `mail-schedule-suite.mjs cycle-confirm dist <输出目录>` |
+| `cycle-history-browser.mjs` | `mail-schedule-suite.mjs cycle-history dist <输出目录>` |
+| `cycle-receipts-browser.mjs` | `mail-schedule-suite.mjs cycle-receipts dist <输出目录>` |
+| `learning-attempt-browser.mjs` | `learning-social-suite.mjs learning-attempt dist <输出目录>` |
+| `learning-grade-order-browser.mjs` | `learning-social-suite.mjs learning-grade-order dist <输出目录>` |
+| `learning-library-find-browser.mjs` | `learning-social-suite.mjs learning-library-find dist <输出目录>` |
+| `learning-next-question-browser.mjs` | `learning-social-suite.mjs learning-next-question dist <输出目录>` |
+| `learning-review-browser.mjs` | `learning-social-suite.mjs learning-review dist <输出目录>` |
+| `learning-practice-sheet-browser.mjs` | `learning-social-suite.mjs learning-practice-sheet dist <输出目录>` |
+| `learning-wrong-find-browser.mjs` | `learning-social-suite.mjs learning-wrong-find dist <输出目录>` |
+| `learning-wrong-receipts-browser.mjs` | `learning-social-suite.mjs learning-wrong-receipts dist <输出目录>` |
+| `learning-wrong-source-browser.mjs` | `learning-social-suite.mjs learning-wrong-source dist <输出目录>` |
+| `lazy-page-browser.mjs` | `platform-shell-suite.mjs lazy-page dist <输出目录>` |
+| `settings-groups-browser.mjs` | `platform-shell-suite.mjs settings-groups dist <输出目录> [视口:主题,...]` |
+| `pet-avoidance-browser.mjs` | `platform-shell-suite.mjs pet-avoidance dist <输出目录> [视口:主题,...] [--legacy]` |
+
+### 桌宠暂停与旧版交互
+
+`pet-avoidance` 默认使用当前构建，覆盖 7 个视口与主题组合。检查对话、工作台、邮件、设置以及写入旧桌宠位置与启动页后重新加载的状态。每种组合使用独立的合成账号。
+
+传入暂停桌宠前的构建目录并加 `--legacy` 可以复跑旧版桌宠的浮动、拖动避让、停靠和召回，以及旧版手机上的隐藏检查。可用 `4da3555cd42b1d7ca947804f6cb2543bd17ea526` 的构建作为旧版输入。
+
+```sh
+node scripts/verification/platform-shell-suite.mjs pet-avoidance dist /tmp/astral-pet-paused
+node scripts/verification/platform-shell-suite.mjs pet-avoidance /path/to/legacy/dist /tmp/astral-pet-legacy --legacy
+```
 
 ## 判读结果
 

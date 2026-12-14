@@ -117,6 +117,18 @@ const outputOnly = new Set([
   ...suites.explore.filter((name) => name !== 'explore-memory-link'),
 ]);
 
+const browserSuites = new Map([
+  ...suites.pa
+    .filter((name) => !['pa-conversation', 'pa-outbox'].includes(name))
+    .map((name) => [name, 'pa-suite.mjs']),
+  ...suites.explore
+    .filter((name) => name !== 'explore')
+    .map((name) => [name, 'explore-suite.mjs']),
+  ...suites.learning.map((name) => [name, 'learning-social-suite.mjs']),
+  ...[...suites.plans, 'mail-compose-draft'].map((name) => [name, 'mail-schedule-suite.mjs']),
+  ['settings-groups', 'platform-shell-suite.mjs'],
+]);
+
 export function plan(groups) {
   const wanted = groups.length ? groups : ['core'];
   const names = wanted.flatMap((group) => {
@@ -137,13 +149,16 @@ export function plan(groups) {
     }
     const live = name === 'project-progress-live';
     const sections = name === 'phone-sections' || name === 'phone-sections-empty';
-    const script =
+    const scenarioSuite = browserSuites.get(name);
+    const script = scenarioSuite ?? (
       name === 'workbench-first-screen-electron'
         ? name + '.mjs'
-        : (live ? 'project-progress' : sections ? 'phone-sections' : name) + '-browser.mjs';
+        : (live ? 'project-progress' : sections ? 'phone-sections' : name) + '-browser.mjs'
+    );
     return {
       name,
       script,
+      ...(scenarioSuite && { scenario: name }),
       ...(sections ? { empty: name === 'phone-sections-empty' } : {}),
       outputOnly: outputOnly.has(name),
       flags: live || name === 'project-finder' ? ['--live'] : [],
@@ -401,6 +416,7 @@ export function run(root, groups, output, { build = false } = {}) {
         ? [...(npm ? [npm] : []), 'run', 'build']
         : [
             join(root, 'scripts/verification', job.script),
+            ...(job.scenario ? [job.scenario] : []),
             ...(job.outputOnly ? [] : [dist]),
             join(folder, job.name),
             ...job.flags,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { plan, run } from '../scripts/verification/offline-regression.mjs';
@@ -66,6 +66,30 @@ test('only known groups run, duplicates collapse, and all declared scripts exist
     assert.equal(workbench.find((job) => job.name === item)?.outputOnly, true);
   assert.deepEqual(workbench.find((job) => job.name === 'project-finder').flags, ['--live']);
   assert.deepEqual(plan(['all', 'core']), jobs);
+});
+
+test('shared suite jobs keep their scenario and original positional arguments', (t) => {
+  const { root, install, out } = fixture(t);
+  const groups = ['explore', 'learning', 'plans', 'inbox', 'settings'];
+  const jobs = plan(groups);
+  for (const script of new Set(jobs.map((job) => job.script)))
+    install(script, 'console.log(JSON.stringify(process.argv.slice(2)))');
+
+  assert.equal(run(root, groups, out).status, 'passed');
+  for (const [name, suite, withDist] of [
+    ['explore-excerpt-export', 'explore-suite.mjs', false],
+    ['explore-memory-link', 'explore-suite.mjs', true],
+    ['learning-review', 'learning-social-suite.mjs', true],
+    ['agenda-calendar-export', 'mail-schedule-suite.mjs', true],
+    ['mail-compose-draft', 'mail-schedule-suite.mjs', false],
+    ['settings-groups', 'platform-shell-suite.mjs', true],
+  ]) {
+    const job = jobs.find((entry) => entry.name === name);
+    assert.equal(job.script, suite);
+    const args = JSON.parse(readFileSync(join(out, name + '.log'), 'utf8'));
+    const dist = join(realpathSync(root), 'dist');
+    assert.deepEqual(args, [name, ...(withDist ? [dist] : []), join(realpathSync(out), name)]);
+  }
 });
 
 test('settings and shell use the real output arguments without narrowing the viewport matrix', () => {
@@ -422,12 +446,18 @@ test('native PA coverage requires four distinct screens, exact send counts and o
       width,height,theme,models:7,lookup:true,errors:[],
       posts:['/api/personal-agent/conversations', ...Array(8).fill('/api/personal-agent/messages')],
     }));
+  const valid = { 'pa-chat': rows };
   function reportFor(name, label, report) {
-    install(name + '-browser.mjs', `
+    const job = plan(['pa']).find((entry) => entry.name === name);
+    install(job.script, `
       import { mkdirSync, writeFileSync } from 'node:fs';
       import { join } from 'node:path';
-      mkdirSync(process.argv[3]);
-      writeFileSync(join(process.argv[3], 'results.json'), ${JSON.stringify(JSON.stringify(report))});
+      const [scenario, , output] = process.argv.slice(2);
+      const results = ${JSON.stringify({ ...valid, [name]: report })}[scenario];
+      if (results) {
+        mkdirSync(output);
+        writeFileSync(join(output, 'results.json'), JSON.stringify(results));
+      }
     `);
     return run(root, ['pa'], out+'-'+label).jobs.find(job=>job.name===name);
   }

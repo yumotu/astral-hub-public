@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { chromePath, loadChromium } from './offline-app.mjs';
+import { launchChrome } from './lib/browser-fixture.mjs';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const plugin = 'examples/plugins/release-acceptance';
@@ -309,8 +309,7 @@ async function checkReceipts(view, page, prefix) {
 }
 
 async function openBrowser(t, options = {}) {
-  const chromium = await loadChromium();
-  const browser = await chromium.launch({ executablePath: chromePath, headless: true });
+  const browser = await launchChrome({ headless: true });
   t.after(() => browser.close());
   const context = await browser.newContext({ serviceWorkers: 'block', ...options });
   const page = await context.newPage();
