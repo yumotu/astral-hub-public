@@ -1,5 +1,7 @@
 import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { migrate } from './migrations/index.mjs';
+import { recoverAccountJobs } from './migrations/startup.mjs';
 export const fail = (status, message) => Object.assign(new Error(message), { status });
 const derive = promisify(scrypt);
 export const digest = (value) => createHash('sha256').update(value).digest('hex');
@@ -20,41 +22,8 @@ const publicUser = (u) =>
     createdAt: u.created_at,
   };
 export function createAccounts(db, { now = Date.now } = {}) {
-  db.exec(`CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,username TEXT NOT NULL UNIQUE,display_name TEXT NOT NULL,bio TEXT NOT NULL DEFAULT '',city TEXT NOT NULL DEFAULT '',password TEXT NOT NULL,role TEXT NOT NULL,space TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),expires INTEGER NOT NULL);
-    CREATE INDEX IF NOT EXISTS session_users ON sessions(user_id);
-    CREATE TABLE IF NOT EXISTS invitations(hash TEXT PRIMARY KEY,created_by TEXT NOT NULL REFERENCES users(id),expires INTEGER NOT NULL,used_by TEXT REFERENCES users(id));
-    CREATE TABLE IF NOT EXISTS contacts(a TEXT NOT NULL REFERENCES users(id),b TEXT NOT NULL REFERENCES users(id),requester TEXT NOT NULL,status TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(a,b));
-    CREATE TABLE IF NOT EXISTS direct_messages(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL,sender TEXT NOT NULL REFERENCES users(id),recipient TEXT NOT NULL REFERENCES users(id),content TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(sender,id));
-    CREATE INDEX IF NOT EXISTS dm_pair ON direct_messages(sender,recipient,seq);
-    CREATE TABLE IF NOT EXISTS direct_message_reads(owner TEXT NOT NULL REFERENCES users(id),contact TEXT NOT NULL REFERENCES users(id),seq INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner,contact));
-    CREATE TABLE IF NOT EXISTS locations(user_id TEXT PRIMARY KEY REFERENCES users(id),latitude REAL NOT NULL,longitude REAL NOT NULL,accuracy REAL NOT NULL,updated_at TEXT NOT NULL,expires INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS pi_turns(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL,owner TEXT NOT NULL REFERENCES users(id),conversation_id TEXT NOT NULL,input TEXT NOT NULL,output TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(owner,id));
-    CREATE INDEX IF NOT EXISTS pi_owner ON pi_turns(owner,conversation_id,seq);`);
-  const columns = new Set(
-    db
-      .prepare('PRAGMA table_info(pi_turns)')
-      .all()
-      .map((c) => c.name),
-  );
-  for (const [name, type] of [
-    ['project_id', 'TEXT'],
-    ['access', 'TEXT'],
-    ['tools', 'TEXT'],
-    ['thinking', 'TEXT'],
-    ['timeline', 'TEXT'],
-    ['attachments', 'TEXT'],
-    ['artifacts', 'TEXT'],
-    ['supplements', 'TEXT'],
-    ['execution', 'TEXT'],
-  ])
-    if (!columns.has(name)) db.exec(`ALTER TABLE pi_turns ADD COLUMN ${name} ${type}`);
-  db.exec(
-    `CREATE TABLE IF NOT EXISTS pi_jobs(owner TEXT NOT NULL,id TEXT NOT NULL,conversation_id TEXT NOT NULL,project_id TEXT NOT NULL,access TEXT NOT NULL,input TEXT NOT NULL,status TEXT NOT NULL,tools TEXT NOT NULL DEFAULT '[]',error TEXT,created_at TEXT NOT NULL,PRIMARY KEY(owner,id));`,
-  );
-  db.prepare(
-    "UPDATE pi_jobs SET status='interrupted',error='服务重启，任务结果未确认；请检查文件后再发起新任务。' WHERE status='running'",
-  ).run();
+  migrate(db);
+  recoverAccountJobs(db);
   let hashing = 0;
   async function hash(password, encoded) {
     if (hashing >= 2) throw fail(429, '登录请求较多，请稍后重试。');

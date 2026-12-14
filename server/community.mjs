@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
 import { createAccounts, equal, fail } from './accounts.mjs';
+import { migrate } from './migrations/index.mjs';
+import { initializeAssistanceLifetimes } from './migrations/startup.mjs';
 import { createChatFiles, readUpload } from './files.mjs';
 import { createPiTasks } from './pi-tasks.mjs';
 import { cronAction } from './schedule-actions.mjs';
@@ -63,11 +65,9 @@ export function createCommunity(store, { token, body, options = {} }) {
       throw e;
     }
   }
+  migrate(store.db);
   const accounts = createAccounts(store.db, { now: options.now });
   const projectLabels = createProjectLabels(store.db);
-  store.db.exec(
-    'CREATE TABLE IF NOT EXISTS pi_submission_receipts(owner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,id TEXT NOT NULL,input TEXT NOT NULL,PRIMARY KEY(owner,id))',
-  );
   const conversationMetadata = createPiConversations(store.db, { now: options.now });
   const runtimeBindings = createAgentBindings(store.db);
   const titles = createPiTitles(conversationMetadata, options.generateTitle);
@@ -674,24 +674,7 @@ export function createCommunity(store, { token, body, options = {} }) {
     },
   });
   piSubagents.syncExisting();
-  store.db.exec(
-    `CREATE TABLE IF NOT EXISTS pi_assistance_conversations(owner TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(owner,id));
-     CREATE TABLE IF NOT EXISTS pi_assistance_sources(owner TEXT NOT NULL,id TEXT NOT NULL,source TEXT NOT NULL,PRIMARY KEY(owner,id));
-     CREATE TABLE IF NOT EXISTS pi_assistance_parents(owner TEXT NOT NULL,parent_key TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(owner,parent_key));
-     CREATE TABLE IF NOT EXISTS pi_assistance_preferences(owner TEXT NOT NULL,parent_key TEXT NOT NULL,ttl_hours INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(owner,parent_key));
-     CREATE TABLE IF NOT EXISTS pi_assistance_lifetimes(owner TEXT NOT NULL,id TEXT NOT NULL,last_active INTEGER NOT NULL,retained INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner,id));
-     CREATE TABLE IF NOT EXISTS pi_assistance_operations(owner TEXT NOT NULL,id TEXT NOT NULL,operation_id TEXT NOT NULL,operation TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('pending','unknown')),started_at INTEGER NOT NULL,PRIMARY KEY(owner,id,operation_id));
-     CREATE TABLE IF NOT EXISTS pi_assistance_expirations(owner TEXT NOT NULL,parent_key TEXT NOT NULL,id TEXT NOT NULL,expired_at INTEGER NOT NULL,PRIMARY KEY(owner,parent_key,id));`,
-  );
-  // Legacy temporary histories get an initial idle window. Records explicitly
-  // saved to the main list remain retained even if they are archived later.
-  store.db
-    .prepare(
-      `INSERT OR IGNORE INTO pi_assistance_lifetimes(owner,id,last_active,retained)
-      SELECT a.owner,a.id,?,CASE WHEN c.id IS NOT NULL AND c.archived_at IS NULL THEN 1 ELSE 0 END
-      FROM pi_assistance_conversations a LEFT JOIN pi_conversations c ON c.owner=a.owner AND c.id=a.id WHERE a.kind='selection'`,
-    )
-    .run(now());
+  initializeAssistanceLifetimes(store.db, now);
   helperLifetimesReady = true;
   const parentIdentity = (owner, source) => {
     const segment = store.db

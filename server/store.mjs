@@ -1,21 +1,15 @@
 import { DatabaseSync } from 'node:sqlite';
+import { migrate, readSchemaVersion } from './migrations/index.mjs';
 export function createStore(path) {
   const db = new DatabaseSync(path);
-  db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
-    CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,data TEXT,deleted INTEGER NOT NULL DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS chat_messages(id TEXT PRIMARY KEY,data TEXT,deleted INTEGER NOT NULL DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS plugins(id TEXT PRIMARY KEY,manifest TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY);
-    CREATE TABLE IF NOT EXISTS private_records(owner TEXT NOT NULL,id TEXT NOT NULL,data TEXT,deleted INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner,id));
-    CREATE TABLE IF NOT EXISTS private_chat(owner TEXT NOT NULL,id TEXT NOT NULL,data TEXT,deleted INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner,id));
-    CREATE TABLE IF NOT EXISTS private_plugins(owner TEXT NOT NULL,id TEXT NOT NULL,manifest TEXT NOT NULL,PRIMARY KEY(owner,id));`);
-  // 只迁移一次。旧令牌及第一个管理员共用 legacy 空间，普通账号不会读取旧数据。
-  if (!db.prepare('SELECT 1 FROM migrations WHERE name=?').get('private-v1')) {
-    db.exec(`BEGIN IMMEDIATE;
-      INSERT INTO private_records SELECT 'legacy',id,data,deleted FROM records;
-      INSERT INTO private_chat SELECT 'legacy',id,data,deleted FROM chat_messages;
-      INSERT INTO private_plugins SELECT 'legacy',id,manifest FROM plugins;
-      INSERT INTO migrations VALUES('private-v1'); COMMIT;`);
+  try {
+    db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;');
+    readSchemaVersion(db);
+    db.exec('PRAGMA journal_mode=WAL;');
+    migrate(db);
+  } catch (error) {
+    db.close();
+    throw error;
   }
   function all(table, owner) {
     return db

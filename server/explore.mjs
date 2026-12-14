@@ -4,6 +4,7 @@ import { addAbortListener } from 'node:events';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { z } from 'zod';
+import { migrate } from './migrations/index.mjs';
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const id = z.uuid();
@@ -331,41 +332,7 @@ function relevantNodes(nodes, text) {
 
 export function createExplore(db, { complete, now = Date.now, byok: byokOptions } = {}) {
   const byok = createByok(byokOptions);
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS explore_conversations (
-      owner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      id TEXT NOT NULL,
-      relation TEXT NOT NULL CHECK (relation IN ('root', 'child', 'divergent', 'branch')),
-      parent_id TEXT, source_id TEXT, source_message_id TEXT,
-      title TEXT NOT NULL, anchor TEXT NOT NULL, import_text TEXT NOT NULL,
-      source_context TEXT NOT NULL, messages TEXT NOT NULL,
-      created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-      PRIMARY KEY (owner,id),
-      FOREIGN KEY (owner,parent_id) REFERENCES explore_conversations(owner,id) ON DELETE NO ACTION,
-      FOREIGN KEY (owner,source_id) REFERENCES explore_conversations(owner,id) ON DELETE NO ACTION
-    );
-    CREATE TABLE IF NOT EXISTS explore_highlights (
-      owner TEXT NOT NULL, id TEXT NOT NULL, conversation_id TEXT NOT NULL,
-      message_id TEXT, quote TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL, PRIMARY KEY (owner,id),
-      FOREIGN KEY (owner,conversation_id) REFERENCES explore_conversations(owner,id) ON DELETE CASCADE
-    );
-    CREATE TABLE IF NOT EXISTS explore_mind_nodes (
-      owner TEXT NOT NULL, id TEXT NOT NULL, highlight_id TEXT NOT NULL,
-      label TEXT NOT NULL, explanation TEXT NOT NULL, created_at TEXT NOT NULL,
-      PRIMARY KEY (owner,id), UNIQUE (owner,highlight_id),
-      FOREIGN KEY (owner,highlight_id) REFERENCES explore_highlights(owner,id) ON DELETE CASCADE
-    );
-    CREATE TABLE IF NOT EXISTS explore_operations (
-      owner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      kind TEXT NOT NULL, target_id TEXT NOT NULL, id TEXT NOT NULL, request_key TEXT,
-      fingerprint TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER,
-      result TEXT, error_status INTEGER, error_message TEXT,
-      PRIMARY KEY (owner,id), UNIQUE (owner,kind,request_key)
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS explore_pending_operation
-    ON explore_operations(owner,kind,target_id) WHERE finished IS NULL;
-  `);
+  migrate(db);
   const timestamp = () => new Date(now()).toISOString();
   // updated_at doubles as the opaque revision returned by all existing card reads.
   // Concurrent edits can share a millisecond, and the wall clock can move backwards.
