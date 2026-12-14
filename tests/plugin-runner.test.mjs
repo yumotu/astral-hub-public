@@ -455,7 +455,15 @@ export const functions = {
         // Use a dense array for V8 heap pressure: repeated strings may share backing storage.
         // Hold 224 MiB above the 192 MiB RSS threshold until the host samples it.
         // A busy runner must not allocate without bound between samples.
-        if (!input.heap && held.length === 14) await new Promise(() => {});
+        if (!input.heap && held.length === 14) {
+          // Idle pages may leave the resident set before the first RSS sample.
+          // Keep this fixed-size working set active without allocating more.
+          for (const chunk of held) {
+            for (let offset = 0; offset < chunk.length; offset += 4096) chunk[offset]++;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          continue;
+        }
         held.push(input.heap ? new Array(2 ** 21).fill(1) : Buffer.alloc(16 << 20).fill(1));
         await new Promise((resolve) => setImmediate(resolve));
       }
