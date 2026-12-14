@@ -9,7 +9,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseCss, stripComments } from './ui-style-metrics.mjs';
+import { parseCss, stripComments, stylesheets } from './ui-style-metrics.mjs';
 
 const SKIP_DIRS = new Set([
   'node_modules',
@@ -114,7 +114,7 @@ export async function findUnusedCssClasses(repoRoot) {
     return 'unused';
   };
   const cssDir = join(repoRoot, 'web', 'src');
-  const files = (await readdir(cssDir)).filter((name) => name.endsWith('.css')).sort();
+  const files = await stylesheets(cssDir);
   const classes = new Map();
   const rules = [];
   for (const name of files) {

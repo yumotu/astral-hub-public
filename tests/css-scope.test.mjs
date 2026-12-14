@@ -1,12 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseCss, stripComments } from '../scripts/verification/ui-style-metrics.mjs';
+import { parseCss, stripComments, stylesheets } from '../scripts/verification/ui-style-metrics.mjs';
 
 const root = fileURLToPath(new URL('../web/src/', import.meta.url));
 const styles = async (file) => stripComments(await readFile(join(root, file), 'utf8'));
+
+test('the style inventory includes nested shell controls with portable paths', async () => {
+  const paths = await stylesheets(root);
+  for (const name of ['choice-field', 'choice-search', 'toolbar-popover'])
+    assert.ok(paths.includes('shell/' + name + '.css'));
+});
 
 test('high-traffic views consume theme colours rather than local hex literals', async () => {
   const theme = await styles('theme.css');
@@ -34,8 +40,7 @@ test('shared page and dialog roots cannot acquire unscoped nested form rules', a
   ]);
   const rootControl = /\.(?:pa-(?:page|source|panel|sheet|conversation)|assistant-workspace|explore-page|learning-page|mail-page|mail-schedule-page|workspace|app-shell)\s+(?:form|textarea|select|input|fieldset|button)(?![\w.-])/;
   const violations = [];
-  for (const file of await readdir(root, { recursive: true })) {
-    if (!file.endsWith('.css')) continue;
+  for (const file of await stylesheets(root)) {
     for (const { selector } of parseCss(await styles(file)).rules) {
       for (const item of selector.split(',')) {
         const key = file + ' ' + item.trim().replace(/\s+/g, ' ');
