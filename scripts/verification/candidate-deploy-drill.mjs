@@ -40,6 +40,19 @@ const baselines = {
   '0.11.1': {
     commit: '9549898eff0c3cb6b408bf6416c92423dc479819',
     expectedTables: [],
+    history: true,
+  },
+  // Keep fixed historical sources, including the 0.12.0 candidate. Checking
+  // out the current tree here would accidentally exercise two new databases.
+  '0.12.0': {
+    commit: 'd1142fbc5507b8e34b16018663f5cbb234f7e7ac',
+    expectedTables: [],
+    history: true,
+  },
+  '0.12.1': {
+    commit: 'e803a2fd1941845cba6a31bc48fffda019c24ba9',
+    expectedTables: [],
+    history: true,
   },
 };
 const candidateVersion = candidatePackage.version;
@@ -452,8 +465,8 @@ async function withServer(server, inMemory, run) {
 }
 
 const projectPath = '/api/assistant/project-progress';
-async function baselineAccount(send, owner, run) {
-  assert.equal((await send('/api/health')).json().version, '0.11.1');
+async function baselineAccount(send, owner, version, run) {
+  assert.equal((await send('/api/health')).json().version, version);
   const { token, user } = (await send('/api/auth/login', { body: account })).json();
   assert.ok(token);
   assert.equal(user.id, owner);
@@ -465,8 +478,8 @@ async function baselineAccount(send, owner, run) {
   }
 }
 
-async function seedHistory(send, owner, channel) {
-  return baselineAccount(send, owner, async (headers) => {
+async function seedHistory(send, owner, channel, version) {
+  return baselineAccount(send, owner, version, async (headers) => {
     assert.deepEqual((await send('/api/updates', { headers })).json().release, channel.initial);
     const post = async (path, body) => (await send(path, { headers, body, status: 201 })).json();
     const { project } = await post(projectPath + '/projects', { name: '合成项目' });
@@ -517,13 +530,13 @@ async function verifyOriginalFiles(send, headers, files) {
   }
 }
 
-async function verifyRestoredServer(send, owner, history, release) {
-  await baselineAccount(send, owner, async (headers) => {
+async function verifyRestoredServer(send, owner, history, release, version) {
+  await baselineAccount(send, owner, version, async (headers) => {
     const current = (await send('/api/updates', { headers })).json().release;
     assert.deepEqual(current, release.initial);
     await readHistory(send, headers, history);
     await verifyOriginalFiles(send, headers, release.files);
-    console.log('Restarted 0.11.1: four original tickets, ranges and digests verified.');
+    console.log(`Restarted ${version}: four original tickets, ranges and digests verified.`);
   });
 }
 
@@ -543,12 +556,11 @@ async function drill(root, inMemory, baselineVersion) {
   };
   const { owner, createBaseline } = await createOldDatabase(root, options, commit);
   const release = await prepareChannel(root, options.updatesDir);
-  const history =
-    baselineVersion === '0.11.1'
-      ? await withServer((await createBaseline(options)).server, inMemory, (send) =>
-          seedHistory(send, owner, release),
-        )
-      : null;
+  const history = baselines[baselineVersion].history
+    ? await withServer((await createBaseline(options)).server, inMemory, (send) =>
+        seedHistory(send, owner, release, baselineVersion),
+      )
+    : null;
   const database = join(options.dataDir, 'astral.sqlite');
   const before = inspectDatabase(database, (db) => snapshot(db));
   console.log(
@@ -573,21 +585,33 @@ async function drill(root, inMemory, baselineVersion) {
       `Migration: original rows and primary keys preserved, new tables [${expectedTables.join(', ')}], new columns {}, quick_check ok, foreign_key_check empty.`,
     );
     if (history)
-      assert.deepEqual(databaseObjects(), originalObjects, '0.11.1 schema changed on startup');
+      assert.deepEqual(
+        databaseObjects(),
+        originalObjects,
+        `${baselineVersion} schema changed on startup`,
+      );
     await verifyUpdates(send, owner, root, options.updatesDir, history, release);
     verifyMigration(database, before, expectedTables);
   });
   if (history) {
-    assert.deepEqual(databaseObjects(), originalObjects, '0.11.1 schema changed during upgrade');
+    assert.deepEqual(
+      databaseObjects(),
+      originalObjects,
+      `${baselineVersion} schema changed during upgrade`,
+    );
     const manifest = join(options.updatesDir, 'manifest.json');
     assert.deepEqual(await readFile(manifest), release.originalManifest);
     await withServer((await createBaseline(options)).server, inMemory, (send) =>
-      verifyRestoredServer(send, owner, history, release),
+      verifyRestoredServer(send, owner, history, release, baselineVersion),
     );
     verifyMigration(database, before, expectedTables);
     assert.deepEqual(await readFile(manifest), release.originalManifest);
-    assert.deepEqual(databaseObjects(), originalObjects, '0.11.1 schema changed during rollback');
-    console.log('0.11.1 rollback: original rows, schema and manifest bytes preserved.');
+    assert.deepEqual(
+      databaseObjects(),
+      originalObjects,
+      `${baselineVersion} schema changed during rollback`,
+    );
+    console.log(`${baselineVersion} rollback: original rows, schema and manifest bytes preserved.`);
   }
 }
 

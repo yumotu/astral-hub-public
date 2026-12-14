@@ -686,9 +686,12 @@ test('A cancelled, delayed model answer cannot change the next revision or write
 test('A failed observation is not an empty source. Retry only failed reads and recheck access even after success', async (t) => {
   const store = createStore(':memory:');
   const db = store.db;
-  db.exec(
-    "CREATE TABLE sessions(user_id TEXT,hash TEXT,expires INTEGER);INSERT INTO sessions VALUES('user','session',9999999999999);CREATE TABLE personal_briefing_schedules(owner TEXT, timezone TEXT)",
-  );
+  db.exec(`
+    INSERT INTO users(id,username,display_name,password,role,space,created_at)
+      VALUES ('user','fixture-user','Fixture user','disabled','admin','legacy','2026-12-01');
+    INSERT INTO sessions(user_id,hash,expires) VALUES ('user','session',9999999999999);
+    CREATE TABLE personal_briefing_schedules(owner TEXT, timezone TEXT);
+  `);
   const actor = { id: 'user', sessionHash: 'session' };
   let ok = false,
     revoked = false;
