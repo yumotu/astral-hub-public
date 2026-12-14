@@ -54,11 +54,12 @@
 
 ## 远端分支盘点
 
-以当前本地 `origin/main` 和 `git ls-remote --heads origin` 返回的实时 `main` 核对基线，再用提交祖先关系检查 36 条线上 `fix/*`、`codex/*`。逐条 SHA 和 28 条待确认候选记录在本次验收证据中的 `merged-remote-branches.md`。本次盘点只读。
+以当前本地 `origin/main` 和 `git ls-remote --heads origin` 返回的实时 `main` 核对基线，再用提交祖先关系检查 36 条线上 `fix/*`、`codex/*`。28 条能在 main 历史中找到。排除仍挂载的 Leader 分支和 6 个发布记录分支，余下 21 条待人工确认。分支指针、保留项及使用完整 SHA 的建议命令已独立交付。本次盘点只读。
 
 ## 验收
 
 - `npm run build`、`npm run pretest`、`node --test --test-concurrency=3 tests/*.test.mjs` 及 CSS 失效类检查均退出 0。全量测试 1,446 项通过，0 跳过。
-- `pages-browser.mjs` 生成 17 条结果，含 15 个常规、长内容及空状态组合和 2 条独立检查。15 个组合各记录两条 HTTP 503，退出 1。Leader 在原基线复现 `/api/agent/remote/connections` 和 `/api/agent/remote/conversations` 均返回 503。现有离线夹具显式关闭 DSH Remote，待配置无上游的合成空目录后复验。
-- `shell-ui-browser.mjs` 完成 110 个导航组合和 110 张截图，0 脚本错误、0 外部请求。两条 DSH Remote 路径共记录 20 次 HTTP 503。375×812 和 320×568 的明暗主题共 4 个助手组合缺少顶栏待整理入口，布局校验退出 1，待 Leader 复验。
+- `pages-browser.mjs` 最终 17 条结果全部通过，涵盖 15 个常规、长内容及空状态组合和 2 条独立检查。基线显式关闭远程目录会导致当前助手访问列表返回 503。修订的离线夹具使用真实处理器和空连接表，禁止向外部主机发起请求。
+- `shell-ui-browser.mjs` 最终 110/110，通过 320 和 375 像素窄屏的明暗主题校验，脚本错误、HTTP 错误和外部请求均为零。分别检查星屿页的「待整理」与助手的目录、对话信息和标题状态，消除基线对停用布局的依赖。
+- 一次复跑中插件内存上限用例超时。合成插件分配的 224 MiB 静止页面在采样前全部离开了常驻集。测试改为反复访问同一批页面，生产逻辑、192 MiB 触发阈值和 60 秒超时均保持原样。单例连续 3 次及全量复验均通过。
 - `capture-inbox-demo-browser.mjs` 退出 0，输出 4 张截图。已覆盖空状态、离线、重放去重、账号隔离、项目确认、提醒回执丢失后的重试和超限限制。
