@@ -11,6 +11,7 @@
 //          数据由 workbench-fixture.mjs 与 pages-fixture.mjs 经真实接口写入。
 // 退出码：0 正常；1 页面验收失败、脚本异常或外部网络请求；2 启动失败。
 // 不读取 .env、不访问外网，应用与静态服务只监听 127.0.0.1；凭据全部为随机合成值。
+import { emptyRemote } from './lib/empty-remote.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -207,11 +208,12 @@ function measureShell(theme) {
     width: info.clientWidth,
     titleWidth: headingTitle.scrollWidth,
     statusWidth: model.scrollWidth,
-    shortTitleClipped: headingTitle.textContent.trim() === '新对话' &&
+    shortTitleClipped: ['新对话', '智能助手'].includes(headingTitle.textContent.trim()) &&
       headingTitle.scrollWidth > headingTitle.clientWidth + 1,
-    shortStatusClipped: modelName.textContent.trim().startsWith('DeepSeek') &&
+    shortStatusClipped: /^(DeepSeek|DPH)/.test(modelName.textContent.trim()) &&
       (model.scrollWidth > model.clientWidth + 1 || modelName.scrollWidth > modelName.clientWidth + 1),
-    inbox: pick('.assistant-workspace-heading button[aria-label="待整理"]').visibleCount,
+    directory: pick('.assistant-workspace-heading button[aria-label="项目与对话"]').visibleCount,
+    conversationMenu: pick('.assistant-workspace-heading button[aria-label^="对话信息与更多操作"]').visibleCount,
   } : null;
   const bottomNav = document.querySelector('[class*="mobile-bottom-nav"]');
   const pet = document.querySelector('.pet-overlay');
@@ -294,6 +296,7 @@ function measureShell(theme) {
     overflowX: html.scrollWidth > innerWidth,
     theme: { expected: theme, actual: html.dataset.theme ?? null },
     crumb: document.querySelector('header.topbar .crumb b')?.textContent ?? null,
+    inbox: pick('button[aria-label="待整理"]').visibleCount,
     hasTopbar: !!document.querySelector('header.topbar'),
     content: {
       mainTextLength: main?.innerText.length ?? 0,
@@ -754,7 +757,8 @@ function summarize(results) {
         const info = r.metrics.assistantHeading;
         const compact = r.page === 'pi' && r.width <= 375;
         return r.metrics.overflowX || r.metrics.theme.actual !== r.theme ||
-          (compact && (!info || info.inbox !== 1 || info.width < 60 ||
+          (r.page === 'personal-agent' && r.width <= 375 && r.metrics.inbox !== 1) ||
+          (compact && (!info || info.directory !== 1 || info.conversationMenu !== 1 || info.width < 60 ||
             info.shortTitleClipped || info.shortStatusClipped));
       })
       .map((r) => `${r.width}x${r.height}/${r.theme}/${r.page}`),
@@ -802,9 +806,9 @@ try {
     startPersonalSchedules: false,
     startSuperagentDph: false,
     aiConfig: { apiKey: '', model: 'synthetic-fixture-model' },
-    dshRemote: { enabled: false, chatEnabled: false },
     notifications: { start: false },
     ...(fixture ? fixture.workbenchAppOptions({ dense: seedMode === 'dense' }) : {}),
+    dshRemote: emptyRemote(),
     piConfig: {
       url: 'http://shell-ui-fixture-pi',
       token: 'synthetic-fixture',
