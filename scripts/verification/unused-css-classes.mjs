@@ -25,8 +25,8 @@ const SKIP_DIRS = new Set([
   'assets',
 ]);
 const SOURCE_EXT = /\.(?:[cm]?[jt]sx?|html?|svg|vue|svelte)$/;
-// 应用源码所在的目录。tests 与 scripts 不是运行中的应用，里面的类名不算用到样式。
-const SOURCE_ROOTS = ['web/src', 'web/public', 'server', 'shared', 'deploy', 'desktop', 'android'];
+// 只统计渲染页面的代码，避免把服务端文件名或数据字段误判为在用样式。
+const SOURCE_ROOTS = ['web/src', 'web/public'];
 
 async function walk(dir, out, repoRoot) {
   let entries;
@@ -47,8 +47,9 @@ async function walk(dir, out, repoRoot) {
 export async function loadSource(repoRoot) {
   const files = [];
   for (const root of SOURCE_ROOTS) await walk(join(repoRoot, root), files, repoRoot);
-  const index = join(repoRoot, 'web', 'index.html');
-  files.push(index);
+  for (const file of await readdir(join(repoRoot, 'web'))) {
+    if (file.endsWith('.html')) files.push(join(repoRoot, 'web', file));
+  }
   const tokens = new Set();
   const prefixes = new Set();
   const suffixes = new Set();

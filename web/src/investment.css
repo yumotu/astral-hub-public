@@ -177,7 +177,7 @@
 /* 资产总览 hero 与配置环图 */
 .investment-overview { display: grid; gap: 12px; margin-bottom: 14px; }
 /* 资产总览卡：强调色渐变上叠一层半透明深蓝，保证四套配色与深浅主题下白字对比度都不低于 4.5:1。 */
-.investment-overview-hero { display: flex; justify-content: space-between; gap: 20px; padding: 22px; border-radius: var(--radius-lg); color: #fff; background: linear-gradient(rgba(12, 19, 58, .5), rgba(12, 19, 58, .5)), linear-gradient(135deg, color-mix(in srgb, var(--accent) 88%, #1b55d9), color-mix(in srgb, var(--accent) 58%, #121b42)); box-shadow: 0 12px 28px color-mix(in srgb, var(--accent) 18%, transparent); }
+.investment-overview-hero { display: flex; justify-content: space-between; gap: 20px; padding: 22px; border-radius: var(--radius-lg); color: var(--on-solid); background: linear-gradient(rgba(12, 19, 58, .5), rgba(12, 19, 58, .5)), linear-gradient(135deg, color-mix(in srgb, var(--accent) 88%, #1b55d9), color-mix(in srgb, var(--accent) 58%, #121b42)); box-shadow: 0 12px 28px color-mix(in srgb, var(--accent) 18%, transparent); }
 .investment-overview-hero > div { min-width: 0; }
 .investment-overview-hero strong { display: block; margin-top: 7px; font-size: clamp(28px, 5vw, 42px); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .investment-overview-hero strong small { font-size: var(--text-sm); letter-spacing: 0; }

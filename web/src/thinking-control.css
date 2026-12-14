@@ -14,7 +14,7 @@
   position: absolute; left: 0; bottom: calc(100% + 10px); z-index: var(--z-popover);
   width: min(250px, calc(100vw - 56px)); padding: 7px;
   border: 1px solid var(--border); border-radius: var(--radius-md);
-  background: var(--surface); color: var(--text); box-shadow: 0 8px 32px #0003;
+  background: var(--surface); color: var(--text); box-shadow: 0 8px 32px var(--shadow-ink-medium);
 }
 .thinking-picker-options > strong { display: block; font-size: var(--text-xs); font-weight: 500; color: var(--muted); padding: 7px 9px; }
 .thinking-picker-options > button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; padding: 9px; background: none; color: var(--text); border: 0; border-radius: var(--radius-sm); }

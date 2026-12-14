@@ -268,7 +268,7 @@
   display: grid;
   place-items: center;
   padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
-  background: #0007;
+  background: var(--scrim-neutral);
 }
 .mail-action-dialog {
   display: flex;

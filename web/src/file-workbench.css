@@ -242,7 +242,7 @@
   color: var(--accent);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  box-shadow: 0 4px 18px #0002;
+  box-shadow: 0 4px 18px var(--shadow-ink-light);
   font-size: 12px;
 }
 .selection-question[data-mobile] {
@@ -251,7 +251,7 @@
   background: var(--accent);
   color: var(--on-accent);
   border-color: transparent;
-  box-shadow: 0 4px 16px #0003;
+  box-shadow: 0 4px 16px var(--shadow-ink-medium);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -267,7 +267,7 @@
     bottom: 0;
     height: auto;
     width: min(550px, 65vw);
-    box-shadow: -12px 0 32px #0002;
+    box-shadow: -12px 0 32px var(--shadow-ink-light);
   }
 }
 @media (max-width: 1000px) {

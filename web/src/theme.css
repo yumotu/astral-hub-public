@@ -37,6 +37,48 @@
   --shadow: #1f23290d;
   --soft-glow: #4d6bfe0a;
   /* Layout sizes (theme independent). */
+  /* Fixed contrast on filled controls, neutral shadows and overlays. */
+  --on-solid: #fff;
+  --neutral-ink: #000;
+  --shadow-ink-light: #0002;
+  --shadow-ink-medium: #0003;
+  --shadow-ink-strong: #0004;
+  --scrim-neutral: #0007;
+  --scrim-deep: #0008;
+  /* Card illustrations, terminal messages and changes. */
+  --deck-shadow-color: #213d3226;
+  --message-paper: #f2f5ec;
+  --message-paper-edge: #e5ebdf;
+  --diff-add: #45975c;
+  --diff-remove: #ba665f;
+  /* Explore tree and reading actions. */
+  --explore-branch-child: #9f7aea;
+  --explore-link-divergent: #22d3ee;
+  --explore-branch-fork: #f59e0b;
+  --explore-brand-end: #7451b4;
+  --explore-action-shade: #24337d;
+  /* Portfolio allocation series. Keep each asset category consistent across summaries. */
+  --allocation-fund: #2f6fed;
+  --allocation-equity: #22a27f;
+  --allocation-gold: #d59b2e;
+  --allocation-cash-management: #6f7d91;
+  --allocation-cash: #b3bac4;
+  /* Assistant, mail and dialog surfaces. */
+  --assistant-action-shadow: #4d6bfe26;
+  --mail-dialog-scrim: #1f232966;
+  --mail-dialog-shadow: #1f232940;
+  --mail-switch-shadow: #1f232933;
+  --mail-provider-shadow: #1f232912;
+  --mail-switch-idle: #cfd5df;
+  --mail-switch-edge: #b9c1cd;
+  --mail-dialog-scrim-dark: #00000099;
+  --mail-switch-idle-dark: #3a3f47;
+  --mail-switch-edge-dark: #4a505a;
+  --caretaker-success: #2b9a6b;
+  --caretaker-success-bg: #2b9a6b1c;
+  --caretaker-waiting: #b7791f;
+  --caretaker-waiting-bg: #f3b6411c;
+
   --sidebar-width: 240px;
   --rail-width: 64px;
   --topbar-height: 52px;
@@ -118,6 +160,10 @@
   border-radius: var(--radius-pill);
 }
 
+:root[data-theme='light'] {
+  --explore-link-divergent: #0e7490;
+}
+
 :root[data-theme='dark'] {
   color-scheme: dark;
   --text: #e5e7eb;
@@ -195,7 +241,7 @@ body,
   color: var(--on-accent);
 }
 .primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, #000);
+  background: color-mix(in srgb, var(--accent) 88%, var(--neutral-ink));
 }
 .secondary {
   background: var(--surface);
@@ -328,7 +374,7 @@ body,
   display: grid;
   place-items: center;
   padding: 20px;
-  background: #0008;
+  background: var(--scrim-deep);
 }
 .assistant-modal {
   width: min(640px, 100%);
@@ -338,7 +384,7 @@ body,
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 16px 70px #0003;
+  box-shadow: 0 16px 70px var(--shadow-ink-medium);
 }
 .assistant-modal > label {
   display: grid;

@@ -18,9 +18,9 @@ main:has(> .explore-page) {
   --explore-radius-card-mobile: 18px;
   --explore-radius-pill: 999px;
   --explore-rel-root: var(--accent);
-  --explore-rel-child: #9f7aea;
-  --explore-rel-divergent: #22d3ee;
-  --explore-rel-branch: #f59e0b;
+  --explore-rel-child: var(--explore-branch-child);
+  --explore-rel-divergent: var(--explore-link-divergent);
+  --explore-rel-branch: var(--explore-branch-fork);
   --explore-paper: var(--surface-content);
   --explore-sheet: var(--surface-group);
   --explore-deep-sheet: var(--surface-state);
@@ -50,10 +50,6 @@ main:has(> .explore-page) {
   background: var(--explore-canvas);
   color: var(--explore-ink);
   font-family: var(--font-sans, system-ui, sans-serif);
-}
-
-:root[data-theme='light'] .explore-page {
-  --explore-rel-divergent: #0e7490;
 }
 
 .explore-page *,
@@ -124,8 +120,8 @@ main:has(> .explore-page) {
   width: 28px;
   height: 28px;
   border-radius: var(--radius-sm);
-  background: linear-gradient(145deg, var(--explore-rel-root), #7451b4);
-  color: #fff;
+  background: linear-gradient(145deg, var(--explore-rel-root), var(--explore-brand-end));
+  color: var(--on-solid);
 }
 
 .explore-page
@@ -803,12 +799,12 @@ main:has(> .explore-page) {
 
 .explore-page :is(.explore-primary, .explore-send) {
   border-color: transparent;
-  background: color-mix(in srgb, var(--explore-rel-root) 60%, #24337d);
-  color: #fff;
+  background: color-mix(in srgb, var(--explore-rel-root) 60%, var(--explore-action-shade));
+  color: var(--on-solid);
 }
 .explore-page :is(.explore-primary, .explore-send):hover:not(:disabled) {
   border-color: transparent;
-  background: color-mix(in srgb, var(--explore-rel-root) 49%, #24337d);
+  background: color-mix(in srgb, var(--explore-rel-root) 49%, var(--explore-action-shade));
 }
 .explore-page .explore-send {
   width: 38px;

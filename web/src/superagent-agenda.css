@@ -536,7 +536,7 @@
 .sa-sheet .sa-personal-action.is-danger {
   border-color: var(--danger);
   background: var(--danger);
-  color: #ffffff;
+  color: var(--on-solid);
   font-weight: 600;
 }
 .sa-sheet-footnote { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }

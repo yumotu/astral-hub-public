@@ -2,7 +2,7 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-modal-backdrop);
-  background: #0007;
+  background: var(--scrim-neutral);
   backdrop-filter: blur(3px);
   display: grid;
   place-items: center;
@@ -29,7 +29,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
-  box-shadow: 0 22px 64px #0004;
+  box-shadow: 0 22px 64px var(--shadow-ink-strong);
 }
 .sa-dph-execution header {
   display: flex;
