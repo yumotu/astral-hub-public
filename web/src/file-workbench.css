@@ -346,16 +346,6 @@
   container-type: inline-size;
   container-name: pi-chat;
 }
-@container pi-chat (max-width: 600px) {
-  .assistant-statusbar .session-telemetry > summary .telemetry-counts,
-  .assistant-statusbar .session-telemetry > summary .telemetry-secondary,
-  .assistant-statusbar .session-telemetry > summary .telemetry-tokens {
-    display: inline-flex;
-  }
-  .assistant-statusbar .session-telemetry > summary {
-    gap: 6px;
-  }
-}
 .workbench-confirm {
   padding: 12px 14px;
   border-bottom: 1px solid var(--border);

@@ -1,3 +1,4 @@
+/** @deprecated 桌宠入口在 0.12.1 暂停。保留页面、悬浮实现及桌宠避让测试，供恢复入口时使用。 */
 import './PetPage.css';
 import {
   useEffect,

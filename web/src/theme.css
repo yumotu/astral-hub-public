@@ -318,9 +318,7 @@ body,
   min-height: 0;
 }
 .assistant-layout .assistant-composer,
-.assistant-layout .chat-heading,
-.assistant-layout .assistant-toolbar,
-.assistant-layout .assistant-statusbar {
+.assistant-layout .chat-heading {
   flex-shrink: 0;
 }
 .assistant-modal-backdrop {
@@ -459,17 +457,6 @@ body,
   width: calc(100% - 10px);
   padding: 10px;
 }
-.current-project-name {
-  display: flex;
-  gap: 5px;
-  align-items: center;
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--text);
-}
 .chat-panel {
   position: relative;
 }
@@ -547,9 +534,6 @@ body,
   .workspace-grants select {
     width: 100%;
   }
-  .current-project-name {
-    max-width: 150px;
-  }
   .file-drop-overlay span {
     max-width: 85%;
     text-align: center;
@@ -619,21 +603,6 @@ body,
     font-size: 0;
     border-radius: var(--radius-sm);
   }
-  .assistant-layout .assistant-statusbar {
-    padding: 5px 12px calc(5px + env(safe-area-inset-bottom));
-    font-size: var(--text-xs);
-    flex-wrap: nowrap;
-    gap: 8px;
-  }
-  .assistant-statusbar > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .assistant-statusbar > span:first-child {
-    flex-shrink: 0;
-    max-width: 40%;
-  }
 }
 @media (max-width: 700px) {
   .assistant-composer textarea {
@@ -641,9 +610,6 @@ body,
     min-height: 44px;
   }
   .assistant-layout .chat-heading small {
-    color: var(--muted);
-  }
-  .assistant-layout .assistant-statusbar {
     color: var(--muted);
   }
 }
@@ -692,25 +658,6 @@ body,
 }
 
 /* Compact mode control, anchored to the bottom edge of the conversation. */
-.assistant-statusbar {
-  align-items: center;
-  padding-block: 6px;
-}
-.assistant-statusbar > span:last-child {
-  min-width: 0;
-  text-align: right;
-}
-@media (max-width: 700px) {
-  .assistant-statusbar {
-    flex-wrap: nowrap;
-    gap: 8px;
-  }
-  .assistant-statusbar > span:last-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-}
 
 .tool-row > span {
   min-width: 0;

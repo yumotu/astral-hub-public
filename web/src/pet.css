@@ -1,3 +1,4 @@
+/** @deprecated 桌宠入口在 0.12.1 暂停。保留浮动和停靠样式，供恢复入口时使用。 */
 .pet-page {
   display: grid;
   gap: 16px;

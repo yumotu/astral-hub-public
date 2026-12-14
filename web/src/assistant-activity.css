@@ -150,140 +150,12 @@
   white-space: nowrap;
   border: 0;
 }
-.composer-todos {
-  min-width: 0;
-  width: 100%;
-  margin: -2px 0 8px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border);
-}
-.composer-todos > summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 30px;
-  padding: 4px 2px;
-  border-radius: var(--radius-xs);
-  color: var(--muted);
-  list-style: none;
-  cursor: pointer;
-  user-select: none;
-}
-.composer-todos > summary::-webkit-details-marker {
-  display: none;
-}
-.composer-todos > summary:hover {
-  color: var(--text);
-}
-.composer-todos > summary:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.composer-todos > summary > svg {
-  flex-shrink: 0;
-}
-.composer-todos > summary > svg:first-child {
-  color: var(--accent);
-}
-.todo-dropdown-title {
-  color: var(--text);
-  font: 500 12px/1.5 var(--assistant-font);
-}
-.todo-dropdown-count {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
-.todo-dropdown-chevron {
-  transition: transform var(--dur-fast) var(--ease-out-expo);
-}
-.composer-todos[open] .todo-dropdown-chevron {
-  transform: rotate(180deg);
-}
-.todo-dropdown-body {
-  max-height: min(200px, 24dvh);
-  padding: 0 2px 4px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-.todo-progress {
-  height: 3px;
-  margin: 6px 0;
-  overflow: hidden;
-  border-radius: var(--radius-xs);
-  background: var(--border);
-}
-.todo-progress > span {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-  transform-origin: left center;
-  transform: scaleX(var(--progress, 0));
-  transition: transform var(--dur-fast) var(--ease-out-expo);
-}
-.todo-items {
-  display: grid;
-  gap: 0;
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.todo-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  min-width: 0;
-  padding: 8px 0;
-}
-.todo-item-state {
-  display: grid;
-  place-items: center;
-  width: 17px;
-  height: 17px;
-  margin-top: 2px;
-  flex-shrink: 0;
-  color: var(--muted);
-}
 .todo-item-text {
   min-width: 0;
   color: var(--text);
   font-size: 12px;
   line-height: 1.7;
   overflow-wrap: anywhere;
-}
-.todo-item.is-done .todo-item-state {
-  border-radius: var(--radius-xs);
-  background: var(--accent);
-  color: var(--on-accent);
-}
-.todo-item.is-done .todo-item-text,
-.todo-item.is-cancelled .todo-item-text {
-  color: var(--muted);
-}
-.todo-item.is-cancelled .todo-item-text {
-  text-decoration: line-through;
-}
-.todo-item.is-running .todo-item-state {
-  color: var(--accent);
-}
-.todo-current {
-  flex-shrink: 0;
-  margin: 3px 0 0 auto;
-  padding: 1px 6px;
-  border-radius: var(--radius-xs);
-  color: var(--accent);
-  background: var(--surface-active);
-  font-size: var(--text-xs);
-}
-.todo-empty {
-  padding: 8px 0;
-  color: var(--muted);
-  font-size: 12px;
 }
 
 .execution-process {
@@ -576,10 +448,6 @@ a.process-step-target:hover {
   color: var(--muted);
   font-size: var(--text-xs);
 }
-
-.assistant-workspace .assistant-statusbar {
-  overflow: visible;
-}
 .session-telemetry {
   position: relative;
   min-width: 0;
@@ -763,14 +631,8 @@ a.process-step-target:hover {
   }
 }
 @media (max-width: 700px) {
-  .composer-todos > summary {
-    gap: 6px;
-  }
   .todo-item-text {
     font-size: var(--text-xs);
-  }
-  .todo-current {
-    display: none;
   }
   .session-telemetry > summary {
     gap: 7px;
@@ -818,8 +680,6 @@ a.process-step-target:hover {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .todo-progress > span,
-  .todo-dropdown-chevron,
   .process-chevron,
   .step-chevron {
     transition: none;
@@ -828,8 +688,6 @@ a.process-step-target:hover {
     animation: none;
   }
 }
-:root[data-motion='reduced'] .todo-progress > span,
-:root[data-motion='reduced'] .todo-dropdown-chevron,
 :root[data-motion='reduced'] .process-chevron,
 :root[data-motion='reduced'] .step-chevron {
   transition: none;

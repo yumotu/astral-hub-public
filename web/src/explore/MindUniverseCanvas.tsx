@@ -1,3 +1,4 @@
+/** @deprecated 探索页暂未挂载知识宇宙界面。保留画布实现，供恢复入口时使用。 */
 import { ArrowLeft, ArrowUpRight, RotateCcw } from 'lucide-react';
 import {
   useId, useLayoutEffect, useMemo, useRef, useState,

@@ -5,6 +5,7 @@
 //       … await app.close();
 // 不读取 .env、不访问外网，应用与静态服务只监听 127.0.0.1；凭据全部为随机合成值，
 // close() 关闭两个服务并删除临时数据目录。
+import { emptyRemote } from './lib/empty-remote.mjs';
 import { randomBytes } from 'node:crypto';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
@@ -84,6 +85,7 @@ export async function startOfflineApp({
       startInvestmentScheduler: false,
       notifications: { start: false },
       ...fixture.workbenchAppOptions({ dense: false }),
+      ...(pages !== false && { dshRemote: emptyRemote() }),
       ...(now && { now }),
       ...(syntheticCompletion && {
         aiConfig: {

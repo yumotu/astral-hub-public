@@ -1,33 +1,4 @@
 /* A single viewport owner: header + flexible project/chat workspace. */
-.assistant-workspace .composer-attachment-error {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 4px 0 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--danger);
-  background: var(--surface-soft);
-  font-size: 12px;
-  line-height: 1.6;
-}
-.composer-attachment-error > span,
-.composer-upload-status > span {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.composer-attachment-error > button,
-.composer-upload-status > button {
-  flex-shrink: 0;
-}
-.assistant-workspace .composer-upload-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 4px 0 8px;
-}
 .workspace.assistant-workspace {
   height: 100dvh;
   min-height: 0;
@@ -92,16 +63,6 @@
   color: var(--muted);
   font-size: var(--text-xs);
   white-space: nowrap;
-}
-.assistant-status-dot {
-  width: 5px;
-  height: 5px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--muted);
-}
-.assistant-status-dot.ready {
-  background: var(--accent);
 }
 
 .assistant-workspace-heading > .action-row {
@@ -235,26 +196,6 @@
   border-radius: 0;
   box-shadow: none;
 }
-.assistant-workspace .assistant-toolbar {
-  flex-shrink: 0;
-  flex-wrap: nowrap;
-  min-height: 34px;
-  padding: 3px 20px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  background: var(--surface);
-}
-.assistant-workspace .current-project-name {
-  min-width: 0;
-  max-width: 50%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.assistant-workspace .assistant-toolbar button {
-  flex-shrink: 0;
-  padding: 4px 7px;
-}
 .assistant-workspace .pi-messages {
   flex: 1;
   width: 100%;
@@ -291,19 +232,6 @@
   overflow-y: auto;
   overscroll-behavior-y: contain;
   scrollbar-width: thin;
-}
-.assistant-workspace .assistant-statusbar {
-  flex-shrink: 0;
-  width: calc(100% - 48px);
-  max-width: 992px;
-  min-width: 0;
-  padding: 0 0 calc(10px + env(safe-area-inset-bottom));
-  margin: 0 auto;
-}
-.assistant-workspace .assistant-statusbar > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .assistant-workspace .assistant-landing {
   flex: 1;
@@ -434,9 +362,6 @@
   }
 }
 @media (max-width: 700px) {
-  .assistant-workspace .assistant-toolbar {
-    padding: 3px 12px;
-  }
   .assistant-workspace .pi-messages {
     padding: 18px 16px 12px;
   }
@@ -445,10 +370,6 @@
     margin-bottom: 7px;
     padding: 8px 10px;
     border-radius: var(--radius-md);
-  }
-  .assistant-workspace .assistant-statusbar {
-    width: calc(100% - 32px);
-    padding-bottom: calc(7px + env(safe-area-inset-bottom));
   }
   .assistant-workspace .assistant-composer textarea {
     font-size: 14px;
@@ -496,62 +417,6 @@
 }
 
 /* Routine delivery stays in the send button; only failures need recovery controls. */
-.message-delivery-recovery {
-  flex: 0 0 auto;
-  min-width: 0;
-  max-height: min(24dvh, 180px);
-  overflow: auto;
-  margin: 0 16px 6px;
-  color: var(--muted);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.message-delivery-recovery summary {
-  cursor: pointer;
-}
-.message-delivery-recovery > * {
-  padding-block: 3px;
-}
-.delivery-preview .text-link {
-  min-height: 32px;
-  margin-inline-start: 8px;
-  color: var(--accent);
-}
-.assistant-computer-view .computer-chat > .message-delivery-recovery {
-  margin-inline: 12px;
-}
-.message-delivery-recovery .delivery-preview,
-.message-delivery-recovery summary {
-  color: var(--text);
-}
-.message-delivery-recovery .delivery-preview span,
-.message-delivery-recovery summary span {
-  display: block;
-  color: var(--muted);
-}
-.message-delivery-recovery .delivery-preview span,
-.message-delivery-recovery details:not([open]) summary span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.message-delivery-recovery p {
-  margin: 6px 0;
-}
-@media (max-width: 700px) {
-  .message-delivery-recovery {
-    margin-inline: 12px;
-  }
-}
-.assistant-task-settings {
-  position: relative;
-  flex: none;
-}
-.assistant-task-settings > button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
 .assistant-settings-panel {
   position: fixed;
   z-index: var(--z-modal);

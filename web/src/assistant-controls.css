@@ -28,18 +28,6 @@
   z-index: var(--z-modal-backdrop);
   background: transparent;
 }
-.assistant-settings-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-}
-.assistant-settings-location {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
 .assistant-settings-panel .assistant-setting-row,
 .assistant-settings-panel > label {
   display: flex;
@@ -122,16 +110,6 @@
   width: 100%;
   min-width: 0;
 }
-.assistant-statusbar .session-telemetry > summary {
-  flex-wrap: wrap;
-  white-space: normal;
-  row-gap: 7px;
-}
-.assistant-statusbar .session-telemetry > summary .telemetry-counts,
-.assistant-statusbar .session-telemetry > summary .telemetry-secondary,
-.assistant-statusbar .session-telemetry > summary .telemetry-tokens {
-  display: inline-flex;
-}
 .pi-markdown .katex-display {
   max-width: 100%;
   overflow-x: auto;
@@ -154,10 +132,6 @@
   }
   .assistant-settings-backdrop {
     background: #0004;
-  }
-  .assistant-statusbar .session-telemetry {
-    max-width: 100%;
-    min-width: 0;
   }
 }
 .memory-settings .action-row > input { flex: 1; min-width: 120px; }
