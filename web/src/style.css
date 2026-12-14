@@ -883,7 +883,7 @@ footer {
   width: 142px;
   position: absolute;
   border-radius: var(--radius-sm);
-  filter: drop-shadow(0 9px 12px #213d3226);
+  filter: drop-shadow(0 9px 12px var(--deck-shadow-color));
 }
 .deck-showcase img:first-child {
   transform: translate(-112px, 16px) rotate(-14deg);
@@ -1221,7 +1221,7 @@ footer {
   width: 142px;
   position: absolute;
   border-radius: var(--radius-sm);
-  filter: drop-shadow(0 9px 12px #213d3226);
+  filter: drop-shadow(0 9px 12px var(--deck-shadow-color));
 }
 .deck-showcase > .illustrated-card:first-child {
   transform: translate(-112px, 16px) rotate(-14deg);
@@ -2275,8 +2275,8 @@ footer {
 /* Pi's dark terminal presentation, within the shared Astral navigation. */
 .message .pi-markdown {
   padding: 13px 16px;
-  background: #f2f5ec;
-  border: 1px solid #e5ebdf;
+  background: var(--message-paper);
+  border: 1px solid var(--message-paper-edge);
   border-radius: 0 var(--radius-md) var(--radius-md) var(--radius-md);
 }
 .message .pi-markdown p,
@@ -2304,62 +2304,9 @@ footer {
   gap: 12px;
   min-width: 0;
 }
-.file-diff pre {
-  margin: 0;
-  padding: 10px 12px;
-  max-height: 320px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font:
-    12px/1.6 ui-monospace,
-    monospace;
-  background: var(--surface);
-  color: var(--text);
-}
-.file-change-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  font-size: 12px;
-}
-.file-change-row > span:first-child {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.file-change-row button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
 .diff-add {
-  color: #45975c;
+  color: var(--diff-add);
 }
 .diff-remove {
-  color: #ba665f;
-}
-.file-diff {
-  margin: 8px 12px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-.file-diff > div {
-  display: flex;
-  justify-content: space-between;
-  padding: 9px 12px;
-  font-size: 12px;
-}
-@media (max-width: 600px) {
-  .file-change-row {
-    gap: 7px;
-    padding: 10px;
-  }
-  .file-change-row button {
-    font-size: var(--text-xs);
-  }
+  color: var(--diff-remove);
 }

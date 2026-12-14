@@ -840,9 +840,9 @@
   height: 48px;
   border-radius: var(--radius-md);
   border: 0;
-  color: #fff;
+  color: var(--on-solid);
   background: var(--accent);
-  box-shadow: 0 6px 18px #4d6bfe26;
+  box-shadow: 0 6px 18px var(--assistant-action-shadow);
   margin-bottom: 14px;
 }
 
@@ -892,7 +892,7 @@
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--accent);
-  color: #fff;
+  color: var(--on-solid);
   font-size: 12px;
 }
 
@@ -939,7 +939,7 @@
 
 .assistant-workspace .primary:hover:not(:disabled),
 .plugin-workspace .primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, #000);
+  background: color-mix(in srgb, var(--accent) 88%, var(--neutral-ink));
 }
 
 .assistant-workspace .assistant-landing {
@@ -1016,7 +1016,7 @@
 :root[data-theme='dark'] .plugin-workspace .primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-solid);
 }
 
 :root[data-theme='dark'] .assistant-workspace .secondary,
@@ -1651,7 +1651,7 @@
   place-items: center;
   padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
     max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
-  background: #1f232966;
+  background: var(--mail-dialog-scrim);
   backdrop-filter: blur(2px);
 }
 
@@ -1668,7 +1668,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
-  box-shadow: 0 24px 70px #1f232940;
+  box-shadow: 0 24px 70px var(--mail-dialog-shadow);
 }
 
 .mail-assistant-head {
@@ -1831,7 +1831,7 @@
   margin: 2px;
   border-radius: 50%;
   background: var(--surface);
-  box-shadow: 0 1px 2px #1f232933;
+  box-shadow: 0 1px 2px var(--mail-switch-shadow);
   transition: transform 0.18s;
 }
 
@@ -1939,7 +1939,7 @@
 }
 
 :root[data-theme='dark'] .mail-assistant-overlay {
-  background: #00000099;
+  background: var(--mail-dialog-scrim-dark);
 }
 
 @media (max-width: 760px) {
@@ -1986,7 +1986,7 @@
   display: grid;
   place-items: center;
   padding: 22px;
-  background: #1f232966;
+  background: var(--mail-dialog-scrim);
   backdrop-filter: blur(2px);
 }
 
@@ -1995,11 +1995,11 @@
   max-height: 84vh;
   margin: 0;
   overflow: auto;
-  box-shadow: 0 24px 70px #1f232940;
+  box-shadow: 0 24px 70px var(--mail-dialog-shadow);
 }
 
 :root[data-theme='dark'] .mail-digest-overlay {
-  background: #00000099;
+  background: var(--mail-dialog-scrim-dark);
 }
 
 @media (max-width: 768px) {
@@ -2014,13 +2014,13 @@
 
 /* clearer off state for mail assistant switches */
 .mail-switch span {
-  background: #cfd5df;
-  box-shadow: inset 0 0 0 1px #b9c1cd;
+  background: var(--mail-switch-idle);
+  box-shadow: inset 0 0 0 1px var(--mail-switch-edge);
 }
 
 :root[data-theme='dark'] .mail-switch span {
-  background: #3a3f47;
-  box-shadow: inset 0 0 0 1px #4a505a;
+  background: var(--mail-switch-idle-dark);
+  box-shadow: inset 0 0 0 1px var(--mail-switch-edge-dark);
 }
 
 /* provider selector on the mail setup card */
@@ -2044,7 +2044,7 @@
 .mail-provider-switch button.active {
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 1px 2px #1f232912;
+  box-shadow: 0 1px 2px var(--mail-provider-shadow);
 }
 
 /* The inbox fills the available workspace and keeps its columns flexible. */

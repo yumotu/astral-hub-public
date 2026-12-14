@@ -297,7 +297,7 @@
   padding: 4px 12px;
   border-radius: var(--radius-sm);
   background: var(--sa-danger);
-  color: #fff;
+  color: var(--on-solid);
   font-size: 12px;
   font-weight: 600;
 }

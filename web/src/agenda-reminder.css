@@ -220,7 +220,7 @@
 }
 
 .sa-rem-btn.is-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, #000000);
+  background: color-mix(in srgb, var(--accent) 88%, var(--neutral-ink));
 }
 
 .sa-rem-btn.is-sm {

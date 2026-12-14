@@ -156,7 +156,7 @@
 }
 
 .plugin-packages-button.is-primary:hover {
-  background: color-mix(in srgb, var(--accent) 88%, #000);
+  background: color-mix(in srgb, var(--accent) 88%, var(--neutral-ink));
 }
 
 .plugin-packages-button.is-secondary {

@@ -171,8 +171,19 @@ try {
 
   const page = await context.newPage();
   page.on('pageerror', (error) => errors.push(error.message));
+  async function openSettings() {
+    await page.locator('.workspace').first().waitFor();
+    const pill = page.locator('.connection-pill:visible').first();
+    if (await pill.count()) return pill.click();
+    // The conversation-first home has a compact header. Use the same command as Settings.
+    await page.keyboard.press('Control+k');
+    await page.getByRole('combobox', { name: '搜索命令' }).fill('打开连接与设置');
+    await page.locator('.cmdk-item').filter({
+      has: page.locator('.cmdk-label').getByText('打开连接与设置', { exact: true }),
+    }).click();
+  }
   await page.goto(app.server + '/');
-  await page.locator('.connection-pill:visible').first().click();
+  await openSettings();
   const card = page.getByRole('region', { name: '软件更新' });
   const check = card.getByRole('button', { name: '检查更新', exact: true });
   const download = card.getByRole('button', { name: /^下载更新/ });
@@ -249,7 +260,7 @@ try {
   channel = manifest(updateVersion);
   await page.setViewportSize({ width: 320, height: 760 });
   await page.goto(app.server + '/?fixture-unknown-platform=1');
-  await page.locator('.connection-pill:visible').first().click();
+  await openSettings();
   await checked();
   await card.getByText('当前平台未核验。', { exact: true }).waitFor();
   assert.equal(await download.count(), 0);
@@ -258,7 +269,7 @@ try {
   assert.equal(await card.evaluate((node) => node.scrollWidth > node.clientWidth), false);
   channel = mixedManifest(androidVersion, installedVersion);
   await page.goto(app.server + '/?fixture-android=1');
-  await page.locator('.connection-pill:visible').first().click();
+  await openSettings();
   await checked();
   assert.equal(await fact('应用内渠道 · Android').textContent(), androidVersion);
   assert.equal(await releases.count(), 0);

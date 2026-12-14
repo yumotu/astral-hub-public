@@ -24,7 +24,7 @@ html[data-mobile-viewport] .mail-compose-overlay {
   border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 20px 80px #0003;
+  box-shadow: 0 20px 80px var(--shadow-ink-medium);
 }
 .mail-composer > header {
   display: flex;

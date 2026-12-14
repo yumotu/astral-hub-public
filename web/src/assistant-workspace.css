@@ -426,7 +426,7 @@
   padding: 16px;
   display: grid;
   gap: 14px;
-  box-shadow: 0 10px 35px #0002;
+  box-shadow: 0 10px 35px var(--shadow-ink-light);
 }
 .assistant-settings-panel .action-row {
   flex-wrap: wrap;

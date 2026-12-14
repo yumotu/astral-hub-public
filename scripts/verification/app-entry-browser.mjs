@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
+import { createPiConversations } from '../../server/pi-conversations.mjs';
+import { emptyRemote } from './lib/empty-remote.mjs';
 import { createApp } from '../../server/index.mjs';
 import { chromePath } from './offline-app.mjs';
 
@@ -32,7 +34,7 @@ try {
     startInvestmentScheduler: false,
     startSuperagentDph: false,
     subagentAdapters: {
-      Pi: {
+      DPH: {
         async start({ task }) {
           reports.push(task.id);
           return { status: 'succeeded', report: delegatedReport };
@@ -40,6 +42,7 @@ try {
       },
     },
     notifications: { start: false },
+    dshRemote: emptyRemote(),
     piConfig: { url: 'http://fixture-pi', token: 'fixture', fetch: async () => Response.json({ ok: true }) },
   });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
@@ -83,8 +86,10 @@ try {
   async function seedEntries(account) {
     const userId = account.user.id;
     const conversation = randomUUID();
-    await req('/pi/conversations', account.token, { id: conversation, projectId: null, access: 'read' });
-    await req('/pi/conversations/' + conversation, account.token, { title: '入口验收对话' }, 'PATCH');
+    // New Pi execution is retired. Reproduce a pre-upgrade record through its store.
+    const history = createPiConversations(app.store.db);
+    history.create(userId, conversation);
+    history.patch(userId, conversation, { title: '入口验收对话' });
     const mail = notice(userId, {
       kind: 'mail',
       title: '入口验收邮件',
@@ -162,10 +167,6 @@ try {
           sessionStorage.setItem('astral.account', JSON.stringify(account));
           localStorage.setItem('astral.appearance', theme);
           localStorage.setItem('astral.appearanceMode', theme);
-          // Hide the draggable pet so screenshots show the page the entry opened.
-          const style = document.createElement('style');
-          style.textContent = '.pet-overlay{display:none!important}';
-          document.addEventListener('DOMContentLoaded', () => document.head.appendChild(style));
         },
         { account: { ...account, server }, theme },
       );
@@ -173,23 +174,27 @@ try {
       page.setDefaultTimeout(18000);
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
+      // Verify the actual historical read, independent of legacy preference keys.
+      let openedConversation;
       page.on('response', res => {
+        const id = /^\/api\/pi\/conversations\/([^/]+)$/.exec(new URL(res.url()).pathname)?.[1];
+        if (id && res.request().method() === 'GET' && res.ok()) openedConversation = id;
         if (res.status() === 429) errors.push('Unexpected rate limit on ' + new URL(res.url()).pathname);
       });
       const where = () =>
         page.evaluate(
-          (userId) => ({
+          (last) => ({
             // The assistant pages have no top bar; every other page names itself in the crumb.
             at: document.querySelector('.topbar .crumb b, .pa-header .pa-identity strong')?.textContent || 'assistant',
-            last: Object.entries(localStorage).find(
-              ([key]) => key.startsWith('astral.pi.last:') && key.endsWith(':' + userId),
-            )?.[1],
-            title: document.body.innerText.includes('入口验收对话'),
+            last,
+            title: document.querySelector('.assistant-workspace-heading h1')?.textContent === '入口验收对话',
+            readOnly: document.querySelector('.assistant-workspace-heading .pi-model-status')?.textContent === 'Pi 历史 · 只读',
             overflow: document.documentElement.scrollWidth > innerWidth,
           }),
-          userId,
+          openedConversation,
         );
       const launch = async (query) => {
+        openedConversation = undefined;
         await page.goto(server + '/' + query);
         await page.locator('main').first().waitFor();
         await page.waitForTimeout(900);
@@ -201,6 +206,7 @@ try {
       let state = await launch(`?piConversation=${conversation}`);
       assert.equal(state.at, 'assistant');
       assert.equal(state.last, conversation);
+      assert.ok(state.readOnly);
       assert.ok(state.title, 'the opened conversation is listed by its title');
       await page.screenshot({ path: join(output, `entry-conversation-${width}-${theme}.png`), fullPage: true });
       checks.push('launch-link-conversation');
@@ -218,6 +224,7 @@ try {
       state = await launch(`?notification=${task}`);
       assert.equal(state.at, 'assistant');
       assert.equal(state.last, conversation);
+      assert.ok(state.readOnly);
       checks.push('launch-link-notification-conversation');
 
       // Forged or foreign ids open nothing.
@@ -445,14 +452,15 @@ try {
   nativeChecks.push('live-pa-home-timeline-and-delegation');
   await nativePage.getByRole('navigation', { name: '主导航' })
     .getByRole('button', { name: '智能助手', exact: true }).click();
-  await nativePage.locator('.assistant-main').waitFor();
+  await nativePage.locator('.assistant-workspace-heading').waitFor();
   nativeChecks.push('legacy-mode-focus-radar-return-to-pa', 'pa-opens-pi');
 
   const draft = '原生入口合成草稿';
   await sendNative({ draft: { source: 'share', text: draft }, deliveryId: randomUUID() });
-  await nativePage.waitForFunction((text) =>
-    Array.from(document.querySelectorAll('textarea')).some((field) => field.value === text), draft);
-  nativeChecks.push('native-share-prefills-unsent-pi-draft');
+  const share = nativePage.getByRole('region', { name: '待带入的草稿' });
+  await share.getByText(draft, { exact: true }).waitFor();
+  assert.deepEqual(reports, [delegated.id]);
+  nativeChecks.push('native-share-pending-unsent-workspace-draft');
 
   // A normal reload without an entry respects both startup options.
   await nativePage.reload();
@@ -460,7 +468,7 @@ try {
   await nativePage.evaluate(() =>
     localStorage.setItem('astral.startup-page:' + encodeURIComponent(location.origin) + ':legacy', 'conversation'));
   await nativePage.reload();
-  await nativePage.locator('.assistant-main').waitFor();
+  await nativePage.locator('.assistant-workspace-heading').waitFor();
   nativeChecks.push('workspace-and-pi-startup-options');
 
   // Use two real session generations. Hold owner A's notification response until owner B signs in.

@@ -28,55 +28,12 @@
   z-index: var(--z-modal-backdrop);
   background: transparent;
 }
-.assistant-settings-panel .assistant-setting-row,
 .assistant-settings-panel > label {
   display: flex;
   justify-content: space-between;
   align-items: center;
   width: 100%;
   gap: 16px;
-}
-.assistant-setting-row > span {
-  display: grid;
-  gap: 4px;
-}
-.assistant-setting-row small {
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-.assistant-setting-row input[role='switch'] {
-  appearance: none;
-  width: 38px;
-  min-width: 38px;
-  height: 22px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface-active);
-  position: relative;
-  cursor: pointer;
-}
-.assistant-setting-row input[role='switch']::before {
-  content: '';
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--muted);
-  transition: transform 0.16s;
-}
-.assistant-setting-row input[role='switch']:checked {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.assistant-setting-row input[role='switch']:checked::before {
-  transform: translateX(16px);
-  background: var(--on-accent);
-}
-.assistant-setting-row input[role='switch']:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 .question-options {
   display: grid;
@@ -131,7 +88,7 @@
     border-radius: var(--radius-lg);
   }
   .assistant-settings-backdrop {
-    background: #0004;
+    background: var(--shadow-ink-strong);
   }
 }
 .memory-settings .action-row > input { flex: 1; min-width: 120px; }

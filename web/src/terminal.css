@@ -19,7 +19,6 @@
   padding: 0 10px;
   border-bottom: 1px solid var(--border);
 }
-.terminal-targets,
 .terminal-actions {
   display: flex;
   align-items: center;
@@ -53,11 +52,6 @@
 .terminal-heading button:disabled {
   opacity: 0.4;
   cursor: default;
-}
-.terminal-targets button > span {
-  font-size: var(--text-xs);
-  font-weight: 400;
-  opacity: 0.7;
 }
 .terminal-session-bar {
   display: flex;

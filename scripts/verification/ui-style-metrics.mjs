@@ -177,9 +177,14 @@ function transitionProps(value) {
     .map((first) => (/^(all|none)$/.test(first) ? first : /^\d|\./.test(first) ? 'all' : first));
 }
 
+export async function stylesheets(dir) {
+  const paths = await readdir(dir, { recursive: true });
+  return paths.filter((name) => name.endsWith('.css')).map((name) => name.replaceAll('\\', '/')).sort();
+}
+
 export async function measure(repoRoot) {
   const dir = join(repoRoot, 'web', 'src');
-  const files = (await readdir(dir)).filter((name) => name.endsWith('.css')).sort();
+  const files = await stylesheets(dir);
   const totals = {
     important: 0,
     smallFont: 0,

@@ -967,11 +967,11 @@
   background: var(--surface-state);
 }
 .workbench-allocation-bar span { min-width: 2px; height: 100%; }
-.workbench-allocation-bar .allocation-fund { background: #2f6fed; }
-.workbench-allocation-bar .allocation-domestic_equity { background: #22a27f; }
-.workbench-allocation-bar .allocation-gold { background: #d59b2e; }
-.workbench-allocation-bar .allocation-cash_management { background: #6f7d91; }
-.workbench-allocation-bar .allocation-cash { background: #b3bac4; }
+.workbench-allocation-bar .allocation-fund { background: var(--allocation-fund); }
+.workbench-allocation-bar .allocation-domestic_equity { background: var(--allocation-equity); }
+.workbench-allocation-bar .allocation-gold { background: var(--allocation-gold); }
+.workbench-allocation-bar .allocation-cash_management { background: var(--allocation-cash-management); }
+.workbench-allocation-bar .allocation-cash { background: var(--allocation-cash); }
 .workbench-finance-holdings {
   display: grid;
   gap: 6px;
@@ -1758,7 +1758,7 @@
   margin: 0 auto;
   overflow: hidden;
   background: var(--surface-content);
-  box-shadow: 0 0 0 1px var(--border), 0 18px 60px color-mix(in srgb, #000 28%, transparent);
+  box-shadow: 0 0 0 1px var(--border), 0 18px 60px color-mix(in srgb, var(--neutral-ink) 28%, transparent);
 }
 .mobile-preview .sidebar {
   width: 240px;
