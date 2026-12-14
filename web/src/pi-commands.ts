@@ -1,3 +1,4 @@
+/** @deprecated 工作台停用旧 Pi 命令入口。保留命令行为及回归测试。 */
 export type PiCommand = { name: string; description?: string; source?: string };
 export type PiSkill = {
   name: string;

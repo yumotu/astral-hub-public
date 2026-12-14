@@ -1,3 +1,4 @@
+/** @deprecated 探索页暂未挂载费曼复述界面。保留弹窗实现，供恢复入口时使用。 */
 import { Check, X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { useBackLayer } from '../back-navigation';

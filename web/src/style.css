@@ -1816,9 +1816,7 @@ footer {
 .file-preview b {
   font-size: 12px;
 }
-.file-preview pre,
-.pair-command pre,
-.relay-job pre {
+.file-preview pre {
   font:
     12px/1.8 ui-monospace,
     SFMono-Regular,
@@ -1874,37 +1872,12 @@ footer {
   font-size: var(--text-xs);
   white-space: nowrap;
 }
-.remote-pair {
-  margin-bottom: 22px;
-}
-.pair-command {
-  margin-top: 20px;
-}
-.pair-command > p {
-  font-size: 12px;
-}
-.relay-job {
-  padding: 20px 0;
-  border-bottom: 1px solid var(--border);
-}
-.relay-job > p {
-  font-size: 13px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.relay-job .project-path small {
-  font-size: var(--text-xs);
-  color: var(--muted);
-}
 @media (max-width: 700px) {
   .tool-row {
     flex-wrap: wrap;
   }
   .tool-row > .text-link {
     margin-left: 23px;
-  }
-  .pair-command pre {
-    font-size: var(--text-xs);
   }
 }
 .assistant-main {
@@ -1940,39 +1913,6 @@ footer {
   gap: 9px;
   font-family: inherit;
   font-size: 15px;
-}
-.assistant-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-  padding: 10px 18px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-}
-.assistant-toolbar button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 9px;
-  border-radius: var(--radius-xs);
-  font-size: var(--text-xs);
-  color: var(--muted);
-  white-space: nowrap;
-}
-.assistant-toolbar button:hover,
-.assistant-toolbar button.selected {
-  background: var(--surface-soft);
-  color: var(--text);
-}
-.assistant-toolbar select {
-  max-width: 210px;
-  background: var(--surface-soft);
-  border: 1px solid var(--border);
-  padding: 7px 9px;
-  font-size: var(--text-xs);
-  border-radius: var(--radius-xs);
-  color: var(--text);
 }
 .assistant-layout .pi-messages {
   flex: 1;
@@ -2065,17 +2005,6 @@ footer {
   height: 12px;
   margin: 0;
 }
-.assistant-statusbar {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 9px 24px;
-  font-size: var(--text-xs);
-  color: var(--muted);
-  background: var(--surface);
-  border-top: 1px solid var(--border);
-}
 @keyframes cursor-pulse {
   50% {
     opacity: 0.2;
@@ -2124,15 +2053,6 @@ footer {
 @media (max-width: 1100px) {
   .assistant-layout {
     grid-template-columns: 175px minmax(0, 1fr);
-  }
-  .assistant-toolbar select {
-    max-width: 165px;
-  }
-  .assistant-toolbar {
-    padding: 9px;
-  }
-  .assistant-toolbar button {
-    padding: 6px;
   }
 }
 @media (max-width: 700px) {
@@ -2183,22 +2103,8 @@ footer {
   .assistant-layout .pi-messages {
     padding: 20px 15px;
   }
-  .assistant-toolbar {
-    gap: 4px;
-  }
-  .assistant-toolbar select {
-    max-width: 150px;
-    font-size: var(--text-xs);
-  }
-  .assistant-toolbar button {
-    font-size: var(--text-xs);
-  }
   .assistant-composer {
     padding: 13px 15px;
-  }
-  .assistant-statusbar {
-    padding: 8px 15px;
-    font-size: var(--text-xs);
   }
   .assistant-layout .pi-welcome h2 {
     font-size: 19px;
@@ -2332,22 +2238,6 @@ footer {
   border-radius: var(--radius-xs);
   padding: 10px;
 }
-.pi-command-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 6px 10px 9px;
-  color: var(--muted);
-  font-size: var(--text-sm);
-}
-.pi-command-heading b {
-  font-weight: 600;
-}
-.pi-command-heading small {
-  font-size: var(--text-xs);
-  text-align: right;
-}
 .pi-command-menu button:hover {
   background: var(--surface-soft);
 }
@@ -2427,33 +2317,6 @@ footer {
   background: var(--surface);
   color: var(--text);
 }
-.file-changes {
-  margin-top: 16px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-.file-changes-heading {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px;
-  border-bottom: 1px solid var(--border);
-}
-.file-changes-heading > div {
-  flex: 1;
-  display: grid;
-  gap: 3px;
-}
-.file-changes-heading strong {
-  font-size: 14px;
-}
-.file-changes-heading small,
-.file-changes-note {
-  font-size: var(--text-xs);
-  color: var(--muted);
-}
 .file-change-row {
   display: flex;
   align-items: center;
@@ -2467,8 +2330,7 @@ footer {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.file-change-row button,
-.file-changes-heading button {
+.file-change-row button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -2479,11 +2341,6 @@ footer {
 }
 .diff-remove {
   color: #ba665f;
-}
-.file-changes-more,
-.file-changes-note {
-  display: block;
-  margin: 8px 14px 12px;
 }
 .file-diff {
   margin: 8px 12px 12px;
